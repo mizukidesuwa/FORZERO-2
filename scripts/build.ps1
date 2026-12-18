@@ -1,0 +1,76 @@
+param(
+    [ValidateSet('Release', 'Debug')]
+    [string]$Config = 'Release',
+    [switch]$Clean
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$buildDir = Join-Path $root 'build'
+
+if ($Clean -and (Test-Path $buildDir)) {
+    Remove-Item -Recurse -Force $buildDir
+}
+
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+
+$cmake = Get-Command cmake -ErrorAction SilentlyContinue
+if ($cmake) {
+    $ninja = Get-Command ninja -ErrorAction SilentlyContinue
+    $genArgs = if ($ninja) { @('-G', 'Ninja') } else { @() }
+    Write-Host "[build] Using CMake ($($cmake.Source))$(if ($ninja) { ' + Ninja' }) [$Config]"
+    & $cmake.Source -S $root -B $buildDir @genArgs "-DCMAKE_BUILD_TYPE=$Config" '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & $cmake.Source --build $buildDir --config $Config
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $sw.Stop()
+    Write-Host ("[build] Done in {0:F2}s" -f $sw.Elapsed.TotalSeconds)
+    exit 0
+}
+
+$gppCmd = Get-Command g++ -ErrorAction SilentlyContinue
+$gpp = if ($gppCmd) { $gppCmd.Source } elseif (Test-Path 'D:\MSYS2\ucrt64\bin\g++.exe') { 'D:\MSYS2\ucrt64\bin\g++.exe' } else { $null }
+if (-not $gpp) {
+    Write-Error 'Neither cmake nor g++ was found. Install CMake or MSYS2 UCRT64 g++.'
+    exit 1
+}
+
+$objDir = Join-Path $buildDir 'obj'
+New-Item -ItemType Directory -Force -Path $objDir | Out-Null
+
+$sources = @(
+    'src/core/json.cpp',
+    'src/sim/params.cpp',
+    'src/sim/input.cpp',
+    'src/sim/world_query.cpp',
+    'src/sim/control_state.cpp',
+    'src/sim/terrain_contact.cpp',
+    'src/sim/wheel_contact.cpp',
+    'src/sim/dynamics.cpp',
+    'src/sim/rider.cpp',
+    'src/world/map_world_query.cpp',
+    'src/tools/replay_main.cpp'
+)
+
+$optFlags = if ($Config -eq 'Release') { @('-O2') } else { @('-O0', '-g') }
+$commonFlags = @('-std=c++20', '-Wall', '-Wextra', '-Wpedantic', "-I$($root)\src") + $optFlags
+
+$ver = (& $gpp --version | Select-Object -First 1)
+Write-Host "[build] Using $ver [$Config]"
+
+$objects = @()
+foreach ($rel in $sources) {
+    $srcPath = Join-Path $root $rel
+    $objName = ($rel -replace '[/\\]', '_') + '.o'
+    $objPath = Join-Path $objDir $objName
+    $objects += $objPath
+    & $gpp @commonFlags -c $srcPath -o $objPath
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+$outExe = Join-Path $buildDir 'forzero_replay.exe'
+& $gpp @commonFlags @objects -o $outExe
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$sw.Stop()
+Write-Host ("[build] Built {0} in {1:F2}s" -f $outExe, $sw.Elapsed.TotalSeconds)

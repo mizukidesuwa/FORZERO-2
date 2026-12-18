@@ -1,0 +1,822 @@
+{
+  "schema": "forzero-params-v1",
+  "provenance": {
+    "gitCommit": "48fdbd1eebbae2706d7e0d0629a9205b3e0a0a09",
+    "rideRulesRevision": "ride-controls-v8",
+    "campus": "tai-tam-tuk",
+    "courseId": "tai-tam-endurance",
+    "mapRevision": "5"
+  },
+  "clock": {
+    "PHYSICS_STEP": 0.008333333333333333,
+    "STEP_MS": 8.333333333333334,
+    "COUNTDOWN_TICKS": 360
+  },
+  "course": {
+    "id": "tai-tam-endurance",
+    "name": "大潭山海综合耐力赛",
+    "campus": "tai-tam-tuk",
+    "mapRevision": "5",
+    "spawn": [
+      -70.20842888112685,
+      0.041,
+      116.66043727046285
+    ],
+    "heading": 0.09078166799256228,
+    "length": 3099.127043459051,
+    "startDistance": 0
+  },
+  "stockBike": {
+    "tyres": "stock",
+    "gears": "stock",
+    "brakes": "stock",
+    "frame": "stock",
+    "sprint": "stock",
+    "roadSpeed": 11.85,
+    "uphillLossScale": 1,
+    "sprintSpeed": 15.35,
+    "grassSpeed": 7.15,
+    "force": 1,
+    "highForce": 1,
+    "roadGrip": 11.15,
+    "grassGrip": 6.62,
+    "cornerPace": 1,
+    "rolling": 1,
+    "grassRolling": 1.82,
+    "grassSlowdown": 4.25,
+    "brakePower": 1,
+    "brakeTurnLoss": 0.145,
+    "steerScale": 1,
+    "sprintForce": 1,
+    "sprintDrain": 1,
+    "sprintRecover": 1,
+    "wetMitigate": 0,
+    "wetBrakeMitigate": 0,
+    "rainGrip": 1,
+    "gravelRatio": 0.87,
+    "puddleMitigate": 0,
+    "landingStability": 0,
+    "offroadRecoveryScale": 1,
+    "illegal": false,
+    "magicGrip": false,
+    "rocketBoost": false,
+    "magicGravity": false,
+    "magicEnergy": false,
+    "sideWind": false
+  },
+  "builtDefaultBike": {
+    "tyres": "stock",
+    "gears": "stock",
+    "brakes": "stock",
+    "frame": "stock",
+    "sprint": "stock",
+    "roadSpeed": 11.85,
+    "uphillLossScale": 1,
+    "sprintSpeed": 15.35,
+    "grassSpeed": 7.15,
+    "force": 1,
+    "highForce": 1,
+    "roadGrip": 11.15,
+    "grassGrip": 6.62,
+    "cornerPace": 1,
+    "rolling": 1,
+    "grassRolling": 1.82,
+    "grassSlowdown": 4.25,
+    "brakePower": 1,
+    "brakeTurnLoss": 0.145,
+    "steerScale": 1,
+    "sprintForce": 1,
+    "sprintDrain": 1,
+    "sprintRecover": 1,
+    "wetMitigate": 0,
+    "wetBrakeMitigate": 0,
+    "rainGrip": 1,
+    "gravelRatio": 0.87,
+    "puddleMitigate": 0,
+    "landingStability": 0,
+    "offroadRecoveryScale": 1,
+    "illegal": false,
+    "magicGrip": false,
+    "rocketBoost": false,
+    "magicGravity": false,
+    "magicEnergy": false,
+    "sideWind": false
+  },
+  "controls": {
+    "RIDE_RULES_REVISION": "ride-controls-v8",
+    "vehicleHandling": {
+      "chair": {
+        "speedNorm": 11.5,
+        "steerRateLow": 16.5,
+        "steerRateHigh": 12,
+        "centerRateLow": 22,
+        "centerRateHigh": 18.5,
+        "yawLow": 1.85,
+        "yawHigh": 1.4,
+        "yawGain": 18.5,
+        "leanGain": 10,
+        "maxLean": 0,
+        "leanGravity": 16.1,
+        "brakeBase": 10.3,
+        "windGustScale": 1,
+        "flipYawScale": 0.9,
+        "flipLeanScale": 0.95
+      },
+      "ebike": {
+        "speedNorm": 14.5,
+        "steerRateLow": 14.2,
+        "steerRateHigh": 9.8,
+        "centerRateLow": 19.5,
+        "centerRateHigh": 16.8,
+        "yawLow": 1.75,
+        "yawHigh": 1.32,
+        "yawGain": 15.6,
+        "leanGain": 9.4,
+        "maxLean": 0.384,
+        "leanGravity": 16.1,
+        "brakeBase": 9.5,
+        "windGustScale": 0.92,
+        "flipYawScale": 0.74,
+        "flipLeanScale": 0.84
+      },
+      "bike": {
+        "speedNorm": 14.5,
+        "steerRateLow": 15.8,
+        "steerRateHigh": 10.8,
+        "centerRateLow": 20.5,
+        "centerRateHigh": 17.8,
+        "yawLow": 1.78,
+        "yawHigh": 1.36,
+        "yawGain": 16.8,
+        "leanGain": 10.6,
+        "maxLean": 0.419,
+        "leanGravity": 16.1,
+        "brakeBase": 9.2,
+        "windGustScale": 1,
+        "flipYawScale": 0.78,
+        "flipLeanScale": 0.88
+      },
+      "trail": {
+        "speedNorm": 23,
+        "steerRateLow": 14.8,
+        "steerRateHigh": 8.2,
+        "centerRateLow": 19,
+        "centerRateHigh": 14.8,
+        "yawLow": 1.82,
+        "yawHigh": 1.12,
+        "yawGain": 12.8,
+        "leanGain": 7.4,
+        "maxLean": 0.628,
+        "leanGravity": 12.5,
+        "brakeBase": 8.8,
+        "windGustScale": 0.8,
+        "flipYawScale": 0.62,
+        "flipLeanScale": 0.7
+      }
+    },
+    "corneringPhysics": {
+      "flipLeanFloor": 0.04,
+      "flipLeanFull": 0.26,
+      "flipYawRateScale": 0.72,
+      "flipLeanRateScale": 0.84,
+      "saturationStart": 0.9,
+      "saturationSpan": 0.12,
+      "saturationCapGain": 0.1,
+      "understeerStart": 1,
+      "understeerSlope": 0.14,
+      "understeerFloor": 0.72,
+      "overLimitScrub": 2.1,
+      "chairOverLimitScrub": 1.1,
+      "trailBrakeMin": 0.08,
+      "trailBrakePeak": 0.28,
+      "trailBrakeMax": 0.46,
+      "trailLeanFade": 0.24,
+      "trailTurnInBonus": 0.09,
+      "highLeanBrakeStart": 0.44,
+      "highLeanBrakePenalty": 0.38,
+      "highLeanBrakeSlip": 0.16,
+      "pedalPulseAmp": 0.075,
+      "pedalPulseLowSpeed": 5.5,
+      "wetCombinedStart": 0.52,
+      "wetCombinedGripLoss": 0.34,
+      "wetCombinedSlipGain": 0.42,
+      "landingStabilityCap": 0.3
+    },
+    "brakingControls": {
+      "engageRate": 18,
+      "digitalLightRate": 2.5,
+      "digitalFirmRate": 18,
+      "digitalThresholdRate": 12,
+      "digitalLightEnd": 0.38,
+      "digitalFirmEnd": 0.66,
+      "digitalThresholdEnd": 0.87,
+      "releaseRate": 24,
+      "initialBite": 0.24,
+      "forwardStopSpeed": 0.03,
+      "reverseHoldSeconds": 0.18,
+      "maxReverseSpeed": 2.18,
+      "reverseAcceleration": 2.35
+    },
+    "wallSlidePhysics": {
+      "deadStopImpact": 0.88,
+      "frontalThreshold": 0.74,
+      "scrapeDrag": 1.65,
+      "frontalMinScale": 0.36,
+      "frontalMaxScale": 0.68,
+      "impactCooldownMs": 180
+    },
+    "keyboardSteering": {
+      "precisionMs": 90,
+      "precisionSteer": 0.36,
+      "fullSteerMs": 195
+    },
+    "touchSteering": {
+      "fullMs": 155,
+      "reverseMs": 70,
+      "reverseWindowMs": 100,
+      "driftPx": 10,
+      "stick": {
+        "deadZone": 8,
+        "horizontal": 36,
+        "vertical": 28,
+        "minScale": 0.75,
+        "maxScale": 1.35
+      },
+      "transitionRatio": 0.3
+    },
+    "touchPedals": {
+      "switchInset": 4,
+      "releaseMargin": 18
+    },
+    "gamepadControls": {
+      "deadZone": 0.12,
+      "triggerThreshold": 0.04,
+      "vibrationIntervalMs": 100,
+      "vibrationDurationMs": 100,
+      "gravelVibration": 0.16,
+      "limitVibration": 0.27,
+      "impactVibration": 0.48
+    },
+    "rideFeedback": {
+      "steeringRate": 22,
+      "centeringRate": 26,
+      "brakePitchRate": 12,
+      "brakePitchMax": 0.04,
+      "brakeDecelerationAtFullPitch": 8,
+      "loadResponse": {
+        "deadBand": 0.022,
+        "fullDive": 0.47,
+        "fullDrive": 0.28,
+        "driveLimit": 0.43,
+        "moving": 1.5
+      },
+      "gravelVibrationRate": 8,
+      "gravelVibrationMax": 0.007,
+      "gravelVibrationFullSpeed": 10,
+      "gravelVibrationFrequency": 21,
+      "rollingAudio": {
+        "paved": {
+          "gain": 0.035,
+          "frequency": 365,
+          "frequencyAtSpeed": 10
+        },
+        "gravel": {
+          "gain": 0.085,
+          "frequency": 500,
+          "frequencyAtSpeed": 35
+        },
+        "grass": {
+          "gain": 0.053,
+          "frequency": 225,
+          "frequencyAtSpeed": 0
+        }
+      },
+      "gravelGrainBaseRate": 12,
+      "gravelGrainRateAtSpeed": 3,
+      "gravelGrainDepth": 0.45,
+      "slipGain": 0.095,
+      "audioFullSpeed": 12,
+      "surfaceMinimumSpeed": 1.2,
+      "slipFrequency": 760,
+      "slipFrequencyAtFullLoad": 600,
+      "gripWarningStart": 0.72,
+      "gripWarningFull": 0.88,
+      "gripOverload": 0.9,
+      "gripWarningFrequency": 305,
+      "gripWarningGain": 0.034,
+      "terrainImpact": {
+        "decayRate": 16,
+        "compressionMax": 0.037,
+        "vibrationMax": 0.008,
+        "edgeImpulse": 0.33,
+        "minimumSpeed": 3,
+        "edgeCompressionScale": 0.58,
+        "edgeGain": 0.043,
+        "edgeFrequency": 104,
+        "landingGain": 0.15,
+        "lightFrequency": 92,
+        "heavyFrequency": 61,
+        "landingNoiseGain": 0.12,
+        "landingNoiseFrequency": 480,
+        "landingAttack": 0.008,
+        "landingRelease": 0.024
+      },
+      "soundNoiseSeed": 118583
+    }
+  },
+  "dynamics": {
+    "chassis": {
+      "bike": {
+        "mass": 87,
+        "front": 0.44,
+        "cog": 0.87,
+        "pivot": 1.09,
+        "response": 16,
+        "slide": 0.83,
+        "wheelie": 7.1,
+        "stop": 8.1
+      },
+      "ebike": {
+        "mass": 128,
+        "front": 0.47,
+        "cog": 0.68,
+        "pivot": 0.74,
+        "response": 14,
+        "slide": 0.72,
+        "wheelie": 7.4,
+        "stop": 9.6
+      },
+      "trail": {
+        "mass": 168,
+        "front": 0.46,
+        "cog": 0.72,
+        "pivot": 0.52,
+        "response": 12,
+        "slide": 1,
+        "wheelie": 7.6,
+        "stop": 8.3
+      },
+      "chair": {
+        "mass": 112,
+        "front": 0.31,
+        "cog": 0.46,
+        "pivot": 3.14,
+        "response": 18,
+        "slide": 0.91,
+        "wheelie": 6.8,
+        "stop": 10.8
+      }
+    },
+    "suspension": {
+      "bike": {
+        "travel": 0.075,
+        "omega": 35,
+        "damping": 0.71,
+        "brakeBias": 0.7
+      },
+      "ebike": {
+        "travel": 0.062,
+        "omega": 39,
+        "damping": 0.81,
+        "brakeBias": 0.69
+      },
+      "trail": {
+        "travel": 0.165,
+        "omega": 25,
+        "damping": 0.64,
+        "brakeBias": 0.73
+      },
+      "chair": {
+        "travel": 0.04,
+        "omega": 42,
+        "damping": 0.85,
+        "brakeBias": 0.4
+      }
+    },
+    "rideAssists": {
+      "standard": {
+        "airReturn": 3.4,
+        "brakeLock": 0.42,
+        "slipRate": 12,
+        "yawGain": 0.4,
+        "selfAlign": 1,
+        "damping": 8.5,
+        "loose": 6.5,
+        "powerSlide": 5.4,
+        "tipAngle": 0.76,
+        "gripBlend": 0
+      },
+      "advanced": {
+        "airReturn": 0.7,
+        "brakeLock": 0.82,
+        "slipRate": 11,
+        "yawGain": 0.6,
+        "selfAlign": 0.45,
+        "damping": 7.5,
+        "loose": 8.5,
+        "powerSlide": 6.1,
+        "tipAngle": 0.6,
+        "gripBlend": 0.44
+      },
+      "pro": {
+        "airReturn": 0,
+        "brakeLock": 1,
+        "slipRate": 11,
+        "yawGain": 0.77,
+        "selfAlign": 0,
+        "damping": 7.5,
+        "loose": 8.5,
+        "powerSlide": 6.1,
+        "tipAngle": 0.53,
+        "gripBlend": 1
+      }
+    },
+    "axleRules": {
+      "manualBrakeRatio": 1.06,
+      "balanceLimit": 0.84,
+      "loadSensitivity": 1.45,
+      "brakeSlip": 4.8,
+      "grassResistance": 1.2,
+      "steerResponse": 1.52,
+      "forceResponse": 2.15,
+      "slidingLoss": 0.38,
+      "loadDrag": 0.68,
+      "slideDrag": 2.4,
+      "standingRise": 0.095,
+      "tuckedDrop": 0.14,
+      "stiffRate": 1.23,
+      "softRate": 0.81,
+      "brakingStiffness": 0.44,
+      "brakeSlideLoss": 0.18,
+      "lockThreshold": 0.96,
+      "travelLoss": 0.32,
+      "maxDampingLoss": 0.24,
+      "maxCompressionGain": 0.08
+    },
+    "traction": {
+      "walkDelay": 0.22,
+      "walkSpeed": 0.67,
+      "track": 0.56,
+      "roadDrag": 0.0032,
+      "glueGrip": 1.35,
+      "glueWet": 0.34,
+      "glueRolling": 1.48,
+      "capacitorCharge": 0.12,
+      "gravityLift": 0.15,
+      "engineBrake": 0.53,
+      "gears": [
+        0,
+        6,
+        10.5,
+        15,
+        19
+      ],
+      "shiftTime": 0.115,
+      "downshiftGap": 1.4,
+      "windPush": 0.026,
+      "reverseResponse": 1.25,
+      "maxSlide": 1.26,
+      "recovery": 0.5,
+      "tipTime": 0.46,
+      "proTwoWheelTipAngle": 0.69,
+      "steeringRecovery": 0.3,
+      "recoveryDrag": 0.48,
+      "slideRetention": 0.64,
+      "landingRetention": 0.68,
+      "landingMinRetention": 0.4,
+      "trimPitch": 0.18,
+      "trimYaw": 0.1,
+      "trimResponse": 5,
+      "trickRamp": 4,
+      "trickDelay": 0.18,
+      "airPitch": 3.95,
+      "airYaw": 3.25,
+      "crashAngle": 1.06,
+      "collisionSpeed": 11.7,
+      "rebound": 0.17,
+      "landingSpeed": 8
+    },
+    "contactMaterials": {
+      "road": {
+        "grip": 1,
+        "wet": 1,
+        "rolling": 1,
+        "bump": 0,
+        "vibration": 0
+      },
+      "tiles": {
+        "grip": 0.96,
+        "wet": 0.87,
+        "rolling": 1.06,
+        "bump": 0.1,
+        "vibration": 0.19
+      },
+      "shoulder": {
+        "grip": 0.84,
+        "wet": 0.88,
+        "rolling": 1.32,
+        "bump": 0.31,
+        "vibration": 0.68
+      },
+      "gravel": {
+        "grip": 1,
+        "wet": 0.95,
+        "rolling": 1,
+        "bump": 0.18,
+        "vibration": 0.77
+      },
+      "grass": {
+        "grip": 1,
+        "wet": 0.91,
+        "rolling": 1,
+        "bump": 0.24,
+        "vibration": 0.44
+      },
+      "mud": {
+        "grip": 0.79,
+        "wet": 0.89,
+        "rolling": 1.55,
+        "bump": 0.22,
+        "vibration": 0.34
+      },
+      "curb": {
+        "grip": 0.94,
+        "wet": 0.89,
+        "rolling": 1.1,
+        "bump": 0.54,
+        "vibration": 0.32
+      }
+    }
+  },
+  "surfaces": {
+    "surfacePhysics": {
+      "uphill": {
+        "lossPerGrade": 1.25,
+        "maxLoss": 0.22,
+        "comparisonGrade": 0.08
+      },
+      "paved": {
+        "force": 5.28,
+        "overspeedSlowdown": 3.75
+      },
+      "grass": {
+        "bicycleForce": 4.28,
+        "poweredForce": 3.85
+      },
+      "grassShoulder": {
+        "graceSeconds": 0.55,
+        "graceDistance": 4.5,
+        "minPenalty": 0.16,
+        "recoveryDelay": 0.3,
+        "recoveryRate": 2.5,
+        "slowdownScale": 1.08,
+        "cutStartMeters": 2,
+        "cutFullMeters": 8,
+        "referenceSpeed": 11.85,
+        "extraSlowdown": 0.65,
+        "maxExtraSlowdown": 2
+      },
+      "bicycleGravel": {
+        "sprintSpeedScale": 1.14,
+        "rollingBlend": 0.36,
+        "gripBlend": 0.4,
+        "force": 4.82,
+        "slowdownMin": 1.55,
+        "slowdownMax": 2.15,
+        "grassSlowdownMin": 2.35,
+        "grassSlowdownRange": 2,
+        "sprintForceScale": 0.68,
+        "sprintDrainScale": 1.18
+      },
+      "puddle": {
+        "gripScale": 0.63,
+        "slipAdded": 0.11,
+        "splashMinSpeed": 2,
+        "entryTime": 0.11,
+        "exitTime": 0.35
+      }
+    },
+    "terrainStepRules": {
+      "maxStepUp": 0.4,
+      "probeSpacing": 0.1,
+      "refinementSpacing": 0.01,
+      "maxGrassUphillGrade": 1
+    },
+    "terrainContactRules": {
+      "axles": {
+        "bike": [
+          -0.62,
+          0.65
+        ],
+        "ebike": [
+          -0.63,
+          0.69
+        ],
+        "trail": [
+          -0.68,
+          0.751
+        ],
+        "chair": [
+          -0.15,
+          0.449
+        ]
+      },
+      "gravity": 9.81,
+      "speedBump": {
+        "threshold": 8,
+        "liftScale": 0.32,
+        "maxLift": 1.7
+      },
+      "pitchRate": 16,
+      "maxPitch": 0.48,
+      "contactTravel": 0.065,
+      "contactSlop": 0.002,
+      "restHeightEpsilon": 0.000001,
+      "pavedOffset": 0.043000000000000003,
+      "looseOffset": -0.006,
+      "offsetRate": 13,
+      "chassisClearance": 0.2,
+      "supportVelocityRate": 18,
+      "maxSupportSpeed": 3,
+      "landingSpeed": 3.2,
+      "airDrag": 0.09,
+      "oneWheelGrip": 0.55,
+      "slopeWindowMeters": 0.8,
+      "crestMaxUpSpeed": 0.15,
+      "lipMinGrade": 0.13,
+      "lipMinSpan": 0.65,
+      "lipSpeedScale": 0.9,
+      "lipMaxUpSpeed": 2.15,
+      "airPitchRate": 5.5,
+      "airPitchMaxRate": 0.96,
+      "landingSpeedLoss": 0.12,
+      "landingRecoveryTime": 0.32
+    },
+    "windPhysics": {
+      "gust": {
+        "frequencyA": 0.46,
+        "frequencyB": 0.93,
+        "phaseB": 0.71,
+        "angleMixB": 0.73,
+        "angleMixA": 0.27,
+        "angleDivisor": 15,
+        "strengthA": 0.145,
+        "strengthB": 0.075
+      },
+      "shelter": {
+        "distances": [
+          7,
+          16
+        ],
+        "wallClearance": 2,
+        "terrainClearance": 2.5,
+        "exposure": 0.35,
+        "response": 5
+      },
+      "traction": {
+        "topSpeedEffect": 0.014,
+        "topSpeedMin": 0.78,
+        "topSpeedMax": 1.22,
+        "dragEffect": 0.055,
+        "dragMin": 0.52,
+        "dragMax": 1.85,
+        "sideGripLoss": 0.025,
+        "sideGripLossMax": 0.4
+      }
+    },
+    "derivedChecks": {
+      "uphillGrade08Scale1": 0.9,
+      "grassSlowdown12m5m": 1.4399423169363885
+    }
+  },
+  "skillPhysics": {
+    "rocket": {
+      "boostTime": 2,
+      "cooldownTime": 8,
+      "force": 1.45,
+      "limit": 1.25
+    },
+    "trail": {
+      "minSpeed": 2,
+      "minEnergy": 0.03,
+      "rearmEnergy": 0.25,
+      "drain": 0.45454545454545453,
+      "recovery": 0.1923076923076923,
+      "midForce": 1.25,
+      "highForce": 1.12,
+      "midBandStart": 8.333333333333334,
+      "midBandEnd": 18.88888888888889,
+      "boostLimitBonus": 1.6666666666666665,
+      "boostDecayRate": 6.5,
+      "lateralLoadStart": 0.55,
+      "lateralLoadFull": 0.8,
+      "powerSlipMax": 0.22
+    },
+    "ebike": {
+      "regenSpeed": 1,
+      "regenDrag": 0.46,
+      "minEnergy": 0.02,
+      "forceAndLimit": 1.18,
+      "drain": 0.42,
+      "overheatTime": 2.5,
+      "regenRecovery": 0.32,
+      "heldRecovery": 0.02,
+      "recovery": 0.15,
+      "overheatForce": 0.77,
+      "overheatLimit": 0.89
+    },
+    "chair": {
+      "lowSpeedYaw": 1.72,
+      "yawFadeStart": 2,
+      "yawFadeRange": 7,
+      "minEnergy": 0.025,
+      "lowSpeedForce": 1.78,
+      "highSpeedForce": 1.04,
+      "forceFadeSpeed": 8,
+      "limit": 1.025,
+      "drain": 0.34,
+      "recovery": 0.12
+    },
+    "bicycleSprint": {
+      "minSpeed": 2.6,
+      "minEnergy": 0.045,
+      "drain": 0.193,
+      "standDrain": 0.28,
+      "draftingRecovery": 0.07,
+      "pavedRecovery": 0.052,
+      "gravelRecovery": 0.046,
+      "grassRecovery": 0.035,
+      "force": 7.64,
+      "agileStandForce": 0.2,
+      "standForce": 0.15
+    },
+    "magicEnergyRecovery": 0.63,
+    "magicUphillGradeScale": 0.28
+  },
+  "weather": {
+    "day": {
+      "name": "正午晴天",
+      "note": "标准抓地与清晰视野。",
+      "wetness": 0,
+      "gripScale": 1,
+      "brakeScale": 1,
+      "rain": false
+    },
+    "sunset": {
+      "name": "黄昏日落",
+      "note": "低角度暖色夕阳，标准路面抓地。",
+      "wetness": 0,
+      "gripScale": 1,
+      "brakeScale": 1,
+      "rain": false
+    },
+    "night": {
+      "name": "夜间灯光",
+      "note": "夜间低照度，开启随车前照灯。",
+      "wetness": 0,
+      "gripScale": 1,
+      "brakeScale": 1,
+      "rain": false
+    },
+    "rain": {
+      "name": "小雨湿地",
+      "note": "湿滑铺装降低抓地与制动，越野胎与渐进刹车更稳。",
+      "wetness": 1,
+      "gripScale": 0.78,
+      "brakeScale": 0.82,
+      "rain": true
+    },
+    "cloudy": {
+      "name": "多云",
+      "note": "云层掠过，路面干燥。",
+      "wetness": 0,
+      "gripScale": 1,
+      "brakeScale": 1,
+      "rain": false
+    },
+    "overcast": {
+      "name": "阴天",
+      "note": "天光柔和，路面干燥。",
+      "wetness": 0,
+      "gripScale": 1,
+      "brakeScale": 1,
+      "rain": false
+    },
+    "heavy": {
+      "name": "大雨",
+      "note": "雨势更强，抓地和制动进一步减弱。",
+      "wetness": 1,
+      "gripScale": 0.68,
+      "brakeScale": 0.72,
+      "rain": true
+    },
+    "cycle": {
+      "name": "动态晴雨",
+      "note": "阵雨后逐渐放晴，路面会慢慢变干。",
+      "wetness": 0,
+      "gripScale": 1,
+      "brakeScale": 1,
+      "rain": false
+    }
+  }
+}

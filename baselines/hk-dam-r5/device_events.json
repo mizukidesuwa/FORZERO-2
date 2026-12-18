@@ -1,0 +1,1230 @@
+{
+  "schema": "forzero-device-events-v1",
+  "source": "scripted",
+  "rideMode": "standard",
+  "tickHz": 120,
+  "stepMs": 8.333333333333334,
+  "deadzoneApplied": false,
+  "keyboardRampApplied": false,
+  "brakePressureFilterApplied": false,
+  "totalTicks": 3108,
+  "note": "Scripted keyboard timeline on Hong Kong Tai Tam dam & tai-tam-corniche bend (launch -> corner -> brake_to_stop -> u_turn).",
+  "events": [
+    {
+      "seq": 0,
+      "tMs": 0,
+      "type": "key_down",
+      "code": "KeyW",
+      "note": "Launch from dam west spawn"
+    },
+    {
+      "seq": 1,
+      "tMs": 3308,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 2,
+      "tMs": 3400,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 3,
+      "tMs": 3667,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 4,
+      "tMs": 3758,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 5,
+      "tMs": 4025,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 6,
+      "tMs": 4133,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 7,
+      "tMs": 4400,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 8,
+      "tMs": 4567,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 9,
+      "tMs": 4833,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 10,
+      "tMs": 5025,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 11,
+      "tMs": 5292,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 12,
+      "tMs": 5467,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 13,
+      "tMs": 5733,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 14,
+      "tMs": 5867,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 15,
+      "tMs": 6133,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 16,
+      "tMs": 6225,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 17,
+      "tMs": 6492,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 18,
+      "tMs": 6583,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 19,
+      "tMs": 6850,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 20,
+      "tMs": 6942,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 21,
+      "tMs": 7208,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 22,
+      "tMs": 7300,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 23,
+      "tMs": 8258,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 24,
+      "tMs": 8350,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 25,
+      "tMs": 8617,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 26,
+      "tMs": 8708,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 27,
+      "tMs": 8975,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 28,
+      "tMs": 9067,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 29,
+      "tMs": 9242,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 30,
+      "tMs": 9242,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 31,
+      "tMs": 9850,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 32,
+      "tMs": 9850,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 33,
+      "tMs": 10150,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 34,
+      "tMs": 10150,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 35,
+      "tMs": 10283,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 36,
+      "tMs": 10283,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 37,
+      "tMs": 10542,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 38,
+      "tMs": 10542,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 39,
+      "tMs": 10692,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 40,
+      "tMs": 10692,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 41,
+      "tMs": 10992,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 42,
+      "tMs": 10992,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 43,
+      "tMs": 11142,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 44,
+      "tMs": 11142,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 45,
+      "tMs": 11375,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 46,
+      "tMs": 11433,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 47,
+      "tMs": 11433,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 48,
+      "tMs": 11467,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 49,
+      "tMs": 11575,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 50,
+      "tMs": 11575,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 51,
+      "tMs": 11733,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 52,
+      "tMs": 11842,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 53,
+      "tMs": 11850,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 54,
+      "tMs": 11850,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 55,
+      "tMs": 11983,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 56,
+      "tMs": 11983,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 57,
+      "tMs": 12108,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 58,
+      "tMs": 12200,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 59,
+      "tMs": 12242,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 60,
+      "tMs": 12242,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 61,
+      "tMs": 12392,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 62,
+      "tMs": 12392,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 63,
+      "tMs": 12467,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 64,
+      "tMs": 12567,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 65,
+      "tMs": 12692,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 66,
+      "tMs": 12692,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 67,
+      "tMs": 12833,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 68,
+      "tMs": 12842,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 69,
+      "tMs": 12842,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 70,
+      "tMs": 13067,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 71,
+      "tMs": 13150,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 72,
+      "tMs": 13150,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 73,
+      "tMs": 13292,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 74,
+      "tMs": 13292,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 75,
+      "tMs": 13333,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 76,
+      "tMs": 13608,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 77,
+      "tMs": 13608,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 78,
+      "tMs": 13642,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 79,
+      "tMs": 13725,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 80,
+      "tMs": 13725,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 81,
+      "tMs": 13908,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 82,
+      "tMs": 14000,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 83,
+      "tMs": 14000,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 84,
+      "tMs": 14133,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 85,
+      "tMs": 14133,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 86,
+      "tMs": 14158,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 87,
+      "tMs": 14408,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 88,
+      "tMs": 14408,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 89,
+      "tMs": 14425,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 90,
+      "tMs": 14550,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 91,
+      "tMs": 14550,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 92,
+      "tMs": 14600,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 93,
+      "tMs": 14800,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 94,
+      "tMs": 14800,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 95,
+      "tMs": 14867,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 96,
+      "tMs": 14950,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 97,
+      "tMs": 14950,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 98,
+      "tMs": 14967,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 99,
+      "tMs": 15208,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 100,
+      "tMs": 15208,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 101,
+      "tMs": 15233,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 102,
+      "tMs": 15325,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 103,
+      "tMs": 15358,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 104,
+      "tMs": 15358,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 105,
+      "tMs": 15600,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 106,
+      "tMs": 15600,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 107,
+      "tMs": 15750,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 108,
+      "tMs": 15750,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 109,
+      "tMs": 15933,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 110,
+      "tMs": 16000,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 111,
+      "tMs": 16000,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 112,
+      "tMs": 16025,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 113,
+      "tMs": 16150,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 114,
+      "tMs": 16150,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 115,
+      "tMs": 16292,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 116,
+      "tMs": 16383,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 117,
+      "tMs": 16392,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 118,
+      "tMs": 16392,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 119,
+      "tMs": 16558,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 120,
+      "tMs": 16558,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 121,
+      "tMs": 16650,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 122,
+      "tMs": 16742,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 123,
+      "tMs": 16808,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 124,
+      "tMs": 16808,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 125,
+      "tMs": 16958,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 126,
+      "tMs": 16958,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 127,
+      "tMs": 17008,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 128,
+      "tMs": 17100,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 129,
+      "tMs": 17200,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 130,
+      "tMs": 17200,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 131,
+      "tMs": 17350,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 132,
+      "tMs": 17350,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 133,
+      "tMs": 17367,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 134,
+      "tMs": 17475,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 135,
+      "tMs": 17717,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 136,
+      "tMs": 17717,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 137,
+      "tMs": 17742,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 138,
+      "tMs": 17867,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 139,
+      "tMs": 17883,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 140,
+      "tMs": 17883,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 141,
+      "tMs": 18133,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 142,
+      "tMs": 18133,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 143,
+      "tMs": 18133,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 144,
+      "tMs": 18267,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 145,
+      "tMs": 18283,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 146,
+      "tMs": 18283,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 147,
+      "tMs": 18533,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 148,
+      "tMs": 18533,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 149,
+      "tMs": 18533,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 150,
+      "tMs": 18650,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 151,
+      "tMs": 18683,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 152,
+      "tMs": 18683,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 153,
+      "tMs": 18917,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 154,
+      "tMs": 18925,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 155,
+      "tMs": 18925,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 156,
+      "tMs": 19025,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 157,
+      "tMs": 19075,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 158,
+      "tMs": 19075,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 159,
+      "tMs": 19292,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 160,
+      "tMs": 19325,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 161,
+      "tMs": 19325,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 162,
+      "tMs": 19392,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 163,
+      "tMs": 19475,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 164,
+      "tMs": 19475,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 165,
+      "tMs": 19658,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 166,
+      "tMs": 19717,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 167,
+      "tMs": 19717,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 168,
+      "tMs": 19750,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 169,
+      "tMs": 19875,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 170,
+      "tMs": 19875,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 171,
+      "tMs": 20017,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 172,
+      "tMs": 20108,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 173,
+      "tMs": 20108,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 174,
+      "tMs": 20117,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 175,
+      "tMs": 20258,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 176,
+      "tMs": 20258,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 177,
+      "tMs": 20383,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 178,
+      "tMs": 20492,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 179,
+      "tMs": 20508,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 180,
+      "tMs": 20508,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 181,
+      "tMs": 20658,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 182,
+      "tMs": 20658,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 183,
+      "tMs": 20758,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 184,
+      "tMs": 20875,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 185,
+      "tMs": 20900,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 186,
+      "tMs": 20900,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 187,
+      "tMs": 21050,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 188,
+      "tMs": 21050,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 189,
+      "tMs": 21142,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 190,
+      "tMs": 21275,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 191,
+      "tMs": 21300,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 192,
+      "tMs": 21300,
+      "type": "key_down",
+      "code": "KeyS",
+      "note": "Brake to full stop after bend exit"
+    },
+    {
+      "seq": 193,
+      "tMs": 22425,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 194,
+      "tMs": 22675,
+      "type": "key_down",
+      "code": "KeyW",
+      "note": "Start U-turn (~180 deg left)"
+    },
+    {
+      "seq": 195,
+      "tMs": 22695,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 196,
+      "tMs": 23195,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 197,
+      "tMs": 23825,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 198,
+      "tMs": 24175,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 199,
+      "tMs": 24795,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 200,
+      "tMs": 24895,
+      "type": "key_down",
+      "code": "KeyW",
+      "note": "Ride back along road after U-turn"
+    },
+    {
+      "seq": 201,
+      "tMs": 25595,
+      "type": "key_up",
+      "code": "KeyW"
+    }
+  ]
+}

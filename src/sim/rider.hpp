@@ -1,0 +1,136 @@
+#pragma once
+
+#include "core/json.hpp"
+#include "core/math.hpp"
+#include "sim/dynamics.hpp"
+#include "sim/input.hpp"
+#include "sim/params.hpp"
+#include "sim/terrain_contact.hpp"
+#include "sim/world_query.hpp"
+
+#include <limits>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace forzero {
+
+struct Rider {
+    BikeTuning bike;
+    Vec3 position;
+    double heading = 0.0;
+    double speed = 0.0;
+    double lateral_speed = 0.0;
+    double lateral_force = 0.0;
+    double steering = 0.0;
+    double travel = 0.0;
+    bool paved = true;
+    double energy = 1.0;
+    bool sprinting = false;
+    bool sprint_locked = false;
+    double throttle = 0.0;
+    double brake = 0.0;
+    bool brake_held_from_motion = false;
+    std::optional<int> brake_press;
+    double brake_deceleration = 0.0;
+    double stationary_brake = 0.0;
+    double yaw_rate = 0.0;
+    double lean = 0.0;
+    double slip = 0.0;
+    double grip_load = 0.0;
+    double dynamic_load = 0.0;
+    double front_load = 0.0;
+    bool has_front_load = false;
+    double rear_load = 0.0; // Kept 0.0 to match FORZERO-6 serializeRiderStep (rider.rearLoad ?? 0)
+    double front_grip = 0.0;
+    double rear_grip = 0.0;
+    double front_slip = 0.0;
+    double rear_slip = 0.0;
+    double front_slip_angle = 0.0;
+    double rear_slip_angle = 0.0;
+    double slide_angle = 0.0;
+    double brake_lock = 0.0;
+    double accel = 0.0;
+    double pivot_time = 0.0;
+    double foot_step = 0.0;
+    double front_lift = 0.0;
+    double rear_lift = 0.0;
+    double chair_roll = 0.0;
+    double tip_timer = 0.0;
+    double crash_time = 0.0;
+    double airtime = 0.0;
+    double air_pitch = 0.0;
+    double air_yaw = 0.0;
+    bool held_gas = false;
+    bool held_brake = false;
+    double held_turn = 0.0;
+    double lift_velocity = 0.0;
+
+    std::string surface_kind = "paved";
+    std::string last_road_surface = "paved";
+    std::optional<std::string> hazard;
+    bool drafting = false;
+    double offroad_time = 0.0;
+    double offroad_dist = 0.0;
+    double paved_stable_time = 0.0;
+    bool in_puddle = false;
+    double puddle_depth = 0.0;
+    double landing_recovery = 0.0;
+    double power_slip = 0.0;
+    double boost_bonus = 0.0;
+    bool boost_locked = false;
+
+    // Posture
+    std::string posture = "seated";
+    double tuck = 0.0;
+    double stand = 0.0;
+    double cadence = 0.0;
+    double pedal_phase = 0.0;
+
+    // Wheel contact
+    bool has_wheel_materials = false;
+    std::vector<std::optional<std::string>> wheel_materials;
+    double front_material_grip = 1.0;
+    double rear_material_grip = 1.0;
+    double contact_rolling = 1.0;
+    double split_grip = 0.0;
+    double roughness = 0.0;
+    double edge_roll = 0.0;
+
+    // Suspension & terrain contact
+    bool has_suspension = false;
+    SuspensionState suspension;
+    bool has_terrain_contact = false;
+    TerrainContact terrain_contact;
+
+    // Misc state
+    double wind_exposure = 1.0;
+    bool downwind_descent = false;
+    double wall_until = -std::numeric_limits<double>::infinity();
+    std::optional<Vec3> drop_origin;
+    std::optional<Vec3> recovery_origin;
+    double previous_rise = 0.0;
+    double contact_impulse = 0.0;
+    double landing_impulse = 0.0;
+};
+
+Rider make_cyclist(const SimParams& params, WorldQuery& query);
+void relocate_rider(Rider& rider, const Vec3& position, double heading, const SimParams& params);
+void update_bicycle_posture(Rider& rider, const DriveInput& input, double grade, double dt, const SimParams& params);
+
+Vec3 move_cyclist(
+    Rider& rider,
+    const DriveInput& input_in,
+    double dt,
+    bool exploring,
+    double clock_sec,
+    double now_ms,
+    const WeatherParams& weather,
+    RideMode ride_mode,
+    bool collision,
+    WorldQuery& query,
+    const SimParams& params);
+
+JsonValue serialize_rider_step_json(int tick, double physics_step, const Rider& rider);
+
+} // namespace forzero
