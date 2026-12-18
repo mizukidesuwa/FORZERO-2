@@ -38,17 +38,11 @@ struct FrameGpuStats {
     std::uint32_t tris_main = 0;
 };
 
-struct MeshChunk {
-    std::uint32_t first_index = 0;
-    std::uint32_t index_count = 0;
-    Vec3 aabb_min{0.0, 0.0, 0.0};
-    Vec3 aabb_max{0.0, 0.0, 0.0};
-};
-
 struct GpuSubmesh {
     std::string name;
     std::uint32_t material_id = 0;
     std::uint32_t index_count = 0;
+    std::size_t gpu_bytes = 0;
     SDL_GPUBuffer* vertex_buffer = nullptr;
     SDL_GPUBuffer* index_buffer = nullptr;
     float roughness = 0.65f;
@@ -82,6 +76,10 @@ public:
 
     void set_external_model(const ExternalModel& model);
     void clear_external_model();
+
+    // Atomically replaces static map meshes & lamp sites; rolls back partial uploads on failure.
+    double replace_map_meshes(const MeshPack& pack, bool inject_upload_fail = false);
+    std::size_t gpu_static_mesh_bytes() const;
 
     double calibrate_fence_overhead_ms();
 
@@ -177,6 +175,7 @@ private:
         std::uint32_t material_id,
         const std::vector<float>& vertices,
         const std::vector<std::uint32_t>& indices,
+        const std::vector<MeshChunk>& prebuilt_chunks,
         bool back_cull,
         bool spatial_chunk,
         float roughness = 0.65f,

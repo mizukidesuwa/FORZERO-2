@@ -232,60 +232,25 @@ GpuSubmesh GpuRenderer::upload_mesh_buffers(
     std::uint32_t material_id,
     const std::vector<float>& vertices,
     const std::vector<std::uint32_t>& indices,
+    const std::vector<MeshChunk>& prebuilt_chunks,
     bool back_cull,
     bool spatial_chunk,
     float roughness,
     float metallic) {
-    std::vector<std::uint32_t> final_indices;
-    std::vector<MeshChunk> chunks;
+    SubmeshData temp;
     const std::vector<std::uint32_t>* idx_ptr = &indices;
+    const std::vector<MeshChunk>* chunk_ptr = &prebuilt_chunks;
 
-    if (spatial_chunk && indices.size() > 3000) {
-        constexpr double kCellSize = 48.0;
-        struct CellBucket {
-            std::vector<std::uint32_t> tris;
-            Vec3 lo{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
-            Vec3 hi{-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
-        };
-        std::map<std::pair<int, int>, CellBucket> grid;
-        for (std::size_t t = 0; t + 2 < indices.size(); t += 3) {
-            const std::uint32_t i0 = indices[t];
-            const std::uint32_t i1 = indices[t + 1];
-            const std::uint32_t i2 = indices[t + 2];
-            const float* v0 = &vertices[static_cast<std::size_t>(i0) * 11];
-            const float* v1 = &vertices[static_cast<std::size_t>(i1) * 11];
-            const float* v2 = &vertices[static_cast<std::size_t>(i2) * 11];
-            const double cx = (v0[0] + v1[0] + v2[0]) / 3.0;
-            const double cz = (v0[2] + v1[2] + v2[2]) / 3.0;
-            const int gx = static_cast<int>(std::floor(cx / kCellSize));
-            const int gz = static_cast<int>(std::floor(cz / kCellSize));
-            auto& cell = grid[{gx, gz}];
-            cell.tris.push_back(i0);
-            cell.tris.push_back(i1);
-            cell.tris.push_back(i2);
-            const float* vs[3] = {v0, v1, v2};
-            for (const float* vp : vs) {
-                cell.lo.x = std::min(cell.lo.x, static_cast<double>(vp[0]));
-                cell.lo.y = std::min(cell.lo.y, static_cast<double>(vp[1]));
-                cell.lo.z = std::min(cell.lo.z, static_cast<double>(vp[2]));
-                cell.hi.x = std::max(cell.hi.x, static_cast<double>(vp[0]));
-                cell.hi.y = std::max(cell.hi.y, static_cast<double>(vp[1]));
-                cell.hi.z = std::max(cell.hi.z, static_cast<double>(vp[2]));
-            }
-        }
-
-        final_indices.reserve(indices.size());
-        chunks.reserve(grid.size());
-        for (const auto& [_, cell] : grid) {
-            MeshChunk ch;
-            ch.first_index = static_cast<std::uint32_t>(final_indices.size());
-            ch.index_count = static_cast<std::uint32_t>(cell.tris.size());
-            ch.aabb_min = cell.lo;
-            ch.aabb_max = cell.hi;
-            final_indices.insert(final_indices.end(), cell.tris.begin(), cell.tris.end());
-            chunks.push_back(ch);
-        }
-        idx_ptr = &final_indices;
+    if (prebuilt_chunks.empty() && spatial_chunk && indices.size() >= 12000) {
+        temp.name = name;
+        temp.material_id = material_id;
+        temp.vertex_count = static_cast<std::uint32_t>(vertices.size() / 11);
+        temp.index_count = static_cast<std::uint32_t>(indices.size());
+        temp.vertices = vertices;
+        temp.indices = indices;
+        prepare_mesh_chunks(temp, 48.0);
+        idx_ptr = &temp.indices;
+        chunk_ptr = &temp.chunks;
     }
 
     const std::uint32_t v_bytes = static_cast<std::uint32_t>(vertices.size() * sizeof(float));
@@ -295,50 +260,82 @@ GpuSubmesh GpuRenderer::upload_mesh_buffers(
     vb_info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
     vb_info.size = v_bytes;
     SDL_GPUBuffer* vb = SDL_CreateGPUBuffer(device_, &vb_info);
+    if (!vb) throw std::runtime_error(std::string("SDL_CreateGPUBuffer (VB) failed: ") + SDL_GetError());
 
     SDL_GPUBufferCreateInfo ib_info{};
     ib_info.usage = SDL_GPU_BUFFERUSAGE_INDEX;
     ib_info.size = i_bytes;
     SDL_GPUBuffer* ib = SDL_CreateGPUBuffer(device_, &ib_info);
+    if (!ib) {
+        SDL_ReleaseGPUBuffer(device_, vb);
+        throw std::runtime_error(std::string("SDL_CreateGPUBuffer (IB) failed: ") + SDL_GetError());
+    }
 
-    if (!vb || !ib) throw std::runtime_error(std::string("SDL_CreateGPUBuffer failed: ") + SDL_GetError());
-
+    // Cap CPU staging transfer buffer at 16 MiB (e.g. Yuehai road VB is ~43 MiB).
+    constexpr std::uint32_t kUploadChunkBytes = 16u * 1024u * 1024u;
+    const std::uint32_t tb_size = std::min(kUploadChunkBytes, std::max(v_bytes, i_bytes));
     SDL_GPUTransferBufferCreateInfo tb_info{};
     tb_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    tb_info.size = v_bytes + i_bytes;
+    tb_info.size = tb_size;
     SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(device_, &tb_info);
-    if (!tb) throw std::runtime_error(std::string("SDL_CreateGPUTransferBuffer failed: ") + SDL_GetError());
+    if (!tb) {
+        SDL_ReleaseGPUBuffer(device_, vb);
+        SDL_ReleaseGPUBuffer(device_, ib);
+        throw std::runtime_error(std::string("SDL_CreateGPUTransferBuffer failed: ") + SDL_GetError());
+    }
 
-    void* mapped = SDL_MapGPUTransferBuffer(device_, tb, false);
-    std::memcpy(mapped, vertices.data(), v_bytes);
-    std::memcpy(static_cast<char*>(mapped) + v_bytes, idx_ptr->data(), i_bytes);
-    SDL_UnmapGPUTransferBuffer(device_, tb);
+    auto upload_buffer_chunked = [&](SDL_GPUBuffer* dst, const void* src_bytes, std::uint32_t total_bytes) {
+        const auto* ptr = static_cast<const std::uint8_t*>(src_bytes);
+        std::uint32_t off = 0;
+        while (off < total_bytes) {
+            const std::uint32_t chunk = std::min(tb_size, total_bytes - off);
+            void* mapped = SDL_MapGPUTransferBuffer(device_, tb, false);
+            if (!mapped) {
+                throw std::runtime_error(std::string("SDL_MapGPUTransferBuffer failed: ") + SDL_GetError());
+            }
+            std::memcpy(mapped, ptr + off, chunk);
+            SDL_UnmapGPUTransferBuffer(device_, tb);
 
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
-    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
+            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+            SDL_GPUTransferBufferLocation src_loc{tb, 0};
+            SDL_GPUBufferRegion dst_reg{dst, off, chunk};
+            SDL_UploadToGPUBuffer(copy, &src_loc, &dst_reg, false);
+            SDL_EndGPUCopyPass(copy);
 
-    SDL_GPUTransferBufferLocation src_v{tb, 0};
-    SDL_GPUBufferRegion dst_v{vb, 0, v_bytes};
-    SDL_UploadToGPUBuffer(copy, &src_v, &dst_v, false);
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            if (!fence) {
+                throw std::runtime_error(std::string("SDL_SubmitGPUCommandBufferAndAcquireFence failed: ") + SDL_GetError());
+            }
+            SDL_WaitForGPUFences(device_, true, &fence, 1);
+            SDL_ReleaseGPUFence(device_, fence);
+            off += chunk;
+        }
+    };
 
-    SDL_GPUTransferBufferLocation src_i{tb, v_bytes};
-    SDL_GPUBufferRegion dst_i{ib, 0, i_bytes};
-    SDL_UploadToGPUBuffer(copy, &src_i, &dst_i, false);
+    try {
+        upload_buffer_chunked(vb, vertices.data(), v_bytes);
+        upload_buffer_chunked(ib, idx_ptr->data(), i_bytes);
+    } catch (...) {
+        SDL_ReleaseGPUTransferBuffer(device_, tb);
+        SDL_ReleaseGPUBuffer(device_, vb);
+        SDL_ReleaseGPUBuffer(device_, ib);
+        throw;
+    }
 
-    SDL_EndGPUCopyPass(copy);
-    SDL_SubmitGPUCommandBuffer(cmd);
     SDL_ReleaseGPUTransferBuffer(device_, tb);
 
     GpuSubmesh out;
     out.name = name;
     out.material_id = material_id;
     out.index_count = static_cast<std::uint32_t>(idx_ptr->size());
+    out.gpu_bytes = static_cast<std::size_t>(v_bytes) + static_cast<std::size_t>(i_bytes);
     out.vertex_buffer = vb;
     out.index_buffer = ib;
     out.roughness = roughness;
     out.metallic = metallic;
     out.back_cull = back_cull;
-    out.chunks = std::move(chunks);
+    out.chunks = *chunk_ptr;
     return out;
 }
 
@@ -684,21 +681,63 @@ void GpuRenderer::init(
     bike_front_ = {pack.front[0], pack.front[1], pack.front[2]};
     bike_pivot_ = {pack.pivot[0], pack.pivot[1], pack.pivot[2]};
     bike_tyre_radius_ = pack.tyre_radius;
-    lamp_sites_ = pack.lamp_sites;
 
     for (const auto& sm : pack.submeshes) {
-        const bool is_bike = (sm.name.rfind("bike_", 0) == 0);
-        // Selective backface culling based on verified CCW winding audit:
-        // Keep CULL_NONE on road (CW), foliage (double-sided palm leaves), and bike_wheel (spokes).
-        const bool back_cull = (sm.name != "road" && sm.name != "foliage" && sm.name != "bike_wheel");
-        const bool spatial_chunk = !is_bike && (sm.material_id == 0 || sm.material_id == 1 || sm.material_id == 2 || sm.material_id == 3);
-        GpuSubmesh gpu_sm = upload_mesh_buffers(sm.name, sm.material_id, sm.vertices, sm.indices, back_cull, spatial_chunk);
-        if (is_bike) {
-            bike_meshes_[sm.name] = std::move(gpu_sm);
-        } else {
-            static_meshes_.push_back(std::move(gpu_sm));
-        }
+        if (sm.name.rfind("bike_", 0) != 0) continue;
+        const bool back_cull = (sm.flags & SubmeshData::kFlagBackCull) != 0u;
+        GpuSubmesh gpu_sm = upload_mesh_buffers(
+            sm.name, sm.material_id, sm.vertices, sm.indices, sm.chunks, back_cull, false);
+        bike_meshes_[sm.name] = std::move(gpu_sm);
     }
+    replace_map_meshes(pack, false);
+}
+
+double GpuRenderer::replace_map_meshes(const MeshPack& pack, bool inject_upload_fail) {
+    if (!device_) throw std::runtime_error("GpuRenderer not initialized");
+    using Clock = std::chrono::steady_clock;
+    const auto t0 = Clock::now();
+
+    std::vector<GpuSubmesh> staged;
+    staged.reserve(pack.submeshes.size());
+    auto release_vec = [&](std::vector<GpuSubmesh>& vec) {
+        for (auto& m : vec) {
+            if (m.vertex_buffer) SDL_ReleaseGPUBuffer(device_, m.vertex_buffer);
+            if (m.index_buffer) SDL_ReleaseGPUBuffer(device_, m.index_buffer);
+        }
+        vec.clear();
+    };
+
+    try {
+        std::size_t uploaded_static = 0;
+        for (const auto& sm : pack.submeshes) {
+            if (sm.name.rfind("bike_", 0) == 0) continue;
+            const bool back_cull = (sm.flags & SubmeshData::kFlagBackCull) != 0u;
+            const bool spatial_chunk = (sm.material_id == 0u || sm.material_id == 1u || sm.material_id == 2u || sm.material_id == 3u);
+            staged.push_back(upload_mesh_buffers(
+                sm.name, sm.material_id, sm.vertices, sm.indices, sm.chunks, back_cull, spatial_chunk));
+            ++uploaded_static;
+            if (inject_upload_fail && uploaded_static == 1u) {
+                throw std::runtime_error("Injected GPU upload failure after partial submesh upload");
+            }
+        }
+    } catch (...) {
+        release_vec(staged);
+        throw;
+    }
+
+    SDL_WaitForGPUIdle(device_);
+    release_vec(static_meshes_);
+    static_meshes_ = std::move(staged);
+    lamp_sites_ = pack.lamp_sites;
+    shadow_cache_valid_ = false;
+    const auto t1 = Clock::now();
+    return std::chrono::duration<double, std::milli>(t1 - t0).count();
+}
+
+std::size_t GpuRenderer::gpu_static_mesh_bytes() const {
+    std::size_t total = 0;
+    for (const auto& m : static_meshes_) total += m.gpu_bytes;
+    return total;
 }
 
 void GpuRenderer::release_external_meshes() {
@@ -716,7 +755,7 @@ void GpuRenderer::set_external_model(const ExternalModel& model) {
     release_external_meshes();
     for (const auto& sm : model.submeshes) {
         external_meshes_.push_back(
-            upload_mesh_buffers(sm.name, 6u, sm.vertices, sm.indices, true, false, sm.roughness, sm.metallic));
+            upload_mesh_buffers(sm.name, 6u, sm.vertices, sm.indices, {}, true, false, sm.roughness, sm.metallic));
     }
     shadow_cache_valid_ = false;
 }

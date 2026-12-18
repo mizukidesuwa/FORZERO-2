@@ -27,7 +27,13 @@ vec3 viewPosAt(vec2 uv, float z) {
 }
 
 void main() {
-    float dC = texture(uDepth, vUv).r;
+    ivec2 depthSize = textureSize(uDepth, 0);
+    ivec2 maxPx = depthSize - ivec2(1);
+    ivec2 px = clamp(ivec2(gl_FragCoord.xy) * 2, ivec2(0), maxPx);
+    vec2 invSize = 1.0 / vec2(depthSize);
+    vec2 uvC = (vec2(px) + 0.5) * invSize;
+
+    float dC = texelFetch(uDepth, px, 0).r;
     if (dC >= 0.9999) {
         outColor = vec4(1.0);
         return;
@@ -37,21 +43,20 @@ void main() {
         outColor = vec4(1.0);
         return;
     }
-    vec3 pC = viewPosAt(vUv, zC);
-    vec2 stepUv = uStepInfo.xy;
+    vec3 pC = viewPosAt(uvC, zC);
 
-    float zL = linearize(texture(uDepth, vUv - vec2(stepUv.x, 0.0)).r);
-    float zR = linearize(texture(uDepth, vUv + vec2(stepUv.x, 0.0)).r);
-    // In Y-down UV, -stepUv.y is UP on screen, +stepUv.y is DOWN on screen
-    float zU = linearize(texture(uDepth, vUv - vec2(0.0, stepUv.y)).r);
-    float zD = linearize(texture(uDepth, vUv + vec2(0.0, stepUv.y)).r);
+    float zL = linearize(texelFetch(uDepth, clamp(px + ivec2(-1,  0), ivec2(0), maxPx), 0).r);
+    float zR = linearize(texelFetch(uDepth, clamp(px + ivec2( 1,  0), ivec2(0), maxPx), 0).r);
+    // In Y-down UV, -1 in y is UP on screen, +1 in y is DOWN on screen
+    float zU = linearize(texelFetch(uDepth, clamp(px + ivec2( 0, -1), ivec2(0), maxPx), 0).r);
+    float zD = linearize(texelFetch(uDepth, clamp(px + ivec2( 0,  1), ivec2(0), maxPx), 0).r);
 
     vec3 dX = abs(zR - zC) < abs(zC - zL)
-        ? viewPosAt(vUv + vec2(stepUv.x, 0.0), zR) - pC
-        : pC - viewPosAt(vUv - vec2(stepUv.x, 0.0), zL);
+        ? viewPosAt(uvC + vec2(invSize.x, 0.0), zR) - pC
+        : pC - viewPosAt(uvC - vec2(invSize.x, 0.0), zL);
     vec3 dY = abs(zU - zC) < abs(zC - zD)
-        ? viewPosAt(vUv - vec2(0.0, stepUv.y), zU) - pC
-        : pC - viewPosAt(vUv + vec2(0.0, stepUv.y), zD);
+        ? viewPosAt(uvC - vec2(0.0, invSize.y), zU) - pC
+        : pC - viewPosAt(uvC + vec2(0.0, invSize.y), zD);
     vec3 n = normalize(cross(dX, dY));
 
     vec3 upVec = abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
@@ -79,7 +84,8 @@ void main() {
             samplePos.x / max(-samplePos.z * uClipTan.z, 1e-4) * 0.5 + 0.5,
             0.5 - samplePos.y / max(-samplePos.z * uClipTan.w, 1e-4) * 0.5);
         if (sUv.x <= 0.001 || sUv.x >= 0.999 || sUv.y <= 0.001 || sUv.y >= 0.999) continue;
-        float sZ = linearize(texture(uDepth, sUv).r);
+        ivec2 sPx = clamp(ivec2(sUv * vec2(depthSize)), ivec2(0), maxPx);
+        float sZ = linearize(texelFetch(uDepth, sPx, 0).r);
         float dz = (-sZ) - samplePos.z;
         float stepHeight = abs(zC - sZ);
         float curbMask = smoothstep(0.12, 0.34, stepHeight + max(0.0, dz));

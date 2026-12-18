@@ -17,7 +17,11 @@ float linearize(float d) {
 }
 
 void main() {
-    float dC = texture(uDepth, vUv).r;
+    ivec2 depthSize = textureSize(uDepth, 0);
+    ivec2 maxPx = depthSize - ivec2(1);
+    ivec2 basePx = clamp(ivec2(gl_FragCoord.xy) * 2, ivec2(0), maxPx);
+
+    float dC = texelFetch(uDepth, basePx, 0).r;
     if (dC >= 0.9999) {
         outColor = vec4(1.0);
         return;
@@ -29,7 +33,8 @@ void main() {
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             vec2 uv = vUv + vec2(float(x), float(y)) * stepUv;
-            float zS = linearize(texture(uDepth, uv).r);
+            ivec2 sPx = clamp(basePx + ivec2(x, y) * 2, ivec2(0), maxPx);
+            float zS = linearize(texelFetch(uDepth, sPx, 0).r);
             float w = exp(-abs(zS - zC) * 1.4);
             sum += texture(uAo, uv).r * w;
             totalW += w;

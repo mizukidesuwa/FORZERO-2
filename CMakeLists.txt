@@ -16,6 +16,8 @@ add_library(forzero_sim STATIC
     src/sim/dynamics.cpp
     src/sim/rider.cpp
     src/world/map_world_query.cpp
+    src/render/mesh_pack.cpp
+    src/world/map_manager.cpp
 )
 
 target_include_directories(forzero_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -78,16 +80,19 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
     add_custom_target(forzero_shaders DEPENDS ${SHADER_OUTPUTS})
 
     add_executable(forzero_app
-        src/render/mesh_pack.cpp
         src/render/gltf_loader.cpp
         src/render/rider_limbs.cpp
         src/render/camera.cpp
         src/render/gpu_renderer.cpp
         src/platform/input_actions.cpp
+        src/platform/memory_stats.cpp
         src/app/app_main.cpp
     )
     add_dependencies(forzero_app forzero_shaders)
     target_link_libraries(forzero_app PRIVATE forzero_sim SDL3::SDL3)
+    if(WIN32)
+        target_link_libraries(forzero_app PRIVATE psapi)
+    endif()
     if(MSVC)
         target_compile_options(forzero_app PRIVATE /W4 /permissive-)
     else()

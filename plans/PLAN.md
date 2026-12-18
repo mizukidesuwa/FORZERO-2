@@ -1,10 +1,10 @@
 # FORZERO 二代开发计划
 
-**当前进度 · P2 找回一代画面已完成核心图形对齐与 Radeon 610M 零画质损失性能优化（切片 1 `bfb4bc0`、切片 2 `6b24835`，本轮优化待提交）。** 在 **AMD Radeon(TM) 610M、`1280×720` 雨天（`present=immediate`）** 同设备、同机位、同画质对照下：补齐有效绘制帧核实（`validFrames`/`skippedFrames`）、独立 GPU 分阶段计时与真实帧间隔分位数；落地 AgX+AO 与 FXAA 拆分、FXAA 直出交换链去末级 Blit、`R11G11B10_UFLOAT` HDR 带宽减半、绕序审计后选择性 `CULLMODE_BACK`、`48 m` 静态空间分块视锥剔除与 `2048²` 静态阴影缓存（`±42 m`、移动 `> 8 m` 刷新）。运动弯道 300 帧实测从 **`103.2 FPS`（`9.69 ms`）提升至 `155.7 FPS`（`6.42 ms`，+50.9%）**，完整 980 帧雨天弯道从 **`113.2 FPS`（P99 `12.67 ms`）提升至 `166.9 FPS`（P99 `7.17 ms`，+47.4%）**，分阶段 GPU 合计从 `10.052 ms` 降至 `6.838 ms`（**-32.0%**）；RTX 5070 Ti `1600×900` 雨天达 `1872.3 FPS`；P0（10,930 步、229,538 次查询）与外部 `.glb` 碰撞自检均零退化。见[开发指导](../AGENTS.md)。
+**当前进度 · P3 跑通三张完整地图已完成切片 1 与半分辨率 SSAO 横条纹修复（香港 `tai-tam-tuk` rev 5、伦敦 UCL `bloomsbury-p6`、深圳大学粤海 `yuehai-p6` 统一原生二进制包 `FZMS v3 + FZWQ v1`、异步加载/取消、原子 GPU 切换与损坏/上传失败回滚）。** 在 **RTX 5070 Ti `1600×900` 晴/雨** 与 **AMD Radeon(TM) 610M `1280×720` 雨天（`present=immediate`）** 上全部通过 `香港 → 伦敦 → 香港 → 粤海 → 伦敦 → 粤海` 六跳及 3 项异常恢复自检：Radeon 610M 雨天香港 **`140.4 FPS`**、伦敦 **`132.6 FPS`**（首帧切换 `203.4 ms`）、粤海 **`97.1–101.4 FPS`**（首帧切换 `356–376 ms`）；RTX 5070 Ti 晴 `1135–1958 FPS`、雨 `1475–1849 FPS`；P0（10,930 步、229,538 次查询）与外部 `.glb` 碰撞自检零退化；`ssao.frag.glsl` / `ssao_blur.frag.glsl` 改用整数 `texelFetch` 彻底消除三图平坦路面与人行道的周期性横条纹。见[开发指导](../AGENTS.md)。
 
 **首个可玩目标**　自由骑行时发现喜欢的弯，自己画条路线，按预算装车，跑计时，换个走线立即再来。先用一辆自行车把这段体验做完整。
 
-**下一步**　可提交 P2 切片 2 后进入 **P3 跑通三张完整地图**（把香港、伦敦 UCL、深圳粤海纳入同一原生地图包与切换/回收/取消流程，并验证内存与持续骑行），或先做 Windows 真人实骑与手感复核；具备 macOS/iOS 与 Android SDK/真机环境后推进移动端验收。
+**下一步**　推进 **P4 第一个可反复玩的版本**（从自由骑行进入路线工坊，自定路线、预算装车、计时、个人最佳与影子、一键重试、基础 HUD/音效与驾驶调校）。鉴于 Radeon 610M `1280×720` 雨天三图均已达 `97–140 FPS`，P3 进一步渲染/内存收尾（按层视距裁剪、双阴影图去拷贝、`priv`/UMA 分配池驻留排查、粤海细分铺装）暂缓为低优先级；具备 macOS/iOS 与 Android SDK/真机环境后同步推进移动端验收。
 
 [阶段安排](#分阶段迁移) · [技术选择](#纯-c-的范围) · [真机验收](#真机验收记录) · [玩法与内容](#玩法与内容) · [待定项](#留待开工后决定) · **[本轮拓展方向与原问题索引](DIRECTIONS.md)**
 
@@ -90,6 +90,24 @@
       - 复现命令（PowerShell）：`$env:VK_LOADER_DRIVERS_SELECT='*amd*'; .\build\forzero_app.exe --width=1280 --height=720 --weather=rain --present-mode=immediate --profile-gpu=stages --warmup-frames=30 --exit-after-frames=100`
       - 回归与画质：AI 目视检查 `build/perf-audit/opt/frame-01-tick20.png` 与 `frame-02-tick1950.png` 与优化前 P2 切片 2 画面一致，无背面漏面、视锥误剔除或阴影断层；RTX 5070 Ti `1600×900` 雨天 `1872.3 FPS`；P0 与外部 `.glb` 碰撞自检全通过。
   - **P2 未测/后置项**：Windows 真人实骑观感与 30 分钟长测；iOS / Android 真机渲染验证；微弱 Bloom 与动态车流/路牌文字贴图留待后续按需补齐。
+- **P3 跑通三张完整地图 · 切片 1（2026-12-18，P2 性能优化已提交至 `b80226a`）**：
+  - **统一原生二进制地图包**：新增 `src/core/crc32.hpp` 与 `tools/export-maps.mjs`（只读复用 `../FORZERO-6/`），生成带 IEEE CRC32、地图 ID/修订、包围盒与逐子网格绕序审计 `FLAG_BACK_CULL` 的 `FZMS v3` 网格包与 `FZWQ v1` 世界查询包（输出至 `assets/maps/<id>/`，已 gitignore）：
+    - `tai-tam-tuk`（rev `5`）：`scene.fzmesh` `17.46 MiB`（11 子网格，41 路灯）+ `world.fzwq` `120.7 KiB`（3 出生点）。
+    - `bloomsbury`（rev `bloomsbury-p6`）：`scene.fzmesh` `69.09 MiB`（10 子网格，535 路灯）+ `world.fzwq` `1548.7 KiB`（3 出生点，6,222 多边形建筑，2,428 树干）。
+    - `yuehai`（rev `yuehai-p6`）：`scene.fzmesh` `123.12 MiB`（12 子网格，1,280 路灯）+ `world.fzwq` `1298.4 KiB`（2 出生点，563 多边形建筑，4,416 树干，桥面与一代 `flyoverAt` 抽样 144 点对拍最大误差 `1.776e-14 m`）。
+  - **查询核心与加载/回收**：`src/world/map_world_query.{hpp,cpp}` 向下兼容 P0 JSON 并新增 `FZWQ v1`（双线性/NW-SE 对角高程、折线道路、草地/湖泊/岛屿多边形、广场三角网格、粤海立交桥面/护栏、多边形建筑外轮廓+内庭院孔洞、树干碰撞与命名出生点）；`src/render/mesh_pack.{hpp,cpp}` 支持 `FZMS v1/v2/v3`、取消标志与后台 `48 m` 空间分块排序（保持 `forzero_sim`/`forzero_replay` 零 SDL3 依赖）；新增 `src/world/map_manager.{hpp,cpp}` 后台异步加载/取消与 `src/platform/memory_stats.{hpp,cpp}`；`GpuRenderer::upload_mesh_buffers` 将 CPU 暂存缓冲上限锁为 `16 MiB` 分片上传，新增 `replace_map_meshes()` 原子切换与部分上传失败自动回滚；`app_main.cpp` 新增 `1`/`2`/`3` 异步切图、`Backspace` 取消加载与 `--verify-three-maps` 全矩阵自检。
+  - **复现命令**：
+    - 导出三图：`node tools/export-maps.mjs --map=all`
+    - 构建：`powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Clean`（`6.62s`，零警告）
+    - P0 与 `.glb` 回归：`.\build\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test`（`maxPosErr <= 3.47e-13 m`，229,538 次查询 `max err 6.22e-15`）；`.\build\forzero_app.exe --external-model=assets/external/dam-roadblock.glb --verify-collision`（通过，`minDist=0.68 m`）
+    - 三图六跳 + 异常恢复自检：`.\build\forzero_app.exe --verify-three-maps --width=1600 --height=900 --weather=rain --present-mode=immediate --ride-frames=90 --capture-dir=build/p3-verify/rtx-rain`（Radeon 610M 前置 `$env:VK_LOADER_DRIVERS_SELECT='*amd*'` 并将宽高改为 `1280×720`）
+  - **双 GPU 六跳与异常恢复实测（`present=immediate`，`hdr=R11G11B10F`，`shadowCache=on`）**：
+    - **RTX 5070 Ti `1600×900` 晴**：HK `1958.3` / 伦敦 `1743.3`（`ff=201.8 ms`）/ 回 HK `1909.3` / 粤海 `1135.2`（`ff=314.7 ms`）/ 回伦敦 `1341.3` / 伦敦直达粤海 `1581.1 FPS`（`ff=326.3 ms`）；`ws` 首/复访稳定（粤海 `262.4 → 265.4 MiB`），`gpuStatic` 为 `17.2 / 68.8 / 122.8 MiB`。
+    - **RTX 5070 Ti `1600×900` 雨**：HK `1848.5` / 伦敦 `1651.9` / 回 HK `1795.3` / 粤海 `1476.9` / 回伦敦 `1612.3` / 伦敦直达粤海 `1475.1 FPS`（P99 `0.89–1.07 ms`）。
+    - **AMD Radeon(TM) 610M `1280×720` 雨**：HK `140.4 FPS`（P99 `9.13 ms`）/ 伦敦 `132.6 FPS`（`ff=203.4 ms`, P99 `8.58 ms`）/ 回 HK `134.8 FPS`（`ff=80.0 ms`）/ 粤海 `97.1 FPS`（`ff=375.6 ms`, P99 `13.89 ms`）/ 回伦敦 `113.2 FPS`（`ff=233.1 ms`）/ 伦敦直达粤海 `101.4 FPS`（`ff=356.0 ms`, P99 `14.68 ms`）。
+    - **3 项恢复自检**：两张显卡上均通过——途中取消（保持粤海可骑）、坏 `.fzmesh` CRC32 与截断 `.fzwq`（捕获报错并保持粤海可骑）、注入 GPU 部分上传失败回滚（`gpuStatic` 不变、保持粤海可骑）及随后重试切入伦敦成功。
+  - **AI 画面目视检查与横条纹修复**：查看 `build/p3-verify/{rtx-day,rtx-rain,610m-rain}/` 的 8 张 PNG（HK、伦敦 UCL、深圳粤海晴/雨）：建筑立面、树冠、棕榈、远塔、湿路倒影、雨丝、路灯与车尾灯光晕正常，无背面漏面、悬空或下陷。针对用户反馈与初版检查发现的三图平坦路面周期性横条纹，定位为半分辨率 SSAO 采样全分辨率深度缓冲时的 texel 边界浮点舍入抖动（法线从朝上翻为朝镜头导致约 4%–5% 自遮蔽条纹）；已将 `shaders/ssao.frag.glsl` 与 `shaders/ssao_blur.frag.glsl` 全部深度采样改为整数 `texelFetch`，增量重建（`0.30s`）并重跑 `--verify-three-maps`（`1600×900` 晴/雨）通过。像素列采样与 `build/p3-verify/ssao-fix-{day,rain}/` 4 张 PNG 目视检查确认周期性跌落与横条纹已彻底消除（伦敦 `y=640..860` 平稳 `130–132`，粤海 `72–74`），墙脚/路缘/树根处 SSAO 阴影完整保留。另观察到 `priv`（RTX `624.9 → 816.3 → 755.6 MiB`）与 610M UMA `ws`（`309.5 → 439.7 MiB`）在多轮大缓冲切换后存在升高（`gpuStatic` 准确释放，疑为 Vulkan 驱动/SDL_GPU 分配池缓存），暂记为后续压测观察项。
+  - **未测项**：连续 30 分钟三图实骑压测、Windows 真人操作体验与 iOS/Android 真机跨图内存；粤海 `onLibraryPaving`/`onCityPaving`/`onLakePaving` 细分铺装查询及车流/路牌文本尚未迁入。
 
 ## 分阶段迁移
 

@@ -11,3 +11,4 @@ build-*/
 .cache/
 compile_commands.json
 assets/**/*.fzmesh
+assets/**/*.fzwq
