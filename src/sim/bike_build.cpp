@@ -347,4 +347,46 @@ std::vector<BikePreset> bike_presets() {
     };
 }
 
+bool DrivingTuning::is_neutral() const {
+    return std::abs(tyre_pressure) < 1e-12 &&
+           std::abs(brake_bias) < 1e-12 &&
+           std::abs(steer_response) < 1e-12 &&
+           std::abs(gear_trim) < 1e-12;
+}
+
+std::vector<BikePaint> bike_paints() {
+    return {
+        {"classic",  "TEAL",     0.161f, 0.455f, 0.427f},
+        {"shared",   "YELLOW",   0.910f, 0.678f, 0.145f},
+        {"bay",      "BAY BLUE", 0.247f, 0.475f, 0.694f},
+        {"red",      "CRIMSON",  0.725f, 0.333f, 0.267f},
+        {"white",    "PEARL",    0.843f, 0.847f, 0.808f},
+        {"amethyst", "AMETHYST", 0.494f, 0.298f, 0.722f},
+        {"obsidian", "OBSIDIAN", 0.165f, 0.161f, 0.192f},
+    };
+}
+
+BikePaint find_bike_paint(const std::string& id) {
+    const auto paints = bike_paints();
+    for (const auto& p : paints) {
+        if (p.id == id) return p;
+    }
+    return paints.front();
+}
+
+std::string cycle_bike_paint(const std::string& current_id, int dir) {
+    const auto paints = bike_paints();
+    if (paints.empty()) return "classic";
+    int idx = 0;
+    for (std::size_t i = 0; i < paints.size(); ++i) {
+        if (paints[i].id == current_id) {
+            idx = static_cast<int>(i);
+            break;
+        }
+    }
+    const int n = static_cast<int>(paints.size());
+    idx = (idx + dir % n + n) % n;
+    return paints[static_cast<std::size_t>(idx)].id;
+}
+
 } // namespace forzero

@@ -27,6 +27,14 @@ struct HudColor {
     float a = 1.0f;
 };
 
+struct HudRouteItem {
+    std::string id;
+    std::string name;
+    int gates = 0;
+    bool builtin = false;
+    std::optional<double> pb_ms;
+};
+
 struct HudState {
     bool visible = true;
     std::string map_label;
@@ -43,8 +51,14 @@ struct HudState {
 
     BikeParts parts;
     BudgetClass budget_class = BudgetClass::Open;
+    std::string paint_name = "TEAL";
+    HudColor paint_swatch{0.161f, 0.455f, 0.427f, 1.0f};
     bool garage_open = false;
     int garage_slot = 0;
+
+    bool routes_open = false;
+    int route_cursor = 0;
+    std::vector<HudRouteItem> route_items;
 
     TrialPhase trial_phase = TrialPhase::FreeRide;
     std::string route_name;
@@ -58,7 +72,9 @@ struct HudState {
     std::optional<double> last_finish_delta_ms;
     double last_finish_ms = 0.0;
     bool last_new_pb = false;
+    bool ghost_enabled = true;
     bool ghost_active = false;
+    std::optional<double> ghost_gap_m;
     std::string toast_text;
 };
 

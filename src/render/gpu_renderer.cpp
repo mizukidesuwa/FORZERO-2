@@ -181,6 +181,7 @@ struct FragUBO {
     float light_rgb[6][4];
     float street_bounds[4];
     float light_meta[4];
+    float paint_tint[4];
 };
 
 struct GlowUBO {
@@ -1037,7 +1038,8 @@ FrameGpuStats GpuRenderer::render_frame(
     const std::vector<RouteGate>* gates,
     int active_gate_index,
     bool workshop_mode,
-    const std::vector<HudVertex>* hud_verts) {
+    const std::vector<HudVertex>* hud_verts,
+    const float* bike_paint_rgb) {
     FrameGpuStats stats{};
     const bool per_stage = (profile_mode == GpuProfileMode::PerStage);
 
@@ -1552,6 +1554,7 @@ FrameGpuStats GpuRenderer::render_frame(
         frag.mat_props[0] = m.roughness;
         frag.mat_props[1] = m.metallic;
         frag.sun_scatter[3] = has_wet;
+        frag.paint_tint[0] = frag.paint_tint[1] = frag.paint_tint[2] = frag.paint_tint[3] = 0.0f;
         SDL_PushGPUVertexUniformData(c, 0, &vubo, sizeof(vubo));
         SDL_PushGPUFragmentUniformData(c, 0, &frag, sizeof(frag));
         draw_chunked_indices(pass, m, cam_frustum, stats.draw_calls_main, stats.tris_main);
@@ -1559,7 +1562,8 @@ FrameGpuStats GpuRenderer::render_frame(
 
     auto draw_dynamic_one = [&](SDL_GPUCommandBuffer* c, SDL_GPURenderPass* pass, SDL_GPUGraphicsPipeline*& bound,
                                 SDL_GPUBuffer* vb, SDL_GPUBuffer* ib, std::uint32_t idx_count,
-                                std::uint32_t mat_id, bool cull, float rough, float metal, const Mat4& model) {
+                                std::uint32_t mat_id, bool cull, float rough, float metal, const Mat4& model,
+                                const float* paint_rgb = nullptr) {
         SDL_GPUGraphicsPipeline* want = cull ? world_cull_pipeline_ : world_nocull_pipeline_;
         if (want != bound) {
             SDL_BindGPUGraphicsPipeline(pass, want);
@@ -1571,6 +1575,14 @@ FrameGpuStats GpuRenderer::render_frame(
         frag.mat_props[0] = rough;
         frag.mat_props[1] = metal;
         frag.sun_scatter[3] = 0.0f;
+        if (paint_rgb) {
+            frag.paint_tint[0] = paint_rgb[0];
+            frag.paint_tint[1] = paint_rgb[1];
+            frag.paint_tint[2] = paint_rgb[2];
+            frag.paint_tint[3] = 1.0f;
+        } else {
+            frag.paint_tint[0] = frag.paint_tint[1] = frag.paint_tint[2] = frag.paint_tint[3] = 0.0f;
+        }
         SDL_PushGPUVertexUniformData(c, 0, &vubo, sizeof(vubo));
         SDL_PushGPUFragmentUniformData(c, 0, &frag, sizeof(frag));
         SDL_GPUBufferBinding vbb{vb, 0};
@@ -1584,27 +1596,27 @@ FrameGpuStats GpuRenderer::render_frame(
 
     auto draw_dynamic_actors = [&](SDL_GPUCommandBuffer* c, SDL_GPURenderPass* pass, SDL_GPUGraphicsPipeline*& bound) {
         if (auto it = bike_meshes_.find("bike_frame"); it != bike_meshes_.end()) {
-            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, root);
+            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, root, bike_paint_rgb);
         }
         if (auto it = bike_meshes_.find("bike_body"); it != bike_meshes_.end()) {
-            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.55f, 0.0f, body_world);
+            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.55f, 0.0f, body_world, nullptr);
         }
         if (auto it = bike_meshes_.find("bike_steering"); it != bike_meshes_.end()) {
-            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(root, fork));
+            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(root, fork), bike_paint_rgb);
         }
         if (auto it = bike_meshes_.find("bike_fork_lower"); it != bike_meshes_.end()) {
-            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(root, fork));
+            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(root, fork), bike_paint_rgb);
         }
         if (auto it = bike_meshes_.find("bike_wheel"); it != bike_meshes_.end()) {
-            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)));
-            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)));
+            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)), nullptr);
+            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)), nullptr);
         }
         if (limb_vb_ && limb_ib_ && !limbs.indices.empty()) {
-            draw_dynamic_one(c, pass, bound, limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), 5, false, 0.55f, 0.0f, root);
+            draw_dynamic_one(c, pass, bound, limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), 5, false, 0.55f, 0.0f, root, nullptr);
         }
         if (draw_external) {
             for (const auto& m : external_meshes_) {
-                draw_dynamic_one(c, pass, bound, m.vertex_buffer, m.index_buffer, m.index_count, 6, m.back_cull, m.roughness, m.metallic, ext_model);
+                draw_dynamic_one(c, pass, bound, m.vertex_buffer, m.index_buffer, m.index_count, 6, m.back_cull, m.roughness, m.metallic, ext_model, nullptr);
             }
         }
     };
@@ -1617,6 +1629,7 @@ FrameGpuStats GpuRenderer::render_frame(
             std::memcpy(vubo.model, model.m.data(), sizeof(vubo.model));
             frag.params[3] = mat_id;
             frag.sun_scatter[3] = 0.0f;
+            frag.paint_tint[0] = frag.paint_tint[1] = frag.paint_tint[2] = frag.paint_tint[3] = 0.0f;
             SDL_PushGPUVertexUniformData(c, 0, &vubo, sizeof(vubo));
             SDL_PushGPUFragmentUniformData(c, 0, &frag, sizeof(frag));
             SDL_GPUBufferBinding vbb{vb, 0};

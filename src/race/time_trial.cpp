@@ -339,10 +339,31 @@ bool TimeTrialSession::finish_workshop_and_race(
     const BikeParts& parts,
     int countdown_ticks) {
     if (phase_ != TrialPhase::Workshop || workshop_gates_.size() < 2) return false;
+    const std::string campus = ws_campus_.empty() ? world.campus() : ws_campus_;
+    const fs::path routes_dir = fs::path(save_root_) / "routes";
+    const std::string prefix = campus + "_custom-";
+    int next_num = 1;
+    std::error_code ec;
+    if (fs::exists(routes_dir, ec)) {
+        for (const auto& entry : fs::directory_iterator(routes_dir, ec)) {
+            if (!entry.is_regular_file()) continue;
+            const std::string fname = entry.path().filename().string();
+            if (fname.rfind(prefix, 0) == 0 && fname.size() > prefix.size() + 5 &&
+                fname.substr(fname.size() - 5) == ".json") {
+                const std::string num_str = fname.substr(prefix.size(), fname.size() - prefix.size() - 5);
+                try {
+                    const int val = std::stoi(num_str);
+                    if (val >= next_num) next_num = val + 1;
+                } catch (...) {
+                }
+            }
+        }
+    }
+
     CustomRoute r;
-    r.id = "custom";
-    r.name = "CUSTOM ROUTE";
-    r.campus = ws_campus_.empty() ? world.campus() : ws_campus_;
+    r.id = "custom-" + std::to_string(next_num);
+    r.name = "CUSTOM " + std::to_string(next_num);
+    r.campus = campus;
     r.map_revision = ws_revision_.empty() ? world.map_revision() : ws_revision_;
     r.start_pos = ws_start_pos_;
     r.start_heading = ws_start_heading_;
@@ -499,6 +520,70 @@ TrialStepEvent TimeTrialSession::step(
 std::optional<GhostPose> TimeTrialSession::current_ghost(MapWorldQuery& world) const {
     if (phase_ != TrialPhase::Racing || !pb_record_.has_value()) return std::nullopt;
     return sample_ghost_at(*pb_record_, elapsed_ms_, world);
+}
+
+std::optional<double> TimeTrialSession::ghost_gap_meters(const Rider& rider, MapWorldQuery& world) const {
+    const auto ghost = current_ghost(world);
+    if (!ghost.has_value()) return std::nullopt;
+    return rider.travel - ghost->travel;
+}
+
+std::vector<RouteLibraryEntry> TimeTrialSession::list_routes_for_map(
+    MapWorldQuery& world,
+    const SimParams& params,
+    BudgetClass budget_cls,
+    const std::string& weather) const {
+    std::vector<RouteLibraryEntry> out;
+    auto summarize_pb = [&](const CustomRoute& r, RouteLibraryEntry& entry) {
+        if (const auto rec = load_record_json(record_path_for(r, budget_cls, weather))) {
+            entry.pb_ms = rec->time_ms;
+            const auto bud = summarize_budget(rec->parts, budget_cls);
+            entry.pb_build_summary = "Y" + std::to_string(bud.total_price);
+        }
+    };
+
+    const CustomRoute starter = make_starter_route(world, params);
+    RouteLibraryEntry starter_entry;
+    starter_entry.route = starter;
+    starter_entry.builtin = true;
+    summarize_pb(starter, starter_entry);
+    out.push_back(std::move(starter_entry));
+
+    std::vector<RouteLibraryEntry> customs;
+    const fs::path routes_dir = fs::path(save_root_) / "routes";
+    const std::string prefix = world.campus() + "_";
+    std::error_code ec;
+    if (fs::exists(routes_dir, ec)) {
+        for (const auto& entry : fs::directory_iterator(routes_dir, ec)) {
+            if (!entry.is_regular_file()) continue;
+            const std::string fname = entry.path().filename().string();
+            if (fname.rfind(prefix, 0) != 0 || entry.path().extension() != ".json") continue;
+            if (auto loaded = load_route_json(entry.path().string())) {
+                if (loaded->campus != world.campus() || loaded->id == starter.id) continue;
+                RouteLibraryEntry item;
+                summarize_pb(*loaded, item);
+                item.route = std::move(*loaded);
+                item.builtin = false;
+                customs.push_back(std::move(item));
+            }
+        }
+    }
+    std::sort(customs.begin(), customs.end(), [](const RouteLibraryEntry& a, const RouteLibraryEntry& b) {
+        return a.route.id < b.route.id;
+    });
+    for (auto& c : customs) out.push_back(std::move(c));
+    return out;
+}
+
+bool TimeTrialSession::delete_custom_route(const std::string& campus, const std::string& route_id) {
+    if (route_id == "dam-sprint" || route_id == "ucl-quad-dash" || route_id == "wenshan-sprint") {
+        return false;
+    }
+    if (route_id.empty()) return false;
+    const fs::path rpath = fs::path(save_root_) / "routes" / (campus + "_" + route_id + ".json");
+    std::error_code ec;
+    if (!fs::exists(rpath, ec)) return false;
+    return fs::remove(rpath, ec);
 }
 
 } // namespace forzero

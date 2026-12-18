@@ -96,6 +96,13 @@ std::optional<CustomRoute> load_route_json(const std::string& path);
 bool save_record_json(const RunRecord& rec, const std::string& path);
 std::optional<RunRecord> load_record_json(const std::string& path);
 
+struct RouteLibraryEntry {
+    CustomRoute route;
+    bool builtin = false;
+    std::optional<double> pb_ms;
+    std::string pb_build_summary;
+};
+
 class TimeTrialSession {
 public:
     void set_save_root(const std::string& root) { save_root_ = root; }
@@ -143,6 +150,14 @@ public:
 
     TrialStepEvent step(const Vec3& prev_pos, const Rider& rider, MapWorldQuery& world, double step_ms);
     std::optional<GhostPose> current_ghost(MapWorldQuery& world) const;
+    std::optional<double> ghost_gap_meters(const Rider& rider, MapWorldQuery& world) const;
+
+    std::vector<RouteLibraryEntry> list_routes_for_map(
+        MapWorldQuery& world,
+        const SimParams& params,
+        BudgetClass budget_cls,
+        const std::string& weather) const;
+    bool delete_custom_route(const std::string& campus, const std::string& route_id);
 
     std::string record_path_for(const CustomRoute& route, BudgetClass budget_cls, const std::string& weather) const;
     std::string route_path_for(const CustomRoute& route) const;

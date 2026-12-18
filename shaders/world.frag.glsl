@@ -28,6 +28,7 @@ layout(set = 3, binding = 0) uniform FragUBO {
     vec4 uLightRgb[6];  // rgb = local light HDR radiance
     vec4 uStreetBounds; // xy = minXZ, zw = maxXZ
     vec4 uLightMeta;    // x = streetCount
+    vec4 uPaintTint;    // xyz = sRGB target paint, w = strength (0 or 1)
 };
 
 vec3 toLinear(vec3 c) {
@@ -151,6 +152,18 @@ void main() {
     float timeSec = uEye.w;
     bool isDaylight = uSun.w > 0.5;
     vec3 color = toLinear(vColor);
+
+    if (matId == 5 && uPaintTint.w > 0.5) {
+        float dTeal = length(vColor - vec3(0.161, 0.455, 0.427));
+        float paintMask = 1.0 - smoothstep(0.14, 0.32, dTeal);
+        if (paintMask > 0.001) {
+            float baseLuma = max(dot(vColor, vec3(0.299, 0.587, 0.114)), 0.05);
+            float refLuma = dot(vec3(0.161, 0.455, 0.427), vec3(0.299, 0.587, 0.114));
+            float shadeRatio = clamp(baseLuma / refLuma, 0.65, 1.35);
+            vec3 repainted = toLinear(clamp(uPaintTint.rgb * shadeRatio, 0.0, 1.0));
+            color = mix(color, repainted, paintMask);
+        }
+    }
 
     float ndl = max(dot(n, sunDir), 0.0);
 

@@ -184,7 +184,7 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
     {
         const float px = 16.0f * ui;
         const float py = 14.0f * ui;
-        const float pw = 456.0f * ui;
+        const float pw = 408.0f * ui;
         const float ph = 78.0f * ui;
         hb.add_rect(px, py, pw, ph, panel_bg);
         hb.add_rect(px, py, 3.0f * ui, ph, bud.valid ? accent_cyan : accent_red);
@@ -194,14 +194,14 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
             to_upper(ride_mode_name(st.ride_mode)) + (st.muted ? " | MUTE" : "");
         hb.add_text(px + 12.0f * ui, py + 10.0f * ui, 1.6f * ui, line1, white);
 
-        std::string bstr = "BUILD Y" + std::to_string(bud.total_price);
+        std::string bstr = "Y" + std::to_string(bud.total_price);
         if (bud.limit >= 0) bstr += "/" + std::to_string(bud.limit);
         bstr += " [" + budget_class_label(st.budget_class) + "]";
         if (!bud.valid) bstr += " " + bud.violation;
-        hb.add_text(px + 12.0f * ui, py + 31.0f * ui, 1.5f * ui, bstr, bud.valid ? accent_green : accent_red);
+        hb.add_text(px + 12.0f * ui, py + 31.0f * ui, 1.45f * ui, bstr, bud.valid ? accent_green : accent_red);
 
-        hb.add_text(px + 12.0f * ui, py + 53.0f * ui, 1.25f * ui,
-                    "1/2/3:MAP C:GATE ENTER:RACE TAB:GARAGE R:RETRY", dim);
+        hb.add_text(px + 12.0f * ui, py + 53.0f * ui, 1.2f * ui,
+                    "1-3:MAP C:GATE TAB:GAR L:ROUTES O:GHOST", dim);
     }
 
     // 2. Top-center active mode banner
@@ -223,20 +223,32 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
                     tw + 56.0f * ui, 7.0f * s + 28.0f * ui, panel_bg);
         hb.add_text((width - tw) * 0.5f, height * 0.22f, s, big, accent_gold);
     } else if (st.trial_phase == TrialPhase::Racing) {
-        const float pw = 290.0f * ui;
-        const float ph = 86.0f * ui;
+        const float pw = 330.0f * ui;
+        const float ph = 88.0f * ui;
         const float bx = (width - pw) * 0.5f;
         hb.add_rect(bx, 14.0f * ui, pw, ph, panel_bg);
         hb.add_rect(bx, 14.0f * ui, pw, 3.0f * ui, accent_cyan);
 
         const std::string tstr = format_race_time(st.elapsed_ms);
         const float ts = 2.8f * ui;
-        hb.add_text((width - hb.measure_text(ts, tstr)) * 0.5f, 24.0f * ui, ts, tstr, white);
+        hb.add_text((width - hb.measure_text(ts, tstr)) * 0.5f, 23.0f * ui, ts, tstr, white);
 
         std::string info = to_upper(st.route_name) + "  G" + std::to_string(st.gate_index) +
                            "/" + std::to_string(std::max(1, st.gate_total - 1));
-        if (st.ghost_active) info += "  GHOST";
         hb.add_text(bx + 12.0f * ui, 52.0f * ui, 1.35f * ui, info, accent_cyan);
+
+        if (!st.ghost_enabled) {
+            const std::string goff = "GHOST OFF";
+            hb.add_text(bx + pw - hb.measure_text(1.35f * ui, goff) - 12.0f * ui, 52.0f * ui, 1.35f * ui, goff, dim);
+        } else if (st.ghost_gap_m.has_value()) {
+            char gbuf[32];
+            std::snprintf(gbuf, sizeof(gbuf), "GHOST %+.1fM", *st.ghost_gap_m);
+            const HudColor gcol = (*st.ghost_gap_m >= 0.0) ? accent_green : accent_gold;
+            hb.add_text(bx + pw - hb.measure_text(1.35f * ui, gbuf) - 12.0f * ui, 52.0f * ui, 1.35f * ui, gbuf, gcol);
+        } else if (st.ghost_active) {
+            const std::string gon = "GHOST ON";
+            hb.add_text(bx + pw - hb.measure_text(1.35f * ui, gon) - 12.0f * ui, 52.0f * ui, 1.35f * ui, gon, accent_cyan);
+        }
 
         if (st.pb_ms.has_value()) {
             hb.add_text(bx + 12.0f * ui, 72.0f * ui, 1.35f * ui,
@@ -309,10 +321,10 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
 
     // 4. Budget Garage Overlay (Tab)
     if (st.garage_open) {
-        const float pw = 420.0f * ui;
-        const float ph = 330.0f * ui;
+        const float pw = 436.0f * ui;
+        const float ph = 360.0f * ui;
         const float px = 16.0f * ui;
-        const float py = 108.0f * ui;
+        const float py = 106.0f * ui;
         hb.add_rect(px, py, pw, ph, {0.03f, 0.06f, 0.10f, 0.90f});
         hb.add_rect(px, py, pw, 4.0f * ui, accent_cyan);
 
@@ -330,20 +342,29 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
         hb.add_bar(px + 14.0f * ui, py + 82.0f * ui, pw - 28.0f * ui, 8.0f * ui, fill,
                    bud.valid ? accent_green : accent_red, bar_bg);
 
-        for (int i = 0; i < 5; ++i) {
-            const float ry = py + 104.0f * ui + static_cast<float>(i) * 28.0f * ui;
+        for (int i = 0; i < 6; ++i) {
+            const float ry = py + 102.0f * ui + static_cast<float>(i) * 28.0f * ui;
             const bool sel = (i == st.garage_slot);
             if (sel) hb.add_rect(px + 8.0f * ui, ry - 4.0f * ui, pw - 16.0f * ui, 22.0f * ui, {0.14f, 0.34f, 0.44f, 0.72f});
 
-            const std::string& pkey = st.parts.slot(i);
-            const std::string pname = part_display_name(i, pkey);
-            const int pcost = part_price(i, pkey);
-            std::string row = (sel ? "> " : "  ") + std::string(slot_label(i));
-            hb.add_text(px + 14.0f * ui, ry + 1.0f * ui, 1.5f * ui, row, sel ? accent_gold : dim);
+            if (i < 5) {
+                const std::string& pkey = st.parts.slot(i);
+                const std::string pname = part_display_name(i, pkey);
+                const int pcost = part_price(i, pkey);
+                std::string row = (sel ? "> " : "  ") + std::string(slot_label(i));
+                hb.add_text(px + 14.0f * ui, ry + 1.0f * ui, 1.5f * ui, row, sel ? accent_gold : dim);
 
-            const std::string val = "< " + pname + "  Y" + std::to_string(pcost) + " >";
-            hb.add_text(px + 150.0f * ui, ry + 1.0f * ui, 1.5f * ui, val,
-                        part_is_illegal(pkey) ? accent_red : (sel ? white : dim));
+                const std::string val = "< " + pname + "  Y" + std::to_string(pcost) + " >";
+                hb.add_text(px + 150.0f * ui, ry + 1.0f * ui, 1.5f * ui, val,
+                            part_is_illegal(pkey) ? accent_red : (sel ? white : dim));
+            } else {
+                const std::string row = (sel ? "> " : "  ") + std::string("PAINT");
+                hb.add_text(px + 14.0f * ui, ry + 1.0f * ui, 1.5f * ui, row, sel ? accent_gold : dim);
+                hb.add_rect(px + 150.0f * ui, ry, 18.0f * ui, 14.0f * ui, white);
+                hb.add_rect(px + 152.0f * ui, ry + 2.0f * ui, 14.0f * ui, 10.0f * ui, st.paint_swatch);
+                const std::string val = "< " + to_upper(st.paint_name) + " >";
+                hb.add_text(px + 178.0f * ui, ry + 1.0f * ui, 1.5f * ui, val, sel ? white : dim);
+            }
         }
 
         const BikeTuning bt = build_bike(st.parts);
@@ -352,11 +373,57 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
                       bt.road_speed * 3.6, bt.sprint_speed * 3.6);
         std::snprintf(stat2, sizeof(stat2), "GRIP %.2f  BRAKE %.2f  STEER %.2f  FORCE %.2f",
                       bt.road_grip, bt.brake_power, bt.steer_scale, bt.force);
-        hb.add_rect(px + 12.0f * ui, py + 252.0f * ui, pw - 24.0f * ui, 1.0f * ui, bar_bg);
-        hb.add_text(px + 14.0f * ui, py + 266.0f * ui, 1.45f * ui, stat1, accent_cyan);
-        hb.add_text(px + 14.0f * ui, py + 288.0f * ui, 1.35f * ui, stat2, white);
-        hb.add_text(px + 14.0f * ui, py + 310.0f * ui, 1.25f * ui,
+        hb.add_rect(px + 12.0f * ui, py + 278.0f * ui, pw - 24.0f * ui, 1.0f * ui, bar_bg);
+        hb.add_text(px + 14.0f * ui, py + 292.0f * ui, 1.45f * ui, stat1, accent_cyan);
+        hb.add_text(px + 14.0f * ui, py + 314.0f * ui, 1.35f * ui, stat2, white);
+        hb.add_text(px + 14.0f * ui, py + 336.0f * ui, 1.25f * ui,
                     "F5:STOCK F6:Y400 F7:GRV F8:CLIMB F9:AERO", dim);
+    }
+
+    // 5. Route Library Overlay (L)
+    if (st.routes_open) {
+        const float pw = 420.0f * ui;
+        const int max_show = 8;
+        const int show_count = std::min(max_show, static_cast<int>(st.route_items.size()));
+        const float ph = (116.0f + static_cast<float>(std::max(1, show_count)) * 30.0f) * ui;
+        const float px = static_cast<float>(width) - pw - 18.0f * ui;
+        const float py = 106.0f * ui;
+        hb.add_rect(px, py, pw, ph, {0.03f, 0.06f, 0.10f, 0.90f});
+        hb.add_rect(px, py, pw, 4.0f * ui, accent_gold);
+
+        hb.add_text(px + 14.0f * ui, py + 14.0f * ui, 2.0f * ui, "ROUTE LIBRARY", white);
+        hb.add_text(px + 14.0f * ui, py + 38.0f * ui, 1.25f * ui,
+                    to_upper(st.map_label) + "  [" + budget_class_label(st.budget_class) + " / " +
+                    (st.is_rain ? "RAIN" : "DAY") + "]", accent_cyan);
+
+        if (st.route_items.empty()) {
+            hb.add_text(px + 14.0f * ui, py + 68.0f * ui, 1.4f * ui, "NO ROUTES", dim);
+        } else {
+            const int total = static_cast<int>(st.route_items.size());
+            const int cur = std::clamp(st.route_cursor, 0, total - 1);
+            int start_idx = 0;
+            if (cur >= max_show) start_idx = cur - max_show + 1;
+            for (int r = 0; r < show_count; ++r) {
+                const int idx = start_idx + r;
+                const auto& item = st.route_items[static_cast<std::size_t>(idx)];
+                const float ry = py + 64.0f * ui + static_cast<float>(r) * 30.0f * ui;
+                const bool sel = (idx == cur);
+                if (sel) hb.add_rect(px + 8.0f * ui, ry - 4.0f * ui, pw - 16.0f * ui, 24.0f * ui, {0.14f, 0.34f, 0.44f, 0.78f});
+                const std::string label = (sel ? "> " : "  ") + std::string(item.builtin ? "* " : "  ") +
+                                          to_upper(item.name);
+                hb.add_text(px + 12.0f * ui, ry + 2.0f * ui, 1.4f * ui, label, sel ? accent_gold : white);
+
+                const std::string gtxt = std::to_string(item.gates) + "G";
+                hb.add_text(px + 258.0f * ui, ry + 2.0f * ui, 1.35f * ui, gtxt, dim);
+
+                const std::string pbtxt = item.pb_ms.has_value() ? format_race_time(*item.pb_ms) : "--:--.---";
+                hb.add_text(px + pw - hb.measure_text(1.4f * ui, pbtxt) - 14.0f * ui, ry + 2.0f * ui, 1.4f * ui,
+                            pbtxt, item.pb_ms.has_value() ? accent_green : dim);
+            }
+        }
+        hb.add_rect(px + 12.0f * ui, py + ph - 36.0f * ui, pw - 24.0f * ui, 1.0f * ui, bar_bg);
+        hb.add_text(px + 14.0f * ui, py + ph - 24.0f * ui, 1.2f * ui,
+                    "UP/DN:SEL  ENTER:RACE  DEL:DEL  L/ESC:CLOSE", dim);
     }
 
     return std::vector<HudVertex>(hb.vertices().begin(), hb.vertices().end());

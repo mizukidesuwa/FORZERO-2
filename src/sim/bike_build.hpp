@@ -42,6 +42,24 @@ struct BikePreset {
     BikeParts parts;
 };
 
+struct BikePaint {
+    std::string id;
+    std::string name;
+    float r = 0.161f;
+    float g = 0.455f;
+    float b = 0.427f;
+};
+
+struct DrivingTuning {
+    double tyre_pressure = 0.0;  // [-1, +1]
+    double brake_bias = 0.0;     // [-1, +1]
+    double steer_response = 0.0; // [-1, +1]
+    double gear_trim = 0.0;      // [-1, +1]
+
+    bool is_neutral() const;
+    bool operator==(const DrivingTuning& other) const = default;
+};
+
 const char* slot_label(int slot_index);
 int part_price(int slot_index, const std::string& key);
 std::string part_display_name(int slot_index, const std::string& key);
@@ -53,5 +71,9 @@ BikeParts sanitize_bike_parts(const BikeParts& parts);
 BudgetSummary summarize_budget(const BikeParts& parts, BudgetClass cls);
 BikeTuning build_bike(const BikeParts& parts, double landing_stability_cap = 0.3);
 std::vector<BikePreset> bike_presets();
+
+std::vector<BikePaint> bike_paints();
+BikePaint find_bike_paint(const std::string& id);
+std::string cycle_bike_paint(const std::string& current_id, int dir);
 
 } // namespace forzero

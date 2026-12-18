@@ -97,7 +97,8 @@ public:
         const std::vector<RouteGate>* gates = nullptr,
         int active_gate_index = -1,
         bool workshop_mode = false,
-        const std::vector<HudVertex>* hud_verts = nullptr);
+        const std::vector<HudVertex>* hud_verts = nullptr,
+        const float* bike_paint_rgb = nullptr);
 
     std::string driver_name() const;
     std::string active_present_mode_name() const { return active_present_mode_; }
