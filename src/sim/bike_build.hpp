@@ -69,18 +69,28 @@ struct TuningPreset {
 };
 
 const char* slot_label(int slot_index);
+const char* slot_label(VehicleId vehicle, int slot_index);
 int part_price(int slot_index, const std::string& key);
+int part_price(VehicleId vehicle, int slot_index, const std::string& key);
 std::string part_display_name(int slot_index, const std::string& key);
+std::string part_display_name(VehicleId vehicle, int slot_index, const std::string& key);
 bool part_is_illegal(const std::string& key);
 std::vector<std::string> slot_option_keys(int slot_index);
+std::vector<std::string> slot_option_keys(VehicleId vehicle, int slot_index);
 std::string cycle_part_option(int slot_index, const std::string& current, int dir, bool allow_illegal);
+std::string cycle_part_option(VehicleId vehicle, int slot_index, const std::string& current, int dir, bool allow_illegal);
 
 BikeParts sanitize_bike_parts(const BikeParts& parts);
+BikeParts sanitize_parts(VehicleId vehicle, const BikeParts& parts);
 BudgetSummary summarize_budget(const BikeParts& parts, BudgetClass cls);
+BudgetSummary summarize_budget(VehicleId vehicle, const BikeParts& parts, BudgetClass cls);
 BikeTuning build_bike(const BikeParts& parts, double landing_stability_cap = 0.3);
+BikeTuning build_vehicle_tuning(VehicleId vehicle, const BikeParts& parts, double landing_stability_cap = 0.3);
 BikeTuning apply_driving_tuning(const BikeTuning& base, const DrivingTuning& tuning);
 BikeTuning build_tuned_bike(const BikeParts& parts, const DrivingTuning& tuning, double landing_stability_cap = 0.3);
+BikeTuning build_tuned_vehicle(VehicleId vehicle, const BikeParts& parts, const DrivingTuning& tuning, double landing_stability_cap = 0.3);
 std::vector<BikePreset> bike_presets();
+std::vector<BikePreset> vehicle_presets(VehicleId vehicle);
 std::vector<TuningPreset> tuning_presets();
 std::string detect_tuning_preset_label(const DrivingTuning& tuning);
 const char* tuning_param_label(int index);

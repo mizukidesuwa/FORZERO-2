@@ -111,6 +111,88 @@ constexpr SprintDef kSprints[] = {
     {"rocket",    "ROCKET*",   400, 1.65, 1.240, 2.00, 1.00},
 };
 
+struct TrailPartDef {
+    const char* key;
+    const char* name;
+    int price;
+    double road_speed = 1.0;
+    double grass_speed = 1.0;
+    double force = 1.0;
+    double high_force = 1.0;
+    double uphill_loss_scale = 1.0;
+    double road_grip = 1.0;
+    double grass_grip = 1.0;
+    double gravel_grip = 1.0;
+    double gravel_ratio = 0.0; // 0 = unset
+    double rolling = 1.0;
+    double grass_slowdown = 1.0;
+    double brake_power = 1.0;
+    double brake_turn_loss = 1.0;
+    double steer_scale = 1.0;
+    double wet_mitigate = 0.0;
+    double wet_brake_mitigate = 0.0;
+    double rain_grip = 1.0;
+    double puddle_mitigate = 0.0;
+    double landing_stability = 0.0;
+    double offroad_recovery_scale = 1.0;
+    double skill_mid_force = 1.0;
+    double skill_drain = 1.0;
+    double skill_recovery = 1.0;
+    double skill_slip_scale = 1.0;
+};
+
+constexpr TrailPartDef kTrailTyres[] = {
+    {"stock",     "STOCK",     0},
+    {"usedSlick", "USED SLK",  60,  1.015, 0.78, 1.0, 1.0, 1.0, 0.94, 0.64, 0.73, 0.00, 0.94, 1.25, 1.0, 1.0, 1.0, 0.00, 0.0, 0.58, 0.00, 0.00, 1.00},
+    {"mud",       "MUD KNOB",  180, 0.990, 1.12, 1.0, 1.0, 1.0, 0.97, 1.16, 1.16, 0.94, 1.03, 1.00, 1.0, 1.0, 1.0, 0.55, 0.0, 1.00, 0.55, 0.12, 1.25},
+    {"road",      "SEMI SLK",  220, 1.000, 0.85, 1.0, 1.0, 1.0, 1.10, 0.84, 0.87, 0.00, 0.92, 1.12, 1.0, 1.0, 1.0, 0.00, 0.0, 1.00, 0.00, 0.00, 1.00},
+    {"glue",      "GLUE*",     380, 1.000, 1.00, 1.0, 1.0, 1.0, 2.80, 3.40, 1.80, 0.00, 1.00, 1.00, 1.0, 1.0, 1.0, 0.00, 0.0, 1.00, 0.00, 0.00, 1.00},
+};
+
+constexpr TrailPartDef kTrailGears[] = {
+    {"stock",     "STOCK",     0},
+    {"climb",     "CLIMB",     160, 0.995,      1.0, 1.22, 1.08, 0.20},
+    {"speed",     "SPEED",     220, 83.0/76.0,  1.0, 0.90, 1.18, 1.00},
+    {"capacitor", "CAPACIT*",  360},
+    {"rocket",    "ROCKET*",   400},
+};
+
+constexpr TrailPartDef kTrailSuspension[] = {
+    {"stock",     "STOCK",     0},
+    {"usedFrame", "USED FRM",  80,  1.0, 1.0, 1.08, 1.0, 1.0, 0.96, 1.00, 1.00, 0.0, 1.0, 1.00, 1.00, 1.00, 1.05, 0.00, 0.0, 1.0, 0.0, 0.00, 1.0},
+    {"soft",      "SOFT LONG", 210, 1.0, 1.0, 1.00, 1.0, 1.0, 1.00, 1.10, 1.06, 0.0, 1.0, 0.80, 1.00, 0.85, 0.92, 0.35, 0.0, 1.0, 0.0, 0.22, 1.0},
+    {"stiff",     "STIFF",     230, 1.0, 1.0, 1.00, 1.0, 1.0, 1.00, 0.90, 0.94, 0.0, 1.0, 1.25, 1.12, 1.00, 1.10, 0.00, 0.0, 1.0, 0.0, 0.00, 1.0},
+    {"gravity",   "GRAVITY*",  400, 1.0, 1.0, 1.27, 1.0, 1.0, 1.00, 1.00, 1.00, 0.0, 1.0, 1.00, 1.00, 1.00, 1.00, 0.00, 0.0, 1.0, 0.0, 0.00, 1.0},
+};
+
+constexpr TrailPartDef kTrailBrakes[] = {
+    {"stock",     "STOCK",     0},
+    {"frontDisc", "FRNT DISC", 160, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.07, 1.28, 1.0, 0.0, 0.00},
+    {"linked",    "LINKED",    220, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.94, 0.72, 1.0, 0.0, 0.25},
+};
+
+constexpr TrailPartDef kTrailTraction[] = {
+    {"stock",       "STOCK",     0},
+    {"quickEngage", "QUICK ENG", 180, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.07, 1.18, 1.15, 1.08},
+    {"longDrive",   "LONG DRV",  240, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.96, 0.84, 0.95, 0.82},
+};
+
+const TrailPartDef& find_trail_def(int slot_index, const std::string& key) {
+    auto lookup = [&key](const auto& table) -> const TrailPartDef& {
+        for (const auto& item : table) {
+            if (key == item.key) return item;
+        }
+        return table[0];
+    };
+    switch (slot_index) {
+        case 0: return lookup(kTrailTyres);
+        case 1: return lookup(kTrailGears);
+        case 2: return lookup(kTrailSuspension);
+        case 3: return lookup(kTrailBrakes);
+        default: return lookup(kTrailTraction);
+    }
+}
+
 template <typename T, std::size_t N>
 const T& find_def(const T (&table)[N], const std::string& key) {
     for (const auto& item : table) {
@@ -179,6 +261,19 @@ bool budget_allows_illegal(BudgetClass cls) {
 }
 
 const char* slot_label(int slot_index) {
+    return slot_label(VehicleId::Bike, slot_index);
+}
+
+const char* slot_label(VehicleId vehicle, int slot_index) {
+    if (vehicle == VehicleId::Trail) {
+        switch (slot_index) {
+            case 0: return "TYRES";
+            case 1: return "GEARS";
+            case 2: return "SUSP";
+            case 3: return "BRAKES";
+            default: return "BOOST";
+        }
+    }
     switch (slot_index) {
         case 0: return "TYRES";
         case 1: return "GEARS";
@@ -193,6 +288,13 @@ bool part_is_illegal(const std::string& key) {
 }
 
 int part_price(int slot_index, const std::string& key) {
+    return part_price(VehicleId::Bike, slot_index, key);
+}
+
+int part_price(VehicleId vehicle, int slot_index, const std::string& key) {
+    if (vehicle == VehicleId::Trail) {
+        return find_trail_def(slot_index, key).price;
+    }
     switch (slot_index) {
         case 0: return find_def(kTyres, key).price;
         case 1: return find_def(kGears, key).price;
@@ -203,6 +305,13 @@ int part_price(int slot_index, const std::string& key) {
 }
 
 std::string part_display_name(int slot_index, const std::string& key) {
+    return part_display_name(VehicleId::Bike, slot_index, key);
+}
+
+std::string part_display_name(VehicleId vehicle, int slot_index, const std::string& key) {
+    if (vehicle == VehicleId::Trail) {
+        return find_trail_def(slot_index, key).name;
+    }
     switch (slot_index) {
         case 0: return find_def(kTyres, key).name;
         case 1: return find_def(kGears, key).name;
@@ -213,7 +322,21 @@ std::string part_display_name(int slot_index, const std::string& key) {
 }
 
 std::vector<std::string> slot_option_keys(int slot_index) {
+    return slot_option_keys(VehicleId::Bike, slot_index);
+}
+
+std::vector<std::string> slot_option_keys(VehicleId vehicle, int slot_index) {
     std::vector<std::string> out;
+    if (vehicle == VehicleId::Trail) {
+        switch (slot_index) {
+            case 0: for (const auto& d : kTrailTyres) out.emplace_back(d.key); break;
+            case 1: for (const auto& d : kTrailGears) out.emplace_back(d.key); break;
+            case 2: for (const auto& d : kTrailSuspension) out.emplace_back(d.key); break;
+            case 3: for (const auto& d : kTrailBrakes) out.emplace_back(d.key); break;
+            default: for (const auto& d : kTrailTraction) out.emplace_back(d.key); break;
+        }
+        return out;
+    }
     switch (slot_index) {
         case 0: for (const auto& d : kTyres) out.emplace_back(d.key); break;
         case 1: for (const auto& d : kGears) out.emplace_back(d.key); break;
@@ -225,7 +348,11 @@ std::vector<std::string> slot_option_keys(int slot_index) {
 }
 
 std::string cycle_part_option(int slot_index, const std::string& current, int dir, bool allow_illegal) {
-    const auto all = slot_option_keys(slot_index);
+    return cycle_part_option(VehicleId::Bike, slot_index, current, dir, allow_illegal);
+}
+
+std::string cycle_part_option(VehicleId vehicle, int slot_index, const std::string& current, int dir, bool allow_illegal) {
+    const auto all = slot_option_keys(vehicle, slot_index);
     std::vector<std::string> keys;
     for (const auto& k : all) {
         if (allow_illegal || !part_is_illegal(k)) keys.push_back(k);
@@ -244,7 +371,17 @@ std::string cycle_part_option(int slot_index, const std::string& current, int di
 }
 
 BikeParts sanitize_bike_parts(const BikeParts& parts) {
+    return sanitize_parts(VehicleId::Bike, parts);
+}
+
+BikeParts sanitize_parts(VehicleId vehicle, const BikeParts& parts) {
     BikeParts clean;
+    if (vehicle == VehicleId::Trail) {
+        for (int i = 0; i < 5; ++i) {
+            clean.slot(i) = find_trail_def(i, parts.slot(i)).key;
+        }
+        return clean;
+    }
     clean.tyres  = find_def(kTyres, parts.tyres).key;
     clean.gears  = find_def(kGears, parts.gears).key;
     clean.brakes = find_def(kBrakes, parts.brakes).key;
@@ -254,17 +391,19 @@ BikeParts sanitize_bike_parts(const BikeParts& parts) {
 }
 
 BudgetSummary summarize_budget(const BikeParts& parts, BudgetClass cls) {
-    const BikeParts clean = sanitize_bike_parts(parts);
+    return summarize_budget(VehicleId::Bike, parts, cls);
+}
+
+BudgetSummary summarize_budget(VehicleId vehicle, const BikeParts& parts, BudgetClass cls) {
+    const BikeParts clean = sanitize_parts(vehicle, parts);
     BudgetSummary out;
-    out.total_price =
-        part_price(0, clean.tyres) +
-        part_price(1, clean.gears) +
-        part_price(2, clean.brakes) +
-        part_price(3, clean.frame) +
-        part_price(4, clean.sprint);
-    out.illegal = part_is_illegal(clean.tyres) ||
-                  part_is_illegal(clean.frame) ||
-                  part_is_illegal(clean.sprint);
+    out.total_price = 0;
+    out.illegal = false;
+    for (int i = 0; i < 5; ++i) {
+        const auto& k = clean.slot(i);
+        out.total_price += part_price(vehicle, i, k);
+        if (part_is_illegal(k)) out.illegal = true;
+    }
     out.limit = budget_class_limit(cls);
     out.over = (out.limit >= 0 && out.total_price > out.limit) ? (out.total_price - out.limit) : 0;
 
@@ -337,7 +476,180 @@ BikeTuning build_bike(const BikeParts& parts, double landing_stability_cap) {
     return out;
 }
 
+BikeTuning build_vehicle_tuning(VehicleId vehicle, const BikeParts& parts, double landing_stability_cap) {
+    if (vehicle != VehicleId::Trail) {
+        return build_bike(parts, landing_stability_cap);
+    }
+
+    constexpr double kBaseRoadSpeed = 76.0 / 3.6;
+    constexpr double kBaseGrassSpeed = 46.0 / 3.6;
+    constexpr double kBaseForce = 1.46;
+    constexpr double kBaseRoadGrip = 13.65;
+    constexpr double kBaseGrassGrip = 9.80;
+    constexpr double kBaseRolling = 1.02;
+    constexpr double kBaseGrassRolling = 1.42;
+    constexpr double kBaseGrassSlowdown = 3.05;
+    constexpr double kBaseBrakeTurnLoss = 0.145;
+
+    constexpr double kGravelRatio = 0.87;
+    constexpr double kGravelGripBlend = 0.42;
+    constexpr double kGravelRollingBlend = 0.24;
+    constexpr double kGravelForce = 5.05;
+    constexpr double kGravelSlowdown = 1.55;
+    constexpr double kGravelBrake = 0.92;
+
+    const BikeParts clean = sanitize_parts(VehicleId::Trail, parts);
+    double road_speed = kBaseRoadSpeed;
+    double grass_speed = kBaseGrassSpeed;
+    double force = kBaseForce;
+    double high_force = kBaseForce;
+    double road_grip = kBaseRoadGrip;
+    double grass_grip = kBaseGrassGrip;
+    double rolling = kBaseRolling;
+    double gravel_grip_scale = 1.0;
+    double grass_rolling = kBaseGrassRolling;
+    double grass_slowdown = kBaseGrassSlowdown;
+    double brake_power = 1.0;
+    double brake_turn_loss = kBaseBrakeTurnLoss;
+    double steer_scale = 1.0;
+    double high_steer_scale = 1.0;
+    double wet_mitigate = 0.0;
+    double wet_brake_mitigate = 0.0;
+    double rain_grip = 1.0;
+    double uphill_loss_scale = 1.0;
+    bool has_gravel_ratio = false;
+    double gravel_ratio = 0.0;
+    double tyre_road_scale = 1.0;
+    double puddle_mitigate = 0.0;
+    double landing_stability = 0.0;
+    double offroad_recovery_scale = 1.0;
+    SkillTuning skill_tuning;
+
+    bool magic_grip = false;
+    bool rocket_boost = false;
+    bool magic_gravity = false;
+    bool magic_energy = false;
+    bool side_wind = false;
+    bool illegal = false;
+
+    for (int slot = 0; slot < 5; ++slot) {
+        const auto& m = find_trail_def(slot, clean.slot(slot));
+        const std::string key = m.key;
+        if (part_is_illegal(key)) illegal = true;
+        if (key == "glue") magic_grip = true;
+        if (key == "rocket") rocket_boost = true;
+        if (key == "gravity") magic_gravity = true;
+        if (key == "capacitor") magic_energy = true;
+        if (key == "usedFrame") side_wind = true;
+
+        road_speed *= m.road_speed;
+        if (slot == 0) tyre_road_scale *= m.road_speed;
+        grass_speed *= m.grass_speed;
+        force *= m.force;
+        high_force *= m.high_force;
+        uphill_loss_scale *= m.uphill_loss_scale;
+        road_grip *= m.road_grip;
+        grass_grip *= m.grass_grip;
+        gravel_grip_scale *= m.gravel_grip;
+        if (m.gravel_ratio > 0.0) {
+            gravel_ratio = has_gravel_ratio ? std::max(gravel_ratio, m.gravel_ratio) : m.gravel_ratio;
+            has_gravel_ratio = true;
+        }
+        rolling *= m.rolling;
+        grass_slowdown *= m.grass_slowdown;
+        brake_power *= m.brake_power;
+        brake_turn_loss *= m.brake_turn_loss;
+        steer_scale *= m.steer_scale;
+        high_steer_scale *= m.steer_scale;
+        if (slot == 4) {
+            skill_tuning.mid_force = m.skill_mid_force;
+            skill_tuning.drain = m.skill_drain;
+            skill_tuning.recovery = m.skill_recovery;
+            skill_tuning.slip_scale = m.skill_slip_scale;
+        }
+        if (m.wet_mitigate > 0.0) wet_mitigate = std::max(wet_mitigate, m.wet_mitigate);
+        if (m.wet_brake_mitigate > 0.0) wet_brake_mitigate = std::max(wet_brake_mitigate, m.wet_brake_mitigate);
+        if (m.puddle_mitigate > 0.0) puddle_mitigate = std::max(puddle_mitigate, m.puddle_mitigate);
+        if (m.landing_stability > 0.0) {
+            landing_stability = std::min(landing_stability_cap, landing_stability + m.landing_stability);
+        }
+        if (m.offroad_recovery_scale != 1.0) {
+            offroad_recovery_scale = std::max(offroad_recovery_scale, m.offroad_recovery_scale);
+        }
+        rain_grip *= m.rain_grip;
+    }
+
+    if (magic_grip) grass_speed = road_speed * kGlueGrassRatio;
+    const double nominal_road_speed = road_speed / (tyre_road_scale != 0.0 ? tyre_road_scale : 1.0);
+    const double base_gravel_grip = kBaseGrassGrip + (kBaseRoadGrip - kBaseGrassGrip) * kGravelGripBlend;
+    const double final_gravel_ratio = has_gravel_ratio ? gravel_ratio : kGravelRatio;
+
+    BikeTuning out;
+    out.tyres = clean.slot(0);
+    out.gears = clean.slot(1);
+    out.suspension_part = clean.slot(2);
+    out.brakes = clean.slot(3);
+    out.traction_part = clean.slot(4);
+    out.frame = "stock";
+    out.sprint = "stock";
+    out.tyre_road_scale = tyre_road_scale;
+    out.road_speed = road_speed;
+    out.sprint_speed = road_speed + 6.0 / 3.6; // Display only; physics uses flat_limit + boost_bonus
+    out.grass_speed = grass_speed;
+    out.gravel_speed = magic_grip ? road_speed : std::min(road_speed, nominal_road_speed * final_gravel_ratio);
+    out.force = force;
+    out.high_force = high_force;
+    out.uphill_loss_scale = uphill_loss_scale;
+    out.road_grip = road_grip;
+    out.high_road_grip_scale = 1.0;
+    out.grass_grip = grass_grip;
+    out.gravel_grip = std::min(road_grip * 1.05, base_gravel_grip * gravel_grip_scale);
+    out.rolling = rolling;
+    out.grass_rolling = grass_rolling;
+    out.gravel_rolling = rolling + (grass_rolling - rolling) * kGravelRollingBlend;
+    out.grass_slowdown = grass_slowdown;
+    out.gravel_force = kGravelForce;
+    out.gravel_slowdown = kGravelSlowdown;
+    out.gravel_brake = kGravelBrake;
+    out.brake_power = brake_power;
+    out.brake_turn_loss = brake_turn_loss;
+    out.steer_scale = steer_scale;
+    out.high_steer_scale = high_steer_scale;
+    out.sprint_force = 1.0;
+    out.sprint_drain = 1.0;
+    out.sprint_recover = 1.0;
+    out.wet_mitigate = wet_mitigate;
+    out.wet_brake_mitigate = wet_brake_mitigate;
+    out.rain_grip = rain_grip;
+    out.gravel_ratio = final_gravel_ratio;
+    out.puddle_mitigate = puddle_mitigate;
+    out.landing_stability = landing_stability;
+    out.offroad_recovery_scale = offroad_recovery_scale;
+    out.skill_tuning = skill_tuning;
+    out.corner_pace = std::sqrt(road_grip / kBaseRoadGrip);
+    out.illegal = illegal;
+    out.magic_grip = magic_grip;
+    out.rocket_boost = rocket_boost;
+    out.magic_gravity = magic_gravity;
+    out.magic_energy = magic_energy;
+    out.side_wind = side_wind;
+    return out;
+}
+
 std::vector<BikePreset> bike_presets() {
+    return vehicle_presets(VehicleId::Bike);
+}
+
+std::vector<BikePreset> vehicle_presets(VehicleId vehicle) {
+    if (vehicle == VehicleId::Trail) {
+        return {
+            {"stock",   "TRAIL STOCK", {"stock", "stock", "stock", "stock",     "stock"}},
+            {"climb",   "CLIMB 400",   {"stock", "climb", "stock", "stock",     "longDrive"}},
+            {"cap700",  "CAP700 650",  {"road",  "speed", "soft",  "stock",     "stock"}},
+            {"offroad", "OFFROAD",     {"mud",   "climb", "soft",  "linked",    "longDrive"}},
+            {"circuit", "CIRCUIT",     {"road",  "speed", "stiff", "frontDisc", "quickEngage"}},
+        };
+    }
     return {
         {"campus",    "CAMPUS STOCK", {"stock",    "stock", "stock",   "stock",     "stock"}},
         {"budget400", "BUDGET 400",   {"traction", "short", "stock",   "usedFrame", "stock"}},
@@ -412,8 +724,10 @@ BikeTuning apply_driving_tuning(const BikeTuning& base, const DrivingTuning& tun
     BikeTuning out = base;
     out.road_grip *= (1.0 - 0.06 * p);
     out.grass_grip *= (1.0 - 0.08 * p);
+    out.gravel_grip *= (1.0 - 0.07 * p);
     out.rolling *= (1.0 - 0.09 * p);
     out.road_speed *= (1.0 + 0.015 * p);
+    out.gravel_speed *= (1.0 + 0.015 * p);
     out.rain_grip *= (1.0 - 0.05 * p);
 
     out.brake_power *= (1.0 + 0.08 * b);
@@ -424,12 +738,17 @@ BikeTuning apply_driving_tuning(const BikeTuning& base, const DrivingTuning& tun
 
     out.force *= (1.0 - 0.07 * g);
     out.road_speed *= (1.0 + 0.03 * g);
+    out.gravel_speed *= (1.0 + 0.03 * g);
     out.sprint_speed *= (1.0 + 0.02 * g);
     return out;
 }
 
 BikeTuning build_tuned_bike(const BikeParts& parts, const DrivingTuning& tuning, double landing_stability_cap) {
     return apply_driving_tuning(build_bike(parts, landing_stability_cap), tuning);
+}
+
+BikeTuning build_tuned_vehicle(VehicleId vehicle, const BikeParts& parts, const DrivingTuning& tuning, double landing_stability_cap) {
+    return apply_driving_tuning(build_vehicle_tuning(vehicle, parts, landing_stability_cap), tuning);
 }
 
 std::vector<BikePaint> bike_paints() {

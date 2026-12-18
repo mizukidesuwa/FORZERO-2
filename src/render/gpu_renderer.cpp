@@ -830,6 +830,34 @@ void GpuRenderer::init(
     replace_map_meshes(pack, false);
 }
 
+void GpuRenderer::load_vehicle_pack(VehicleId vehicle, const MeshPack& pack) {
+    if (!device_) throw std::runtime_error("GpuRenderer not initialized");
+    if (vehicle != VehicleId::Trail) return;
+    for (auto& [_, m] : trail_meshes_) {
+        if (m.vertex_buffer) SDL_ReleaseGPUBuffer(device_, m.vertex_buffer);
+        if (m.index_buffer) SDL_ReleaseGPUBuffer(device_, m.index_buffer);
+    }
+    trail_meshes_.clear();
+    trail_rear_ = {pack.rear[0], pack.rear[1], pack.rear[2]};
+    trail_front_ = {pack.front[0], pack.front[1], pack.front[2]};
+    trail_pivot_ = {pack.pivot[0], pack.pivot[1], pack.pivot[2]};
+    trail_swing_pivot_ = {-0.07, 0.453, 0.0};
+    trail_tyre_radius_ = pack.tyre_radius > 0.0f ? pack.tyre_radius : 0.317;
+    for (const auto& sm : pack.submeshes) {
+        if (sm.name.rfind("trail_", 0) != 0) continue;
+        const bool back_cull = (sm.flags & SubmeshData::kFlagBackCull) != 0u;
+        GpuSubmesh gpu_sm = upload_mesh_buffers(
+            sm.name, sm.material_id, sm.vertices, sm.indices, sm.chunks, back_cull, false);
+        trail_meshes_[sm.name] = std::move(gpu_sm);
+    }
+    has_trail_pack_ = (trail_meshes_.find("trail_frame") != trail_meshes_.end() &&
+                       trail_meshes_.find("trail_wheel") != trail_meshes_.end());
+}
+
+bool GpuRenderer::has_vehicle_pack(VehicleId vehicle) const {
+    return (vehicle == VehicleId::Trail) ? has_trail_pack_ : !bike_meshes_.empty();
+}
+
 double GpuRenderer::replace_map_meshes(const MeshPack& pack, bool inject_upload_fail) {
     if (!device_) throw std::runtime_error("GpuRenderer not initialized");
     using Clock = std::chrono::steady_clock;
@@ -1066,82 +1094,139 @@ FrameGpuStats GpuRenderer::render_frame(
 
     ensure_targets(sw_w, sw_h);
 
-    // Compute bicycle & articulated rider limbs pose
+    // Compute bicycle or trail motorcycle pose
+    const bool rider_is_trail = (rider.vehicle == VehicleId::Trail && has_trail_pack_);
     const double pitch = rider.has_terrain_contact ? rider.terrain_contact.pitch : 0.0;
     const Vec3 rpos = {rider.position.x, rider.position.y + 0.004, rider.position.z};
     const Mat4 root = mat4_placement(rpos, rider.lean, -rider.heading, pitch);
-    const double turn = -0.253 * rider.steering;
-    const double spin = -rider.travel / bike_tyre_radius_;
-    const Mat4 fork = mat4_placement(bike_pivot_, 0.0, turn, 0.0);
-    const Mat4 steer = mat4_multiply(fork, mat4_placement({-bike_pivot_.x, -bike_pivot_.y, -bike_pivot_.z}));
-    const Vec3 front_hub = mat4_transform_point(steer, bike_front_);
+    Mat4 trail_chassis = root;
+    Mat4 trail_swing = root;
+    Mat4 fork, steer, body_world = root;
+    Vec3 front_hub{};
+    double turn = 0.0, spin = 0.0;
+    RiderLimbsMesh limbs;
 
-    const RiderLimbsMesh& limbs = limbs_builder_.build(rider, steer);
-    const Mat4 body_world = mat4_multiply(root, limbs.body_pose);
+    auto compute_trail_suspension = [&](const Mat4& base_root, double f_tr, double r_tr, Mat4& out_chassis, Mat4& out_swing) {
+        if (f_tr == 0.0 && r_tr == 0.0) {
+            out_chassis = base_root;
+            out_swing = base_root;
+            return;
+        }
+        const double limit = 0.165 * 0.625;
+        const double drop = clamp(r_tr, -limit, limit);
+        const double s_pitch = std::atan2(drop - clamp(f_tr, -limit, limit), trail_front_.x - trail_rear_.x);
+        const Vec3 axis{trail_rear_.x, trail_rear_.y - drop, 0.0};
+        const Mat4 mount = mat4_multiply(mat4_placement(axis, 0.0, 0.0, s_pitch),
+                                         mat4_placement({-trail_rear_.x, -trail_rear_.y, 0.0}));
+        out_chassis = mat4_multiply(base_root, mount);
+        const double x = trail_swing_pivot_.x - trail_rear_.x;
+        const double y = trail_swing_pivot_.y - trail_rear_.y;
+        const Vec3 mp = mat4_transform_point(mount, trail_swing_pivot_);
+        const double u = mp.x - trail_rear_.x;
+        const double v = mp.y - trail_rear_.y;
+        const double angle = std::atan2(v, u) - std::atan2(y, x);
+        Mat4 arm = mat4_placement(trail_rear_, 0.0, 0.0, angle);
+        const double base_len = std::hypot(x, y);
+        const double ratio = (base_len > 1e-6) ? (std::hypot(u, v) / base_len) : 1.0;
+        arm.m[0] *= static_cast<float>(ratio);
+        arm.m[1] *= static_cast<float>(ratio);
+        arm.m[4] *= static_cast<float>(ratio);
+        arm.m[5] *= static_cast<float>(ratio);
+        out_swing = mat4_multiply(base_root, mat4_multiply(arm, mat4_placement({-trail_rear_.x, -trail_rear_.y, -trail_rear_.z})));
+    };
 
-    const std::uint32_t limb_v_bytes = static_cast<std::uint32_t>(limbs.vertices.size() * sizeof(float));
-    const std::uint32_t limb_i_bytes = static_cast<std::uint32_t>(limbs.indices.size() * sizeof(std::uint32_t));
-    if (limb_v_bytes > 0 && limb_i_bytes > 0) {
-        ensure_dyn_mesh_buffers(limb_vb_, limb_ib_, limb_tb_, limb_vb_cap_, limb_ib_cap_, limb_tb_cap_, limb_v_bytes, limb_i_bytes);
-        void* mapped = SDL_MapGPUTransferBuffer(device_, limb_tb_, true);
-        std::memcpy(mapped, limbs.vertices.data(), limb_v_bytes);
-        std::memcpy(static_cast<char*>(mapped) + limb_v_bytes, limbs.indices.data(), limb_i_bytes);
-        SDL_UnmapGPUTransferBuffer(device_, limb_tb_);
+    if (rider_is_trail) {
+        const double f_tr = rider.has_suspension ? rider.suspension.front.travel : 0.0;
+        const double r_tr = rider.has_suspension ? rider.suspension.rear.travel : 0.0;
+        compute_trail_suspension(root, f_tr, r_tr, trail_chassis, trail_swing);
+        turn = -0.25 * rider.steering;
+        spin = -rider.travel / trail_tyre_radius_;
+        fork = mat4_placement(trail_pivot_, 0.0, turn, 0.0);
+        steer = mat4_multiply(fork, mat4_placement({-trail_pivot_.x, -trail_pivot_.y, -trail_pivot_.z}));
+        front_hub = mat4_transform_point(steer, trail_front_);
+    } else {
+        turn = -0.253 * rider.steering;
+        spin = -rider.travel / bike_tyre_radius_;
+        fork = mat4_placement(bike_pivot_, 0.0, turn, 0.0);
+        steer = mat4_multiply(fork, mat4_placement({-bike_pivot_.x, -bike_pivot_.y, -bike_pivot_.z}));
+        front_hub = mat4_transform_point(steer, bike_front_);
 
-        SDL_GPUCommandBuffer* c = per_stage ? SDL_AcquireGPUCommandBuffer(device_) : cmd;
-        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(c);
-        SDL_GPUTransferBufferLocation src_v{limb_tb_, 0};
-        SDL_GPUBufferRegion dst_v{limb_vb_, 0, limb_v_bytes};
-        SDL_UploadToGPUBuffer(copy, &src_v, &dst_v, true);
-        SDL_GPUTransferBufferLocation src_i{limb_tb_, limb_v_bytes};
-        SDL_GPUBufferRegion dst_i{limb_ib_, 0, limb_i_bytes};
-        SDL_UploadToGPUBuffer(copy, &src_i, &dst_i, true);
-        SDL_EndGPUCopyPass(copy);
-        if (per_stage) stats.limbs_upload_ms = submit_and_wait_ms(c);
+        limbs = limbs_builder_.build(rider, steer);
+        body_world = mat4_multiply(root, limbs.body_pose);
+
+        const std::uint32_t limb_v_bytes = static_cast<std::uint32_t>(limbs.vertices.size() * sizeof(float));
+        const std::uint32_t limb_i_bytes = static_cast<std::uint32_t>(limbs.indices.size() * sizeof(std::uint32_t));
+        if (limb_v_bytes > 0 && limb_i_bytes > 0) {
+            ensure_dyn_mesh_buffers(limb_vb_, limb_ib_, limb_tb_, limb_vb_cap_, limb_ib_cap_, limb_tb_cap_, limb_v_bytes, limb_i_bytes);
+            void* mapped = SDL_MapGPUTransferBuffer(device_, limb_tb_, true);
+            std::memcpy(mapped, limbs.vertices.data(), limb_v_bytes);
+            std::memcpy(static_cast<char*>(mapped) + limb_v_bytes, limbs.indices.data(), limb_i_bytes);
+            SDL_UnmapGPUTransferBuffer(device_, limb_tb_);
+
+            SDL_GPUCommandBuffer* c = per_stage ? SDL_AcquireGPUCommandBuffer(device_) : cmd;
+            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(c);
+            SDL_GPUTransferBufferLocation src_v{limb_tb_, 0};
+            SDL_GPUBufferRegion dst_v{limb_vb_, 0, limb_v_bytes};
+            SDL_UploadToGPUBuffer(copy, &src_v, &dst_v, true);
+            SDL_GPUTransferBufferLocation src_i{limb_tb_, limb_v_bytes};
+            SDL_GPUBufferRegion dst_i{limb_ib_, 0, limb_i_bytes};
+            SDL_UploadToGPUBuffer(copy, &src_i, &dst_i, true);
+            SDL_EndGPUCopyPass(copy);
+            if (per_stage) stats.limbs_upload_ms = submit_and_wait_ms(c);
+        }
     }
 
-    // Optional ghost rider/bike pose & upload
+    // Optional ghost rider/vehicle pose & upload
+    const bool ghost_is_trail = (ghost != nullptr && ghost->vehicle == VehicleId::Trail && has_trail_pack_);
     Mat4 ghost_root, ghost_fork, ghost_steer, ghost_body_world;
     Vec3 ghost_front_hub{};
     double ghost_turn = 0.0, ghost_spin = 0.0;
     std::uint32_t ghost_limb_idx_count = 0;
     if (ghost != nullptr) {
-        Rider gr{};
-        gr.position = ghost->position;
-        gr.heading = ghost->heading;
-        gr.speed = ghost->speed;
-        gr.travel = ghost->travel;
-        gr.steering = ghost->steering;
-        gr.lean = 0.0;
         const Vec3 gpos = {ghost->position.x, ghost->position.y + 0.004, ghost->position.z};
         ghost_root = mat4_placement(gpos, 0.0, -ghost->heading, 0.0);
-        ghost_turn = -0.253 * ghost->steering;
-        ghost_spin = -ghost->travel / bike_tyre_radius_;
-        ghost_fork = mat4_placement(bike_pivot_, 0.0, ghost_turn, 0.0);
-        ghost_steer = mat4_multiply(ghost_fork, mat4_placement({-bike_pivot_.x, -bike_pivot_.y, -bike_pivot_.z}));
-        ghost_front_hub = mat4_transform_point(ghost_steer, bike_front_);
-        const RiderLimbsMesh& glimbs = ghost_limbs_builder_.build(gr, ghost_steer);
-        ghost_body_world = mat4_multiply(ghost_root, glimbs.body_pose);
-        const std::uint32_t gv_bytes = static_cast<std::uint32_t>(glimbs.vertices.size() * sizeof(float));
-        const std::uint32_t gi_bytes = static_cast<std::uint32_t>(glimbs.indices.size() * sizeof(std::uint32_t));
-        if (gv_bytes > 0 && gi_bytes > 0) {
-            ghost_limb_idx_count = static_cast<std::uint32_t>(glimbs.indices.size());
-            ensure_dyn_mesh_buffers(ghost_limb_vb_, ghost_limb_ib_, ghost_limb_tb_,
-                                    ghost_limb_vb_cap_, ghost_limb_ib_cap_, ghost_limb_tb_cap_, gv_bytes, gi_bytes);
-            void* mapped = SDL_MapGPUTransferBuffer(device_, ghost_limb_tb_, true);
-            std::memcpy(mapped, glimbs.vertices.data(), gv_bytes);
-            std::memcpy(static_cast<char*>(mapped) + gv_bytes, glimbs.indices.data(), gi_bytes);
-            SDL_UnmapGPUTransferBuffer(device_, ghost_limb_tb_);
-            SDL_GPUCommandBuffer* c = per_stage ? SDL_AcquireGPUCommandBuffer(device_) : cmd;
-            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(c);
-            SDL_GPUTransferBufferLocation sv{ghost_limb_tb_, 0};
-            SDL_GPUBufferRegion dv{ghost_limb_vb_, 0, gv_bytes};
-            SDL_UploadToGPUBuffer(copy, &sv, &dv, true);
-            SDL_GPUTransferBufferLocation si{ghost_limb_tb_, gv_bytes};
-            SDL_GPUBufferRegion di{ghost_limb_ib_, 0, gi_bytes};
-            SDL_UploadToGPUBuffer(copy, &si, &di, true);
-            SDL_EndGPUCopyPass(copy);
-            if (per_stage) submit_and_wait_ms(c);
+        if (ghost_is_trail) {
+            ghost_turn = -0.25 * ghost->steering;
+            ghost_spin = -ghost->travel / trail_tyre_radius_;
+            ghost_fork = mat4_placement(trail_pivot_, 0.0, ghost_turn, 0.0);
+            ghost_steer = mat4_multiply(ghost_fork, mat4_placement({-trail_pivot_.x, -trail_pivot_.y, -trail_pivot_.z}));
+            ghost_front_hub = mat4_transform_point(ghost_steer, trail_front_);
+        } else {
+            Rider gr{};
+            gr.position = ghost->position;
+            gr.heading = ghost->heading;
+            gr.speed = ghost->speed;
+            gr.travel = ghost->travel;
+            gr.steering = ghost->steering;
+            gr.lean = 0.0;
+            ghost_turn = -0.253 * ghost->steering;
+            ghost_spin = -ghost->travel / bike_tyre_radius_;
+            ghost_fork = mat4_placement(bike_pivot_, 0.0, ghost_turn, 0.0);
+            ghost_steer = mat4_multiply(ghost_fork, mat4_placement({-bike_pivot_.x, -bike_pivot_.y, -bike_pivot_.z}));
+            ghost_front_hub = mat4_transform_point(ghost_steer, bike_front_);
+            const RiderLimbsMesh& glimbs = ghost_limbs_builder_.build(gr, ghost_steer);
+            ghost_body_world = mat4_multiply(ghost_root, glimbs.body_pose);
+            const std::uint32_t gv_bytes = static_cast<std::uint32_t>(glimbs.vertices.size() * sizeof(float));
+            const std::uint32_t gi_bytes = static_cast<std::uint32_t>(glimbs.indices.size() * sizeof(std::uint32_t));
+            if (gv_bytes > 0 && gi_bytes > 0) {
+                ghost_limb_idx_count = static_cast<std::uint32_t>(glimbs.indices.size());
+                ensure_dyn_mesh_buffers(ghost_limb_vb_, ghost_limb_ib_, ghost_limb_tb_,
+                                        ghost_limb_vb_cap_, ghost_limb_ib_cap_, ghost_limb_tb_cap_, gv_bytes, gi_bytes);
+                void* mapped = SDL_MapGPUTransferBuffer(device_, ghost_limb_tb_, true);
+                std::memcpy(mapped, glimbs.vertices.data(), gv_bytes);
+                std::memcpy(static_cast<char*>(mapped) + gv_bytes, glimbs.indices.data(), gi_bytes);
+                SDL_UnmapGPUTransferBuffer(device_, ghost_limb_tb_);
+                SDL_GPUCommandBuffer* c = per_stage ? SDL_AcquireGPUCommandBuffer(device_) : cmd;
+                SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(c);
+                SDL_GPUTransferBufferLocation sv{ghost_limb_tb_, 0};
+                SDL_GPUBufferRegion dv{ghost_limb_vb_, 0, gv_bytes};
+                SDL_UploadToGPUBuffer(copy, &sv, &dv, true);
+                SDL_GPUTransferBufferLocation si{ghost_limb_tb_, gv_bytes};
+                SDL_GPUBufferRegion di{ghost_limb_ib_, 0, gi_bytes};
+                SDL_UploadToGPUBuffer(copy, &si, &di, true);
+                SDL_EndGPUCopyPass(copy);
+                if (per_stage) submit_and_wait_ms(c);
+            }
         }
     }
 
@@ -1275,7 +1360,9 @@ FrameGpuStats GpuRenderer::render_frame(
     const Vec3 fwd_dir{std::cos(rider.heading), 0.0, std::sin(rider.heading)};
     const float brake_k = static_cast<float>(clamp(rider.brake, 0.0, 1.0));
     if (rain_light_level > 0.01f && glow_count < 6) {
-        const Vec3 front_lamp = mat4_transform_point(root, {0.559, 1.002, 0.0});
+        const Vec3 front_lamp = rider_is_trail
+            ? mat4_transform_point(mat4_multiply(trail_chassis, fork), {0.595 - trail_pivot_.x, 0.822 - trail_pivot_.y, 0.0})
+            : mat4_transform_point(root, {0.559, 1.002, 0.0});
         glow.light_site[glow_count][0] = static_cast<float>(front_lamp.x);
         glow.light_site[glow_count][1] = static_cast<float>(front_lamp.y);
         glow.light_site[glow_count][2] = static_cast<float>(front_lamp.z);
@@ -1289,7 +1376,9 @@ FrameGpuStats GpuRenderer::render_frame(
     }
     const float rear_strength = std::max(rain_light_level, brake_k * 0.78f);
     if (rear_strength > 0.01f && glow_count < 6) {
-        const Vec3 rear_lamp = mat4_transform_point(root, {-0.435, 0.872, 0.0});
+        const Vec3 rear_lamp = rider_is_trail
+            ? mat4_transform_point(trail_chassis, {-0.60, 0.662, 0.0})
+            : mat4_transform_point(root, {-0.435, 0.872, 0.0});
         glow.light_site[glow_count][0] = static_cast<float>(rear_lamp.x);
         glow.light_site[glow_count][1] = static_cast<float>(rear_lamp.y);
         glow.light_site[glow_count][2] = static_cast<float>(rear_lamp.z);
@@ -1388,24 +1477,41 @@ FrameGpuStats GpuRenderer::render_frame(
                 stats.tris_shadow += idx_count / 3;
             };
 
-            if (auto it = bike_meshes_.find("bike_frame"); it != bike_meshes_.end()) {
-                draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, it->second.back_cull, root);
-            }
-            if (auto it = bike_meshes_.find("bike_body"); it != bike_meshes_.end()) {
-                draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, it->second.back_cull, body_world);
-            }
-            if (auto it = bike_meshes_.find("bike_steering"); it != bike_meshes_.end()) {
-                draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, it->second.back_cull, mat4_multiply(root, fork));
-            }
-            if (auto it = bike_meshes_.find("bike_fork_lower"); it != bike_meshes_.end()) {
-                draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, it->second.back_cull, mat4_multiply(root, fork));
-            }
-            if (auto it = bike_meshes_.find("bike_wheel"); it != bike_meshes_.end()) {
-                draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, false, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)));
-                draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, false, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)));
-            }
-            if (limb_vb_ && limb_ib_ && !limbs.indices.empty()) {
-                draw_one(limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), false, root);
+            if (rider_is_trail) {
+                if (auto it = trail_meshes_.find("trail_frame"); it != trail_meshes_.end())
+                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, it->second.back_cull, trail_chassis);
+                if (auto it = trail_meshes_.find("trail_body"); it != trail_meshes_.end())
+                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, it->second.back_cull, trail_chassis);
+                if (auto it = trail_meshes_.find("trail_steering"); it != trail_meshes_.end())
+                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, it->second.back_cull, mat4_multiply(trail_chassis, fork));
+                if (auto it = trail_meshes_.find("trail_fork_lower"); it != trail_meshes_.end())
+                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, it->second.back_cull, mat4_multiply(root, fork));
+                if (auto it = trail_meshes_.find("trail_swing"); it != trail_meshes_.end())
+                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, it->second.back_cull, trail_swing);
+                if (auto it = trail_meshes_.find("trail_wheel"); it != trail_meshes_.end()) {
+                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, false, mat4_multiply(root, mat4_placement(trail_rear_, 0.0, 0.0, spin)));
+                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, false, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)));
+                }
+            } else {
+                if (auto it = bike_meshes_.find("bike_frame"); it != bike_meshes_.end()) {
+                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, it->second.back_cull, root);
+                }
+                if (auto it = bike_meshes_.find("bike_body"); it != bike_meshes_.end()) {
+                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, it->second.back_cull, body_world);
+                }
+                if (auto it = bike_meshes_.find("bike_steering"); it != bike_meshes_.end()) {
+                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, it->second.back_cull, mat4_multiply(root, fork));
+                }
+                if (auto it = bike_meshes_.find("bike_fork_lower"); it != bike_meshes_.end()) {
+                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, it->second.back_cull, mat4_multiply(root, fork));
+                }
+                if (auto it = bike_meshes_.find("bike_wheel"); it != bike_meshes_.end()) {
+                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, false, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)));
+                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, false, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)));
+                }
+                if (limb_vb_ && limb_ib_ && !limbs.indices.empty()) {
+                    draw_one(limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), false, root);
+                }
             }
             if (draw_external) {
                 for (const auto& m : external_meshes_) {
@@ -1595,24 +1701,41 @@ FrameGpuStats GpuRenderer::render_frame(
     };
 
     auto draw_dynamic_actors = [&](SDL_GPUCommandBuffer* c, SDL_GPURenderPass* pass, SDL_GPUGraphicsPipeline*& bound) {
-        if (auto it = bike_meshes_.find("bike_frame"); it != bike_meshes_.end()) {
-            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, root, bike_paint_rgb);
-        }
-        if (auto it = bike_meshes_.find("bike_body"); it != bike_meshes_.end()) {
-            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.55f, 0.0f, body_world, nullptr);
-        }
-        if (auto it = bike_meshes_.find("bike_steering"); it != bike_meshes_.end()) {
-            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(root, fork), bike_paint_rgb);
-        }
-        if (auto it = bike_meshes_.find("bike_fork_lower"); it != bike_meshes_.end()) {
-            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(root, fork), bike_paint_rgb);
-        }
-        if (auto it = bike_meshes_.find("bike_wheel"); it != bike_meshes_.end()) {
-            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)), nullptr);
-            draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)), nullptr);
-        }
-        if (limb_vb_ && limb_ib_ && !limbs.indices.empty()) {
-            draw_dynamic_one(c, pass, bound, limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), 5, false, 0.55f, 0.0f, root, nullptr);
+        if (rider_is_trail) {
+            if (auto it = trail_meshes_.find("trail_frame"); it != trail_meshes_.end())
+                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, trail_chassis, nullptr);
+            if (auto it = trail_meshes_.find("trail_body"); it != trail_meshes_.end())
+                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.55f, 0.0f, trail_chassis, nullptr);
+            if (auto it = trail_meshes_.find("trail_steering"); it != trail_meshes_.end())
+                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(trail_chassis, fork), nullptr);
+            if (auto it = trail_meshes_.find("trail_fork_lower"); it != trail_meshes_.end())
+                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(root, fork), nullptr);
+            if (auto it = trail_meshes_.find("trail_swing"); it != trail_meshes_.end())
+                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, trail_swing, nullptr);
+            if (auto it = trail_meshes_.find("trail_wheel"); it != trail_meshes_.end()) {
+                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(trail_rear_, 0.0, 0.0, spin)), nullptr);
+                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)), nullptr);
+            }
+        } else {
+            if (auto it = bike_meshes_.find("bike_frame"); it != bike_meshes_.end()) {
+                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, root, bike_paint_rgb);
+            }
+            if (auto it = bike_meshes_.find("bike_body"); it != bike_meshes_.end()) {
+                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.55f, 0.0f, body_world, nullptr);
+            }
+            if (auto it = bike_meshes_.find("bike_steering"); it != bike_meshes_.end()) {
+                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(root, fork), bike_paint_rgb);
+            }
+            if (auto it = bike_meshes_.find("bike_fork_lower"); it != bike_meshes_.end()) {
+                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(root, fork), bike_paint_rgb);
+            }
+            if (auto it = bike_meshes_.find("bike_wheel"); it != bike_meshes_.end()) {
+                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)), nullptr);
+                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)), nullptr);
+            }
+            if (limb_vb_ && limb_ib_ && !limbs.indices.empty()) {
+                draw_dynamic_one(c, pass, bound, limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), 5, false, 0.55f, 0.0f, root, nullptr);
+            }
         }
         if (draw_external) {
             for (const auto& m : external_meshes_) {
@@ -1642,20 +1765,37 @@ FrameGpuStats GpuRenderer::render_frame(
             emit_one(gate_vb_, gate_ib_, gate_idx_count, 9.0f, ident);
         }
         if (ghost != nullptr) {
-            if (auto it = bike_meshes_.find("bike_frame"); it != bike_meshes_.end())
-                emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, ghost_root);
-            if (auto it = bike_meshes_.find("bike_body"); it != bike_meshes_.end())
-                emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, ghost_body_world);
-            if (auto it = bike_meshes_.find("bike_steering"); it != bike_meshes_.end())
-                emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, ghost_steer));
-            if (auto it = bike_meshes_.find("bike_fork_lower"); it != bike_meshes_.end())
-                emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, ghost_fork));
-            if (auto it = bike_meshes_.find("bike_wheel"); it != bike_meshes_.end()) {
-                emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, mat4_placement(bike_rear_, 0.0, 0.0, ghost_spin)));
-                emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, mat4_placement(ghost_front_hub, 0.0, ghost_turn, ghost_spin)));
-            }
-            if (ghost_limb_idx_count > 0 && ghost_limb_vb_ && ghost_limb_ib_) {
-                emit_one(ghost_limb_vb_, ghost_limb_ib_, ghost_limb_idx_count, 8.0f, ghost_root);
+            if (ghost_is_trail) {
+                if (auto it = trail_meshes_.find("trail_frame"); it != trail_meshes_.end())
+                    emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, ghost_root);
+                if (auto it = trail_meshes_.find("trail_body"); it != trail_meshes_.end())
+                    emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, ghost_root);
+                if (auto it = trail_meshes_.find("trail_steering"); it != trail_meshes_.end())
+                    emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, ghost_fork));
+                if (auto it = trail_meshes_.find("trail_fork_lower"); it != trail_meshes_.end())
+                    emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, ghost_fork));
+                if (auto it = trail_meshes_.find("trail_swing"); it != trail_meshes_.end())
+                    emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, ghost_root);
+                if (auto it = trail_meshes_.find("trail_wheel"); it != trail_meshes_.end()) {
+                    emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, mat4_placement(trail_rear_, 0.0, 0.0, ghost_spin)));
+                    emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, mat4_placement(ghost_front_hub, 0.0, ghost_turn, ghost_spin)));
+                }
+            } else {
+                if (auto it = bike_meshes_.find("bike_frame"); it != bike_meshes_.end())
+                    emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, ghost_root);
+                if (auto it = bike_meshes_.find("bike_body"); it != bike_meshes_.end())
+                    emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, ghost_body_world);
+                if (auto it = bike_meshes_.find("bike_steering"); it != bike_meshes_.end())
+                    emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, ghost_steer));
+                if (auto it = bike_meshes_.find("bike_fork_lower"); it != bike_meshes_.end())
+                    emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, ghost_fork));
+                if (auto it = bike_meshes_.find("bike_wheel"); it != bike_meshes_.end()) {
+                    emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, mat4_placement(bike_rear_, 0.0, 0.0, ghost_spin)));
+                    emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, mat4_placement(ghost_front_hub, 0.0, ghost_turn, ghost_spin)));
+                }
+                if (ghost_limb_idx_count > 0 && ghost_limb_vb_ && ghost_limb_ib_) {
+                    emit_one(ghost_limb_vb_, ghost_limb_ib_, ghost_limb_idx_count, 8.0f, ghost_root);
+                }
             }
         }
     };
@@ -2010,6 +2150,12 @@ void GpuRenderer::shutdown() {
         if (m.index_buffer) SDL_ReleaseGPUBuffer(device_, m.index_buffer);
     }
     bike_meshes_.clear();
+    for (auto& [_, m] : trail_meshes_) {
+        if (m.vertex_buffer) SDL_ReleaseGPUBuffer(device_, m.vertex_buffer);
+        if (m.index_buffer) SDL_ReleaseGPUBuffer(device_, m.index_buffer);
+    }
+    trail_meshes_.clear();
+    has_trail_pack_ = false;
     release_external_meshes();
     if (limb_vb_) { SDL_ReleaseGPUBuffer(device_, limb_vb_); limb_vb_ = nullptr; }
     if (limb_ib_) { SDL_ReleaseGPUBuffer(device_, limb_ib_); limb_ib_ = nullptr; }

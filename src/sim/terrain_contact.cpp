@@ -101,8 +101,9 @@ bool crosses_terrain_step(
 
 TerrainContact step_terrain_contact(const TerrainContactStepInput& step, const SimParams& params) {
     const auto& rules = params.terrain_contact;
-    const double rear_axle = rules.bike_axles[0];
-    const double front_axle = rules.bike_axles[1];
+    const auto& axles = params.axles_for(step.vehicle);
+    const double rear_axle = axles[0];
+    const double front_axle = axles[1];
     const double dx = std::cos(step.heading);
     const double dz = std::sin(step.heading);
     const double rear_x = step.x + dx * rear_axle;

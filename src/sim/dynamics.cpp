@@ -35,7 +35,7 @@ void release_grip(Rider& b, const SimParams& params) {
     b.slip = 0.0;
     b.yaw_rate = 0.0;
     b.grip_load = 0.0;
-    b.front_load = params.bike_chassis.front;
+    b.front_load = params.chassis_for(b.vehicle).front;
     b.has_front_load = true;
 }
 
@@ -79,8 +79,8 @@ double brake_at_axle(
 
 double trail_power(const Rider& b, bool loose, double power) {
     const double throttle = b.throttle * clamp((std::abs(b.steering) - 0.27) * 1.65, 0.0, 1.0);
-    const double boost = b.power_slip * 3.6;
-    const double excess = !loose ? 0.0 : clamp(power - 0.72, 0.0, 0.35);
+    const double boost = (b.skill == "rocket") ? 0.83 : (b.power_slip * 3.6);
+    const double excess = (b.vehicle == VehicleId::Bike && !loose) ? 0.0 : clamp(power - 0.72, 0.0, 0.35);
     return throttle * clamp(boost + excess, 0.0, 1.0) * (loose ? 1.0 : 0.48);
 }
 
@@ -93,10 +93,26 @@ double air_angle(double angle, double active, double held, double step, double l
 
 } // namespace
 
-double transmission(const Rider& rider, double dt, const SimParams& params) {
-    (void)dt;
-    (void)params;
-    return 1.0 - 0.12 * clamp((rider.cadence - 160.0) / 65.0, 0.0, 1.0);
+double transmission(Rider& rider, double dt, const SimParams& params) {
+    const double speed = std::abs(rider.speed);
+    if (rider.vehicle == VehicleId::Bike) {
+        return 1.0 - 0.12 * clamp((rider.cadence - 160.0) / 65.0, 0.0, 1.0);
+    }
+    const auto& rules = params.traction;
+    const int gear = rider.gear;
+    rider.shift = std::max(0.0, rider.shift - dt);
+    if (rider.shift == 0.0) {
+        const bool up = (gear + 1 < static_cast<int>(rules.gears.size())) && (speed > rules.gears[static_cast<std::size_t>(gear + 1)]);
+        const bool down = (gear > 0) && (speed < rules.gears[static_cast<std::size_t>(gear)] - rules.downshift_gap);
+        rider.gear = gear + (up ? 1 : 0) - (down ? 1 : 0);
+        if (rider.gear != gear) rider.shift = rules.shift_time;
+    }
+    const double next_gear_speed = (rider.gear + 1 < static_cast<int>(rules.gears.size()))
+        ? rules.gears[static_cast<std::size_t>(rider.gear + 1)]
+        : 23.0;
+    const double revs = clamp((speed + (rider.skill == "downshift" ? 2.2 : 0.0)) / next_gear_speed, 0.0, 1.0);
+    rider.rpm = 1300.0 + 8200.0 * revs;
+    return (1.0 - 0.12 * (1.0 - revs) * (1.0 - revs)) * (rider.shift > 0.0 ? 0.6 : 1.0);
 }
 
 void begin_flight(Rider& rider, bool gas, bool brake, double steer) {
@@ -131,8 +147,8 @@ SuspensionState& update_suspension(
         rider.suspension = SuspensionState{};
         rider.has_suspension = true;
     }
-    const auto& profile = params.bike_suspension;
-    const auto& car = params.bike_chassis;
+    const auto& profile = params.suspension_for(rider.vehicle);
+    const auto& car = params.chassis_for(rider.vehicle);
     const auto& ar = params.axle_rules;
     const double scale = (spring_type == "soft") ? ar.soft_rate : (spring_type == "stiff" ? ar.stiff_rate : 1.0);
     const double current_front_load = rider.has_front_load ? rider.front_load : car.front;
@@ -164,12 +180,12 @@ double axle_braking(
     const SimParams& params) {
     const auto& assist = params.assist_for(mode);
     const auto& ar = params.axle_rules;
-    const double load = rider.has_front_load ? rider.front_load : params.bike_chassis.front;
+    const double load = rider.has_front_load ? rider.front_load : params.chassis_for(rider.vehicle).front;
     const double lateral = std::abs(rider.lateral_force);
     const double balance = (front_loaded && rear_loaded && mode != RideMode::Standard)
         ? 1.0 - ramp_range(rider.brake, ar.balance_limit, 1.0)
         : 0.0;
-    const double bias = mix(params.bike_suspension.brake_bias, load, balance);
+    const double bias = mix(params.suspension_for(rider.vehicle).brake_bias, load, balance);
     const double front = brake_at_axle(state.front, demand * bias, front_loaded ? load : 0.0, front_grip, lateral, assist.brake_lock, ar);
     const double rear = brake_at_axle(state.rear, demand * (1.0 - bias), rear_loaded ? (1.0 - load) : 0.0, rear_grip, lateral, assist.brake_lock, ar);
     return mix(demand, front + rear, assist.grip_blend * clamp(rider.speed / 2.0, 0.0, 1.0));
@@ -178,12 +194,13 @@ double axle_braking(
 void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& params) {
     const double dt = s.dt;
     const double v = s.velocity;
-    const auto& car = params.bike_chassis;
+    const auto& car = params.chassis_for(b.vehicle);
     const auto& assist = params.assist_for(s.ride_mode);
     const auto& ar = params.axle_rules;
     const auto& rules = params.traction;
-    const double back = params.terrain_contact.bike_axles[0];
-    const double front = params.terrain_contact.bike_axles[1];
+    const auto& axles = params.axles_for(b.vehicle);
+    const double back = axles[0];
+    const double front = axles[1];
     const double wheelbase = front - back;
 
     if (b.crash_time != 0.0) {

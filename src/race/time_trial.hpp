@@ -46,6 +46,7 @@ struct GhostPose {
     double speed = 0.0;
     double travel = 0.0;
     double steering = 0.0;
+    VehicleId vehicle = VehicleId::Bike;
 };
 
 struct RunRecord {
@@ -53,6 +54,7 @@ struct RunRecord {
     std::string campus;
     std::string budget_class;
     std::string weather;
+    VehicleId vehicle = VehicleId::Bike;
     BikeParts parts;
     double time_ms = 0.0;
     std::vector<double> splits_ms;
@@ -106,6 +108,8 @@ struct RouteLibraryEntry {
 class TimeTrialSession {
 public:
     void set_save_root(const std::string& root) { save_root_ = root; }
+    void set_vehicle(VehicleId v) { active_vehicle_ = v; }
+    VehicleId active_vehicle() const { return active_vehicle_; }
     const std::string& save_root() const { return save_root_; }
 
     TrialPhase phase() const { return phase_; }
@@ -160,6 +164,7 @@ public:
     bool delete_custom_route(const std::string& campus, const std::string& route_id);
 
     std::string record_path_for(const CustomRoute& route, BudgetClass budget_cls, const std::string& weather) const;
+    std::string record_path_for(const CustomRoute& route, BudgetClass budget_cls, const std::string& weather, VehicleId vehicle) const;
     std::string route_path_for(const CustomRoute& route) const;
 
 private:
@@ -173,6 +178,7 @@ private:
     Vec3 ws_start_pos_;
     double ws_start_heading_ = 0.0;
 
+    VehicleId active_vehicle_ = VehicleId::Bike;
     BudgetClass active_budget_ = BudgetClass::Open;
     std::string active_weather_ = "day";
     BikeParts active_parts_;

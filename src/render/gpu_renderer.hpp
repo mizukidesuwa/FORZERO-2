@@ -78,6 +78,8 @@ public:
 
     void set_external_model(const ExternalModel& model);
     void clear_external_model();
+    void load_vehicle_pack(VehicleId vehicle, const MeshPack& pack);
+    bool has_vehicle_pack(VehicleId vehicle) const;
 
     // Atomically replaces static map meshes & lamp sites; rolls back partial uploads on failure.
     double replace_map_meshes(const MeshPack& pack, bool inject_upload_fail = false);
@@ -161,8 +163,16 @@ private:
     Vec3 bike_pivot_;
     double bike_tyre_radius_ = 0.347;
 
+    Vec3 trail_rear_{-0.68, 0.317, 0.0};
+    Vec3 trail_front_{0.751, 0.317, 0.0};
+    Vec3 trail_pivot_{0.48, 0.67, 0.0};
+    Vec3 trail_swing_pivot_{-0.07, 0.453, 0.0};
+    double trail_tyre_radius_ = 0.317;
+    bool has_trail_pack_ = false;
+
     std::vector<GpuSubmesh> static_meshes_;
     std::unordered_map<std::string, GpuSubmesh> bike_meshes_;
+    std::unordered_map<std::string, GpuSubmesh> trail_meshes_;
     std::vector<GpuSubmesh> external_meshes_;
     std::vector<Vec3> lamp_sites_;
 

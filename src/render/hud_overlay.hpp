@@ -49,6 +49,12 @@ struct HudState {
     double speed_kmh = 0.0;
     double energy01 = 1.0;
     bool sprinting = false;
+    VehicleId vehicle = VehicleId::Bike;
+    int gear = 0;
+    double rpm = 1300.0;
+    bool skill_active = false;
+    std::string skill_label;
+    bool boost_locked = false;
 
     BikeParts parts;
     BudgetClass budget_class = BudgetClass::Open;

@@ -55,7 +55,13 @@ public:
         bool is_rain,
         double brake,
         bool sprinting,
-        bool coasting = false);
+        bool coasting = false,
+        bool is_trail = false,
+        double rpm = 1300.0,
+        int gear = 0,
+        bool skill_active = false,
+        double slip = 0.0,
+        double throttle = 0.0);
 
 private:
     struct SoundClip {

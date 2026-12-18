@@ -93,22 +93,32 @@ SimParams load_sim_params(const std::string& params_json_path) {
 
     // controls
     const auto& ctrl = root.at("controls");
-    const auto& h = ctrl.at("vehicleHandling").at("bike");
-    p.bike_handling.speed_norm = h.at("speedNorm").as_number();
-    p.bike_handling.steer_rate_low = h.at("steerRateLow").as_number();
-    p.bike_handling.steer_rate_high = h.at("steerRateHigh").as_number();
-    p.bike_handling.center_rate_low = h.at("centerRateLow").as_number();
-    p.bike_handling.center_rate_high = h.at("centerRateHigh").as_number();
-    p.bike_handling.yaw_low = h.at("yawLow").as_number();
-    p.bike_handling.yaw_high = h.at("yawHigh").as_number();
-    p.bike_handling.yaw_gain = h.at("yawGain").as_number();
-    p.bike_handling.lean_gain = h.at("leanGain").as_number();
-    p.bike_handling.max_lean = h.at("maxLean").as_number();
-    p.bike_handling.lean_gravity = h.at("leanGravity").as_number();
-    p.bike_handling.brake_base = h.at("brakeBase").as_number();
-    p.bike_handling.wind_gust_scale = h.at("windGustScale").as_number();
-    p.bike_handling.flip_yaw_scale = h.at("flipYawScale").as_number();
-    p.bike_handling.flip_lean_scale = h.at("flipLeanScale").as_number();
+    auto parse_handling = [](const JsonValue& h) {
+        VehicleHandling vh;
+        vh.speed_norm = h.at("speedNorm").as_number();
+        vh.steer_rate_low = h.at("steerRateLow").as_number();
+        vh.steer_rate_high = h.at("steerRateHigh").as_number();
+        vh.center_rate_low = h.at("centerRateLow").as_number();
+        vh.center_rate_high = h.at("centerRateHigh").as_number();
+        vh.yaw_low = h.at("yawLow").as_number();
+        vh.yaw_high = h.at("yawHigh").as_number();
+        vh.yaw_gain = h.at("yawGain").as_number();
+        vh.lean_gain = h.at("leanGain").as_number();
+        vh.max_lean = h.at("maxLean").as_number();
+        vh.lean_gravity = h.at("leanGravity").as_number();
+        vh.brake_base = h.at("brakeBase").as_number();
+        vh.wind_gust_scale = h.at("windGustScale").as_number();
+        vh.flip_yaw_scale = h.at("flipYawScale").as_number();
+        vh.flip_lean_scale = h.at("flipLeanScale").as_number();
+        return vh;
+    };
+    const auto& vh_map = ctrl.at("vehicleHandling");
+    p.bike_handling = parse_handling(vh_map.at("bike"));
+    if (vh_map.has("trail")) {
+        p.trail_handling = parse_handling(vh_map.at("trail"));
+    } else {
+        p.trail_handling = {23.0, 14.8, 8.2, 19.0, 14.8, 1.82, 1.12, 12.8, 7.4, 0.628, 12.5, 8.8, 0.80, 0.62, 0.70};
+    }
 
     const auto& cp = ctrl.at("corneringPhysics");
     p.cornering.flip_lean_floor = cp.at("flipLeanFloor").as_number();
@@ -174,21 +184,41 @@ SimParams load_sim_params(const std::string& params_json_path) {
 
     // dynamics
     const auto& dyn = root.at("dynamics");
-    const auto& ch = dyn.at("chassis").at("bike");
-    p.bike_chassis.mass = ch.at("mass").as_number();
-    p.bike_chassis.front = ch.at("front").as_number();
-    p.bike_chassis.cog = ch.at("cog").as_number();
-    p.bike_chassis.pivot = ch.at("pivot").as_number();
-    p.bike_chassis.response = ch.at("response").as_number();
-    p.bike_chassis.slide = ch.at("slide").as_number();
-    p.bike_chassis.wheelie = ch.at("wheelie").as_number();
-    p.bike_chassis.stop = ch.at("stop").as_number();
+    auto parse_chassis = [](const JsonValue& ch) {
+        ChassisParams out;
+        out.mass = ch.at("mass").as_number();
+        out.front = ch.at("front").as_number();
+        out.cog = ch.at("cog").as_number();
+        out.pivot = ch.at("pivot").as_number();
+        out.response = ch.at("response").as_number();
+        out.slide = ch.at("slide").as_number();
+        out.wheelie = ch.at("wheelie").as_number();
+        out.stop = ch.at("stop").as_number();
+        return out;
+    };
+    const auto& ch_map = dyn.at("chassis");
+    p.bike_chassis = parse_chassis(ch_map.at("bike"));
+    if (ch_map.has("trail")) {
+        p.trail_chassis = parse_chassis(ch_map.at("trail"));
+    } else {
+        p.trail_chassis = {168.0, 0.46, 0.72, 0.52, 12.0, 1.0, 7.6, 8.3};
+    }
 
-    const auto& su = dyn.at("suspension").at("bike");
-    p.bike_suspension.travel = su.at("travel").as_number();
-    p.bike_suspension.omega = su.at("omega").as_number();
-    p.bike_suspension.damping = su.at("damping").as_number();
-    p.bike_suspension.brake_bias = su.at("brakeBias").as_number();
+    auto parse_suspension = [](const JsonValue& su) {
+        SuspensionParams out;
+        out.travel = su.at("travel").as_number();
+        out.omega = su.at("omega").as_number();
+        out.damping = su.at("damping").as_number();
+        out.brake_bias = su.at("brakeBias").as_number();
+        return out;
+    };
+    const auto& su_map = dyn.at("suspension");
+    p.bike_suspension = parse_suspension(su_map.at("bike"));
+    if (su_map.has("trail")) {
+        p.trail_suspension = parse_suspension(su_map.at("trail"));
+    } else {
+        p.trail_suspension = {0.165, 25.0, 0.64, 0.73};
+    }
 
     const auto& ra = dyn.at("rideAssists");
     p.assist_standard = parse_assist(ra.at("standard"));
@@ -228,6 +258,14 @@ SimParams load_sim_params(const std::string& params_json_path) {
     p.traction.capacitor_charge = tr.at("capacitorCharge").as_number();
     p.traction.gravity_lift = tr.at("gravityLift").as_number();
     p.traction.engine_brake = tr.at("engineBrake").as_number();
+    if (tr.has("gears")) {
+        const auto& ga = tr.at("gears").as_array();
+        for (std::size_t i = 0; i < std::min<std::size_t>(ga.size(), p.traction.gears.size()); ++i) {
+            p.traction.gears[i] = ga[i].as_number();
+        }
+    }
+    p.traction.shift_time = tr.number_or("shiftTime", p.traction.shift_time);
+    p.traction.downshift_gap = tr.number_or("downshiftGap", p.traction.downshift_gap);
     p.traction.wind_push = tr.at("windPush").as_number();
     p.traction.reverse_response = tr.at("reverseResponse").as_number();
     p.traction.max_slide = tr.at("maxSlide").as_number();
@@ -310,8 +348,13 @@ SimParams load_sim_params(const std::string& params_json_path) {
     p.terrain_step.max_grass_uphill_grade = ts.at("maxGrassUphillGrade").as_number();
 
     const auto& tc = surf.at("terrainContactRules");
-    const auto& ba = tc.at("axles").at("bike").as_array();
+    const auto& axles_map = tc.at("axles");
+    const auto& ba = axles_map.at("bike").as_array();
     p.terrain_contact.bike_axles = {ba[0].as_number(), ba[1].as_number()};
+    if (axles_map.has("trail")) {
+        const auto& ta = axles_map.at("trail").as_array();
+        p.terrain_contact.trail_axles = {ta[0].as_number(), ta[1].as_number()};
+    }
     p.terrain_contact.gravity = tc.at("gravity").as_number();
     p.terrain_contact.pitch_rate = tc.at("pitchRate").as_number();
     p.terrain_contact.max_pitch = tc.at("maxPitch").as_number();
@@ -340,6 +383,30 @@ SimParams load_sim_params(const std::string& params_json_path) {
 
     // skillPhysics
     const auto& sk = root.at("skillPhysics");
+    if (sk.has("rocket")) {
+        const auto& rk = sk.at("rocket");
+        p.rocket_skill.boost_time = rk.at("boostTime").as_number();
+        p.rocket_skill.cooldown_time = rk.at("cooldownTime").as_number();
+        p.rocket_skill.force = rk.at("force").as_number();
+        p.rocket_skill.limit = rk.at("limit").as_number();
+    }
+    if (sk.has("trail")) {
+        const auto& tk = sk.at("trail");
+        p.trail_skill.min_speed = tk.at("minSpeed").as_number();
+        p.trail_skill.min_energy = tk.at("minEnergy").as_number();
+        p.trail_skill.rearm_energy = tk.at("rearmEnergy").as_number();
+        p.trail_skill.drain = tk.at("drain").as_number();
+        p.trail_skill.recovery = tk.at("recovery").as_number();
+        p.trail_skill.mid_force = tk.at("midForce").as_number();
+        p.trail_skill.high_force = tk.at("highForce").as_number();
+        p.trail_skill.mid_band_start = tk.at("midBandStart").as_number();
+        p.trail_skill.mid_band_end = tk.at("midBandEnd").as_number();
+        p.trail_skill.boost_limit_bonus = tk.at("boostLimitBonus").as_number();
+        p.trail_skill.boost_decay_rate = tk.at("boostDecayRate").as_number();
+        p.trail_skill.lateral_load_start = tk.at("lateralLoadStart").as_number();
+        p.trail_skill.lateral_load_full = tk.at("lateralLoadFull").as_number();
+        p.trail_skill.power_slip_max = tk.at("powerSlipMax").as_number();
+    }
     const auto& bs = sk.at("bicycleSprint");
     p.bicycle_sprint.min_speed = bs.at("minSpeed").as_number();
     p.bicycle_sprint.min_energy = bs.at("minEnergy").as_number();

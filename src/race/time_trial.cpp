@@ -99,6 +99,7 @@ std::optional<GhostPose> sample_ghost_at(
     out.speed = mix(a.speed, b.speed, f);
     out.travel = mix(a.travel, b.travel, f);
     out.steering = mix(a.steering, b.steering, f);
+    out.vehicle = record.vehicle;
     return out;
 }
 
@@ -229,6 +230,7 @@ bool save_record_json(const RunRecord& rec, const std::string& path) {
         << "  \"campus\": \"" << json_escape(rec.campus) << "\",\n"
         << "  \"budgetClass\": \"" << json_escape(rec.budget_class) << "\",\n"
         << "  \"weather\": \"" << json_escape(rec.weather) << "\",\n"
+        << "  \"vehicle\": \"" << vehicle_id_name(rec.vehicle) << "\",\n"
         << "  \"parts\": {\"tyres\":\"" << json_escape(rec.parts.tyres)
         << "\",\"gears\":\"" << json_escape(rec.parts.gears)
         << "\",\"brakes\":\"" << json_escape(rec.parts.brakes)
@@ -259,6 +261,7 @@ std::optional<RunRecord> load_record_json(const std::string& path) {
         rec.campus = root.at("campus").as_string();
         rec.budget_class = root.at("budgetClass").as_string();
         rec.weather = root.at("weather").as_string();
+        rec.vehicle = parse_vehicle_id(root.string_or("vehicle", "bike"));
         const auto& pj = root.at("parts");
         rec.parts.tyres = pj.at("tyres").as_string();
         rec.parts.gears = pj.at("gears").as_string();
@@ -290,8 +293,14 @@ std::string TimeTrialSession::route_path_for(const CustomRoute& route) const {
 
 std::string TimeTrialSession::record_path_for(
     const CustomRoute& route, BudgetClass budget_cls, const std::string& weather) const {
+    return record_path_for(route, budget_cls, weather, active_vehicle_);
+}
+
+std::string TimeTrialSession::record_path_for(
+    const CustomRoute& route, BudgetClass budget_cls, const std::string& weather, VehicleId vehicle) const {
+    const std::string vtag = (vehicle == VehicleId::Trail) ? "_trail_" : "_";
     const std::string fname =
-        route.campus + "_" + route.id + "_" + budget_class_name(budget_cls) + "_" + weather + ".json";
+        route.campus + "_" + route.id + vtag + budget_class_name(budget_cls) + "_" + weather + ".json";
     return (fs::path(save_root_) / "records" / fname).string();
 }
 
@@ -494,6 +503,7 @@ TrialStepEvent TimeTrialSession::step(
                 run.campus = route_.campus;
                 run.budget_class = budget_class_name(active_budget_);
                 run.weather = active_weather_;
+                run.vehicle = active_vehicle_;
                 run.parts = active_parts_;
                 run.time_ms = hit_ms;
                 run.splits_ms = splits_ms_;

@@ -41,7 +41,7 @@ struct WheelDynamicsStep {
     bool boosting = false;
 };
 
-double transmission(const Rider& rider, double dt, const SimParams& params);
+double transmission(Rider& rider, double dt, const SimParams& params);
 void begin_flight(Rider& rider, bool gas, bool brake, double steer);
 void recover_impact(Rider& rider, double retained, const SimParams& params);
 void clear_motion(Rider& rider, const SimParams& params);

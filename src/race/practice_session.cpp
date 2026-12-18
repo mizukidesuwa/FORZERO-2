@@ -168,6 +168,7 @@ void PracticeSession::rebuild_practice_ghost_and_meta(MapWorldQuery& world, cons
     RunRecord rec;
     rec.route_id = "practice-section";
     rec.campus = world.campus();
+    rec.vehicle = anchored_snaps_.empty() ? VehicleId::Bike : anchored_snaps_.front().rider.vehicle;
     rec.time_ms = stats_.orig_section_ms;
     double next_sample_ms = 0.0;
     for (std::size_t i = takeover_idx_; i <= exit_idx_; ++i) {

@@ -1,5 +1,6 @@
 #include "core/json.hpp"
 #include "core/math.hpp"
+#include "sim/bike_build.hpp"
 #include "sim/input.hpp"
 #include "sim/params.hpp"
 #include "sim/rider.hpp"
@@ -368,6 +369,175 @@ QueryAuditStats audit_map_queries(MapWorldQuery& world, const CourseParams& cour
     return stats;
 }
 
+void verify_trail_parity(const std::string& ref_path, const SimParams& params, MapWorldQuery& world) {
+    const JsonValue ref = parse_json_file(ref_path);
+    const auto parse_parts = [](const JsonValue& jp) {
+        BikeParts p;
+        p.slot(0) = jp.at("tyres").as_string();
+        p.slot(1) = jp.at("gears").as_string();
+        p.slot(2) = jp.at("suspension").as_string();
+        p.slot(3) = jp.at("brakes").as_string();
+        p.slot(4) = jp.at("traction").as_string();
+        return p;
+    };
+
+    // 1. Check 6 trail builds (< 1e-12)
+    double max_build_err = 0.0;
+    const auto& builds = ref.at("builds").as_array();
+    for (const auto& b : builds) {
+        const std::string name = b.at("name").as_string();
+        const BikeParts parts = parse_parts(b.at("parts"));
+        const BikeTuning actual = build_vehicle_tuning(VehicleId::Trail, parts);
+        const auto& exp = b.at("expected");
+
+        auto chk_num = [&](const char* field, double a, double e) {
+            const double err = std::abs(a - e);
+            if (err > max_build_err) max_build_err = err;
+            if (err > 1e-12) {
+                std::ostringstream oss;
+                oss << "Trail build mismatch [" << name << "." << field << "]: actual="
+                    << std::setprecision(16) << a << " expected=" << e << " err=" << err;
+                throw std::runtime_error(oss.str());
+            }
+        };
+        auto chk_bool = [&](const char* field, bool a, bool e) {
+            if (a != e) {
+                throw std::runtime_error(std::string("Trail build bool mismatch [") + name + "." + field + "]");
+            }
+        };
+
+        chk_num("roadSpeed", actual.road_speed, exp.at("roadSpeed").as_number());
+        chk_num("grassSpeed", actual.grass_speed, exp.at("grassSpeed").as_number());
+        chk_num("gravelSpeed", actual.gravel_speed, exp.at("gravelSpeed").as_number());
+        chk_num("force", actual.force, exp.at("force").as_number());
+        chk_num("highForce", actual.high_force, exp.at("highForce").as_number());
+        chk_num("uphillLossScale", actual.uphill_loss_scale, exp.at("uphillLossScale").as_number());
+        chk_num("roadGrip", actual.road_grip, exp.at("roadGrip").as_number());
+        chk_num("grassGrip", actual.grass_grip, exp.at("grassGrip").as_number());
+        chk_num("gravelGrip", actual.gravel_grip, exp.at("gravelGrip").as_number());
+        chk_num("rolling", actual.rolling, exp.at("rolling").as_number());
+        chk_num("grassRolling", actual.grass_rolling, exp.at("grassRolling").as_number());
+        chk_num("gravelRolling", actual.gravel_rolling, exp.at("gravelRolling").as_number());
+        chk_num("grassSlowdown", actual.grass_slowdown, exp.at("grassSlowdown").as_number());
+        chk_num("gravelForce", actual.gravel_force, exp.at("gravelForce").as_number());
+        chk_num("gravelSlowdown", actual.gravel_slowdown, exp.at("gravelSlowdown").as_number());
+        chk_num("gravelBrake", actual.gravel_brake, exp.at("gravelBrake").as_number());
+        chk_num("brakePower", actual.brake_power, exp.at("brakePower").as_number());
+        chk_num("brakeTurnLoss", actual.brake_turn_loss, exp.at("brakeTurnLoss").as_number());
+        chk_num("steerScale", actual.steer_scale, exp.at("steerScale").as_number());
+        chk_num("highSteerScale", actual.high_steer_scale, exp.at("highSteerScale").as_number());
+        chk_num("wetMitigate", actual.wet_mitigate, exp.at("wetMitigate").as_number());
+        chk_num("wetBrakeMitigate", actual.wet_brake_mitigate, exp.at("wetBrakeMitigate").as_number());
+        chk_num("rainGrip", actual.rain_grip, exp.at("rainGrip").as_number());
+        chk_num("puddleMitigate", actual.puddle_mitigate, exp.at("puddleMitigate").as_number());
+        chk_num("landingStability", actual.landing_stability, exp.at("landingStability").as_number());
+        chk_num("offroadRecoveryScale", actual.offroad_recovery_scale, exp.at("offroadRecoveryScale").as_number());
+        chk_num("skillMidForce", actual.skill_tuning.mid_force, exp.at("skillMidForce").as_number());
+        chk_num("skillDrain", actual.skill_tuning.drain, exp.at("skillDrain").as_number());
+        chk_num("skillRecovery", actual.skill_tuning.recovery, exp.at("skillRecovery").as_number());
+        chk_num("skillSlipScale", actual.skill_tuning.slip_scale, exp.at("skillSlipScale").as_number());
+        chk_bool("illegal", actual.illegal, exp.at("illegal").as_bool());
+        chk_bool("magicGrip", actual.magic_grip, exp.at("magicGrip").as_bool());
+        chk_bool("rocketBoost", actual.rocket_boost, exp.at("rocketBoost").as_bool());
+        chk_bool("magicGravity", actual.magic_gravity, exp.at("magicGravity").as_bool());
+        chk_bool("magicEnergy", actual.magic_energy, exp.at("magicEnergy").as_bool());
+        chk_bool("sideWind", actual.side_wind, exp.at("sideWind").as_bool());
+    }
+    std::cout << "[OK] Trail build parity (" << builds.size() << " builds): maxErr="
+              << std::scientific << std::setprecision(3) << max_build_err << "\n";
+
+    // 2. Replay JS reference traces
+    const auto& traces = ref.at("traces").as_array();
+    for (const auto& tr : traces) {
+        const std::string tname = tr.at("name").as_string();
+        const BikeParts parts = parse_parts(tr.at("parts"));
+        const BikeTuning tuning = build_vehicle_tuning(VehicleId::Trail, parts);
+        const RideMode rmode = parse_ride_mode(tr.at("rideMode").as_string());
+        const WeatherParams weather = params.weather_for(tr.at("weather").as_string());
+        const auto& steps = tr.at("steps").as_array();
+
+        Rider rider = make_vehicle_rider(VehicleId::Trail, tuning, params, world);
+        double max_pos = 0.0, max_spd = 0.0, max_hdg = 0.0, max_lean = 0.0;
+        double max_rpm = 0.0, max_energy = 0.0, max_boost = 0.0, max_pslip = 0.0, max_susp = 0.0;
+        int max_gear = 0;
+
+        for (std::size_t i = 0; i < steps.size(); ++i) {
+            const auto& st = steps[i];
+            const auto& ji = st.at("input");
+            DriveInput in;
+            in.tick = static_cast<int>(i);
+            in.t_ms = static_cast<double>(i) * params.clock.step_ms;
+            in.gas = ji.at("gas").as_bool();
+            in.gas_pressure = in.gas ? 1.0 : 0.0;
+            in.brake = ji.at("brake").as_bool();
+            in.brake_pressure = in.brake ? 1.0 : 0.0;
+            in.digital_brake = ji.at("digitalBrake").as_bool();
+            in.brake_press = ji.at("brakePress").as_int();
+            in.sprint = ji.at("sprint").as_bool();
+            in.steering = ji.at("steering").as_number();
+            in.has_steering = true;
+            in.left = in.steering < 0.0;
+            in.right = in.steering > 0.0;
+
+            move_cyclist(rider, in, params.clock.physics_step, false,
+                         static_cast<double>(i) * params.clock.physics_step, in.t_ms,
+                         weather, rmode, true, world, params);
+
+            const auto& ep = st.at("position").as_array();
+            const double e_pos = std::max({
+                std::abs(rider.position.x - ep[0].as_number()),
+                std::abs(rider.position.y - ep[1].as_number()),
+                std::abs(rider.position.z - ep[2].as_number()),
+            });
+            const double e_spd = std::abs(rider.speed - st.at("speed").as_number());
+            const double e_hdg = std::abs(rider.heading - st.at("heading").as_number());
+            const double e_lean = std::abs(rider.lean - st.at("lean").as_number());
+            const int exp_gear = st.at("gear").as_int();
+            const double e_rpm = std::abs(rider.rpm - st.at("rpm").as_number());
+            const double e_energy = std::abs(rider.energy - st.at("energy").as_number());
+            const double e_boost = std::abs(rider.boost_bonus - st.at("boostBonus").as_number());
+            const double e_pslip = std::abs(rider.power_slip - st.at("powerSlip").as_number());
+            const double e_susp = std::abs((rider.has_suspension ? rider.suspension.front.travel : 0.0) - st.at("frontTravel").as_number());
+            const std::string exp_skill = st.at("skill").as_string();
+            const std::string exp_surf = st.at("surfaceKind").as_string();
+
+            max_pos = std::max(max_pos, e_pos);
+            max_spd = std::max(max_spd, e_spd);
+            max_hdg = std::max(max_hdg, e_hdg);
+            max_lean = std::max(max_lean, e_lean);
+            max_rpm = std::max(max_rpm, e_rpm);
+            max_energy = std::max(max_energy, e_energy);
+            max_boost = std::max(max_boost, e_boost);
+            max_pslip = std::max(max_pslip, e_pslip);
+            max_susp = std::max(max_susp, e_susp);
+            max_gear = std::max(max_gear, rider.gear);
+
+            auto fail_tick = [&](const std::string& msg) {
+                std::ostringstream oss;
+                oss << "Trail parity divergence in [" << tname << "] at tick " << i << ": " << msg;
+                throw std::runtime_error(oss.str());
+            };
+            if (rider.gear != exp_gear) fail_tick("gear actual=" + std::to_string(rider.gear) + " expected=" + std::to_string(exp_gear));
+            if (rider.skill != exp_skill) fail_tick("skill actual='" + rider.skill + "' expected='" + exp_skill + "'");
+            if (rider.surface_kind != exp_surf) fail_tick("surface actual='" + rider.surface_kind + "' expected='" + exp_surf + "'");
+            if (e_pos > 1e-11 || e_spd > 1e-11 || e_hdg > 1e-11 || e_lean > 1e-11 ||
+                e_rpm > 1e-8 || e_energy > 1e-11 || e_boost > 1e-11 || e_pslip > 1e-11 || e_susp > 1e-11) {
+                std::ostringstream m;
+                m << std::scientific << std::setprecision(3)
+                  << "posErr=" << e_pos << " spdErr=" << e_spd << " hdgErr=" << e_hdg
+                  << " leanErr=" << e_lean << " rpmErr=" << e_rpm << " energyErr=" << e_energy
+                  << " boostErr=" << e_boost << " pslipErr=" << e_pslip << " suspErr=" << e_susp;
+                fail_tick(m.str());
+            }
+        }
+        std::cout << "[OK] Trail trace [" << tname << "] (" << steps.size() << " ticks, maxG=" << (max_gear + 1) << "): "
+                  << std::scientific << std::setprecision(3)
+                  << "pos=" << max_pos << " spd=" << max_spd << " hdg=" << max_hdg
+                  << " lean=" << max_lean << " rpm=" << max_rpm << " eng=" << max_energy
+                  << " boost=" << max_boost << " pslip=" << max_pslip << " susp=" << max_susp << "\n";
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -376,6 +546,7 @@ int main(int argc, char** argv) {
         std::string world_path;
         std::string emit_dir;
         std::string mode = "both";
+        std::string verify_trail_path;
         bool verify_queries = false;
         bool self_test = false;
 
@@ -389,6 +560,8 @@ int main(int argc, char** argv) {
                 emit_dir = arg.substr(11);
             } else if (arg.rfind("--mode=", 0) == 0) {
                 mode = arg.substr(7);
+            } else if (arg.rfind("--verify-trail=", 0) == 0) {
+                verify_trail_path = arg.substr(15);
             } else if (arg == "--verify-queries") {
                 verify_queries = true;
             } else if (arg == "--self-test") {
@@ -416,7 +589,7 @@ int main(int argc, char** argv) {
                   << " rev " << params.course.map_revision << ", dt=" << params.clock.physics_step << "s)\n";
 
         std::optional<MapWorldQuery> native_world;
-        if (run_native || verify_queries) {
+        if (run_native || verify_queries || !verify_trail_path.empty()) {
             const auto wt0 = std::chrono::steady_clock::now();
             native_world.emplace(world_path, params.flyover_clearance);
             const auto wt1 = std::chrono::steady_clock::now();
@@ -651,6 +824,13 @@ int main(int argc, char** argv) {
                 }
             }
             std::cout << "[OK] C++ self-test passed: divergence (ticks 512/1700), RFC 8259 JSON, default pressures, relocate_rider, flyover courseGround, and dynamic obstacles\n";
+        }
+
+        if (!verify_trail_path.empty()) {
+            verify_trail_parity(verify_trail_path, params, *native_world);
+            if (!verify_queries && !self_test && emit_dir.empty() && mode == "both") {
+                return 0;
+            }
         }
 
         return 0;

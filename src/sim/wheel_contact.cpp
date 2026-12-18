@@ -22,7 +22,7 @@ double wheel_contact(
     const double dx = std::cos(rider.heading);
     const double dz = std::sin(rider.heading);
     const bool deck = contact ? contact->over_deck : false;
-    const auto& offsets = params.terrain_contact.bike_axles;
+    const auto& offsets = params.axles_for(rider.vehicle);
 
     std::vector<std::optional<std::string>> previous;
     if (rider.has_wheel_materials) previous = rider.wheel_materials;

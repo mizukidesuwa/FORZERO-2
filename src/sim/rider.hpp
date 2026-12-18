@@ -16,6 +16,7 @@
 namespace forzero {
 
 struct Rider {
+    VehicleId vehicle = VehicleId::Bike;
     BikeTuning bike;
     Vec3 position;
     double heading = 0.0;
@@ -80,6 +81,20 @@ struct Rider {
     double boost_bonus = 0.0;
     bool boost_locked = false;
 
+    // Powered vehicle & gearbox state (used by trail motorcycle)
+    int gear = 0;
+    double shift = 0.0;
+    double rpm = 1300.0;
+    std::string skill; // "", "downshift", or "rocket"
+    bool skill_held = false;
+    double skill_force = 1.0;
+    double skill_limit = 1.0;
+    double skill_yaw = 1.0;
+    double regen_drag = 0.0;
+    std::string traction_part;
+    bool has_traction_part = false;
+    double rocket_time = 0.0;
+
     // Posture
     std::string posture = "seated";
     double tuck = 0.0;
@@ -115,8 +130,10 @@ struct Rider {
 };
 
 Rider make_cyclist(const SimParams& params, WorldQuery& query);
+Rider make_vehicle_rider(VehicleId vehicle, const BikeTuning& tuning, const SimParams& params, WorldQuery& query);
 void relocate_rider(Rider& rider, const Vec3& position, double heading, const SimParams& params);
 void update_bicycle_posture(Rider& rider, const DriveInput& input, double grade, double dt, const SimParams& params);
+void update_vehicle_skill(Rider& rider, const DriveInput& input, double dt, bool grounded, const SimParams& params);
 
 Vec3 move_cyclist(
     Rider& rider,

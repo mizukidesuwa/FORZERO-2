@@ -1,10 +1,10 @@
 # FORZERO 二代开发计划
 
-**当前进度 · P4 已全部完成（`be9aa07` · `68cc1ff` · `1b77362`），P5 深化驾驶 · 切片 1 已完成（待本提交落盘）。** P4 完整闭环与 P5 真实入弯状态单练均已落地：自由骑行 → 路线工坊（`C`/`Shift+C`）→ 多路线库（`L`）→ 预算装车/涂装/零成本驾驶调校/自定义音效车库（`Tab` 三页签）→ 检查门计时与 3D 青色影子 → `saves/profile.json` 持久化 → 手柄全流程闭环 → **P5 切片 1 滚动 30s 输入回溯与区间单练**（`Z` 快速回退 3.0s / `F3` 锚定 4.0s 入弯单练 / `F4`/`F2` 前后挪入弯点 / `R` 一键重练 / `Esc` 退出 / 手柄 `L3`/`R3`；0.8s 导引回放后比特级接管，单练影子 + 终点拱门，严格隔离正式 `records/`）。
+**当前进度 · P4 已全部完成（`be9aa07` · `68cc1ff` · `1b77362`），P5 深化驾驶 · 切片 1（`13e392b`）与切片 2（越野小摩托 `trail`，待本提交落盘）均已完成（Windows 核心）。** 完整闭环已就绪：自由骑行 → 路线工坊（`C`/`Shift+C`）→ 多路线库（`L`）→ 预算装车/涂装/零成本驾驶调校/自定义音效车库（`Tab` 三页签，`PARTS` 顶部新增 `VEHICLE` 切换）→ 检查门计时与车型匹配 3D 青色影子 → `saves/profile.json` 持久化（含车型与摩托配装）→ 手柄全流程闭环 → 滚动 30s 输入回溯与区间单练（`Z`/`F3`/`F4`/`F2`/`R`/`Esc`、手柄 `L3`/`R3`）→ **越野小摩托 `trail`（`F1` 或 `--vehicle=trail` 切车，5 挡自动波、降档增压、火箭助推、软/硬避震行程与摇臂随动、低通锯齿波引擎声、独立 PB 存档）**。
 
 **首个可玩目标**　自由骑行时发现喜欢的弯，自己画条路线，按预算装车，跑计时，换个走线立即再来。先用一辆自行车把这段体验做完整。
 
-**下一步**　按一代数据推进 **P5 深化驾驶 · 切片 2（接入越野小摩托 `trail`）**（`../FORZERO-6/` 车辆/配件/动力/控制/技能/模型源码已定位）；另待真人试玩 P4 闭环与 P5 导引接管手感、真实手柄 `L3`/`R3` 与扬声器听感。具备 macOS/iOS 与 Android SDK/真机环境后同步推进移动端验收。
+**下一步**　真人试玩 P4 闭环、P5 单练导引接管与越野小摩托操控/引擎听感（真实手柄 `L3`/`R3` 与扬声器）；按需决定是否继续接入一代其余车型（`ebike`/`chair`）或推进 **P6 扩展内容**（更多地图/皮肤/剧情/工坊/联机）。具备 macOS/iOS 与 Android SDK/真机环境后同步推进移动端验收。
 
 [阶段安排](#分阶段迁移) · [技术选择](#纯-c-的范围) · [真机验收](#真机验收记录) · [玩法与内容](#玩法与内容) · [待定项](#留待开工后决定) · **[本轮拓展方向与原问题索引](DIRECTIONS.md)**
 
@@ -134,6 +134,18 @@
     - `--verify-p5-practice` 双 GPU 实测（RTX 5070 Ti `1600×900` 雨天 & AMD Radeon(TM) 610M `1280×720` 雨天，均通过）：大坝沥青路面（`paved=true`）记录 660 步含真实倾角/刹车/避震状态；比特级接管 `tick=299 posErr=0.00e+00 spdErr=0.00e+00 leanErr=0.00e+00 suspErr=0.00e+00 | replayErr=0.000ms`；更优走线与 PB 隔离 `00:01.998 vs orig 00:03.000 (-1.002S) | official records untouched=true`；前移入弯点 `span 3.00s -> 3.50s (tick 299 -> 239)`；快速回退 `replayed 96 ticks -> seamless FreeRide (speed=40.74 km/h)`。
   - **AI 画面目视检查**：查看 `build/p5-s1/rtx-rain/{01-practice-leadin,02-practice-active,03-practice-summary}.png`（`1600×900`）与 `build/p5-s1/610m-rain/02-practice-active.png`（`1280×720`）：车手与出口拱门均位于香港大坝柏油路面及石栏之间，`UNOFFICIAL` 顶部横幅、底部提示条与左上角状态卡在两种分辨率下均无重叠或裁切。已记录两项细微视觉现象：`01-practice-leadin` 近零倾角时显示 `LEAN -0 DEG`（`%+.0f` 负零格式），以及 `02-practice-active` 截图瞬间影子车手在快车后方 `+4.6M` 处未入画。
   - **未测项**：真人体验 0.8 s 导引到接管的瞬时手感、真实手柄 `L3`/`R3` 操作、真实扬声器听感与 iOS/Android 真机验证。
+- **P5 深化驾驶 · 切片 2（2026-12-18，P5 切片 1 已提交至 `13e392b`）**：
+  - **越野小摩托（`trail`）网格导出**：新增 [export-vehicles.mjs](../tools/export-vehicles.mjs)（只读导入 `../FORZERO-6/src/ride/models.js` `makeTrailBike()`），输出 `FZMS v3` 包 `assets/vehicles/trail.fzmesh`（`368.9 KiB`，CRC32 `0x38af0bfa`，6 个子网格，`trail_frame`/`steering`/`fork_lower`/`swing`/`body` 全部 100% CCW 可背面剔除，`trail_wheel` 双面渲染；已由 `assets/**/*.fzmesh` gitignore）。
+  - **纯 C++ 参数、配装与物理核心（零 SDL3 依赖）**：扩展 `src/sim/{params,bike_build,rider,dynamics,terrain_contact,wheel_contact}.*`，引入 `VehicleId { Bike, Trail }`、`trail` 5 槽位配件与价格表、5 套预设（`STOCK`/`CLIMB 400`/`CAP700 650`/`OFFROAD`/`CIRCUIT`）、5 挡自动变速箱与换挡扭矩落差、`update_vehicle_skill`（降档增压 / 火箭助推 / 侧滑 `powerSlip`）、`soft`/`stiff` 避震行程及 `trail` 轴距/碎石/湿路摩擦圆逻辑；修正 `hud_overlay.cpp` 近零倾角 `LEAN -0 DEG` 显示为 `LEAN 0 DEG`。
+  - **3D 渲染、引擎音效、PB 隔离与交互**：`GpuRenderer` 新增 `load_vehicle_pack` 与 `suspensionPose` 前叉/后摇臂随动渲染（含阴影、湿路、头灯/尾灯光晕及按车型渲染的 3D 青色影子）；`AudioEngine` 按一代 `motorAudio.trail` 增加低通锯齿波引擎声（停用花鼓棘轮）；`TimeTrialSession` 将摩托成绩存为 `*_trail_<class>_<weather>.json` 与自行车 PB 严格隔离；`PlayerProfile` 持久化 `vehicle` 与 `trailParts`；新增 `F1` 快捷切车、`--vehicle=bike|trail`、`Tab` 车库 `PARTS` 顶部 `VEHICLE` 切换行与右下角 `G#/RPM/BOOST/LOCK` 仪表。
+  - **复现与验证结果**：
+    - 导出与对拍：`node tools/export-vehicles.mjs`、`node tools/verify-trail-parity.mjs`（6 套配装 + 2 条 600 步 JS 参考轨迹）。
+    - 干净构建 `scripts/build.ps1 -Clean`（`8.35s`，零警告）；`src/sim/`、`src/race/`、`src/render/hud_overlay.*` 零 SDL3 头文件检查通过。
+    - `forzero_replay --verify-trail=build/p5-s2/trail-parity-ref.json --self-test --verify-queries`：P0 自行车回归 `maxPosErr <= 3.47e-13 m`（229,538 次查询 `max err=6.22e-15`）；`trail` 6 套配装 `maxErr=0.000e+00`；Trace A（`stock`/`advanced`/`day`, `maxG=4`）`pos=2.842e-14 spd=5.329e-15 susp=0.000e+00`；Trace B（`circuit`/`pro`/`rain`, `maxG=4`, `peakPowerSlip=0.2376`）`pos=6.217e-14 spd=5.507e-14 susp=2.688e-14`。
+    - `--verify-p5-trail` 双 GPU 实测（RTX 5070 Ti `1600×900` 雨天 & AMD Radeon(TM) 610M `1280×720` 雨天均通过）：`CLIMB=Y400 OK`、超预算/违禁拒装；Run 1 `00:08.276 peak=83.0 km/h maxG=5 boost=1 | bike PB untouched=true`；Run 2 追击 `CIRCUIT` 摩托影子 `t=227 gap=-3.5m (vehicle=trail)`；单练比特级接管 `tick=119 G1 posErr=0.00e+00 spdErr=0.00e+00 leanErr=0.00e+00 rpmErr=0.00e+00 boostErr=0.00e+00 suspErr=0.00e+00`。
+    - 回归：`--verify-p4`（`1600×900` 晴）与 `--verify-p5-practice`（`1600×900` 雨）均通过，`saves/records/` 未被改动。
+  - **AI 画面目视检查**：查看 `build/p5-s2/rtx-rain/01..04.png`（`1600×900`）、`610m-rain/01..03.png`（`1280×720`）、`prac-rain/01-practice-leadin.png` 与 `p4-day/03-garage-paint-yellow.png`：越野摩托车身/花纹胎/排气管/挡泥板/车手握把姿态完整无漏面穿模；`03-trail-ghost-race` 中青色半透明摩托影子清晰位于前方；车库 `VEHICLE` 行、挡位/RPM/BOOST 仪表、倒计时与单练横幅在两种分辨率下均无重叠裁切；`LEAN -0 DEG` 已修正为 `LEAN 0 DEG`。
+  - **未测项**：真人骑行手感（降档增压、湿地动力滑移与长行程避震）、真实扬声器低通锯齿波引擎声听感、真实手柄操作与 iOS/Android 真机验收。
 
 ## 分阶段迁移
 

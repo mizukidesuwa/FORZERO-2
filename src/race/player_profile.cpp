@@ -41,6 +41,7 @@ bool save_player_profile(const PlayerProfile& p, const std::string& path) {
         << "  \"lastMap\": \"" << json_escape(p.last_map) << "\",\n"
         << "  \"isRain\": " << (p.is_rain ? "true" : "false") << ",\n"
         << "  \"rideMode\": \"" << ride_mode_name(p.ride_mode) << "\",\n"
+        << "  \"vehicle\": \"" << vehicle_id_name(p.vehicle) << "\",\n"
         << "  \"budgetClass\": \"" << budget_class_name(p.budget_class) << "\",\n"
         << "  \"paintId\": \"" << json_escape(p.paint_id) << "\",\n"
         << "  \"parts\": {\"tyres\":\"" << json_escape(p.parts.tyres)
@@ -48,6 +49,11 @@ bool save_player_profile(const PlayerProfile& p, const std::string& path) {
         << "\",\"brakes\":\"" << json_escape(p.parts.brakes)
         << "\",\"frame\":\"" << json_escape(p.parts.frame)
         << "\",\"sprint\":\"" << json_escape(p.parts.sprint) << "\"},\n"
+        << "  \"trailParts\": {\"tyres\":\"" << json_escape(p.trail_parts.slot(0))
+        << "\",\"gears\":\"" << json_escape(p.trail_parts.slot(1))
+        << "\",\"suspension\":\"" << json_escape(p.trail_parts.slot(2))
+        << "\",\"brakes\":\"" << json_escape(p.trail_parts.slot(3))
+        << "\",\"traction\":\"" << json_escape(p.trail_parts.slot(4)) << "\"},\n"
         << "  \"tuning\": {\"tyrePressure\":" << clamp(p.tuning.tyre_pressure, -1.0, 1.0)
         << ",\"brakeBias\":" << clamp(p.tuning.brake_bias, -1.0, 1.0)
         << ",\"steerResponse\":" << clamp(p.tuning.steer_response, -1.0, 1.0)
@@ -76,6 +82,7 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
         p.last_map = root.string_or("lastMap", "tai-tam-tuk");
         p.is_rain = root.bool_or("isRain", false);
         p.ride_mode = parse_ride_mode(root.string_or("rideMode", "standard"));
+        p.vehicle = parse_vehicle_id(root.string_or("vehicle", "bike"));
         p.budget_class = parse_budget_class(root.string_or("budgetClass", "open"));
         p.paint_id = find_bike_paint(root.string_or("paintId", "classic")).id;
         if (root.has("parts") && root.at("parts").is_object()) {
@@ -86,6 +93,15 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
             p.parts.frame = pj.string_or("frame", "stock");
             p.parts.sprint = pj.string_or("sprint", "stock");
             p.parts = sanitize_bike_parts(p.parts);
+        }
+        if (root.has("trailParts") && root.at("trailParts").is_object()) {
+            const auto& tj = root.at("trailParts");
+            p.trail_parts.slot(0) = tj.string_or("tyres", "stock");
+            p.trail_parts.slot(1) = tj.string_or("gears", "stock");
+            p.trail_parts.slot(2) = tj.string_or("suspension", "stock");
+            p.trail_parts.slot(3) = tj.string_or("brakes", "stock");
+            p.trail_parts.slot(4) = tj.string_or("traction", "stock");
+            p.trail_parts = sanitize_parts(VehicleId::Trail, p.trail_parts);
         }
         if (root.has("tuning") && root.at("tuning").is_object()) {
             const auto& tj = root.at("tuning");

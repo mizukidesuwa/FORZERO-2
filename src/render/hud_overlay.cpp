@@ -179,7 +179,8 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
     const HudColor dim{0.72f, 0.78f, 0.86f, 0.95f};
     const HudColor bar_bg{0.16f, 0.22f, 0.29f, 0.85f};
 
-    const BudgetSummary bud = summarize_budget(st.parts, st.budget_class);
+    const BudgetSummary bud = summarize_budget(st.vehicle, st.parts, st.budget_class);
+    const bool is_trail = (st.vehicle == VehicleId::Trail);
 
     // 1. Top-left status card
     {
@@ -192,8 +193,9 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
 
         const std::string line1 =
             to_upper(st.map_label) + " | " + (st.is_rain ? "RAIN" : "DAY") + " | " +
-            to_upper(ride_mode_name(st.ride_mode)) + (st.muted ? " | MUTE" : "");
-        hb.add_text(px + 12.0f * ui, py + 10.0f * ui, 1.6f * ui, line1, white);
+            to_upper(ride_mode_name(st.ride_mode)) + (is_trail ? " | MOTO" : " | BIKE") +
+            (st.muted ? " | MUTE" : "");
+        hb.add_text(px + 12.0f * ui, py + 10.0f * ui, 1.45f * ui, line1, white);
 
         std::string bstr = "Y" + std::to_string(bud.total_price);
         if (bud.limit >= 0) bstr += "/" + std::to_string(bud.limit);
@@ -202,7 +204,7 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
         hb.add_text(px + 12.0f * ui, py + 31.0f * ui, 1.45f * ui, bstr, bud.valid ? accent_green : accent_red);
 
         hb.add_text(px + 12.0f * ui, py + 53.0f * ui, 1.15f * ui,
-                    "1-3:MAP C:GATE TAB:GAR L:RTE Z:RWD F3:DRILL", dim);
+                    "1-3:MAP F1:VEH C:GATE TAB:GAR L:RTE Z/F3", dim);
     }
 
     // 2. Top-center active mode banner (Practice takes precedence over Trial; mutually exclusive)
@@ -222,13 +224,17 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
         std::snprintf(tbuf, sizeof(tbuf), "TAKEOVER IN %.1fS", std::max(0.0, st.practice_lead_in_sec));
         hb.add_text((width - hb.measure_text(2.2f * ui, tbuf)) * 0.5f, 46.0f * ui, 2.2f * ui, tbuf, white);
 
+        const double lean_disp = (std::abs(st.practice_entry_lean_deg) < 0.5) ? 0.0 : st.practice_entry_lean_deg;
+        char lbuf[24];
+        if (lean_disp == 0.0) std::snprintf(lbuf, sizeof(lbuf), "0");
+        else std::snprintf(lbuf, sizeof(lbuf), "%+.0f", lean_disp);
         char ebuf[80];
         if (st.practice_is_section) {
-            std::snprintf(ebuf, sizeof(ebuf), "ENTRY %.1f KM/H  LEAN %+.0f DEG  SPAN %.1fS",
-                          st.practice_stats.entry_speed_kmh, st.practice_entry_lean_deg, st.practice_entry_offset_sec);
+            std::snprintf(ebuf, sizeof(ebuf), "ENTRY %.1f KM/H  LEAN %s DEG  SPAN %.1fS",
+                          st.practice_stats.entry_speed_kmh, lbuf, st.practice_entry_offset_sec);
         } else {
-            std::snprintf(ebuf, sizeof(ebuf), "ENTRY %.1f KM/H  LEAN %+.0f DEG",
-                          st.practice_stats.entry_speed_kmh, st.practice_entry_lean_deg);
+            std::snprintf(ebuf, sizeof(ebuf), "ENTRY %.1f KM/H  LEAN %s DEG",
+                          st.practice_stats.entry_speed_kmh, lbuf);
         }
         hb.add_text((width - hb.measure_text(1.25f * ui, ebuf)) * 0.5f, 76.0f * ui, 1.25f * ui, ebuf, accent_cyan);
     } else if (st.practice_phase == PracticePhase::Active) {
@@ -385,22 +391,42 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
         hb.add_text((width - tw) * 0.5f, height - 54.0f * ui, s, up, accent_gold);
     }
 
-    // 3. Bottom-right speedometer & sprint stamina bar
+    // 3. Bottom-right speedometer, gearbox (trail), and stamina/boost bar
     {
-        const float pw = 196.0f * ui;
-        const float ph = 72.0f * ui;
+        const float pw = 204.0f * ui;
+        const float ph = (is_trail ? 90.0f : 72.0f) * ui;
         const float px = width - pw - 18.0f * ui;
         const float py = height - ph - 16.0f * ui;
+        const HudColor bar_col = st.boost_locked ? accent_red : ((st.sprinting || st.skill_active) ? accent_gold : accent_cyan);
         hb.add_rect(px, py, pw, ph, panel_bg);
-        hb.add_rect(px + pw - 3.0f * ui, py, 3.0f * ui, ph, st.sprinting ? accent_gold : accent_cyan);
+        hb.add_rect(px + pw - 3.0f * ui, py, 3.0f * ui, ph, bar_col);
 
-        char spbuf[32];
-        std::snprintf(spbuf, sizeof(spbuf), "%4.1f", st.speed_kmh);
-        hb.add_text(px + 14.0f * ui, py + 12.0f * ui, 3.2f * ui, spbuf, white);
-        hb.add_text(px + 114.0f * ui, py + 24.0f * ui, 1.5f * ui, "KM/H", dim);
+        if (is_trail) {
+            char gbuf[40];
+            std::snprintf(gbuf, sizeof(gbuf), "G%d  %d RPM", st.gear + 1, static_cast<int>(std::llround(st.rpm)));
+            hb.add_text(px + 14.0f * ui, py + 9.0f * ui, 1.3f * ui, gbuf, accent_gold);
+            const std::string tag = st.boost_locked ? "LOCK"
+                                  : st.skill_active ? (st.skill_label.empty() ? "BOOST" : to_upper(st.skill_label))
+                                  : "";
+            if (!tag.empty()) {
+                hb.add_text(px + pw - hb.measure_text(1.25f * ui, tag) - 12.0f * ui, py + 9.0f * ui, 1.25f * ui,
+                            tag, st.boost_locked ? accent_red : accent_gold);
+            }
+            char spbuf[32];
+            std::snprintf(spbuf, sizeof(spbuf), "%4.1f", st.speed_kmh);
+            hb.add_text(px + 14.0f * ui, py + 29.0f * ui, 3.2f * ui, spbuf, white);
+            hb.add_text(px + 118.0f * ui, py + 41.0f * ui, 1.5f * ui, "KM/H", dim);
+            hb.add_bar(px + 14.0f * ui, py + 66.0f * ui, pw - 28.0f * ui, 10.0f * ui,
+                       static_cast<float>(st.energy01), bar_col, bar_bg);
+        } else {
+            char spbuf[32];
+            std::snprintf(spbuf, sizeof(spbuf), "%4.1f", st.speed_kmh);
+            hb.add_text(px + 14.0f * ui, py + 12.0f * ui, 3.2f * ui, spbuf, white);
+            hb.add_text(px + 118.0f * ui, py + 24.0f * ui, 1.5f * ui, "KM/H", dim);
 
-        hb.add_bar(px + 14.0f * ui, py + 48.0f * ui, pw - 28.0f * ui, 10.0f * ui,
-                   static_cast<float>(st.energy01), st.sprinting ? accent_gold : accent_cyan, bar_bg);
+            hb.add_bar(px + 14.0f * ui, py + 48.0f * ui, pw - 28.0f * ui, 10.0f * ui,
+                       static_cast<float>(st.energy01), bar_col, bar_bg);
+        }
     }
 
     // 4. Tabbed Garage / Tuning / Audio Drawer (Tab)
@@ -426,7 +452,7 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
                         active ? white : dim);
         }
 
-        const BikeTuning bt = build_tuned_bike(st.parts, st.tuning);
+        const BikeTuning bt = build_tuned_vehicle(st.vehicle, st.parts, st.tuning);
 
         if (st.garage_tab == 0) {
             hb.add_text(px + 14.0f * ui, py + 48.0f * ui, 1.25f * ui,
@@ -442,41 +468,54 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
             hb.add_bar(px + 14.0f * ui, py + 90.0f * ui, pw - 28.0f * ui, 8.0f * ui, fill,
                        bud.valid ? accent_green : accent_red, bar_bg);
 
-            for (int i = 0; i < 6; ++i) {
-                const float ry = py + 112.0f * ui + static_cast<float>(i) * 28.0f * ui;
+            const int num_rows = is_trail ? 6 : 7;
+            for (int i = 0; i < num_rows; ++i) {
+                const float ry = py + 109.0f * ui + static_cast<float>(i) * 26.0f * ui;
                 const bool sel = (i == st.garage_slot);
-                if (sel) hb.add_rect(px + 8.0f * ui, ry - 4.0f * ui, pw - 16.0f * ui, 22.0f * ui, {0.14f, 0.34f, 0.44f, 0.72f});
+                if (sel) hb.add_rect(px + 8.0f * ui, ry - 3.0f * ui, pw - 16.0f * ui, 21.0f * ui, {0.14f, 0.34f, 0.44f, 0.72f});
 
-                if (i < 5) {
-                    const std::string& pkey = st.parts.slot(i);
-                    const std::string pname = part_display_name(i, pkey);
-                    const int pcost = part_price(i, pkey);
-                    std::string row = (sel ? "> " : "  ") + std::string(slot_label(i));
-                    hb.add_text(px + 14.0f * ui, ry + 1.0f * ui, 1.5f * ui, row, sel ? accent_gold : dim);
+                if (i == 0) {
+                    const std::string row = (sel ? "> " : "  ") + std::string("VEHICLE");
+                    hb.add_text(px + 14.0f * ui, ry + 1.0f * ui, 1.45f * ui, row, sel ? accent_gold : dim);
+                    const std::string val = std::string("< ") + vehicle_display_name(st.vehicle) + " >";
+                    hb.add_text(px + 154.0f * ui, ry + 1.0f * ui, 1.45f * ui, val, sel ? white : accent_cyan);
+                } else if (i >= 1 && i <= 5) {
+                    const int slot = i - 1;
+                    const std::string& pkey = st.parts.slot(slot);
+                    const std::string pname = part_display_name(st.vehicle, slot, pkey);
+                    const int pcost = part_price(st.vehicle, slot, pkey);
+                    const std::string row = (sel ? "> " : "  ") + std::string(slot_label(st.vehicle, slot));
+                    hb.add_text(px + 14.0f * ui, ry + 1.0f * ui, 1.45f * ui, row, sel ? accent_gold : dim);
 
                     const std::string val = "< " + pname + "  Y" + std::to_string(pcost) + " >";
-                    hb.add_text(px + 154.0f * ui, ry + 1.0f * ui, 1.5f * ui, val,
+                    hb.add_text(px + 154.0f * ui, ry + 1.0f * ui, 1.45f * ui, val,
                                 part_is_illegal(pkey) ? accent_red : (sel ? white : dim));
                 } else {
                     const std::string row = (sel ? "> " : "  ") + std::string("PAINT");
-                    hb.add_text(px + 14.0f * ui, ry + 1.0f * ui, 1.5f * ui, row, sel ? accent_gold : dim);
+                    hb.add_text(px + 14.0f * ui, ry + 1.0f * ui, 1.45f * ui, row, sel ? accent_gold : dim);
                     hb.add_rect(px + 154.0f * ui, ry, 18.0f * ui, 14.0f * ui, white);
                     hb.add_rect(px + 156.0f * ui, ry + 2.0f * ui, 14.0f * ui, 10.0f * ui, st.paint_swatch);
                     const std::string val = "< " + to_upper(st.paint_name) + " >";
-                    hb.add_text(px + 182.0f * ui, ry + 1.0f * ui, 1.5f * ui, val, sel ? white : dim);
+                    hb.add_text(px + 182.0f * ui, ry + 1.0f * ui, 1.45f * ui, val, sel ? white : dim);
                 }
             }
 
             char stat1[64], stat2[64];
-            std::snprintf(stat1, sizeof(stat1), "ROAD %.1f KM/H   SPRINT %.1f KM/H",
-                          bt.road_speed * 3.6, bt.sprint_speed * 3.6);
+            if (is_trail) {
+                std::snprintf(stat1, sizeof(stat1), "ROAD %.1f KM/H   BOOST %.1f KM/H",
+                              bt.road_speed * 3.6, bt.sprint_speed * 3.6);
+            } else {
+                std::snprintf(stat1, sizeof(stat1), "ROAD %.1f KM/H   SPRINT %.1f KM/H",
+                              bt.road_speed * 3.6, bt.sprint_speed * 3.6);
+            }
             std::snprintf(stat2, sizeof(stat2), "GRIP %.2f  BRAKE %.2f  STEER %.2f  FORCE %.2f",
                           bt.road_grip, bt.brake_power, bt.steer_scale, bt.force);
-            hb.add_rect(px + 12.0f * ui, py + 292.0f * ui, pw - 24.0f * ui, 1.0f * ui, bar_bg);
-            hb.add_text(px + 14.0f * ui, py + 306.0f * ui, 1.45f * ui, stat1, accent_cyan);
-            hb.add_text(px + 14.0f * ui, py + 328.0f * ui, 1.35f * ui, stat2, white);
-            hb.add_text(px + 14.0f * ui, py + 352.0f * ui, 1.25f * ui,
-                        "F5:STOCK F6:Y400 F7:GRV F8:CLIMB F9:AERO", dim);
+            hb.add_rect(px + 12.0f * ui, py + 296.0f * ui, pw - 24.0f * ui, 1.0f * ui, bar_bg);
+            hb.add_text(px + 14.0f * ui, py + 308.0f * ui, 1.45f * ui, stat1, accent_cyan);
+            hb.add_text(px + 14.0f * ui, py + 330.0f * ui, 1.35f * ui, stat2, white);
+            hb.add_text(px + 14.0f * ui, py + 354.0f * ui, 1.25f * ui,
+                        is_trail ? "F5:STK F6:CLB F7:650 F8:OFFR F9:CIRC"
+                                 : "F5:STOCK F6:Y400 F7:GRV F8:CLIMB F9:AERO", dim);
         } else if (st.garage_tab == 1) {
             hb.add_text(px + 14.0f * ui, py + 48.0f * ui, 1.25f * ui,
                         "0-COST HARDWARE TUNING  (NEUTRAL = BIT-EXACT P0)", accent_cyan);

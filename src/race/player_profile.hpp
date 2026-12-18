@@ -18,7 +18,9 @@ struct PlayerProfile {
     std::string last_map = "tai-tam-tuk";
     bool is_rain = false;
     RideMode ride_mode = RideMode::Standard;
+    VehicleId vehicle = VehicleId::Bike;
     BikeParts parts;
+    BikeParts trail_parts;
     BudgetClass budget_class = BudgetClass::Open;
     std::string paint_id = "classic";
     DrivingTuning tuning;

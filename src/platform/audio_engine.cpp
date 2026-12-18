@@ -252,7 +252,14 @@ void AudioEngine::update(
     bool is_rain,
     double brake,
     bool sprinting,
-    bool coasting) {
+    bool coasting,
+    bool is_trail,
+    double rpm,
+    int gear,
+    bool skill_active,
+    double slip,
+    double throttle) {
+    (void)gear;
     if (!stream_) return;
     if (muted_ || master_volume_ <= 1e-4f) {
         voices_.clear();
@@ -262,8 +269,8 @@ void AudioEngine::update(
     constexpr int kTargetQueuedBytes = (kSampleRate / 12) * static_cast<int>(sizeof(float)); // ~83ms buffer
     if (queued_bytes >= kTargetQueuedBytes) return;
 
-    // Trigger procedural or custom freehub ratchet clicks when coasting at speed
-    if (coasting && std::abs(speed_mps) > 1.5) {
+    // Trigger procedural or custom freehub ratchet clicks when coasting on bicycle only
+    if (!is_trail && coasting && std::abs(speed_mps) > 1.5) {
         const double click_hz = std::clamp(14.0 + std::abs(speed_mps) * 4.5, 16.0, 75.0);
         freehub_accum_ += std::max(dt_sec, 0.0) * click_hz;
         int fired = 0;
@@ -286,9 +293,15 @@ void AudioEngine::update(
     const double sp01 = std::clamp(std::abs(speed_mps) / 16.0, 0.0, 1.4);
     const double wind_amp = 0.018 * sp01 * sp01 + (is_rain ? 0.012 : 0.0);
     const double roll_amp = (paved ? 0.012 : 0.024) * sp01;
-    const double hub_freq = 42.0 + sp01 * 90.0 + (sprinting ? 18.0 : 0.0);
+    // Match FORZERO-6 motorAudio.trail (sawtooth: base=33, speedPitch=4.2, skillPitch=18, slipPitch=32, gain=0.049)
+    const double rpm01 = std::clamp((rpm - 1300.0) / 8200.0, 0.0, 1.2);
+    const double hub_freq = is_trail
+        ? (33.0 + std::abs(speed_mps) * 4.2 + rpm01 * 24.0 + (skill_active ? 18.0 : 0.0) + std::clamp(slip, 0.0, 1.0) * 32.0)
+        : (42.0 + sp01 * 90.0 + (sprinting ? 18.0 : 0.0));
+    const double engine_gain = is_trail ? (0.049 * (0.55 + 0.45 * std::clamp(throttle, 0.0, 1.0) + (skill_active ? 0.18 : 0.0))) : 0.0;
     const double brake_amp = std::clamp(brake, 0.0, 1.0) * std::min(1.0, sp01 * 2.0) * 0.016;
 
+    static double engine_lp = 0.0;
     for (int i = 0; i < want_samples; ++i) {
         const float n = next_noise();
         wind_phase_ = wind_phase_ * 0.90 + static_cast<double>(n) * 0.10;
@@ -297,7 +310,13 @@ void AudioEngine::update(
 
         double sample = wind_phase_ * wind_amp;
         sample += static_cast<double>(n) * roll_amp * 0.35;
-        sample += std::sin(hub_phase_) * (0.008 * sp01 + brake_amp * 0.6);
+        if (is_trail) {
+            const double saw = (hub_phase_ / kTwoPi) * 2.0 - 1.0;
+            engine_lp = engine_lp * 0.84 + saw * 0.16; // warm low-pass thumper tone
+            sample += engine_lp * engine_gain + std::sin(hub_phase_) * brake_amp * 0.4;
+        } else {
+            sample += std::sin(hub_phase_) * (0.008 * sp01 + brake_amp * 0.6);
+        }
         mix_buf_[static_cast<std::size_t>(i)] = static_cast<float>(sample);
     }
 

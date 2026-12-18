@@ -66,6 +66,7 @@ struct TerrainContactStepInput {
     bool held = false;
     double lift = 0.0;
     double dt = 0.0;
+    VehicleId vehicle = VehicleId::Bike;
     std::function<SupportPoint(double, double)> support_at;
     std::function<std::string(double, double, bool)> material_at;
 };

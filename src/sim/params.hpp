@@ -42,26 +42,56 @@ struct CourseParams {
     bool flyover = false;
 };
 
+enum class VehicleId { Bike, Trail };
+
+inline VehicleId parse_vehicle_id(const std::string& s) {
+    if (s == "trail") return VehicleId::Trail;
+    return VehicleId::Bike;
+}
+
+inline std::string vehicle_id_name(VehicleId v) {
+    return (v == VehicleId::Trail) ? "trail" : "bike";
+}
+
+inline const char* vehicle_display_name(VehicleId v) {
+    return (v == VehicleId::Trail) ? "TRAIL MOTO" : "BICYCLE";
+}
+
+struct SkillTuning {
+    double mid_force = 1.0;
+    double drain = 1.0;
+    double recovery = 1.0;
+    double slip_scale = 1.0;
+};
+
 struct BikeTuning {
     std::string tyres;
     std::string gears;
     std::string brakes;
     std::string frame;
     std::string sprint;
+    std::string suspension_part = "stock";
+    std::string traction_part = "stock";
     double tyre_road_scale = 1.0;
     double road_speed = 0.0;
     double uphill_loss_scale = 0.0;
     double sprint_speed = 0.0;
     double grass_speed = 0.0;
+    double gravel_speed = 0.0;
     double force = 0.0;
     double high_force = 0.0;
     double road_grip = 0.0;
     double high_road_grip_scale = 1.0;
     double grass_grip = 0.0;
+    double gravel_grip = 0.0;
     double corner_pace = 0.0;
     double rolling = 0.0;
     double grass_rolling = 0.0;
+    double gravel_rolling = 0.0;
     double grass_slowdown = 0.0;
+    double gravel_force = 5.05;
+    double gravel_slowdown = 1.55;
+    double gravel_brake = 0.92;
     double brake_power = 0.0;
     double brake_turn_loss = 0.0;
     double steer_scale = 0.0;
@@ -76,6 +106,7 @@ struct BikeTuning {
     double puddle_mitigate = 0.0;
     double landing_stability = 0.0;
     double offroad_recovery_scale = 0.0;
+    SkillTuning skill_tuning;
     bool illegal = false;
     bool magic_grip = false;
     bool rocket_boost = false;
@@ -235,6 +266,9 @@ struct TractionRules {
     double capacitor_charge = 0.0;
     double gravity_lift = 0.0;
     double engine_brake = 0.0;
+    std::array<double, 5> gears = {0.0, 6.0, 10.5, 15.0, 19.0};
+    double shift_time = 0.115;
+    double downshift_gap = 1.4;
     double wind_push = 0.0;
     double reverse_response = 0.0;
     double max_slide = 0.0;
@@ -314,6 +348,7 @@ struct TerrainStepRules {
 
 struct TerrainContactRules {
     std::array<double, 2> bike_axles = {0.0, 0.0};
+    std::array<double, 2> trail_axles = {-0.68, 0.751};
     double gravity = 0.0;
     double pitch_rate = 0.0;
     double max_pitch = 0.0;
@@ -339,6 +374,30 @@ struct TerrainContactRules {
     double air_pitch_max_rate = 0.0;
     double landing_speed_loss = 0.0;
     double landing_recovery_time = 0.0;
+};
+
+struct RocketSkillParams {
+    double boost_time = 2.0;
+    double cooldown_time = 8.0;
+    double force = 1.45;
+    double limit = 1.25;
+};
+
+struct TrailSkillParams {
+    double min_speed = 2.0;
+    double min_energy = 0.03;
+    double rearm_energy = 0.25;
+    double drain = 1.0 / 2.2;
+    double recovery = 1.0 / 5.2;
+    double mid_force = 1.25;
+    double high_force = 1.12;
+    double mid_band_start = 30.0 / 3.6;
+    double mid_band_end = 68.0 / 3.6;
+    double boost_limit_bonus = 6.0 / 3.6;
+    double boost_decay_rate = 6.5;
+    double lateral_load_start = 0.55;
+    double lateral_load_full = 0.80;
+    double power_slip_max = 0.22;
 };
 
 struct BicycleSprintParams {
@@ -373,6 +432,7 @@ struct SimParams {
     CourseParams course;
     BikeTuning stock_bike;
     VehicleHandling bike_handling;
+    VehicleHandling trail_handling;
     CorneringPhysics cornering;
     BrakingControls braking;
     WallSlidePhysics wall_slide;
@@ -380,7 +440,9 @@ struct SimParams {
     GamepadControls gamepad_controls;
     TerrainImpactFeedback terrain_impact;
     ChassisParams bike_chassis;
+    ChassisParams trail_chassis;
     SuspensionParams bike_suspension;
+    SuspensionParams trail_suspension;
     RideAssistParams assist_standard;
     RideAssistParams assist_advanced;
     RideAssistParams assist_pro;
@@ -390,6 +452,8 @@ struct SimParams {
     SurfacePhysics surface_physics;
     TerrainStepRules terrain_step;
     TerrainContactRules terrain_contact;
+    RocketSkillParams rocket_skill;
+    TrailSkillParams trail_skill;
     BicycleSprintParams bicycle_sprint;
     double magic_energy_recovery = 0.14;
     double magic_uphill_grade_scale = 0.25;
@@ -402,6 +466,22 @@ struct SimParams {
     double powered_default_grass_rolling = 2.15;
     double powered_default_grass_slowdown = 3.25;
     double powered_default_brake_turn_loss = 0.145;
+
+    const VehicleHandling& handling_for(VehicleId v) const {
+        return (v == VehicleId::Trail) ? trail_handling : bike_handling;
+    }
+
+    const ChassisParams& chassis_for(VehicleId v) const {
+        return (v == VehicleId::Trail) ? trail_chassis : bike_chassis;
+    }
+
+    const SuspensionParams& suspension_for(VehicleId v) const {
+        return (v == VehicleId::Trail) ? trail_suspension : bike_suspension;
+    }
+
+    const std::array<double, 2>& axles_for(VehicleId v) const {
+        return (v == VehicleId::Trail) ? terrain_contact.trail_axles : terrain_contact.bike_axles;
+    }
 
     const RideAssistParams& assist_for(RideMode mode) const {
         switch (mode) {
