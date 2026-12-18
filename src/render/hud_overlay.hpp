@@ -54,7 +54,18 @@ struct HudState {
     std::string paint_name = "TEAL";
     HudColor paint_swatch{0.161f, 0.455f, 0.427f, 1.0f};
     bool garage_open = false;
+    int garage_tab = 0; // 0=PARTS, 1=TUNING, 2=AUDIO
     int garage_slot = 0;
+
+    DrivingTuning tuning;
+    int tuning_row = 0; // 0=PRESET, 1..4=params
+    std::string tuning_preset_label = "BALANCED";
+
+    float audio_volume = 0.85f;
+    bool audio_use_custom = true;
+    int custom_wav_count = 0;
+    int audio_row = 0; // 0=VOL, 1=MUTE, 2=PACK, 3=PREVIEW, 4=RELOAD
+    int audio_preview_slot = 0;
 
     bool routes_open = false;
     int route_cursor = 0;

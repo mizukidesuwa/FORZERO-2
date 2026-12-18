@@ -56,8 +56,16 @@ struct DrivingTuning {
     double steer_response = 0.0; // [-1, +1]
     double gear_trim = 0.0;      // [-1, +1]
 
+    double& param(int index);
+    double param(int index) const;
     bool is_neutral() const;
     bool operator==(const DrivingTuning& other) const = default;
+};
+
+struct TuningPreset {
+    std::string id;
+    std::string name;
+    DrivingTuning tuning;
 };
 
 const char* slot_label(int slot_index);
@@ -70,7 +78,12 @@ std::string cycle_part_option(int slot_index, const std::string& current, int di
 BikeParts sanitize_bike_parts(const BikeParts& parts);
 BudgetSummary summarize_budget(const BikeParts& parts, BudgetClass cls);
 BikeTuning build_bike(const BikeParts& parts, double landing_stability_cap = 0.3);
+BikeTuning apply_driving_tuning(const BikeTuning& base, const DrivingTuning& tuning);
+BikeTuning build_tuned_bike(const BikeParts& parts, const DrivingTuning& tuning, double landing_stability_cap = 0.3);
 std::vector<BikePreset> bike_presets();
+std::vector<TuningPreset> tuning_presets();
+std::string detect_tuning_preset_label(const DrivingTuning& tuning);
+const char* tuning_param_label(int index);
 
 std::vector<BikePaint> bike_paints();
 BikePaint find_bike_paint(const std::string& id);

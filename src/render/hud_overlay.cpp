@@ -57,6 +57,7 @@ constexpr Glyph5x7 kFont[] = {
     {'/', {0x01,0x02,0x02,0x04,0x08,0x08,0x10}},
     {'-', {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}},
     {'+', {0x00,0x04,0x04,0x1F,0x04,0x04,0x00}},
+    {'=', {0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}},
     {'%', {0x18,0x19,0x02,0x04,0x08,0x13,0x03}},
     {'(', {0x02,0x04,0x08,0x08,0x08,0x04,0x02}},
     {')', {0x08,0x04,0x02,0x02,0x02,0x04,0x08}},
@@ -319,65 +320,176 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
                    static_cast<float>(st.energy01), st.sprinting ? accent_gold : accent_cyan, bar_bg);
     }
 
-    // 4. Budget Garage Overlay (Tab)
+    // 4. Tabbed Garage / Tuning / Audio Drawer (Tab)
     if (st.garage_open) {
-        const float pw = 436.0f * ui;
-        const float ph = 360.0f * ui;
+        const float pw = 452.0f * ui;
+        const float ph = 382.0f * ui;
         const float px = 16.0f * ui;
         const float py = 106.0f * ui;
-        hb.add_rect(px, py, pw, ph, {0.03f, 0.06f, 0.10f, 0.90f});
+        hb.add_rect(px, py, pw, ph, {0.03f, 0.06f, 0.10f, 0.91f});
         hb.add_rect(px, py, pw, 4.0f * ui, accent_cyan);
 
-        hb.add_text(px + 14.0f * ui, py + 14.0f * ui, 2.0f * ui, "BUDGET GARAGE", white);
-        hb.add_text(px + 14.0f * ui, py + 38.0f * ui, 1.3f * ui,
-                    "UP/DN:SLOT  LT/RT:PART  Q/E:CLASS  F5-F9:PRESETS", dim);
-
-        std::string cls_line = "CLASS: [" + budget_class_label(st.budget_class) + "]   COST: Y" +
-                               std::to_string(bud.total_price);
-        if (bud.limit >= 0) cls_line += " / Y" + std::to_string(bud.limit);
-        hb.add_text(px + 14.0f * ui, py + 62.0f * ui, 1.5f * ui, cls_line, bud.valid ? accent_green : accent_red);
-
-        const float fill = (bud.limit > 0) ? (static_cast<float>(bud.total_price) / static_cast<float>(bud.limit))
-                                           : std::min(1.0f, static_cast<float>(bud.total_price) / 1200.0f);
-        hb.add_bar(px + 14.0f * ui, py + 82.0f * ui, pw - 28.0f * ui, 8.0f * ui, fill,
-                   bud.valid ? accent_green : accent_red, bar_bg);
-
-        for (int i = 0; i < 6; ++i) {
-            const float ry = py + 102.0f * ui + static_cast<float>(i) * 28.0f * ui;
-            const bool sel = (i == st.garage_slot);
-            if (sel) hb.add_rect(px + 8.0f * ui, ry - 4.0f * ui, pw - 16.0f * ui, 22.0f * ui, {0.14f, 0.34f, 0.44f, 0.72f});
-
-            if (i < 5) {
-                const std::string& pkey = st.parts.slot(i);
-                const std::string pname = part_display_name(i, pkey);
-                const int pcost = part_price(i, pkey);
-                std::string row = (sel ? "> " : "  ") + std::string(slot_label(i));
-                hb.add_text(px + 14.0f * ui, ry + 1.0f * ui, 1.5f * ui, row, sel ? accent_gold : dim);
-
-                const std::string val = "< " + pname + "  Y" + std::to_string(pcost) + " >";
-                hb.add_text(px + 150.0f * ui, ry + 1.0f * ui, 1.5f * ui, val,
-                            part_is_illegal(pkey) ? accent_red : (sel ? white : dim));
-            } else {
-                const std::string row = (sel ? "> " : "  ") + std::string("PAINT");
-                hb.add_text(px + 14.0f * ui, ry + 1.0f * ui, 1.5f * ui, row, sel ? accent_gold : dim);
-                hb.add_rect(px + 150.0f * ui, ry, 18.0f * ui, 14.0f * ui, white);
-                hb.add_rect(px + 152.0f * ui, ry + 2.0f * ui, 14.0f * ui, 10.0f * ui, st.paint_swatch);
-                const std::string val = "< " + to_upper(st.paint_name) + " >";
-                hb.add_text(px + 178.0f * ui, ry + 1.0f * ui, 1.5f * ui, val, sel ? white : dim);
-            }
+        // 3-tab header bar
+        const char* tab_names[3] = {"PARTS", "TUNING", "AUDIO"};
+        const float tab_w = (pw - 24.0f * ui) / 3.0f;
+        for (int t = 0; t < 3; ++t) {
+            const float tx = px + 12.0f * ui + static_cast<float>(t) * tab_w;
+            const bool active = (t == st.garage_tab);
+            hb.add_rect(tx + 2.0f * ui, py + 12.0f * ui, tab_w - 4.0f * ui, 24.0f * ui,
+                        active ? HudColor{0.15f, 0.39f, 0.50f, 0.92f} : HudColor{0.08f, 0.13f, 0.19f, 0.85f});
+            if (active) hb.add_rect(tx + 2.0f * ui, py + 34.0f * ui, tab_w - 4.0f * ui, 2.0f * ui, accent_gold);
+            const float tw = hb.measure_text(1.45f * ui, tab_names[t]);
+            hb.add_text(tx + (tab_w - tw) * 0.5f, py + 18.0f * ui, 1.45f * ui, tab_names[t],
+                        active ? white : dim);
         }
 
-        const BikeTuning bt = build_bike(st.parts);
-        char stat1[64], stat2[64];
-        std::snprintf(stat1, sizeof(stat1), "ROAD %.1f KM/H   SPRINT %.1f KM/H",
-                      bt.road_speed * 3.6, bt.sprint_speed * 3.6);
-        std::snprintf(stat2, sizeof(stat2), "GRIP %.2f  BRAKE %.2f  STEER %.2f  FORCE %.2f",
-                      bt.road_grip, bt.brake_power, bt.steer_scale, bt.force);
-        hb.add_rect(px + 12.0f * ui, py + 278.0f * ui, pw - 24.0f * ui, 1.0f * ui, bar_bg);
-        hb.add_text(px + 14.0f * ui, py + 292.0f * ui, 1.45f * ui, stat1, accent_cyan);
-        hb.add_text(px + 14.0f * ui, py + 314.0f * ui, 1.35f * ui, stat2, white);
-        hb.add_text(px + 14.0f * ui, py + 336.0f * ui, 1.25f * ui,
-                    "F5:STOCK F6:Y400 F7:GRV F8:CLIMB F9:AERO", dim);
+        const BikeTuning bt = build_tuned_bike(st.parts, st.tuning);
+
+        if (st.garage_tab == 0) {
+            hb.add_text(px + 14.0f * ui, py + 48.0f * ui, 1.25f * ui,
+                        "[/]:TAB  UP/DN:SLOT  L/R:OPT  Q/E:CLASS  F5-F9:PRE", dim);
+
+            std::string cls_line = "CLASS: [" + budget_class_label(st.budget_class) + "]   COST: Y" +
+                                   std::to_string(bud.total_price);
+            if (bud.limit >= 0) cls_line += " / Y" + std::to_string(bud.limit);
+            hb.add_text(px + 14.0f * ui, py + 70.0f * ui, 1.5f * ui, cls_line, bud.valid ? accent_green : accent_red);
+
+            const float fill = (bud.limit > 0) ? (static_cast<float>(bud.total_price) / static_cast<float>(bud.limit))
+                                               : std::min(1.0f, static_cast<float>(bud.total_price) / 1200.0f);
+            hb.add_bar(px + 14.0f * ui, py + 90.0f * ui, pw - 28.0f * ui, 8.0f * ui, fill,
+                       bud.valid ? accent_green : accent_red, bar_bg);
+
+            for (int i = 0; i < 6; ++i) {
+                const float ry = py + 112.0f * ui + static_cast<float>(i) * 28.0f * ui;
+                const bool sel = (i == st.garage_slot);
+                if (sel) hb.add_rect(px + 8.0f * ui, ry - 4.0f * ui, pw - 16.0f * ui, 22.0f * ui, {0.14f, 0.34f, 0.44f, 0.72f});
+
+                if (i < 5) {
+                    const std::string& pkey = st.parts.slot(i);
+                    const std::string pname = part_display_name(i, pkey);
+                    const int pcost = part_price(i, pkey);
+                    std::string row = (sel ? "> " : "  ") + std::string(slot_label(i));
+                    hb.add_text(px + 14.0f * ui, ry + 1.0f * ui, 1.5f * ui, row, sel ? accent_gold : dim);
+
+                    const std::string val = "< " + pname + "  Y" + std::to_string(pcost) + " >";
+                    hb.add_text(px + 154.0f * ui, ry + 1.0f * ui, 1.5f * ui, val,
+                                part_is_illegal(pkey) ? accent_red : (sel ? white : dim));
+                } else {
+                    const std::string row = (sel ? "> " : "  ") + std::string("PAINT");
+                    hb.add_text(px + 14.0f * ui, ry + 1.0f * ui, 1.5f * ui, row, sel ? accent_gold : dim);
+                    hb.add_rect(px + 154.0f * ui, ry, 18.0f * ui, 14.0f * ui, white);
+                    hb.add_rect(px + 156.0f * ui, ry + 2.0f * ui, 14.0f * ui, 10.0f * ui, st.paint_swatch);
+                    const std::string val = "< " + to_upper(st.paint_name) + " >";
+                    hb.add_text(px + 182.0f * ui, ry + 1.0f * ui, 1.5f * ui, val, sel ? white : dim);
+                }
+            }
+
+            char stat1[64], stat2[64];
+            std::snprintf(stat1, sizeof(stat1), "ROAD %.1f KM/H   SPRINT %.1f KM/H",
+                          bt.road_speed * 3.6, bt.sprint_speed * 3.6);
+            std::snprintf(stat2, sizeof(stat2), "GRIP %.2f  BRAKE %.2f  STEER %.2f  FORCE %.2f",
+                          bt.road_grip, bt.brake_power, bt.steer_scale, bt.force);
+            hb.add_rect(px + 12.0f * ui, py + 292.0f * ui, pw - 24.0f * ui, 1.0f * ui, bar_bg);
+            hb.add_text(px + 14.0f * ui, py + 306.0f * ui, 1.45f * ui, stat1, accent_cyan);
+            hb.add_text(px + 14.0f * ui, py + 328.0f * ui, 1.35f * ui, stat2, white);
+            hb.add_text(px + 14.0f * ui, py + 352.0f * ui, 1.25f * ui,
+                        "F5:STOCK F6:Y400 F7:GRV F8:CLIMB F9:AERO", dim);
+        } else if (st.garage_tab == 1) {
+            hb.add_text(px + 14.0f * ui, py + 48.0f * ui, 1.25f * ui,
+                        "0-COST HARDWARE TUNING  (NEUTRAL = BIT-EXACT P0)", accent_cyan);
+
+            const float ry0 = py + 82.0f * ui;
+            if (st.tuning_row == 0) {
+                hb.add_rect(px + 8.0f * ui, ry0 - 5.0f * ui, pw - 16.0f * ui, 26.0f * ui, {0.14f, 0.34f, 0.44f, 0.72f});
+            }
+            hb.add_text(px + 14.0f * ui, ry0 + 1.0f * ui, 1.55f * ui,
+                        (st.tuning_row == 0 ? "> PRESET" : "  PRESET"),
+                        st.tuning_row == 0 ? accent_gold : dim);
+            hb.add_text(px + 168.0f * ui, ry0 + 1.0f * ui, 1.55f * ui,
+                        "< " + to_upper(st.tuning_preset_label) + " >",
+                        st.tuning_row == 0 ? white : accent_cyan);
+
+            for (int i = 0; i < 4; ++i) {
+                const int row = i + 1;
+                const float ry = py + 124.0f * ui + static_cast<float>(i) * 38.0f * ui;
+                const bool sel = (st.tuning_row == row);
+                if (sel) hb.add_rect(px + 8.0f * ui, ry - 5.0f * ui, pw - 16.0f * ui, 30.0f * ui, {0.14f, 0.34f, 0.44f, 0.72f});
+                hb.add_text(px + 14.0f * ui, ry + 2.0f * ui, 1.45f * ui,
+                            (sel ? "> " : "  ") + std::string(tuning_param_label(i)),
+                            sel ? accent_gold : dim);
+
+                const double v = std::clamp(st.tuning.param(i), -1.0, 1.0);
+                const float sx = px + 168.0f * ui;
+                const float sw = 188.0f * ui;
+                hb.add_rect(sx, ry + 4.0f * ui, sw, 10.0f * ui, bar_bg);
+                const float mid_x = sx + sw * 0.5f;
+                hb.add_rect(mid_x - 1.0f * ui, ry + 1.0f * ui, 2.0f * ui, 16.0f * ui, dim);
+                if (std::abs(v) > 1e-3) {
+                    const float bar_w = static_cast<float>(std::abs(v)) * (sw * 0.5f);
+                    const float bx = (v >= 0.0) ? mid_x : (mid_x - bar_w);
+                    hb.add_rect(bx, ry + 4.0f * ui, bar_w, 10.0f * ui, v >= 0.0 ? accent_gold : accent_cyan);
+                }
+                char pbuf[24];
+                std::snprintf(pbuf, sizeof(pbuf), "%+d%%", static_cast<int>(std::llround(v * 100.0)));
+                hb.add_text(sx + sw + 14.0f * ui, ry + 2.0f * ui, 1.4f * ui, pbuf, sel ? white : dim);
+            }
+
+            char stat1[64], stat2[64];
+            std::snprintf(stat1, sizeof(stat1), "TUNED ROAD %.1f KM/H   SPRINT %.1f KM/H",
+                          bt.road_speed * 3.6, bt.sprint_speed * 3.6);
+            std::snprintf(stat2, sizeof(stat2), "GRIP %.2f  BRAKE %.2f  STEER %.2f  FORCE %.2f",
+                          bt.road_grip, bt.brake_power, bt.steer_scale, bt.force);
+            hb.add_rect(px + 12.0f * ui, py + 292.0f * ui, pw - 24.0f * ui, 1.0f * ui, bar_bg);
+            hb.add_text(px + 14.0f * ui, py + 306.0f * ui, 1.4f * ui, stat1, accent_green);
+            hb.add_text(px + 14.0f * ui, py + 328.0f * ui, 1.35f * ui, stat2, white);
+            hb.add_text(px + 14.0f * ui, py + 352.0f * ui, 1.25f * ui,
+                        "[/]:TAB  UP/DN:ROW  L/R:ADJ  BKSP/Y:RESET", dim);
+        } else {
+            hb.add_text(px + 14.0f * ui, py + 48.0f * ui, 1.25f * ui,
+                        "ASSETS/AUDIO/*.WAV  (FREEHUB, GATE, PB, GO...)", accent_cyan);
+
+            const char* p_lbl = (st.audio_preview_slot == 0) ? "FREEHUB"
+                              : (st.audio_preview_slot == 1) ? "GATE"
+                              : (st.audio_preview_slot == 2) ? "PB" : "GO";
+            const float r_start = py + 86.0f * ui;
+            const float r_step = 38.0f * ui;
+            for (int row = 0; row < 5; ++row) {
+                const float ry = r_start + static_cast<float>(row) * r_step;
+                const bool sel = (st.audio_row == row);
+                if (sel) hb.add_rect(px + 8.0f * ui, ry - 5.0f * ui, pw - 16.0f * ui, 28.0f * ui, {0.14f, 0.34f, 0.44f, 0.72f});
+                if (row == 0) {
+                    hb.add_text(px + 14.0f * ui, ry + 2.0f * ui, 1.5f * ui, sel ? "> VOLUME" : "  VOLUME", sel ? accent_gold : dim);
+                    hb.add_bar(px + 168.0f * ui, ry + 4.0f * ui, 180.0f * ui, 10.0f * ui,
+                               std::clamp(st.audio_volume, 0.0f, 1.0f), accent_cyan, bar_bg);
+                    char vbuf[16];
+                    std::snprintf(vbuf, sizeof(vbuf), "%d%%", static_cast<int>(std::llround(st.audio_volume * 100.0f)));
+                    hb.add_text(px + 362.0f * ui, ry + 2.0f * ui, 1.5f * ui, vbuf, sel ? white : dim);
+                } else if (row == 1) {
+                    hb.add_text(px + 14.0f * ui, ry + 2.0f * ui, 1.5f * ui, sel ? "> MUTE" : "  MUTE", sel ? accent_gold : dim);
+                    hb.add_text(px + 168.0f * ui, ry + 2.0f * ui, 1.5f * ui,
+                                st.muted ? "< MUTED >" : "< ACTIVE >", st.muted ? accent_red : accent_green);
+                } else if (row == 2) {
+                    hb.add_text(px + 14.0f * ui, ry + 2.0f * ui, 1.5f * ui, sel ? "> PACK" : "  PACK", sel ? accent_gold : dim);
+                    const std::string pack_txt = st.audio_use_custom
+                        ? ("< CUSTOM (" + std::to_string(st.custom_wav_count) + " WAV) >")
+                        : "< DEFAULT PROC >";
+                    hb.add_text(px + 168.0f * ui, ry + 2.0f * ui, 1.5f * ui, pack_txt,
+                                st.audio_use_custom ? accent_cyan : white);
+                } else if (row == 3) {
+                    hb.add_text(px + 14.0f * ui, ry + 2.0f * ui, 1.5f * ui, sel ? "> PREVIEW" : "  PREVIEW", sel ? accent_gold : dim);
+                    hb.add_text(px + 168.0f * ui, ry + 2.0f * ui, 1.5f * ui,
+                                std::string("< ") + p_lbl + " >  ENT:PLAY", sel ? white : dim);
+                } else {
+                    hb.add_text(px + 14.0f * ui, ry + 2.0f * ui, 1.5f * ui, sel ? "> RELOAD" : "  RELOAD", sel ? accent_gold : dim);
+                    hb.add_text(px + 168.0f * ui, ry + 2.0f * ui, 1.5f * ui, "ENTER: RESCAN WAVS", sel ? accent_green : dim);
+                }
+            }
+            hb.add_rect(px + 12.0f * ui, py + 292.0f * ui, pw - 24.0f * ui, 1.0f * ui, bar_bg);
+            hb.add_text(px + 14.0f * ui, py + 312.0f * ui, 1.35f * ui,
+                        "FREEHUB RATCHET PLAYS WHEN COASTING > 5 KM/H", white);
+            hb.add_text(px + 14.0f * ui, py + 352.0f * ui, 1.25f * ui,
+                        "[/]:TAB  L/R:ADJ  ENT:ACT  BKSP/Y:DEFAULT", dim);
+        }
     }
 
     // 5. Route Library Overlay (L)

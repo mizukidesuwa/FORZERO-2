@@ -347,11 +347,89 @@ std::vector<BikePreset> bike_presets() {
     };
 }
 
+double& DrivingTuning::param(int index) {
+    switch (index) {
+        case 0: return tyre_pressure;
+        case 1: return brake_bias;
+        case 2: return steer_response;
+        default: return gear_trim;
+    }
+}
+
+double DrivingTuning::param(int index) const {
+    switch (index) {
+        case 0: return tyre_pressure;
+        case 1: return brake_bias;
+        case 2: return steer_response;
+        default: return gear_trim;
+    }
+}
+
 bool DrivingTuning::is_neutral() const {
     return std::abs(tyre_pressure) < 1e-12 &&
            std::abs(brake_bias) < 1e-12 &&
            std::abs(steer_response) < 1e-12 &&
            std::abs(gear_trim) < 1e-12;
+}
+
+const char* tuning_param_label(int index) {
+    switch (index) {
+        case 0: return "TYRE PRESS";
+        case 1: return "BRAKE BIAS";
+        case 2: return "STEER RESP";
+        default: return "GEAR TRIM";
+    }
+}
+
+std::vector<TuningPreset> tuning_presets() {
+    return {
+        {"balanced", "BALANCED",  { 0.00,  0.00,  0.00,  0.00}},
+        {"rain",     "RAIN SAFE", {-0.75, -0.50, -0.25, -0.25}},
+        {"tech",     "TECHNICAL", {-0.50,  0.25,  0.75, -0.75}},
+        {"speed",    "SPEED",     { 0.75,  0.25, -0.25,  0.75}},
+    };
+}
+
+std::string detect_tuning_preset_label(const DrivingTuning& tuning) {
+    for (const auto& tp : tuning_presets()) {
+        if (std::abs(tp.tuning.tyre_pressure - tuning.tyre_pressure) < 1e-3 &&
+            std::abs(tp.tuning.brake_bias - tuning.brake_bias) < 1e-3 &&
+            std::abs(tp.tuning.steer_response - tuning.steer_response) < 1e-3 &&
+            std::abs(tp.tuning.gear_trim - tuning.gear_trim) < 1e-3) {
+            return tp.name;
+        }
+    }
+    return "CUSTOM";
+}
+
+BikeTuning apply_driving_tuning(const BikeTuning& base, const DrivingTuning& tuning) {
+    if (tuning.is_neutral()) return base;
+    const double p = std::clamp(tuning.tyre_pressure, -1.0, 1.0);
+    const double b = std::clamp(tuning.brake_bias, -1.0, 1.0);
+    const double s = std::clamp(tuning.steer_response, -1.0, 1.0);
+    const double g = std::clamp(tuning.gear_trim, -1.0, 1.0);
+
+    BikeTuning out = base;
+    out.road_grip *= (1.0 - 0.06 * p);
+    out.grass_grip *= (1.0 - 0.08 * p);
+    out.rolling *= (1.0 - 0.09 * p);
+    out.road_speed *= (1.0 + 0.015 * p);
+    out.rain_grip *= (1.0 - 0.05 * p);
+
+    out.brake_power *= (1.0 + 0.08 * b);
+    out.brake_turn_loss *= (1.0 + 0.18 * b);
+
+    out.steer_scale *= (1.0 + 0.14 * s);
+    out.high_steer_scale *= (1.0 + 0.10 * s);
+
+    out.force *= (1.0 - 0.07 * g);
+    out.road_speed *= (1.0 + 0.03 * g);
+    out.sprint_speed *= (1.0 + 0.02 * g);
+    return out;
+}
+
+BikeTuning build_tuned_bike(const BikeParts& parts, const DrivingTuning& tuning, double landing_stability_cap) {
+    return apply_driving_tuning(build_bike(parts, landing_stability_cap), tuning);
 }
 
 std::vector<BikePaint> bike_paints() {
