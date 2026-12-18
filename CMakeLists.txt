@@ -49,6 +49,10 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
         "world.frag.glsl:frag:world.frag.spv"
         "shadow.vert.glsl:vert:shadow.vert.spv"
         "shadow.frag.glsl:frag:shadow.frag.spv"
+        "rain.vert.glsl:vert:rain.vert.spv"
+        "rain.frag.glsl:frag:rain.frag.spv"
+        "post.vert.glsl:vert:post.vert.spv"
+        "post.frag.glsl:frag:post.frag.spv"
     )
         string(REPLACE ":" ";" PARTS "${SHADER_SPEC}")
         list(GET PARTS 0 SRC_NAME)

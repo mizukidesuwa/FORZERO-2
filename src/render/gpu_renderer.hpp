@@ -49,6 +49,7 @@ public:
         const CameraFrame& cam,
         const Rider& rider,
         bool is_rain,
+        double time_sec,
         const ExternalInstance* external = nullptr,
         const std::string& capture_bmp_path = "");
 
@@ -64,13 +65,20 @@ private:
     SDL_GPUGraphicsPipeline* sky_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* world_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* shadow_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* rain_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* post_pipeline_ = nullptr;
 
+    SDL_GPUTexture* hdr_target_ = nullptr;
+    SDL_GPUTexture* wet_scene_ = nullptr;
     SDL_GPUTexture* color_target_ = nullptr;
     SDL_GPUTexture* depth_target_ = nullptr;
     SDL_GPUTexture* shadow_target_ = nullptr;
     SDL_GPUSampler* shadow_sampler_ = nullptr;
+    SDL_GPUSampler* linear_sampler_ = nullptr;
     std::uint32_t target_w_ = 0;
     std::uint32_t target_h_ = 0;
+    std::uint32_t wet_w_ = 0;
+    std::uint32_t wet_h_ = 0;
 
     Vec3 bike_rear_;
     Vec3 bike_front_;

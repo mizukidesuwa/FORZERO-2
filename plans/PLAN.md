@@ -1,10 +1,10 @@
 # FORZERO 二代开发计划
 
-**当前进度 · P1 骑过一个弯（Windows 桌面全部可验证项已完成：窗口/全屏可骑 + 实时阴影 + 车手动态四肢 + 外部 glTF `.glb` 材质/阴影/碰撞；待真人试玩与 iOS/Android 真机）。** P0 基线已提交至独立 Git 仓库（`c87523d`）；P1 Windows 原生客户端（`build/forzero_app.exe`）基于 SDL3 `3.4.18` + `SDL_GPU`（Vulkan 后端）+ 单源 GLSL 450→SPIR-V 着色器，完整接入 120 Hz 固定步进核心（`forzero_sim` + `MapWorldQuery`）、一代第三人称追尾镜头（`RideCamera`）、键鼠/手柄/触控统一动作输入、`2048×2048` 方向阴影贴图（3×3 tent PCF + texel 吸附）、一代自行车动态四肢（`RiderLimbsBuilder` + `bodyPose`）及原生 C++20 glTF 2.0 `.glb` 外部模型导入（PBR 材质、投射/接收实时阴影与 `MapWorldQuery` OBB 碰撞阻挡）。P0 4 组大坝场景（10,930 步）与 229,538 次查询回归保持零退化。见[开发指导](../AGENTS.md)。
+**当前进度 · 已提交 P1 Windows 里程碑（`5da0f58`），并完成 P2 找回一代画面切片 1（HDR AgX+FXAA、晴雨大气与雾效、1/4 分辨率大坝湿路倒影 `wet-view`、3D 雨丝与植被/路面光照对齐）。** 桌面端 `forzero_app.exe` 在与一代 P0 画面基线相同的 `1600×900` 绘制尺寸下完成晴/雨大坝实机渲染（晴 `1083.3 FPS` / 雨 `982.6–1565.1 FPS`，`SDL_GPU` Vulkan）并与 `baselines/hk-dam-r5/visuals/stills/` 完成 AI 逐帧比对；P0 4 组大坝场景（10,930 步）、229,538 次查询审计及外部 `.glb` 碰撞自检均保持零退化。见[开发指导](../AGENTS.md)。
 
 **首个可玩目标**　自由骑行时发现喜欢的弯，自己画条路线，按预算装车，跑计时，换个走线立即再来。先用一辆自行车把这段体验做完整。
 
-**下一步**　Windows 真人键鼠/手柄实骑体验与手感复核；具备 macOS/iOS 与 Android SDK/真机环境后推进 iPhone 离线构建（摇杆与切后台续骑）和 Android 真机验证；桌面端可并行进入 **P2 找回一代画面**（湿路倒影、雨丝、柏架山树冠与晴雨同机位画面对照）。
+**下一步**　继续 **P2 找回一代画面** 剩余项：补齐远山剪影（`ridgelines`）、雨天路灯/车尾灯局部光晕（`local-lights`）、屏幕空间环境光遮蔽（SSAO）与柏架山树冠/运动片段对照；Windows 真人键鼠/手柄试玩；具备 macOS/iOS 与 Android SDK/真机环境后推进移动端验收。
 
 [阶段安排](#分阶段迁移) · [技术选择](#纯-c-的范围) · [真机验收](#真机验收记录) · [玩法与内容](#玩法与内容) · [待定项](#留待开工后决定) · **[本轮拓展方向与原问题索引](DIRECTIONS.md)**
 
@@ -54,6 +54,16 @@
       - 实机运行（含按 `X` 在车前 12 m 切换测试路障）：`.\build\forzero_app.exe --external-model=assets/external/dam-roadblock.glb`
     - 自动化与 AI 画面检查（`1280×720`，`SDL_GPU` Vulkan，RTX 5070 Ti Laptop GPU）：带实时阴影 + 动态四肢 + 外部 `.glb` 晴天 `881.1 FPS` / 雨天 `845.4 FPS`，完整弯道晴天 `954.2 FPS`；AI 目视检查 5 张 PNG（`build/p1-verify-s2/`）：骑手四肢与车体/脚踏/车把衔接自然，骑手与车体阴影正确投射在路障混凝土面上，大坝石栏、路灯与左侧树木阴影方向准确且无阴影痤疮或 Y 轴翻转，路障 4 种材质（哑光橙白条纹/拉丝金属/橡胶底座/琥珀警示灯）与晴雨光照区分清晰，骑手撞击后被物理拦停在路障前未穿透。
   - **P1 仍待验证项**：Windows 真人键鼠/手柄/触控连续试玩手感；iOS 离线构建、摇杆与切后台续骑（需 macOS/Xcode 与 iPhone 真机）；Android 真机图形与输入（本机未安装 Android SDK/NDK）。
+- **P2 找回一代画面 · 切片 1（2026-12-18，P1 已提交至 `5da0f58`）**：
+  - 渲染管线升级：主场景切换至线性 HDR 离屏目标（`R16G16B16A16_FLOAT`），新增 1/4 分辨率湿路场景捕获（`wet_scene_`，对齐一代 `wet-view.js`：雨天先画天空与除路面外的静态景物 → 线性下采样至 `wet_scene_` → 恢复深度/颜色通道绘制湿路、车手/自行车/外部模型与 900 条 3D 雨丝）、新增 `shaders/rain.{vert,frag}.glsl` 与 `shaders/post.{vert,frag}.glsl`（完整移植一代 `post-process.js` 的 AgX 色调映射、中调润色与 FXAA 抗锯齿），并同步移植一代 `atmosphere.js` 晴雨标定色板、`shaders.js` GGX 高光、高度大气雾、植被透光/顶面暖光、椭圆轮胎接触阴影与路面轮迹/标线。
+  - 复现与验证命令（注意：本次构建期间检测到已有 `build/forzero_app.exe` 进程在运行，故未中断该进程，改用独立构建目录 `build-p2` 验证；关闭正在运行的旧窗口后常规 `scripts/build.ps1 -Clean` 同样生效）：
+    - 构建：`cmake -S . -B build-p2 -G Ninja -DCMAKE_BUILD_TYPE=Release; cmake --build build-p2`（零警告，产出 10 个 `.spv` 着色器与 `forzero_replay.exe` / `forzero_app.exe`）
+    - P0 与外部碰撞回归：`.\build-p2\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test` 与 `.\build-p2\forzero_app.exe --external-model=assets/external/dam-roadblock.glb --verify-collision`（全通过，10,930 步原生 `45.50 ms`，`maxPosErr <= 3.47e-13 m`）
+    - 同口径 `1600×900` 晴雨运行：`.\build-p2\forzero_app.exe --width=1600 --height=900 --weather=rain`（或 `day`）
+  - 自动化与 AI 画面对照（NVIDIA GeForce RTX 5070 Ti Laptop GPU，`SDL_GPU` Vulkan，`1600×900`）：
+    - 晴天 2000 步 / 1000 帧：`avgFps=1083.3`；雨天 2000 步 / 1000 帧：`avgFps=982.6`（校准二次测 `1565.1`）；含外部 `.glb` 晴天 `1280×720`：`avgFps=1103.7`。
+    - AI 逐帧比对 `build-p2/p2-verify/` 截图与一代 `baselines/hk-dam-r5/visuals/stills/`：晴天蓝天渐变、太阳光晕、植被顶面暖光、FXAA 平滑标线与阴影方向均已贴近一代；雨天暖色地平线霞光、湿路 1/4 分辨率倒影（`wet-view` 经 `min(env, 1.0)` 校准后与一代深蓝灰湿路接近）、3D 雨丝与椭圆车体接触遮蔽表现清晰无上下翻转。
+  - **P2 仍待补齐项**：远山轮廓线（`ridgelines`）、雨天路灯/车尾灯局部光晕（`local-lights`）、SSAO/微弱泛光、柏架山树冠与完整过弯运动片段对照。
 
 ## 分阶段迁移
 

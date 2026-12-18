@@ -160,6 +160,8 @@ int main(int argc, char** argv) {
         std::vector<int> capture_ticks;
         bool start_fullscreen = false;
         bool verify_collision = false;
+        int init_w = 1280;
+        int init_h = 720;
         int exit_after_ticks = -1;
 
         for (int i = 1; i < argc; ++i) {
@@ -177,6 +179,8 @@ int main(int argc, char** argv) {
                     throw std::runtime_error("Invalid --external-pos=x,z[,yaw[,scale]]");
                 }
             }
+            else if (arg.rfind("--width=", 0) == 0) init_w = std::max(320, std::stoi(arg.substr(8)));
+            else if (arg.rfind("--height=", 0) == 0) init_h = std::max(240, std::stoi(arg.substr(9)));
             else if (arg == "--fullscreen") start_fullscreen = true;
             else if (arg == "--verify-collision") verify_collision = true;
             else if (arg.rfind("--exit-after-ticks=", 0) == 0) exit_after_ticks = std::stoi(arg.substr(19));
@@ -214,7 +218,7 @@ int main(int argc, char** argv) {
         SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
         if (start_fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
 
-        SDL_Window* window = SDL_CreateWindow("FORZERO-2 | HK Dam R5 (P1)", 1280, 720, flags);
+        SDL_Window* window = SDL_CreateWindow("FORZERO-2 | HK Dam R5 (P2)", init_w, init_h, flags);
         if (!window) {
             SDL_Quit();
             throw std::runtime_error(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
@@ -386,7 +390,10 @@ int main(int argc, char** argv) {
                 }
             }
 
-            renderer.render_frame(cam, rider, is_rain, ext_inst.visible ? &ext_inst : nullptr, capture_path);
+            const double time_sec = !scripted_inputs.empty()
+                ? (static_cast<double>(sim_ticks) * params.clock.physics_step)
+                : (elapsed_ms * 0.001);
+            renderer.render_frame(cam, rider, is_rain, time_sec, ext_inst.visible ? &ext_inst : nullptr, capture_path);
             ++total_frames;
 
             fps_timer += frame_dt;

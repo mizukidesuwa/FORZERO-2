@@ -18,8 +18,9 @@ struct SkyUBO {
     float sun[4];
     float sky_low[4];
     float sky_high[4];
+    float cloud_color[4];
     float sun_glow[4];
-    float params[4]; // tanHalfFovX, tanHalfFovY, exposure, wetness
+    float params[4]; // tanHalfFovX, tanHalfFovY, storm, timeSec
 };
 
 struct ShadowUBO {
@@ -34,16 +35,27 @@ struct VertUBO {
 };
 
 struct FragUBO {
-    float eye[4];
-    float sun[4];
-    float sun_color[4];
-    float fill_low[4];
-    float fill_high[4];
-    float fog_color[4];
-    float sun_scatter[4];
-    float params[4];    // fogDensity, wetness, exposure, materialId
-    float rider_pos[4]; // x, y, z, contactShadowStrength
-    float mat_props[4]; // roughness, metallic, shadowBias, shadowStrength
+    float vp[16];
+    float eye[4];         // xyz = eye, w = timeSec
+    float sun[4];         // xyz = sunDir, w = isDaylight
+    float sun_color[4];   // rgb
+    float fill_low[4];    // rgb
+    float fill_high[4];   // rgb
+    float fog_color[4];   // rgb, w = fogHeight
+    float sun_scatter[4]; // rgb, w = hasWetScene
+    float params[4];      // fogDensity, wetness, unused, materialId
+    float rider_pos[4];   // xyz = rider pos, w = contactShadowStrength
+    float rider_fwd[4];   // xyz = rider forward, w = 0
+    float mat_props[4];   // roughness, metallic, shadowBias, shadowStrength
+};
+
+struct RainUBO {
+    float vp[16];
+    float eye_time[4]; // xyz = eye, w = timeSec
+};
+
+struct PostUBO {
+    float params[4]; // exposure, invWidth, invHeight, fxaaEnabled
 };
 
 std::vector<std::uint8_t> read_binary_file(const std::string& path) {
@@ -76,7 +88,6 @@ Mat4 compute_light_vp(const Vec3& center, const float sun_dir[3], double half_ex
     };
     const Mat4 view = mat4_look_at(eye, center, {0.0, 1.0, 0.0});
 
-    // Snap light-space center to shadow texel grid to prevent shimmering
     const double texel_world = (2.0 * half_extent) / static_cast<double>(shadow_size);
     const Vec3 c_ls = mat4_transform_point(view, center);
     const double snap_x = std::floor(c_ls.x / texel_world) * texel_world;
@@ -180,15 +191,32 @@ void GpuRenderer::init(SDL_Window* window, const std::string& shader_dir, const 
     }
 
     const auto sdir = std::filesystem::path(shader_dir);
-    SDL_GPUShader* sky_vs = load_shader((sdir / "sky.vert.spv").string(), SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-    SDL_GPUShader* sky_fs = load_shader((sdir / "sky.frag.spv").string(), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
-    SDL_GPUShader* world_vs = load_shader((sdir / "world.vert.spv").string(), SDL_GPU_SHADERSTAGE_VERTEX, 1, 0);
-    SDL_GPUShader* world_fs = load_shader((sdir / "world.frag.spv").string(), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-    SDL_GPUShader* shadow_vs = load_shader((sdir / "shadow.vert.spv").string(), SDL_GPU_SHADERSTAGE_VERTEX, 1, 0);
+    SDL_GPUShader* sky_vs    = load_shader((sdir / "sky.vert.spv").string(),    SDL_GPU_SHADERSTAGE_VERTEX,   0, 0);
+    SDL_GPUShader* sky_fs    = load_shader((sdir / "sky.frag.spv").string(),    SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
+    SDL_GPUShader* world_vs  = load_shader((sdir / "world.vert.spv").string(),  SDL_GPU_SHADERSTAGE_VERTEX,   1, 0);
+    SDL_GPUShader* world_fs  = load_shader((sdir / "world.frag.spv").string(),  SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 2);
+    SDL_GPUShader* shadow_vs = load_shader((sdir / "shadow.vert.spv").string(), SDL_GPU_SHADERSTAGE_VERTEX,   1, 0);
     SDL_GPUShader* shadow_fs = load_shader((sdir / "shadow.frag.spv").string(), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+    SDL_GPUShader* rain_vs   = load_shader((sdir / "rain.vert.spv").string(),   SDL_GPU_SHADERSTAGE_VERTEX,   1, 0);
+    SDL_GPUShader* rain_fs   = load_shader((sdir / "rain.frag.spv").string(),   SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+    SDL_GPUShader* post_vs   = load_shader((sdir / "post.vert.spv").string(),   SDL_GPU_SHADERSTAGE_VERTEX,   0, 0);
+    SDL_GPUShader* post_fs   = load_shader((sdir / "post.frag.spv").string(),   SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 
-    SDL_GPUColorTargetDescription color_desc{};
-    color_desc.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    SDL_GPUColorTargetDescription hdr_desc{};
+    hdr_desc.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+
+    SDL_GPUColorTargetDescription hdr_blend_desc{};
+    hdr_blend_desc.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    hdr_blend_desc.blend_state.enable_blend = true;
+    hdr_blend_desc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    hdr_blend_desc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    hdr_blend_desc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    hdr_blend_desc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    hdr_blend_desc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    hdr_blend_desc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+
+    SDL_GPUColorTargetDescription ldr_desc{};
+    ldr_desc.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 
     SDL_GPUVertexBufferDescription vb_desc{};
     vb_desc.slot = 0;
@@ -201,7 +229,7 @@ void GpuRenderer::init(SDL_Window* window, const std::string& shader_dir, const 
     attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 6 * sizeof(float)};
     attrs[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 9 * sizeof(float)};
 
-    // 1. Sky pipeline
+    // 1. Sky pipeline (HDR)
     {
         SDL_GPUGraphicsPipelineCreateInfo pi{};
         pi.vertex_shader = sky_vs;
@@ -210,7 +238,7 @@ void GpuRenderer::init(SDL_Window* window, const std::string& shader_dir, const 
         pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
         pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         pi.target_info.num_color_targets = 1;
-        pi.target_info.color_target_descriptions = &color_desc;
+        pi.target_info.color_target_descriptions = &hdr_desc;
         pi.target_info.has_depth_stencil_target = true;
         pi.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
         pi.depth_stencil_state.enable_depth_test = false;
@@ -246,7 +274,7 @@ void GpuRenderer::init(SDL_Window* window, const std::string& shader_dir, const 
         if (!shadow_pipeline_) throw std::runtime_error(std::string("Shadow pipeline failed: ") + SDL_GetError());
     }
 
-    // 3. World pipeline
+    // 3. World pipeline (HDR)
     {
         SDL_GPUGraphicsPipelineCreateInfo pi{};
         pi.vertex_shader = world_vs;
@@ -260,7 +288,7 @@ void GpuRenderer::init(SDL_Window* window, const std::string& shader_dir, const 
         pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         pi.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         pi.target_info.num_color_targets = 1;
-        pi.target_info.color_target_descriptions = &color_desc;
+        pi.target_info.color_target_descriptions = &hdr_desc;
         pi.target_info.has_depth_stencil_target = true;
         pi.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
         pi.depth_stencil_state.enable_depth_test = true;
@@ -270,14 +298,52 @@ void GpuRenderer::init(SDL_Window* window, const std::string& shader_dir, const 
         if (!world_pipeline_) throw std::runtime_error(std::string("World pipeline failed: ") + SDL_GetError());
     }
 
+    // 4. 3D Rain streaks pipeline (HDR, LINELIST, alpha blend, depth test without depth write)
+    {
+        SDL_GPUGraphicsPipelineCreateInfo pi{};
+        pi.vertex_shader = rain_vs;
+        pi.fragment_shader = rain_fs;
+        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_LINELIST;
+        pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pi.target_info.num_color_targets = 1;
+        pi.target_info.color_target_descriptions = &hdr_blend_desc;
+        pi.target_info.has_depth_stencil_target = true;
+        pi.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+        pi.depth_stencil_state.enable_depth_test = true;
+        pi.depth_stencil_state.enable_depth_write = false;
+        pi.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+        rain_pipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &pi);
+        if (!rain_pipeline_) throw std::runtime_error(std::string("Rain pipeline failed: ") + SDL_GetError());
+    }
+
+    // 5. Post-process AgX + FXAA pipeline (HDR -> R8G8B8A8_UNORM)
+    {
+        SDL_GPUGraphicsPipelineCreateInfo pi{};
+        pi.vertex_shader = post_vs;
+        pi.fragment_shader = post_fs;
+        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pi.target_info.num_color_targets = 1;
+        pi.target_info.color_target_descriptions = &ldr_desc;
+        pi.target_info.has_depth_stencil_target = false;
+        post_pipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &pi);
+        if (!post_pipeline_) throw std::runtime_error(std::string("Post pipeline failed: ") + SDL_GetError());
+    }
+
     SDL_ReleaseGPUShader(device_, sky_vs);
     SDL_ReleaseGPUShader(device_, sky_fs);
     SDL_ReleaseGPUShader(device_, world_vs);
     SDL_ReleaseGPUShader(device_, world_fs);
     SDL_ReleaseGPUShader(device_, shadow_vs);
     SDL_ReleaseGPUShader(device_, shadow_fs);
+    SDL_ReleaseGPUShader(device_, rain_vs);
+    SDL_ReleaseGPUShader(device_, rain_fs);
+    SDL_ReleaseGPUShader(device_, post_vs);
+    SDL_ReleaseGPUShader(device_, post_fs);
 
-    // Shadow depth texture & sampler
+    // Shadow depth texture & samplers
     {
         SDL_GPUTextureCreateInfo si{};
         si.type = SDL_GPU_TEXTURETYPE_2D;
@@ -292,16 +358,26 @@ void GpuRenderer::init(SDL_Window* window, const std::string& shader_dir, const 
             throw std::runtime_error(std::string("Failed to create shadow map texture: ") + SDL_GetError());
         }
 
-        SDL_GPUSamplerCreateInfo samp{};
-        samp.min_filter = SDL_GPU_FILTER_NEAREST;
-        samp.mag_filter = SDL_GPU_FILTER_NEAREST;
-        samp.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-        samp.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        samp.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        samp.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        shadow_sampler_ = SDL_CreateGPUSampler(device_, &samp);
-        if (!shadow_sampler_) {
-            throw std::runtime_error(std::string("Failed to create shadow sampler: ") + SDL_GetError());
+        SDL_GPUSamplerCreateInfo ns{};
+        ns.min_filter = SDL_GPU_FILTER_NEAREST;
+        ns.mag_filter = SDL_GPU_FILTER_NEAREST;
+        ns.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        ns.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        ns.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        ns.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        shadow_sampler_ = SDL_CreateGPUSampler(device_, &ns);
+
+        SDL_GPUSamplerCreateInfo ls{};
+        ls.min_filter = SDL_GPU_FILTER_LINEAR;
+        ls.mag_filter = SDL_GPU_FILTER_LINEAR;
+        ls.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        ls.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        ls.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        ls.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        linear_sampler_ = SDL_CreateGPUSampler(device_, &ls);
+
+        if (!shadow_sampler_ || !linear_sampler_) {
+            throw std::runtime_error(std::string("Failed to create GPU samplers: ") + SDL_GetError());
         }
     }
 
@@ -346,9 +422,28 @@ void GpuRenderer::clear_external_model() {
 }
 
 void GpuRenderer::ensure_targets(std::uint32_t w, std::uint32_t h) {
-    if (color_target_ && depth_target_ && target_w_ == w && target_h_ == h) return;
+    if (hdr_target_ && wet_scene_ && color_target_ && depth_target_ && target_w_ == w && target_h_ == h) return;
+    if (hdr_target_)   { SDL_ReleaseGPUTexture(device_, hdr_target_);   hdr_target_ = nullptr; }
+    if (wet_scene_)    { SDL_ReleaseGPUTexture(device_, wet_scene_);    wet_scene_ = nullptr; }
     if (color_target_) { SDL_ReleaseGPUTexture(device_, color_target_); color_target_ = nullptr; }
     if (depth_target_) { SDL_ReleaseGPUTexture(device_, depth_target_); depth_target_ = nullptr; }
+
+    SDL_GPUTextureCreateInfo hi{};
+    hi.type = SDL_GPU_TEXTURETYPE_2D;
+    hi.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    hi.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    hi.width = w;
+    hi.height = h;
+    hi.layer_count_or_depth = 1;
+    hi.num_levels = 1;
+    hdr_target_ = SDL_CreateGPUTexture(device_, &hi);
+
+    wet_w_ = std::max(1u, w >> 2);
+    wet_h_ = std::max(1u, h >> 2);
+    SDL_GPUTextureCreateInfo wi = hi;
+    wi.width = wet_w_;
+    wi.height = wet_h_;
+    wet_scene_ = SDL_CreateGPUTexture(device_, &wi);
 
     SDL_GPUTextureCreateInfo ci{};
     ci.type = SDL_GPU_TEXTURETYPE_2D;
@@ -370,7 +465,7 @@ void GpuRenderer::ensure_targets(std::uint32_t w, std::uint32_t h) {
     di.num_levels = 1;
     depth_target_ = SDL_CreateGPUTexture(device_, &di);
 
-    if (!color_target_ || !depth_target_) {
+    if (!hdr_target_ || !wet_scene_ || !color_target_ || !depth_target_) {
         throw std::runtime_error(std::string("Failed to create GPU render targets: ") + SDL_GetError());
     }
     target_w_ = w;
@@ -409,6 +504,7 @@ void GpuRenderer::render_frame(
     const CameraFrame& cam,
     const Rider& rider,
     bool is_rain,
+    double time_sec,
     const ExternalInstance* external,
     const std::string& capture_bmp_path) {
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
@@ -455,7 +551,7 @@ void GpuRenderer::render_frame(
         SDL_EndGPUCopyPass(copy);
     }
 
-    // Atmosphere & sun direction matching FORZERO-6/src/render/atmosphere.js
+    // FORZERO-6 calibrated palettes (src/render/atmosphere.js lines 95-108)
     float sun_dir[3] = {is_rain ? 0.36f : -0.55f, is_rain ? 0.74f : 0.63f, is_rain ? 0.56f : 0.54f};
     normalize3(sun_dir);
 
@@ -491,7 +587,7 @@ void GpuRenderer::render_frame(
         };
 
         for (const auto& m : static_meshes_) {
-            if (m.material_id == 4) continue; // Water does not cast opaque shadows
+            if (m.material_id == 4) continue;
             draw_shadow(m.vertex_buffer, m.index_buffer, m.index_count, ident);
         }
         if (auto it = bike_meshes_.find("bike_frame"); it != bike_meshes_.end()) {
@@ -521,9 +617,7 @@ void GpuRenderer::render_frame(
         SDL_EndGPURenderPass(spass);
     }
 
-    // -------------------------------------------------------------------------
-    // Pass 2: Main Color Pass (Sky + Shadowed World + Rider + External GLB)
-    // -------------------------------------------------------------------------
+    // Prepare HDR Sky & World UBOs (FORZERO-6 calibrated atmosphere)
     SkyUBO sky{};
     sky.forward[0] = static_cast<float>(-cam.back.x);
     sky.forward[1] = static_cast<float>(-cam.back.y);
@@ -536,86 +630,79 @@ void GpuRenderer::render_frame(
     sky.up[2] = static_cast<float>(cam.up.z);
     sky.sun[0] = sun_dir[0]; sky.sun[1] = sun_dir[1]; sky.sun[2] = sun_dir[2];
     if (is_rain) {
-        sky.sky_low[0] = 0.34f; sky.sky_low[1] = 0.39f; sky.sky_low[2] = 0.44f;
-        sky.sky_high[0] = 0.16f; sky.sky_high[1] = 0.21f; sky.sky_high[2] = 0.27f;
-        sky.sun_glow[0] = 0.24f; sky.sun_glow[1] = 0.29f; sky.sun_glow[2] = 0.34f;
+        sky.sky_low[0] = 1.34f; sky.sky_low[1] = 0.91f; sky.sky_low[2] = 0.68f;
+        sky.sky_high[0] = 0.041f; sky.sky_high[1] = 0.099f; sky.sky_high[2] = 0.206f;
+        sky.cloud_color[0] = 0.32f; sky.cloud_color[1] = 0.48f; sky.cloud_color[2] = 0.65f;
+        sky.sun_glow[0] = 0.94f; sky.sun_glow[1] = 0.61f; sky.sun_glow[2] = 0.39f;
+        sky.params[2] = 0.85f; // storm
     } else {
-        sky.sky_low[0] = 0.365f; sky.sky_low[1] = 0.74f; sky.sky_low[2] = 1.06f;
-        sky.sky_high[0] = 0.019f; sky.sky_high[1] = 0.162f; sky.sky_high[2] = 0.495f;
-        sky.sun_glow[0] = 0.64f; sky.sun_glow[1] = 0.49f; sky.sun_glow[2] = 0.285f;
+        sky.sky_low[0] = 0.94f; sky.sky_low[1] = 1.88f; sky.sky_low[2] = 2.30f;
+        sky.sky_high[0] = 0.001f; sky.sky_high[1] = 0.24f; sky.sky_high[2] = 0.84f;
+        sky.cloud_color[0] = 2.08f; sky.cloud_color[1] = 1.93f; sky.cloud_color[2] = 1.62f;
+        sky.sun_glow[0] = 0.94f; sky.sun_glow[1] = 0.74f; sky.sun_glow[2] = 0.47f;
+        sky.params[2] = 0.0f;
     }
     sky.params[0] = static_cast<float>(cam.tan_half_fov_x);
     sky.params[1] = static_cast<float>(cam.tan_half_fov_y);
-    sky.params[2] = 1.0f;
-    sky.params[3] = is_rain ? 1.0f : 0.0f;
+    sky.params[3] = static_cast<float>(time_sec);
 
     FragUBO frag{};
+    std::memcpy(frag.vp, cam.vp.m.data(), sizeof(frag.vp));
     frag.eye[0] = static_cast<float>(cam.eye.x);
     frag.eye[1] = static_cast<float>(cam.eye.y);
     frag.eye[2] = static_cast<float>(cam.eye.z);
+    frag.eye[3] = static_cast<float>(time_sec);
     frag.sun[0] = sun_dir[0]; frag.sun[1] = sun_dir[1]; frag.sun[2] = sun_dir[2];
+    frag.sun[3] = is_rain ? 0.0f : 1.0f;
     if (is_rain) {
-        frag.sun_color[0] = 0.35f; frag.sun_color[1] = 0.42f; frag.sun_color[2] = 0.48f;
-        frag.fill_low[0] = 0.15f; frag.fill_low[1] = 0.20f; frag.fill_low[2] = 0.24f;
-        frag.fill_high[0] = 0.25f; frag.fill_high[1] = 0.33f; frag.fill_high[2] = 0.40f;
-        frag.fog_color[0] = 0.23f; frag.fog_color[1] = 0.29f; frag.fog_color[2] = 0.34f;
-        frag.sun_scatter[0] = 0.24f; frag.sun_scatter[1] = 0.30f; frag.sun_scatter[2] = 0.35f;
-        frag.params[0] = 0.0046f;
+        frag.sun_color[0] = 0.62f; frag.sun_color[1] = 0.495f; frag.sun_color[2] = 0.387f;
+        frag.fill_low[0] = 0.061f; frag.fill_low[1] = 0.099f; frag.fill_low[2] = 0.163f;
+        frag.fill_high[0] = 0.234f; frag.fill_high[1] = 0.354f; frag.fill_high[2] = 0.51f;
+        frag.fog_color[0] = 0.19f; frag.fog_color[1] = 0.32f; frag.fog_color[2] = 0.458f;
+        frag.fog_color[3] = 0.092f;
+        frag.sun_scatter[0] = 0.94f; frag.sun_scatter[1] = 0.61f; frag.sun_scatter[2] = 0.43f;
+        frag.params[0] = 0.00335f;
         frag.params[1] = 1.0f;
-        frag.params[2] = 1.05f;
-        frag.mat_props[2] = 0.00075f; // shadowBias
-        frag.mat_props[3] = 0.35f;    // shadowStrength (softer overcast)
+        frag.mat_props[2] = 0.00075f;
+        frag.mat_props[3] = 0.85f;
     } else {
-        frag.sun_color[0] = 2.24f; frag.sun_color[1] = 1.91f; frag.sun_color[2] = 1.41f;
-        frag.fill_low[0] = 0.16f; frag.fill_low[1] = 0.191f; frag.fill_low[2] = 0.245f;
-        frag.fill_high[0] = 0.245f; frag.fill_high[1] = 0.408f; frag.fill_high[2] = 0.61f;
-        frag.fog_color[0] = 0.184f; frag.fog_color[1] = 0.407f; frag.fog_color[2] = 0.60f;
-        frag.sun_scatter[0] = 0.91f; frag.sun_scatter[1] = 0.754f; frag.sun_scatter[2] = 0.50f;
-        frag.params[0] = 0.00108f;
+        frag.sun_color[0] = 3.52f; frag.sun_color[1] = 2.87f; frag.sun_color[2] = 2.14f;
+        frag.fill_low[0] = 0.14f; frag.fill_low[1] = 0.116f; frag.fill_low[2] = 0.185f;
+        frag.fill_high[0] = 0.292f; frag.fill_high[1] = 0.39f; frag.fill_high[2] = 0.68f;
+        frag.fog_color[0] = 0.217f; frag.fog_color[1] = 0.57f; frag.fog_color[2] = 0.865f;
+        frag.fog_color[3] = 0.035f;
+        frag.sun_scatter[0] = 1.16f; frag.sun_scatter[1] = 1.02f; frag.sun_scatter[2] = 0.80f;
+        frag.params[0] = 0.0016f;
         frag.params[1] = 0.0f;
-        frag.params[2] = 1.0f;
-        frag.mat_props[2] = 0.00075f; // shadowBias
-        frag.mat_props[3] = 0.88f;    // shadowStrength (crisp daylight)
+        frag.mat_props[2] = 0.00075f;
+        frag.mat_props[3] = 0.92f;
     }
+    frag.sun_scatter[3] = 0.0f; // hasWetScene (enabled on wet road pass)
     frag.rider_pos[0] = static_cast<float>(rider.position.x);
     frag.rider_pos[1] = static_cast<float>(rider.position.y);
     frag.rider_pos[2] = static_cast<float>(rider.position.z);
-    frag.rider_pos[3] = is_rain ? 0.50f : 0.85f;
-
-    SDL_GPUColorTargetInfo color_target{};
-    color_target.texture = color_target_;
-    color_target.load_op = SDL_GPU_LOADOP_CLEAR;
-    color_target.store_op = SDL_GPU_STOREOP_STORE;
-    color_target.clear_color = {0.2f, 0.4f, 0.6f, 1.0f};
-
-    SDL_GPUDepthStencilTargetInfo depth_target{};
-    depth_target.texture = depth_target_;
-    depth_target.load_op = SDL_GPU_LOADOP_CLEAR;
-    depth_target.store_op = SDL_GPU_STOREOP_DONT_CARE;
-    depth_target.clear_depth = 1.0f;
-
-    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color_target, 1, &depth_target);
-
-    // 1. Sky
-    SDL_BindGPUGraphicsPipeline(pass, sky_pipeline_);
-    SDL_PushGPUFragmentUniformData(cmd, 0, &sky, sizeof(sky));
-    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-
-    // 2. World static meshes + bicycle + limbs + external model
-    SDL_BindGPUGraphicsPipeline(pass, world_pipeline_);
-    SDL_GPUTextureSamplerBinding shadow_binding{shadow_target_, shadow_sampler_};
-    SDL_BindGPUFragmentSamplers(pass, 0, &shadow_binding, 1);
+    frag.rider_pos[3] = 1.0f;
+    frag.rider_fwd[0] = static_cast<float>(std::cos(rider.heading));
+    frag.rider_fwd[1] = 0.0f;
+    frag.rider_fwd[2] = static_cast<float>(std::sin(rider.heading));
+    frag.rider_fwd[3] = 0.0f;
 
     VertUBO vubo{};
     std::memcpy(vubo.vp, cam.vp.m.data(), sizeof(vubo.vp));
     std::memcpy(vubo.light_vp, light_vp.m.data(), sizeof(vubo.light_vp));
 
-    auto draw_mesh = [&](SDL_GPUBuffer* vb, SDL_GPUBuffer* ib, std::uint32_t idx_count,
-                         std::uint32_t mat_id, float rough, float metal, const Mat4& model) {
+    SDL_GPUTextureSamplerBinding world_samplers[2] = {
+        {shadow_target_, shadow_sampler_},
+        {wet_scene_, linear_sampler_},
+    };
+
+    auto draw_world_mesh = [&](SDL_GPURenderPass* pass, SDL_GPUBuffer* vb, SDL_GPUBuffer* ib, std::uint32_t idx_count,
+                               std::uint32_t mat_id, float rough, float metal, float has_wet, const Mat4& model) {
         std::memcpy(vubo.model, model.m.data(), sizeof(vubo.model));
         frag.params[3] = static_cast<float>(mat_id);
         frag.mat_props[0] = rough;
         frag.mat_props[1] = metal;
+        frag.sun_scatter[3] = has_wet;
         SDL_PushGPUVertexUniformData(cmd, 0, &vubo, sizeof(vubo));
         SDL_PushGPUFragmentUniformData(cmd, 0, &frag, sizeof(frag));
         SDL_GPUBufferBinding vbb{vb, 0};
@@ -625,38 +712,153 @@ void GpuRenderer::render_frame(
         SDL_DrawGPUIndexedPrimitives(pass, idx_count, 1, 0, 0, 0);
     };
 
-    for (const auto& m : static_meshes_) {
-        draw_mesh(m.vertex_buffer, m.index_buffer, m.index_count, m.material_id, m.roughness, m.metallic, ident);
-    }
-
-    if (auto it = bike_meshes_.find("bike_frame"); it != bike_meshes_.end()) {
-        draw_mesh(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, 0.45f, 0.0f, root);
-    }
-    if (auto it = bike_meshes_.find("bike_body"); it != bike_meshes_.end()) {
-        draw_mesh(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, 0.55f, 0.0f, body_world);
-    }
-    if (auto it = bike_meshes_.find("bike_steering"); it != bike_meshes_.end()) {
-        draw_mesh(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, 0.45f, 0.0f, mat4_multiply(root, fork));
-    }
-    if (auto it = bike_meshes_.find("bike_fork_lower"); it != bike_meshes_.end()) {
-        draw_mesh(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, 0.45f, 0.0f, mat4_multiply(root, fork));
-    }
-    if (auto it = bike_meshes_.find("bike_wheel"); it != bike_meshes_.end()) {
-        draw_mesh(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)));
-        draw_mesh(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)));
-    }
-    if (limb_vb_ && limb_ib_ && !limbs.indices.empty()) {
-        draw_mesh(limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), 5, 0.55f, 0.0f, root);
-    }
-    if (draw_external) {
-        for (const auto& m : external_meshes_) {
-            draw_mesh(m.vertex_buffer, m.index_buffer, m.index_count, 6, m.roughness, m.metallic, ext_model);
+    auto draw_dynamic_actors = [&](SDL_GPURenderPass* pass) {
+        if (auto it = bike_meshes_.find("bike_frame"); it != bike_meshes_.end()) {
+            draw_world_mesh(pass, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, 0.45f, 0.0f, 0.0f, root);
         }
+        if (auto it = bike_meshes_.find("bike_body"); it != bike_meshes_.end()) {
+            draw_world_mesh(pass, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, 0.55f, 0.0f, 0.0f, body_world);
+        }
+        if (auto it = bike_meshes_.find("bike_steering"); it != bike_meshes_.end()) {
+            draw_world_mesh(pass, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, 0.45f, 0.0f, 0.0f, mat4_multiply(root, fork));
+        }
+        if (auto it = bike_meshes_.find("bike_fork_lower"); it != bike_meshes_.end()) {
+            draw_world_mesh(pass, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, 0.45f, 0.0f, 0.0f, mat4_multiply(root, fork));
+        }
+        if (auto it = bike_meshes_.find("bike_wheel"); it != bike_meshes_.end()) {
+            draw_world_mesh(pass, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, 0.65f, 0.0f, 0.0f, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)));
+            draw_world_mesh(pass, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, 0.65f, 0.0f, 0.0f, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)));
+        }
+        if (limb_vb_ && limb_ib_ && !limbs.indices.empty()) {
+            draw_world_mesh(pass, limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), 5, 0.55f, 0.0f, 0.0f, root);
+        }
+        if (draw_external) {
+            for (const auto& m : external_meshes_) {
+                draw_world_mesh(pass, m.vertex_buffer, m.index_buffer, m.index_count, 6, m.roughness, m.metallic, 0.0f, ext_model);
+            }
+        }
+    };
+
+    // -------------------------------------------------------------------------
+    // Pass 2: HDR Scene (with Quarter-Res Wet-Road Capture in Rain)
+    // -------------------------------------------------------------------------
+    if (is_rain) {
+        // Pass 2a: Sky + static world EXCEPT road -> hdr_target_
+        SDL_GPUColorTargetInfo hdr_ct{};
+        hdr_ct.texture = hdr_target_;
+        hdr_ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        hdr_ct.store_op = SDL_GPU_STOREOP_STORE;
+        hdr_ct.clear_color = {0.15f, 0.22f, 0.30f, 1.0f};
+
+        SDL_GPUDepthStencilTargetInfo d_ct{};
+        d_ct.texture = depth_target_;
+        d_ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        d_ct.store_op = SDL_GPU_STOREOP_STORE;
+        d_ct.clear_depth = 1.0f;
+
+        SDL_GPURenderPass* pass_a = SDL_BeginGPURenderPass(cmd, &hdr_ct, 1, &d_ct);
+        SDL_BindGPUGraphicsPipeline(pass_a, sky_pipeline_);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &sky, sizeof(sky));
+        SDL_DrawGPUPrimitives(pass_a, 3, 1, 0, 0);
+
+        SDL_BindGPUGraphicsPipeline(pass_a, world_pipeline_);
+        SDL_BindGPUFragmentSamplers(pass_a, 0, world_samplers, 2);
+        for (const auto& m : static_meshes_) {
+            if (m.material_id == 2) continue; // Defer road until wet_scene_ is captured
+            draw_world_mesh(pass_a, m.vertex_buffer, m.index_buffer, m.index_count, m.material_id, m.roughness, m.metallic, 0.0f, ident);
+        }
+        SDL_EndGPURenderPass(pass_a);
+
+        // Capture quarter-resolution scene for wet-road reflections (FORZERO-6 wet-view.js)
+        SDL_GPUBlitInfo wet_blit{};
+        wet_blit.source.texture = hdr_target_;
+        wet_blit.source.w = target_w_;
+        wet_blit.source.h = target_h_;
+        wet_blit.destination.texture = wet_scene_;
+        wet_blit.destination.w = wet_w_;
+        wet_blit.destination.h = wet_h_;
+        wet_blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        wet_blit.filter = SDL_GPU_FILTER_LINEAR;
+        SDL_BlitGPUTexture(cmd, &wet_blit);
+
+        // Pass 2b: Resume HDR + Depth -> Wet Road + Rider/Bike/GLB + 3D Rain Streaks
+        hdr_ct.load_op = SDL_GPU_LOADOP_LOAD;
+        d_ct.load_op = SDL_GPU_LOADOP_LOAD;
+        d_ct.store_op = SDL_GPU_STOREOP_DONT_CARE;
+
+        SDL_GPURenderPass* pass_b = SDL_BeginGPURenderPass(cmd, &hdr_ct, 1, &d_ct);
+        SDL_BindGPUGraphicsPipeline(pass_b, world_pipeline_);
+        SDL_BindGPUFragmentSamplers(pass_b, 0, world_samplers, 2);
+        for (const auto& m : static_meshes_) {
+            if (m.material_id != 2) continue;
+            draw_world_mesh(pass_b, m.vertex_buffer, m.index_buffer, m.index_count, m.material_id, m.roughness, m.metallic, 1.0f, ident);
+        }
+        draw_dynamic_actors(pass_b);
+
+        // 3D falling rain streaks (900 streaks = 1800 vertices)
+        SDL_BindGPUGraphicsPipeline(pass_b, rain_pipeline_);
+        RainUBO rubo{};
+        std::memcpy(rubo.vp, cam.vp.m.data(), sizeof(rubo.vp));
+        rubo.eye_time[0] = static_cast<float>(cam.eye.x);
+        rubo.eye_time[1] = static_cast<float>(cam.eye.y);
+        rubo.eye_time[2] = static_cast<float>(cam.eye.z);
+        rubo.eye_time[3] = static_cast<float>(time_sec);
+        SDL_PushGPUVertexUniformData(cmd, 0, &rubo, sizeof(rubo));
+        SDL_DrawGPUPrimitives(pass_b, 1800, 1, 0, 0);
+
+        SDL_EndGPURenderPass(pass_b);
+    } else {
+        SDL_GPUColorTargetInfo hdr_ct{};
+        hdr_ct.texture = hdr_target_;
+        hdr_ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        hdr_ct.store_op = SDL_GPU_STOREOP_STORE;
+        hdr_ct.clear_color = {0.2f, 0.4f, 0.6f, 1.0f};
+
+        SDL_GPUDepthStencilTargetInfo d_ct{};
+        d_ct.texture = depth_target_;
+        d_ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        d_ct.store_op = SDL_GPU_STOREOP_DONT_CARE;
+        d_ct.clear_depth = 1.0f;
+
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &hdr_ct, 1, &d_ct);
+        SDL_BindGPUGraphicsPipeline(pass, sky_pipeline_);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &sky, sizeof(sky));
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+
+        SDL_BindGPUGraphicsPipeline(pass, world_pipeline_);
+        SDL_BindGPUFragmentSamplers(pass, 0, world_samplers, 2);
+        for (const auto& m : static_meshes_) {
+            draw_world_mesh(pass, m.vertex_buffer, m.index_buffer, m.index_count, m.material_id, m.roughness, m.metallic, 0.0f, ident);
+        }
+        draw_dynamic_actors(pass);
+        SDL_EndGPURenderPass(pass);
     }
 
-    SDL_EndGPURenderPass(pass);
+    // -------------------------------------------------------------------------
+    // Pass 3: Post-Process (FORZERO-6 AgX Tone Map + FXAA -> color_target_)
+    // -------------------------------------------------------------------------
+    {
+        SDL_GPUColorTargetInfo ldr_ct{};
+        ldr_ct.texture = color_target_;
+        ldr_ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        ldr_ct.store_op = SDL_GPU_STOREOP_STORE;
 
-    // Blit offscreen color target -> swapchain
+        SDL_GPURenderPass* post_pass = SDL_BeginGPURenderPass(cmd, &ldr_ct, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(post_pass, post_pipeline_);
+        SDL_GPUTextureSamplerBinding src_bind{hdr_target_, linear_sampler_};
+        SDL_BindGPUFragmentSamplers(post_pass, 0, &src_bind, 1);
+
+        PostUBO pubo{};
+        pubo.params[0] = is_rain ? 1.12f : 1.04f; // FORZERO-6 calibrated exposure
+        pubo.params[1] = 1.0f / static_cast<float>(target_w_);
+        pubo.params[2] = 1.0f / static_cast<float>(target_h_);
+        pubo.params[3] = 1.0f; // FXAA enabled
+        SDL_PushGPUFragmentUniformData(cmd, 0, &pubo, sizeof(pubo));
+        SDL_DrawGPUPrimitives(post_pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(post_pass);
+    }
+
+    // Blit post-processed color target -> swapchain
     SDL_GPUBlitInfo blit{};
     blit.source.texture = color_target_;
     blit.source.w = target_w_;
@@ -737,13 +939,18 @@ void GpuRenderer::shutdown() {
     if (limb_tb_) { SDL_ReleaseGPUTransferBuffer(device_, limb_tb_); limb_tb_ = nullptr; }
     limb_vb_cap_ = limb_ib_cap_ = limb_tb_cap_ = 0;
 
-    if (color_target_) { SDL_ReleaseGPUTexture(device_, color_target_); color_target_ = nullptr; }
-    if (depth_target_) { SDL_ReleaseGPUTexture(device_, depth_target_); depth_target_ = nullptr; }
-    if (shadow_target_) { SDL_ReleaseGPUTexture(device_, shadow_target_); shadow_target_ = nullptr; }
-    if (shadow_sampler_) { SDL_ReleaseGPUSampler(device_, shadow_sampler_); shadow_sampler_ = nullptr; }
-    if (sky_pipeline_) { SDL_ReleaseGPUGraphicsPipeline(device_, sky_pipeline_); sky_pipeline_ = nullptr; }
-    if (world_pipeline_) { SDL_ReleaseGPUGraphicsPipeline(device_, world_pipeline_); world_pipeline_ = nullptr; }
+    if (hdr_target_)      { SDL_ReleaseGPUTexture(device_, hdr_target_);      hdr_target_ = nullptr; }
+    if (wet_scene_)       { SDL_ReleaseGPUTexture(device_, wet_scene_);       wet_scene_ = nullptr; }
+    if (color_target_)    { SDL_ReleaseGPUTexture(device_, color_target_);    color_target_ = nullptr; }
+    if (depth_target_)    { SDL_ReleaseGPUTexture(device_, depth_target_);    depth_target_ = nullptr; }
+    if (shadow_target_)   { SDL_ReleaseGPUTexture(device_, shadow_target_);   shadow_target_ = nullptr; }
+    if (shadow_sampler_)  { SDL_ReleaseGPUSampler(device_, shadow_sampler_);  shadow_sampler_ = nullptr; }
+    if (linear_sampler_)  { SDL_ReleaseGPUSampler(device_, linear_sampler_);  linear_sampler_ = nullptr; }
+    if (sky_pipeline_)    { SDL_ReleaseGPUGraphicsPipeline(device_, sky_pipeline_);    sky_pipeline_ = nullptr; }
+    if (world_pipeline_)  { SDL_ReleaseGPUGraphicsPipeline(device_, world_pipeline_);  world_pipeline_ = nullptr; }
     if (shadow_pipeline_) { SDL_ReleaseGPUGraphicsPipeline(device_, shadow_pipeline_); shadow_pipeline_ = nullptr; }
+    if (rain_pipeline_)   { SDL_ReleaseGPUGraphicsPipeline(device_, rain_pipeline_);   rain_pipeline_ = nullptr; }
+    if (post_pipeline_)   { SDL_ReleaseGPUGraphicsPipeline(device_, post_pipeline_);   post_pipeline_ = nullptr; }
     if (window_) SDL_ReleaseWindowFromGPUDevice(device_, window_);
     SDL_DestroyGPUDevice(device_);
     device_ = nullptr;
