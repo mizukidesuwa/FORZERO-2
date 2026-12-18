@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <numeric>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -28,10 +29,8 @@ using namespace forzero;
 
 namespace {
 
-// Hong Kong dam east bend-entry pose (from baselines/hk-dam-r5/manifest.json)
 constexpr Vec3 kBendEntryPos = {44.01181980057087, 8.043, 155.92305033593516};
 constexpr double kBendEntryHeading = 0.56;
-// Mt. Parker Eagle Beak Bend (parker-lmd-downhill @ 290m from FORZERO-6/lab/hong-kong.js)
 constexpr Vec3 kRidgeCanopySpawn = {-183.91276346157375, 0.041, -180.2608588223959};
 constexpr double kRidgeCanopyHeading = 1.6083649067782826;
 constexpr const char* kDefaultExternalGlb = "assets/external/dam-roadblock.glb";
@@ -70,6 +69,15 @@ std::vector<int> parse_int_list(const std::string& spec) {
     return out;
 }
 
+double percentile(std::vector<double> vals, double p) {
+    if (vals.empty()) return 0.0;
+    std::sort(vals.begin(), vals.end());
+    const double idx = clamp(p, 0.0, 1.0) * static_cast<double>(vals.size() - 1);
+    const std::size_t lo = static_cast<std::size_t>(std::floor(idx));
+    const std::size_t hi = std::min(vals.size() - 1, lo + 1);
+    return mix(vals[lo], vals[hi], idx - static_cast<double>(lo));
+}
+
 int run_external_collision_verify(
     const SimParams& params,
     MapWorldQuery& world,
@@ -80,7 +88,6 @@ int run_external_collision_verify(
         throw std::runtime_error("External GLB has no submeshes: " + glb_path);
     }
 
-    // Place the barrier 10 m straight ahead of dam start perpendicular to the road
     Rider rider = make_cyclist(params, world);
     const double hdg = rider.heading;
     const double obs_x = place.custom_pos ? place.x : (rider.position.x + std::cos(hdg) * 10.0);
@@ -92,9 +99,6 @@ int run_external_collision_verify(
         throw std::runtime_error("External collision test expects clear road before adding obstacle");
     }
 
-    // Register OBB footprint from loaded GLB bounds
-    // Note: mat4_placement(pos, 0, yaw, 0) rotates local +X to (cos(yaw), -sin(yaw)),
-    // while MapWorldQuery::close_to_block rotates world delta by +yaw; using -obs_yaw aligns OBB axes.
     world.add_obstacle_footprint(obs_x, obs_z, model.width(), model.depth(), -obs_yaw, obs_y + model.height());
     if (world.safe_to_ride(obs_x, obs_z, false, true)) {
         throw std::runtime_error("External GLB footprint failed to block obstacle center");
@@ -125,7 +129,6 @@ int run_external_collision_verify(
         if (dist < 2.2 && (rider.speed < prev_speed - 0.5 || rider.crash_time > 0.0)) {
             hit_detected = true;
         }
-        // Rider should never reach the interior core of the obstacle
         if (dist < std::min(model.width(), model.depth()) * 0.35) {
             penetrated = true;
         }
@@ -160,14 +163,19 @@ int main(int argc, char** argv) {
         std::string weather_name = "day";
         std::string preset_name = "dam";
         std::string external_model_path;
+        std::string present_mode_str = "vsync";
+        std::string profile_gpu_str = "off";
         ExternalPlacement ext_place;
         std::vector<int> capture_ticks;
         bool start_fullscreen = false;
         bool verify_collision = false;
         bool prefer_low_power = false;
+        bool shadow_cache = true;
         int init_w = 1280;
         int init_h = 720;
         int exit_after_ticks = -1;
+        int exit_after_frames = -1;
+        int warmup_frames = 20;
 
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
@@ -179,6 +187,9 @@ int main(int argc, char** argv) {
             else if (arg.rfind("--capture-ticks=", 0) == 0) capture_ticks = parse_int_list(arg.substr(16));
             else if (arg.rfind("--weather=", 0) == 0) weather_name = arg.substr(10);
             else if (arg.rfind("--preset=", 0) == 0) preset_name = arg.substr(9);
+            else if (arg.rfind("--present-mode=", 0) == 0) present_mode_str = arg.substr(15);
+            else if (arg.rfind("--profile-gpu=", 0) == 0) profile_gpu_str = arg.substr(14);
+            else if (arg.rfind("--warmup-frames=", 0) == 0) warmup_frames = std::max(0, std::stoi(arg.substr(16)));
             else if (arg.rfind("--external-model=", 0) == 0) external_model_path = arg.substr(17);
             else if (arg.rfind("--external-pos=", 0) == 0) {
                 if (!parse_external_pos(arg.substr(15), ext_place)) {
@@ -190,12 +201,23 @@ int main(int argc, char** argv) {
             else if (arg == "--fullscreen") start_fullscreen = true;
             else if (arg == "--verify-collision") verify_collision = true;
             else if (arg == "--low-power") prefer_low_power = true;
+            else if (arg == "--shadow-cache=on") shadow_cache = true;
+            else if (arg == "--shadow-cache=off") shadow_cache = false;
             else if (arg.rfind("--exit-after-ticks=", 0) == 0) exit_after_ticks = std::stoi(arg.substr(19));
+            else if (arg.rfind("--exit-after-frames=", 0) == 0) exit_after_frames = std::stoi(arg.substr(20));
             else {
                 std::cerr << "Unknown argument: " << arg << "\n";
                 return 2;
             }
         }
+
+        PresentModeChoice present_mode = PresentModeChoice::Vsync;
+        if (present_mode_str == "immediate") present_mode = PresentModeChoice::Immediate;
+        else if (present_mode_str == "mailbox") present_mode = PresentModeChoice::Mailbox;
+
+        GpuProfileMode profile_mode = GpuProfileMode::Off;
+        if (profile_gpu_str == "frame") profile_mode = GpuProfileMode::SingleFence;
+        else if (profile_gpu_str == "stages") profile_mode = GpuProfileMode::PerStage;
 
         const SimParams params = load_sim_params((fs::path(baseline_dir) / "params.json").string());
         MapWorldQuery world((fs::path(baseline_dir) / "world-tai-tam-tuk-r5.json").string(), params.flyover_clearance);
@@ -232,7 +254,8 @@ int main(int argc, char** argv) {
         }
 
         GpuRenderer renderer;
-        renderer.init(window, shader_dir, meshes, prefer_low_power);
+        renderer.init(window, shader_dir, meshes, prefer_low_power, present_mode, shadow_cache);
+        const double fence_overhead_ms = (profile_mode != GpuProfileMode::Off) ? renderer.calibrate_fence_overhead_ms() : 0.0;
 
         InputActions actions;
         RideCamera camera;
@@ -279,7 +302,15 @@ int main(int argc, char** argv) {
         double fps_timer = 0.0;
         int fps_frames = 0;
         double current_fps = 0.0;
-        int total_frames = 0;
+        int valid_frames = 0;
+        int skipped_frames = 0;
+
+        // Post-warmup timing accumulators
+        std::vector<double> wall_intervals_ms;
+        FrameGpuStats gpu_sum{};
+        int gpu_samples = 0;
+        std::uint64_t shadow_draws_sum = 0, main_draws_sum = 0;
+        std::uint64_t shadow_tris_sum = 0, main_tris_sum = 0;
 
         std::vector<bool> custom_captured(capture_ticks.size(), false);
         bool captured_start = false;
@@ -288,6 +319,9 @@ int main(int argc, char** argv) {
 
         const auto app_start = std::chrono::steady_clock::now();
         auto prev_time = app_start;
+        auto prev_valid_frame_time = app_start;
+        auto measure_start_time = app_start;
+        bool measure_started = false;
 
         while (running) {
             const auto now = std::chrono::steady_clock::now();
@@ -295,7 +329,7 @@ int main(int argc, char** argv) {
             prev_time = now;
             const double elapsed_ms = std::chrono::duration<double, std::milli>(now - app_start).count();
 
-            int win_w = 1280, win_h = 720;
+            int win_w = init_w, win_h = init_h;
             SDL_GetWindowSize(window, &win_w, &win_h);
 
             SDL_Event ev;
@@ -303,7 +337,7 @@ int main(int argc, char** argv) {
                 if (ev.type == SDL_EVENT_QUIT) {
                     running = false;
                 } else if (ev.type == SDL_EVENT_WINDOW_MINIMIZED || ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-                    if (scripted_inputs.empty()) {
+                    if (scripted_inputs.empty() && exit_after_frames < 0 && exit_after_ticks < 0) {
                         paused = true;
                         actions.release_all();
                     }
@@ -412,11 +446,45 @@ int main(int argc, char** argv) {
             const double time_sec = !scripted_inputs.empty()
                 ? (static_cast<double>(sim_ticks) * params.clock.physics_step)
                 : (elapsed_ms * 0.001);
-            renderer.render_frame(cam, rider, is_rain, time_sec, ext_inst.visible ? &ext_inst : nullptr, capture_path);
-            ++total_frames;
+            const FrameGpuStats st = renderer.render_frame(
+                cam, rider, is_rain, time_sec, ext_inst.visible ? &ext_inst : nullptr, capture_path, profile_mode);
+
+            if (st.rendered) {
+                ++valid_frames;
+                ++fps_frames;
+                const auto frame_end = std::chrono::steady_clock::now();
+                if (valid_frames > warmup_frames) {
+                    if (!measure_started) {
+                        measure_started = true;
+                        measure_start_time = prev_valid_frame_time;
+                    }
+                    const double dt_ms = std::chrono::duration<double, std::milli>(frame_end - prev_valid_frame_time).count();
+                    wall_intervals_ms.push_back(dt_ms);
+
+                    gpu_sum.swapchain_wait_ms += st.swapchain_wait_ms;
+                    gpu_sum.limbs_upload_ms   += st.limbs_upload_ms;
+                    gpu_sum.shadow_ms         += st.shadow_ms;
+                    gpu_sum.scene_pre_wet_ms  += st.scene_pre_wet_ms;
+                    gpu_sum.wet_capture_ms    += st.wet_capture_ms;
+                    gpu_sum.scene_post_wet_ms += st.scene_post_wet_ms;
+                    gpu_sum.rain_ms           += st.rain_ms;
+                    gpu_sum.ssao_ms           += st.ssao_ms;
+                    gpu_sum.tone_ms           += st.tone_ms;
+                    gpu_sum.fxaa_ms           += st.fxaa_ms;
+                    gpu_sum.final_blit_ms     += st.final_blit_ms;
+                    gpu_sum.total_gpu_ms      += st.total_gpu_ms;
+                    shadow_draws_sum += st.draw_calls_shadow;
+                    main_draws_sum   += st.draw_calls_main;
+                    shadow_tris_sum  += st.tris_shadow;
+                    main_tris_sum    += st.tris_main;
+                    ++gpu_samples;
+                }
+                prev_valid_frame_time = frame_end;
+            } else {
+                ++skipped_frames;
+            }
 
             fps_timer += frame_dt;
-            ++fps_frames;
             if (fps_timer >= 0.25) {
                 current_fps = static_cast<double>(fps_frames) / fps_timer;
                 fps_timer = 0.0;
@@ -433,21 +501,69 @@ int main(int argc, char** argv) {
                 SDL_SetWindowTitle(window, title);
             }
 
-            if (exit_after_ticks > 0 && sim_ticks >= exit_after_ticks) {
-                running = false;
-            }
+            if (exit_after_ticks > 0 && sim_ticks >= exit_after_ticks) running = false;
+            if (exit_after_frames > 0 && valid_frames >= exit_after_frames) running = false;
         }
 
-        const double total_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - app_start).count();
+        const auto app_end = std::chrono::steady_clock::now();
+        const double total_sec = std::chrono::duration<double>(app_end - app_start).count();
+        const double meas_sec = measure_started
+            ? std::chrono::duration<double>(app_end - measure_start_time).count()
+            : total_sec;
+        const double wall_mean = wall_intervals_ms.empty()
+            ? 0.0
+            : (std::accumulate(wall_intervals_ms.begin(), wall_intervals_ms.end(), 0.0) / static_cast<double>(wall_intervals_ms.size()));
+        const double wall_p50 = percentile(wall_intervals_ms, 0.50);
+        const double wall_p95 = percentile(wall_intervals_ms, 0.95);
+        const double wall_p99 = percentile(wall_intervals_ms, 0.99);
+        const double eff_fps = (gpu_samples > 0 && meas_sec > 1e-4)
+            ? (static_cast<double>(gpu_samples) / meas_sec)
+            : (static_cast<double>(valid_frames) / std::max(1e-4, total_sec));
+
         std::cout << "[OK] FORZERO-2 app exited cleanly: driver=" << renderer.driver_name()
+                  << " hdr=" << renderer.hdr_format_name()
+                  << " shadowCache=" << (renderer.shadow_cache_enabled() ? "on" : "off")
+                  << " present=" << renderer.active_present_mode_name()
                   << " drawable=" << renderer.last_width() << "x" << renderer.last_height()
-                  << " fullscreen=" << (is_fullscreen ? "true" : "false")
                   << " weather=" << (is_rain ? "rain" : "day")
+                  << " validFrames=" << valid_frames
+                  << " skippedFrames=" << skipped_frames
                   << " ticks=" << sim_ticks
-                  << " frames=" << total_frames
-                  << " avgFps=" << std::fixed << std::setprecision(1) << (total_frames / std::max(1e-4, total_sec))
-                  << " finalPos=[" << std::setprecision(2) << rider.position.x << "," << rider.position.y << "," << rider.position.z << "]"
+                  << " wallFps=" << std::fixed << std::setprecision(1) << eff_fps
+                  << " wallMs[mean=" << std::setprecision(2) << wall_mean
+                  << " p50=" << wall_p50 << " p95=" << wall_p95 << " p99=" << wall_p99 << "]"
+                  << " finalPos=[" << rider.position.x << "," << rider.position.y << "," << rider.position.z << "]"
                   << " speed=" << rider.speed << "\n";
+
+        if (gpu_samples > 0) {
+            const double inv = 1.0 / static_cast<double>(gpu_samples);
+            std::cout << "[STATS] samples=" << gpu_samples
+                      << " swapWait=" << std::fixed << std::setprecision(3) << (gpu_sum.swapchain_wait_ms * inv) << "ms"
+                      << " shadowDraws=" << (shadow_draws_sum / static_cast<std::uint64_t>(gpu_samples))
+                      << " shadowTris=" << (shadow_tris_sum / static_cast<std::uint64_t>(gpu_samples))
+                      << " mainDraws=" << (main_draws_sum / static_cast<std::uint64_t>(gpu_samples))
+                      << " mainTris=" << (main_tris_sum / static_cast<std::uint64_t>(gpu_samples)) << "\n";
+            if (profile_mode == GpuProfileMode::SingleFence) {
+                std::cout << "[GPU-FRAME] singleFenceGpu=" << std::fixed << std::setprecision(3)
+                          << (gpu_sum.total_gpu_ms * inv) << "ms"
+                          << " swapWait=" << (gpu_sum.swapchain_wait_ms * inv) << "ms"
+                          << " fenceOverhead=" << fence_overhead_ms << "ms\n";
+            } else if (profile_mode == GpuProfileMode::PerStage) {
+                std::cout << "[GPU-STAGES] fenceOverhead=" << std::fixed << std::setprecision(3) << fence_overhead_ms << "ms"
+                          << " | limbs=" << (gpu_sum.limbs_upload_ms * inv)
+                          << " shadow=" << (gpu_sum.shadow_ms * inv)
+                          << " preWet=" << (gpu_sum.scene_pre_wet_ms * inv)
+                          << " wetCap=" << (gpu_sum.wet_capture_ms * inv)
+                          << " postWet=" << (gpu_sum.scene_post_wet_ms * inv)
+                          << " rain=" << (gpu_sum.rain_ms * inv)
+                          << " ssao=" << (gpu_sum.ssao_ms * inv)
+                          << " tone/post=" << (gpu_sum.tone_ms * inv)
+                          << " fxaa=" << (gpu_sum.fxaa_ms * inv)
+                          << " blit=" << (gpu_sum.final_blit_ms * inv)
+                          << " | sum=" << (gpu_sum.total_gpu_ms * inv) << "ms"
+                          << " swapWait=" << (gpu_sum.swapchain_wait_ms * inv) << "ms\n";
+            }
+        }
 
         renderer.shutdown();
         SDL_DestroyWindow(window);

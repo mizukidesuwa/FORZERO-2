@@ -56,7 +56,8 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
         "ssao.frag.glsl:frag:ssao.frag.spv"
         "ssao_blur.frag.glsl:frag:ssao_blur.frag.spv"
         "post.vert.glsl:vert:post.vert.spv"
-        "post.frag.glsl:frag:post.frag.spv"
+        "tone.frag.glsl:frag:tone.frag.spv"
+        "fxaa.frag.glsl:frag:fxaa.frag.spv"
     )
         string(REPLACE ":" ";" PARTS "${SHADER_SPEC}")
         list(GET PARTS 0 SRC_NAME)

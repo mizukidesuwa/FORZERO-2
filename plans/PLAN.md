@@ -1,6 +1,6 @@
 # FORZERO 二代开发计划
 
-**当前进度 · P2 找回一代画面已完成核心图形对齐（切片 1 已提交 `bfb4bc0`；切片 2 补齐远山剪影 `ridgelines`、雨天路灯/车尾灯局部光晕与湿路灯影 `local-lights`、半分辨率深度 SSAO + 双边滤波及柏架山树冠晴雨验证）。** 在与一代 P0 画面基线同口径的 `1600×900` 绘制尺寸下完成大潭水坝与柏架山鹰嘴弯晴/雨双场景实机渲染与 AI 逐帧比对（RTX 5070 Ti：`1363–1686 FPS`；AMD Radeon 610M `1280×720`：晴 `109.2 FPS` / 雨 `100.1 FPS`，`SDL_GPU` Vulkan），同时 P0 4 组大坝场景（10,930 步）、229,538 次查询审计及外部 `.glb` 碰撞自检保持零退化。见[开发指导](../AGENTS.md)。
+**当前进度 · P2 找回一代画面已完成核心图形对齐与 Radeon 610M 零画质损失性能优化（切片 1 `bfb4bc0`、切片 2 `6b24835`，本轮优化待提交）。** 在 **AMD Radeon(TM) 610M、`1280×720` 雨天（`present=immediate`）** 同设备、同机位、同画质对照下：补齐有效绘制帧核实（`validFrames`/`skippedFrames`）、独立 GPU 分阶段计时与真实帧间隔分位数；落地 AgX+AO 与 FXAA 拆分、FXAA 直出交换链去末级 Blit、`R11G11B10_UFLOAT` HDR 带宽减半、绕序审计后选择性 `CULLMODE_BACK`、`48 m` 静态空间分块视锥剔除与 `2048²` 静态阴影缓存（`±42 m`、移动 `> 8 m` 刷新）。运动弯道 300 帧实测从 **`103.2 FPS`（`9.69 ms`）提升至 `155.7 FPS`（`6.42 ms`，+50.9%）**，完整 980 帧雨天弯道从 **`113.2 FPS`（P99 `12.67 ms`）提升至 `166.9 FPS`（P99 `7.17 ms`，+47.4%）**，分阶段 GPU 合计从 `10.052 ms` 降至 `6.838 ms`（**-32.0%**）；RTX 5070 Ti `1600×900` 雨天达 `1872.3 FPS`；P0（10,930 步、229,538 次查询）与外部 `.glb` 碰撞自检均零退化。见[开发指导](../AGENTS.md)。
 
 **首个可玩目标**　自由骑行时发现喜欢的弯，自己画条路线，按预算装车，跑计时，换个走线立即再来。先用一辆自行车把这段体验做完整。
 
@@ -75,6 +75,20 @@
       - RTX 5070 Ti Laptop GPU（`1600×900`）：大潭水坝晴 `1547.3 FPS` / 雨 `1363.3 FPS`；柏架山鹰嘴弯晴 `1368.0 FPS` / 雨 `1686.8 FPS`。
       - AMD Radeon(TM) 610M（`VK_LOADER_DRIVERS_SELECT="*amd*"`，`1280×720`）：大潭水坝晴 `109.2 FPS` / 雨 `100.1 FPS`，零驱动报错。
       - AI 目视检查 `build/p2-s2-verify/` 4 张 `1600×900` 实机截屏（大坝晴/雨 + 柏架山鹰嘴弯晴/雨）：层叠远山完整铺满天际线；雨天每盏路灯亮起暖金光晕并在湿路上拉出竖直反光带，自行车座管下红色尾灯清晰可见；柏架山雨天湿路清晰倒映路侧高大树冠与暖色地平线霞光；SSAO 柔化了石栏底脚与树根交界且无路缘黑边或深度翻转。
+  - **P2 GPU 性能审查与零画质损失优化（2026-12-18，AMD Radeon 610M `1280×720` 雨天）**：
+    - 有效帧统计与分阶段剖析：修复 `GpuRenderer::render_frame()` 返回 `FrameGpuStats`（仅成功获取并提交交换链纹理时 `rendered=true`，`app_main.cpp` 分别统计 `validFrames` 与 `skippedFrames`，独立输出真实帧间隔 `mean/p50/p95/p99`、`wallFps` 与 GPU 分阶段耗时 + 空命令缓冲 `fenceOverhead`）；新增 `--present-mode=vsync|immediate|mailbox`、`--profile-gpu=off|frame|stages`、`--warmup-frames=N`、`--exit-after-frames=N`、`--shadow-cache=on|off`。
+    - 5 项零画质损失优化：
+      1. 拆分 `post.frag.glsl` 为 `shaders/tone.frag.glsl`（每像素 1 次 AgX + AO，`.a` 打包感知亮度）与 `shaders/fxaa.frag.glsl`（直接读取 `.a` 与 `.rgb` 做边缘抗锯齿，消除 5–9× 重复色调映射）。
+      2. `fxaa_swapchain_pipeline_` 非截屏帧直接渲染到交换链格式纹理（末级 Blit `0.355 ms → 0.000 ms`）；`hdr_target_` 与 `wet_scene_` 查询支持后改用 32 位 `R11G11B10_UFLOAT`（较 `RGBA16F` 减半带宽，保留 `RGBA16F` 回退）。
+      3. 全网格绕序与法线审计后，对 100% CCW 子网格（`terrain`/`scenery`/`water`/`ridgelines`/车架车把车体/外部 GLB）启用 `SDL_GPU_CULLMODE_BACK`，保留 `road`（99.996% CW）、`foliage`（双面棕榈叶）、`bike_wheel`（辐条）与动态 `limbs` 为 `CULLMODE_NONE`。
+      4. 加载期按 `48 m × 48 m` XZ 空间分块重组大静态网格索引（单 VB/IB、相邻可见块合并提交），主相机与阴影通道均执行 6 平面 `[0, 1]` Z 视锥剔除（主通道三角 `-52%`～`-72%`）。
+      5. `2048²` 静态阴影贴图缓存（`±42 m`，骑手位移 `> 8 m` 或天气/外部模型变化时刷新，其余帧 GPU 拷贝静态深度图 + `LOADOP_LOAD` 叠加动态车手/自行车阴影），实测 `shadowCache=on` 较 `off` 在 610M 运动弯道再提 `+15.8 FPS`（默认开启，可 `--shadow-cache=off` 对比）。
+    - 同设备对照（AMD Radeon(TM) 610M，`VK_LOADER_DRIVERS_SELECT="*amd*"`，`1280×720` 雨天，`present=immediate`，`skippedFrames=0`）：
+      - 运动弯道 300 帧（预热 40 帧）：`103.2 FPS`（`9.69 ms`, P99 `10.25 ms`）→ `155.7 FPS`（`6.42 ms`, P99 `7.62 ms`，**+50.9%**；`shadowCache=off` 为 `139.9 FPS`）
+      - 完整 980 帧 / 1960 步雨天弯道：`113.2 FPS`（`8.83 ms`, P99 `12.67 ms`）→ `166.9 FPS`（`5.99 ms`, P99 `7.17 ms`，**+47.4%**，P99 `-43.4%`）
+      - 固定大坝分阶段 GPU 耗时（ms，100 帧均值）：`shadow 1.767 → 1.043`、`preWet 3.560 → 2.756`、`wetCap 0.191 → 0.139`、`postWet 1.112 → 0.994`、`rain 0.080 → 0.083`、`ssao 0.823 → 0.821`、`post(tone+fxaa) 2.037 → 0.418+0.471=0.889`、`blit 0.355 → 0.000`；合计 **`10.052 ms → 6.838 ms`（-32.0%）**（单 Fence 整帧 `9.410 ms → 6.543 ms`；`shadowCache=off` 单 Fence `6.360 ms`）。
+      - 复现命令（PowerShell）：`$env:VK_LOADER_DRIVERS_SELECT='*amd*'; .\build\forzero_app.exe --width=1280 --height=720 --weather=rain --present-mode=immediate --profile-gpu=stages --warmup-frames=30 --exit-after-frames=100`
+      - 回归与画质：AI 目视检查 `build/perf-audit/opt/frame-01-tick20.png` 与 `frame-02-tick1950.png` 与优化前 P2 切片 2 画面一致，无背面漏面、视锥误剔除或阴影断层；RTX 5070 Ti `1600×900` 雨天 `1872.3 FPS`；P0 与外部 `.glb` 碰撞自检全通过。
   - **P2 未测/后置项**：Windows 真人实骑观感与 30 分钟长测；iOS / Android 真机渲染验证；微弱 Bloom 与动态车流/路牌文字贴图留待后续按需补齐。
 
 ## 分阶段迁移

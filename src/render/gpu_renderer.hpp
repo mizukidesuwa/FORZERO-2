@@ -15,6 +15,36 @@
 
 namespace forzero {
 
+enum class GpuProfileMode { Off, SingleFence, PerStage };
+enum class PresentModeChoice { Vsync, Immediate, Mailbox };
+
+struct FrameGpuStats {
+    bool rendered = false;
+    double swapchain_wait_ms = 0.0;
+    double limbs_upload_ms = 0.0;
+    double shadow_ms = 0.0;
+    double scene_pre_wet_ms = 0.0;
+    double wet_capture_ms = 0.0;
+    double scene_post_wet_ms = 0.0;
+    double rain_ms = 0.0;
+    double ssao_ms = 0.0;
+    double tone_ms = 0.0;
+    double fxaa_ms = 0.0;
+    double final_blit_ms = 0.0;
+    double total_gpu_ms = 0.0;
+    std::uint32_t draw_calls_shadow = 0;
+    std::uint32_t draw_calls_main = 0;
+    std::uint32_t tris_shadow = 0;
+    std::uint32_t tris_main = 0;
+};
+
+struct MeshChunk {
+    std::uint32_t first_index = 0;
+    std::uint32_t index_count = 0;
+    Vec3 aabb_min{0.0, 0.0, 0.0};
+    Vec3 aabb_max{0.0, 0.0, 0.0};
+};
+
 struct GpuSubmesh {
     std::string name;
     std::uint32_t material_id = 0;
@@ -23,6 +53,8 @@ struct GpuSubmesh {
     SDL_GPUBuffer* index_buffer = nullptr;
     float roughness = 0.65f;
     float metallic = 0.0f;
+    bool back_cull = false;
+    std::vector<MeshChunk> chunks; // Non-empty for spatially chunked static meshes
 };
 
 struct ExternalInstance {
@@ -39,21 +71,33 @@ public:
     GpuRenderer(const GpuRenderer&) = delete;
     GpuRenderer& operator=(const GpuRenderer&) = delete;
 
-    void init(SDL_Window* window, const std::string& shader_dir, const MeshPack& pack, bool prefer_low_power = false);
+    void init(
+        SDL_Window* window,
+        const std::string& shader_dir,
+        const MeshPack& pack,
+        bool prefer_low_power = false,
+        PresentModeChoice present_mode = PresentModeChoice::Vsync,
+        bool enable_shadow_cache = false);
     void shutdown();
 
     void set_external_model(const ExternalModel& model);
     void clear_external_model();
 
-    void render_frame(
+    double calibrate_fence_overhead_ms();
+
+    FrameGpuStats render_frame(
         const CameraFrame& cam,
         const Rider& rider,
         bool is_rain,
         double time_sec,
         const ExternalInstance* external = nullptr,
-        const std::string& capture_bmp_path = "");
+        const std::string& capture_bmp_path = "",
+        GpuProfileMode profile_mode = GpuProfileMode::Off);
 
     std::string driver_name() const;
+    std::string active_present_mode_name() const { return active_present_mode_; }
+    std::string hdr_format_name() const { return hdr_format_name_; }
+    bool shadow_cache_enabled() const { return shadow_cache_enabled_; }
     std::uint32_t last_width() const { return target_w_; }
     std::uint32_t last_height() const { return target_h_; }
 
@@ -62,22 +106,38 @@ private:
 
     SDL_Window* window_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
+    SDL_GPUTextureFormat hdr_format_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    SDL_GPUTextureFormat swapchain_format_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
+    std::string active_present_mode_ = "vsync";
+    std::string hdr_format_name_ = "RGBA16F";
+    bool shadow_cache_enabled_ = false;
+    bool shadow_cache_valid_ = false;
+    bool shadow_cache_rain_ = false;
+    Vec3 shadow_anchor_{0.0, 0.0, 0.0};
+    Mat4 cached_light_vp_;
+
     SDL_GPUGraphicsPipeline* sky_pipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* world_pipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* shadow_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* world_cull_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* world_nocull_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* shadow_cull_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* shadow_nocull_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* rain_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* glow_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* ssao_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* ssao_blur_pipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* post_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* tone_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* fxaa_swapchain_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* fxaa_capture_pipeline_ = nullptr;
 
     SDL_GPUTexture* hdr_target_ = nullptr;
     SDL_GPUTexture* wet_scene_ = nullptr;
     SDL_GPUTexture* ssao_raw_ = nullptr;
     SDL_GPUTexture* ssao_blur_ = nullptr;
-    SDL_GPUTexture* color_target_ = nullptr;
+    SDL_GPUTexture* tone_target_ = nullptr;
+    SDL_GPUTexture* color_target_ = nullptr; // Used only on BMP capture frames
     SDL_GPUTexture* depth_target_ = nullptr;
     SDL_GPUTexture* shadow_target_ = nullptr;
+    SDL_GPUTexture* static_shadow_target_ = nullptr;
     SDL_GPUSampler* shadow_sampler_ = nullptr;
     SDL_GPUSampler* linear_sampler_ = nullptr;
     std::uint32_t target_w_ = 0;
@@ -97,7 +157,6 @@ private:
     std::vector<GpuSubmesh> external_meshes_;
     std::vector<Vec3> lamp_sites_;
 
-    // Persistent dynamic GPU buffers for articulated rider limbs
     RiderLimbsBuilder limbs_builder_;
     SDL_GPUBuffer* limb_vb_ = nullptr;
     SDL_GPUBuffer* limb_ib_ = nullptr;
@@ -118,9 +177,12 @@ private:
         std::uint32_t material_id,
         const std::vector<float>& vertices,
         const std::vector<std::uint32_t>& indices,
+        bool back_cull,
+        bool spatial_chunk,
         float roughness = 0.65f,
         float metallic = 0.0f);
     void release_external_meshes();
+    double submit_and_wait_ms(SDL_GPUCommandBuffer* cmd);
 };
 
 } // namespace forzero
