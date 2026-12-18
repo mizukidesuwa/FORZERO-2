@@ -44,7 +44,7 @@ MeshPack load_mesh_pack(const std::string& path) {
     };
 
     const std::uint32_t version = read_u32(4);
-    if (version != 1) throw std::runtime_error("Unsupported mesh pack version");
+    if (version != 1 && version != 2) throw std::runtime_error("Unsupported mesh pack version");
     const std::uint32_t count = read_u32(8);
 
     MeshPack pack;
@@ -53,12 +53,17 @@ MeshPack load_mesh_pack(const std::string& path) {
     pack.pivot[0] = read_f32(36); pack.pivot[1] = read_f32(40); pack.pivot[2] = read_f32(44);
     pack.tyre_radius = read_f32(48);
 
-    const std::size_t table_end = 52 + static_cast<std::size_t>(count) * 64;
-    if (table_end > bytes.size()) throw std::runtime_error("Mesh pack table out of bounds");
+    const std::size_t header_size = (version >= 2) ? 56u : 52u;
+    if (bytes.size() < header_size) throw std::runtime_error("Mesh pack header truncated");
+    const std::uint32_t lamp_count = (version >= 2) ? read_u32(52) : 0u;
+
+    const std::size_t table_end = header_size + static_cast<std::size_t>(count) * 64u;
+    const std::size_t lamp_end = table_end + static_cast<std::size_t>(lamp_count) * 12u;
+    if (lamp_end > bytes.size()) throw std::runtime_error("Mesh pack table out of bounds");
 
     pack.submeshes.reserve(count);
     for (std::uint32_t i = 0; i < count; ++i) {
-        const std::size_t base = 52 + static_cast<std::size_t>(i) * 64;
+        const std::size_t base = header_size + static_cast<std::size_t>(i) * 64u;
         char name_buf[33] = {};
         std::memcpy(name_buf, bytes.data() + base, 32);
 
@@ -81,6 +86,12 @@ MeshPack load_mesh_pack(const std::string& path) {
         sm.indices.resize(sm.index_count);
         std::memcpy(sm.indices.data(), bytes.data() + i_off, i_bytes);
         pack.submeshes.push_back(std::move(sm));
+    }
+
+    pack.lamp_sites.reserve(lamp_count);
+    for (std::uint32_t i = 0; i < lamp_count; ++i) {
+        const std::size_t loff = table_end + static_cast<std::size_t>(i) * 12u;
+        pack.lamp_sites.push_back({read_f32(loff), read_f32(loff + 4), read_f32(loff + 8)});
     }
 
     return pack;

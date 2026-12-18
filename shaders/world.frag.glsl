@@ -13,17 +13,21 @@ layout(set = 2, binding = 1) uniform sampler2D uWetScene;
 
 layout(set = 3, binding = 0) uniform FragUBO {
     mat4 uVp;
-    vec4 uEye;        // xyz = eye pos, w = timeSec
-    vec4 uSun;        // xyz = normalized sun dir, w = isDaylight (1 day / 0 rain)
-    vec4 uSunColor;   // rgb = direct sun light (linear HDR)
-    vec4 uFillLow;    // rgb = lower hemisphere fill
-    vec4 uFillHigh;   // rgb = upper hemisphere fill
-    vec4 uFogColor;   // rgb = fog base color, w = fogHeight
-    vec4 uSunScatter; // rgb = forward fog scatter, w = hasWetScene (1 or 0)
-    vec4 uParams;     // x = fogDensity, y = wetness, z = unused, w = materialId
-    vec4 uRiderPos;   // xyz = rider pos, w = contactShadowStrength
-    vec4 uRiderFwd;   // xyz = rider forward dir, w = 0
-    vec4 uMatProps;   // x = roughness, y = metallic, z = shadowBias, w = shadowStrength
+    vec4 uEye;          // xyz = eye pos, w = timeSec
+    vec4 uSun;          // xyz = normalized sun dir, w = isDaylight (1 day / 0 rain)
+    vec4 uSunColor;     // rgb = direct sun light (linear HDR)
+    vec4 uFillLow;      // rgb = lower hemisphere fill
+    vec4 uFillHigh;     // rgb = upper hemisphere fill
+    vec4 uFogColor;     // rgb = fog base color, w = fogHeight
+    vec4 uSunScatter;   // rgb = forward fog scatter, w = hasWetScene (1 or 0)
+    vec4 uParams;       // x = fogDensity, y = wetness, z = unused, w = materialId
+    vec4 uRiderPos;     // xyz = rider pos, w = contactShadowStrength
+    vec4 uRiderFwd;     // xyz = rider forward dir, w = 0
+    vec4 uMatProps;     // x = roughness, y = metallic, z = shadowBias, w = shadowStrength
+    vec4 uLightSite[6]; // xyz = local light world pos
+    vec4 uLightRgb[6];  // rgb = local light HDR radiance
+    vec4 uStreetBounds; // xy = minXZ, zw = maxXZ
+    vec4 uLightMeta;    // x = streetCount
 };
 
 vec3 toLinear(vec3 c) {
@@ -83,6 +87,25 @@ float sampleShadow(vec4 lightPos, float bias) {
     return mix(lit * 0.0625, 1.0, smoothstep(0.84, 0.996, edge));
 }
 
+vec3 streetLightAt(vec3 world, vec3 normal) {
+    int count = int(uLightMeta.x + 0.5);
+    if (count <= 0) return vec3(0.0);
+    if (any(lessThan(world.xz, uStreetBounds.xy)) || any(greaterThan(world.xz, uStreetBounds.zw))) {
+        return vec3(0.0);
+    }
+    const float radiusSquared = 90.25; // 9.5^2
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < count; ++i) {
+        vec3 delta = uLightSite[i].xyz - world;
+        float d2 = dot(delta, delta);
+        if (d2 >= radiusSquared) continue;
+        float facing = max(dot(normal, delta) * inversesqrt(max(d2, 0.01)), 0.0);
+        float fall = 1.0 - d2 / radiusSquared;
+        acc += uLightRgb[i].rgb * (0.18 + 0.82 * facing) * fall * fall / (1.0 + 0.075 * d2);
+    }
+    return acc;
+}
+
 vec3 applyFog(vec3 color, vec3 viewDir, vec3 sunDir) {
     vec3 delta = vWorld - uEye.xyz;
     float d = length(delta.xz) + abs(delta.y) * 0.20;
@@ -96,7 +119,6 @@ vec3 applyFog(vec3 color, vec3 viewDir, vec3 sunDir) {
     vec3 fogColor = mix(uFogColor.rgb, uSunScatter.rgb, sunAlign * 0.54);
     fogColor *= 0.92 + 0.18 * air;
 
-    // FORZERO-6 LOCAL_SKY height & skyline mist
     float band = exp2(-abs(delta.y) * 0.061);
     haze = min(0.94, haze * (0.73 + 0.23 * band));
     fogColor *= mix(vec3(0.66, 0.82, 1.04), vec3(1.19, 1.07, 0.99), band);
@@ -132,6 +154,14 @@ void main() {
 
     float ndl = max(dot(n, sunDir), 0.0);
 
+    // Distant ridgelines (matId == 7) - unshadowed horizon silhouettes melted into fog
+    if (matId == 7) {
+        vec3 hemiR = mix(uFillLow.rgb, uFillHigh.rgb, n.y * 0.5 + 0.5);
+        vec3 litR = color * (hemiR * 1.15 + uSunColor.rgb * ndl * 0.35);
+        outColor = vec4(applyFog(litR, viewDir, sunDir), 1.0);
+        return;
+    }
+
     // Directional shadow (3x3 tent PCF; overcast rain softens shadows per FORZERO-6)
     float shadow = 1.0;
     if (matId != 4 && uMatProps.w > 0.001) {
@@ -141,7 +171,7 @@ void main() {
         shadow = mix(1.0, shadow, uMatProps.w);
     }
 
-    // Water surface (matId == 4) - FORZERO-6 shaders.js lines 426-456
+    // Water surface (matId == 4)
     if (matId == 4) {
         float ripple = sin(dot(vWorld.xz, vec2(2.35, 3.85)) - 2.4 * timeSec);
         float ripple2 = sin(dot(vWorld.xz, vec2(-0.72, 5.95)) + 1.75 * timeSec);
@@ -178,7 +208,7 @@ void main() {
         color = mix(color, rock, 1.0 - smoothstep(0.56, 0.78, n.y));
     }
 
-    // Road surface (matId == 2) - FORZERO-6 shaders.js lines 546-641
+    // Road surface (matId == 2)
     if (matId == 2) {
         bool markedPaved = vUv.y > 1.0001;
         bool hasRoadUv = markedPaved || vUv.y < -0.5;
@@ -189,7 +219,6 @@ void main() {
         float trackOffset = (absU - 0.42) / 0.18;
         float trackBand = exp(-trackOffset * trackOffset);
 
-        // Lift base road albedo to match FORZERO-6 warm charcoal-slate asphalt
         color = max(color, vec3(0.115, 0.122, 0.140));
 
         if (hasRoadUv) {
@@ -221,14 +250,12 @@ void main() {
             if (uSunScatter.w > 0.5) {
                 vec4 clip = uVp * vec4(ray, 0.0);
                 if (clip.w > 0.001) {
-                    // SDL_GPU Y-up NDC -> top-left texture UV
                     vec2 st = vec2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
                     vec2 edge = min(st, 1.0 - st);
                     vec2 smear = vec2(0.0, 0.009 + 0.012 * (1.0 - wetTrack));
                     vec3 env = textureLod(uWetScene, st, 0.0).rgb * 0.5
                              + 0.25 * (textureLod(uWetScene, st - smear, 0.0).rgb
                                      + textureLod(uWetScene, st + smear, 0.0).rgb);
-                    // Match FORZERO-6 RGBA8 wet-view clamp so HDR sky does not wash out wet asphalt
                     env = min(env, vec3(1.0));
                     float mask = smoothstep(0.0, 0.10, min(edge.x, edge.y));
                     horizon = mix(horizon, env * 1.46, mask * 0.82);
@@ -240,6 +267,17 @@ void main() {
             wetSky = mix(wetSky, horizon, 0.40 + 0.50 * nearFilm);
             fres *= 0.56 + 0.40 * nearFilm;
             specLight += wetSky * fres * (0.35 + 0.65 * wetTrack) * wetness;
+
+            // Warm vertical streetlamp reflection streaks on wet asphalt (FORZERO-6 shaders.js)
+            int sCount = int(uLightMeta.x + 0.5);
+            for (int i = 0; i < sCount; ++i) {
+                vec3 delta = uLightSite[i].xyz - vWorld;
+                float d2 = dot(delta, delta);
+                if (d2 > 480.0) continue;
+                vec3 err = ray - delta * inversesqrt(max(0.01, d2));
+                float line = dot(err.xz, err.xz) * 720.0 + err.y * err.y * 32.0;
+                specLight += uLightRgb[i].rgb * (0.38 * exp2(-line) / (1.0 + 0.022 * d2)) * wetness;
+            }
         }
 
         if (markedPaved) {
@@ -267,9 +305,8 @@ void main() {
     }
 
     vec3 hemi = mix(uFillLow.rgb, uFillHigh.rgb, n.y * 0.5 + 0.5);
-    vec3 light = hemi * 1.28 + uSunColor.rgb * ndl * 0.58 * shadow;
+    vec3 light = hemi * 1.28 + uSunColor.rgb * ndl * 0.58 * shadow + streetLightAt(vWorld, n);
 
-    // Foliage shading (matId == 3) - FORZERO-6 shaders.js lines 718-727, 767-781
     bool isFoliage = (matId == 3);
     if (isFoliage) {
         float sss = pow(clamp(dot(viewDir, -sunDir), 0.0, 1.0), 3.0) * (0.30 + 0.70 * shadow);
@@ -284,7 +321,7 @@ void main() {
         light += uFillHigh.rgb * vec3(0.29, 0.36, 0.09) * smoothstep(0.1, 1.0, n.y);
     }
 
-    // Elliptical bicycle + tyre contact occlusion (FORZERO-6 shaders.js lines 729-750)
+    // Elliptical bicycle + tyre contact occlusion
     if ((matId == 1 || matId == 2) && uRiderPos.w > 0.0) {
         vec2 rel = vWorld.xz - uRiderPos.xz;
         float dy = abs(vWorld.y - uRiderPos.y);

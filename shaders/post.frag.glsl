@@ -4,12 +4,13 @@ layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
 
 layout(set = 2, binding = 0) uniform sampler2D uSource;
+layout(set = 2, binding = 1) uniform sampler2D uAo;
 
 layout(set = 3, binding = 0) uniform PostUBO {
-    vec4 uParams; // x = exposure, y = invWidth, z = invHeight, w = fxaaEnabled
+    vec4 uParams;   // x = exposure, y = invWidth, z = invHeight, w = fxaaEnabled
+    vec4 uAoParams; // x = aoStrength, yzw = 0
 };
 
-// Exact FORZERO-6 AgX tone mapping & sunlit midtone color grade (post-process.js)
 const mat3 agxMat = mat3(
     0.842479062253094,  0.0423282422610123, 0.0423756549057051,
     0.0784335999999992, 0.878468636469772,  0.0784336,
@@ -28,7 +29,11 @@ vec3 agxContrast(vec3 x) {
          - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
 }
 
-vec3 toneAgx(vec3 hdr) {
+vec3 toneAgx(vec2 uv, vec3 hdr) {
+    float ao = texture(uAo, uv).r;
+    float lumaHdr = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
+    float aoMix = mix(1.0, ao, uAoParams.x * (1.0 - 0.35 * clamp(lumaHdr, 0.0, 1.0)));
+    hdr *= aoMix;
     hdr *= uParams.x;
     vec3 val = agxMat * max(hdr, vec3(1e-6));
     val = clamp(log2(val), -12.47393, 4.026069);
@@ -44,7 +49,7 @@ float luma(vec3 c) {
 }
 
 vec3 sampleTone(vec2 uv) {
-    return toneAgx(texture(uSource, uv).rgb);
+    return toneAgx(uv, texture(uSource, uv).rgb);
 }
 
 void main() {

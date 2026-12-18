@@ -35,6 +35,8 @@ struct CameraFrame {
     Vec3 back;
     double tan_half_fov_x = 1.0;
     double tan_half_fov_y = 1.0;
+    double near_z = 0.56;
+    double far_z = 4200.0;
     Mat4 view;
     Mat4 vp;
     bool initialized = false;

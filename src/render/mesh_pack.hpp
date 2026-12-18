@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/math.hpp"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -21,6 +23,7 @@ struct MeshPack {
     float pivot[3] = {0.0f, 0.0f, 0.0f};
     float tyre_radius = 0.347f;
     std::vector<SubmeshData> submeshes;
+    std::vector<Vec3> lamp_sites;
 
     const SubmeshData* find(const std::string& name) const;
 };

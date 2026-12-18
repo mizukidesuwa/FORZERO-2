@@ -51,6 +51,10 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
         "shadow.frag.glsl:frag:shadow.frag.spv"
         "rain.vert.glsl:vert:rain.vert.spv"
         "rain.frag.glsl:frag:rain.frag.spv"
+        "glow.vert.glsl:vert:glow.vert.spv"
+        "glow.frag.glsl:frag:glow.frag.spv"
+        "ssao.frag.glsl:frag:ssao.frag.spv"
+        "ssao_blur.frag.glsl:frag:ssao_blur.frag.spv"
         "post.vert.glsl:vert:post.vert.spv"
         "post.frag.glsl:frag:post.frag.spv"
     )

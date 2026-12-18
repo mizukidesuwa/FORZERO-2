@@ -1,10 +1,10 @@
 # FORZERO 二代开发计划
 
-**当前进度 · 已提交 P1 Windows 里程碑（`5da0f58`），并完成 P2 找回一代画面切片 1（HDR AgX+FXAA、晴雨大气与雾效、1/4 分辨率大坝湿路倒影 `wet-view`、3D 雨丝与植被/路面光照对齐）。** 桌面端 `forzero_app.exe` 在与一代 P0 画面基线相同的 `1600×900` 绘制尺寸下完成晴/雨大坝实机渲染（晴 `1083.3 FPS` / 雨 `982.6–1565.1 FPS`，`SDL_GPU` Vulkan）并与 `baselines/hk-dam-r5/visuals/stills/` 完成 AI 逐帧比对；P0 4 组大坝场景（10,930 步）、229,538 次查询审计及外部 `.glb` 碰撞自检均保持零退化。见[开发指导](../AGENTS.md)。
+**当前进度 · P2 找回一代画面已完成核心图形对齐（切片 1 已提交 `bfb4bc0`；切片 2 补齐远山剪影 `ridgelines`、雨天路灯/车尾灯局部光晕与湿路灯影 `local-lights`、半分辨率深度 SSAO + 双边滤波及柏架山树冠晴雨验证）。** 在与一代 P0 画面基线同口径的 `1600×900` 绘制尺寸下完成大潭水坝与柏架山鹰嘴弯晴/雨双场景实机渲染与 AI 逐帧比对（RTX 5070 Ti：`1363–1686 FPS`；AMD Radeon 610M `1280×720`：晴 `109.2 FPS` / 雨 `100.1 FPS`，`SDL_GPU` Vulkan），同时 P0 4 组大坝场景（10,930 步）、229,538 次查询审计及外部 `.glb` 碰撞自检保持零退化。见[开发指导](../AGENTS.md)。
 
 **首个可玩目标**　自由骑行时发现喜欢的弯，自己画条路线，按预算装车，跑计时，换个走线立即再来。先用一辆自行车把这段体验做完整。
 
-**下一步**　继续 **P2 找回一代画面** 剩余项：补齐远山剪影（`ridgelines`）、雨天路灯/车尾灯局部光晕（`local-lights`）、屏幕空间环境光遮蔽（SSAO）与柏架山树冠/运动片段对照；Windows 真人键鼠/手柄试玩；具备 macOS/iOS 与 Android SDK/真机环境后推进移动端验收。
+**下一步**　可提交 P2 切片 2 后进入 **P3 跑通三张完整地图**（把香港、伦敦 UCL、深圳粤海纳入同一原生地图包与切换/回收/取消流程，并验证内存与持续骑行），或先做 Windows 真人实骑与手感复核；具备 macOS/iOS 与 Android SDK/真机环境后推进移动端验收。
 
 [阶段安排](#分阶段迁移) · [技术选择](#纯-c-的范围) · [真机验收](#真机验收记录) · [玩法与内容](#玩法与内容) · [待定项](#留待开工后决定) · **[本轮拓展方向与原问题索引](DIRECTIONS.md)**
 
@@ -63,7 +63,19 @@
   - 自动化与 AI 画面对照（NVIDIA GeForce RTX 5070 Ti Laptop GPU，`SDL_GPU` Vulkan，`1600×900`）：
     - 晴天 2000 步 / 1000 帧：`avgFps=1083.3`；雨天 2000 步 / 1000 帧：`avgFps=982.6`（校准二次测 `1565.1`）；含外部 `.glb` 晴天 `1280×720`：`avgFps=1103.7`。
     - AI 逐帧比对 `build-p2/p2-verify/` 截图与一代 `baselines/hk-dam-r5/visuals/stills/`：晴天蓝天渐变、太阳光晕、植被顶面暖光、FXAA 平滑标线与阴影方向均已贴近一代；雨天暖色地平线霞光、湿路 1/4 分辨率倒影（`wet-view` 经 `min(env, 1.0)` 校准后与一代深蓝灰湿路接近）、3D 雨丝与椭圆车体接触遮蔽表现清晰无上下翻转。
-  - **P2 仍待补齐项**：远山轮廓线（`ridgelines`）、雨天路灯/车尾灯局部光晕（`local-lights`）、SSAO/微弱泛光、柏架山树冠与完整过弯运动片段对照。
+  - **P2 切片 2（2026-12-18，P2 切片 1 已提交至 `bfb4bc0`）**：
+    - 远山与路灯数据：`tools/hk-dam-baseline/export-scene-meshes.mjs` 升级至 `FZMS` v2，导出香港远山剪影 `ridgelines`（4,224 顶点 / 1,408 三角，`materialId=7`，跳过阴影投射）与全部 41 个路灯位 `lampSites`；`src/render/mesh_pack.cpp` 向下兼容 v1/v2；`RideCamera` 远裁剪面扩展至 `4200 m`。
+    - 局部光源、光晕与 SSAO：新增 `shaders/glow.{vert,frag}.glsl`（移植一代 `local-lights.js` 相机朝向 HDR 叠加光晕：4 盏最近路灯 + 车前灯 + 红色刹车尾灯）与 `world.frag.glsl` 路面路灯照明/湿路竖直灯影拉丝；新增 `shaders/ssao.frag.glsl` 与 `shaders/ssao_blur.frag.glsl`（严格按 `SDL_GPU` `[0, 1]` 深度与 Y 向下 UV 线性化推导，半分辨率 8 采样防路缘黑边 SSAO + 3×3 深度双边滤波），在 `post.frag.glsl` 经 `aoMix` 融进 HDR 后执行 AgX + FXAA；`app_main.cpp` 新增 `--preset=dam|bend|ridge`（`G` 键随时切柏架山鹰嘴弯）与 `--low-power` 参数。
+    - 复现与验证命令：
+      - 导出 v2 网格包：`node tools/hk-dam-baseline/export-scene-meshes.mjs`
+      - 干净构建：`powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Clean`（`3.91s` 零警告，产出 14 个 `.spv` 与 `forzero_replay.exe` / `forzero_app.exe`）
+      - P0 + 碰撞回归：`.\build\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test`（10,930 步原生 `40.94 ms`，`maxPosErr <= 3.47e-13 m`）与 `.\build\forzero_app.exe --external-model=assets/external/dam-roadblock.glb --verify-collision`（通过）
+      - 启动实骑（`G` 切柏架山鹰嘴弯、`R` 回大坝、`B` 切弯心、`T` 切晴雨、`X` 开关路障）：`.\build\forzero_app.exe --width=1600 --height=900 --preset=ridge --weather=rain`
+    - 双 GPU 实测与 AI 画面检查（`SDL_GPU` Vulkan）：
+      - RTX 5070 Ti Laptop GPU（`1600×900`）：大潭水坝晴 `1547.3 FPS` / 雨 `1363.3 FPS`；柏架山鹰嘴弯晴 `1368.0 FPS` / 雨 `1686.8 FPS`。
+      - AMD Radeon(TM) 610M（`VK_LOADER_DRIVERS_SELECT="*amd*"`，`1280×720`）：大潭水坝晴 `109.2 FPS` / 雨 `100.1 FPS`，零驱动报错。
+      - AI 目视检查 `build/p2-s2-verify/` 4 张 `1600×900` 实机截屏（大坝晴/雨 + 柏架山鹰嘴弯晴/雨）：层叠远山完整铺满天际线；雨天每盏路灯亮起暖金光晕并在湿路上拉出竖直反光带，自行车座管下红色尾灯清晰可见；柏架山雨天湿路清晰倒映路侧高大树冠与暖色地平线霞光；SSAO 柔化了石栏底脚与树根交界且无路缘黑边或深度翻转。
+  - **P2 未测/后置项**：Windows 真人实骑观感与 30 分钟长测；iOS / Android 真机渲染验证；微弱 Bloom 与动态车流/路牌文字贴图留待后续按需补齐。
 
 ## 分阶段迁移
 

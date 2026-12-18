@@ -211,8 +211,10 @@ const CameraFrame& RideCamera::update_third_person(const Rider& rider, WorldQuer
     state_.target = target;
     state_.tan_half_fov_x = tan_y * aspect;
     state_.tan_half_fov_y = tan_y;
+    state_.near_z = 0.56;
+    state_.far_z = 4200.0;
     state_.view = view_at(eye, target, state_.right, state_.up, state_.back);
-    state_.vp = mat4_multiply(mat4_perspective_zo(fov, aspect, 0.56, 2200.0), state_.view);
+    state_.vp = mat4_multiply(mat4_perspective_zo(fov, aspect, state_.near_z, state_.far_z), state_.view);
     state_.initialized = true;
     return state_;
 }

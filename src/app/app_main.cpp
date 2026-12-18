@@ -31,6 +31,9 @@ namespace {
 // Hong Kong dam east bend-entry pose (from baselines/hk-dam-r5/manifest.json)
 constexpr Vec3 kBendEntryPos = {44.01181980057087, 8.043, 155.92305033593516};
 constexpr double kBendEntryHeading = 0.56;
+// Mt. Parker Eagle Beak Bend (parker-lmd-downhill @ 290m from FORZERO-6/lab/hong-kong.js)
+constexpr Vec3 kRidgeCanopySpawn = {-183.91276346157375, 0.041, -180.2608588223959};
+constexpr double kRidgeCanopyHeading = 1.6083649067782826;
 constexpr const char* kDefaultExternalGlb = "assets/external/dam-roadblock.glb";
 
 struct ExternalPlacement {
@@ -155,11 +158,13 @@ int main(int argc, char** argv) {
         std::string script_inputs_path;
         std::string capture_dir;
         std::string weather_name = "day";
+        std::string preset_name = "dam";
         std::string external_model_path;
         ExternalPlacement ext_place;
         std::vector<int> capture_ticks;
         bool start_fullscreen = false;
         bool verify_collision = false;
+        bool prefer_low_power = false;
         int init_w = 1280;
         int init_h = 720;
         int exit_after_ticks = -1;
@@ -173,6 +178,7 @@ int main(int argc, char** argv) {
             else if (arg.rfind("--capture-dir=", 0) == 0) capture_dir = arg.substr(14);
             else if (arg.rfind("--capture-ticks=", 0) == 0) capture_ticks = parse_int_list(arg.substr(16));
             else if (arg.rfind("--weather=", 0) == 0) weather_name = arg.substr(10);
+            else if (arg.rfind("--preset=", 0) == 0) preset_name = arg.substr(9);
             else if (arg.rfind("--external-model=", 0) == 0) external_model_path = arg.substr(17);
             else if (arg.rfind("--external-pos=", 0) == 0) {
                 if (!parse_external_pos(arg.substr(15), ext_place)) {
@@ -183,6 +189,7 @@ int main(int argc, char** argv) {
             else if (arg.rfind("--height=", 0) == 0) init_h = std::max(240, std::stoi(arg.substr(9)));
             else if (arg == "--fullscreen") start_fullscreen = true;
             else if (arg == "--verify-collision") verify_collision = true;
+            else if (arg == "--low-power") prefer_low_power = true;
             else if (arg.rfind("--exit-after-ticks=", 0) == 0) exit_after_ticks = std::stoi(arg.substr(19));
             else {
                 std::cerr << "Unknown argument: " << arg << "\n";
@@ -225,11 +232,19 @@ int main(int argc, char** argv) {
         }
 
         GpuRenderer renderer;
-        renderer.init(window, shader_dir, meshes);
+        renderer.init(window, shader_dir, meshes, prefer_low_power);
 
         InputActions actions;
         RideCamera camera;
         Rider rider = make_cyclist(params, world);
+        if (preset_name == "bend") {
+            relocate_rider(rider, kBendEntryPos, kBendEntryHeading, params);
+            rider.speed = 8.5;
+        } else if (preset_name == "ridge") {
+            const Vec3 rground = world.course_ground(params.course, kRidgeCanopySpawn);
+            relocate_rider(rider, rground, kRidgeCanopyHeading, params);
+            rider.speed = 0.0;
+        }
         RideMode ride_mode = RideMode::Standard;
         bool is_rain = (weather_name == "rain");
         bool is_fullscreen = start_fullscreen;
@@ -308,6 +323,10 @@ int main(int argc, char** argv) {
                     } else if (ev.key.scancode == SDL_SCANCODE_B) {
                         relocate_rider(rider, kBendEntryPos, kBendEntryHeading, params);
                         rider.speed = 8.5;
+                        camera.reset();
+                    } else if (ev.key.scancode == SDL_SCANCODE_G) {
+                        relocate_rider(rider, world.course_ground(params.course, kRidgeCanopySpawn), kRidgeCanopyHeading, params);
+                        rider.speed = 0.0;
                         camera.reset();
                     } else if (ev.key.scancode == SDL_SCANCODE_T) {
                         is_rain = !is_rain;
@@ -405,7 +424,7 @@ int main(int argc, char** argv) {
                 char title[256];
                 std::snprintf(
                     title, sizeof(title),
-                    "FORZERO-2 | %.1f km/h | %s | %s | %.0f FPS%s | WASD/Shift R:Reset B:Bend T:Weather X:GLB F11:FS",
+                    "FORZERO-2 | %.1f km/h | %s | %s | %.0f FPS%s | WASD/Shift R:Dam B:Bend G:Ridge T:Weather X:GLB F11:FS",
                     rider.speed * 3.6,
                     ride_mode_name(ride_mode).c_str(),
                     is_rain ? "rain" : "day",

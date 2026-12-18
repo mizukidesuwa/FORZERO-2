@@ -39,7 +39,7 @@ public:
     GpuRenderer(const GpuRenderer&) = delete;
     GpuRenderer& operator=(const GpuRenderer&) = delete;
 
-    void init(SDL_Window* window, const std::string& shader_dir, const MeshPack& pack);
+    void init(SDL_Window* window, const std::string& shader_dir, const MeshPack& pack, bool prefer_low_power = false);
     void shutdown();
 
     void set_external_model(const ExternalModel& model);
@@ -66,10 +66,15 @@ private:
     SDL_GPUGraphicsPipeline* world_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* shadow_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* rain_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* glow_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* ssao_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* ssao_blur_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* post_pipeline_ = nullptr;
 
     SDL_GPUTexture* hdr_target_ = nullptr;
     SDL_GPUTexture* wet_scene_ = nullptr;
+    SDL_GPUTexture* ssao_raw_ = nullptr;
+    SDL_GPUTexture* ssao_blur_ = nullptr;
     SDL_GPUTexture* color_target_ = nullptr;
     SDL_GPUTexture* depth_target_ = nullptr;
     SDL_GPUTexture* shadow_target_ = nullptr;
@@ -79,6 +84,8 @@ private:
     std::uint32_t target_h_ = 0;
     std::uint32_t wet_w_ = 0;
     std::uint32_t wet_h_ = 0;
+    std::uint32_t ao_w_ = 0;
+    std::uint32_t ao_h_ = 0;
 
     Vec3 bike_rear_;
     Vec3 bike_front_;
@@ -88,6 +95,7 @@ private:
     std::vector<GpuSubmesh> static_meshes_;
     std::unordered_map<std::string, GpuSubmesh> bike_meshes_;
     std::vector<GpuSubmesh> external_meshes_;
+    std::vector<Vec3> lamp_sites_;
 
     // Persistent dynamic GPU buffers for articulated rider limbs
     RiderLimbsBuilder limbs_builder_;

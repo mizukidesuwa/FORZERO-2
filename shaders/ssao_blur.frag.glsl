@@ -1,0 +1,40 @@
+#version 450
+
+layout(location = 0) in vec2 vUv;
+layout(location = 0) out vec4 outColor;
+
+layout(set = 2, binding = 0) uniform sampler2D uAo;
+layout(set = 2, binding = 1) uniform sampler2D uDepth;
+
+layout(set = 3, binding = 0) uniform BlurUBO {
+    vec4 uParams; // x = nearZ, y = farZ, z = invAoW, w = invAoH
+};
+
+float linearize(float d) {
+    float n = uParams.x;
+    float f = uParams.y;
+    return (n * f) / max(f - d * (f - n), 1e-4);
+}
+
+void main() {
+    float dC = texture(uDepth, vUv).r;
+    if (dC >= 0.9999) {
+        outColor = vec4(1.0);
+        return;
+    }
+    float zC = linearize(dC);
+    vec2 stepUv = uParams.zw;
+    float sum = 0.0;
+    float totalW = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            vec2 uv = vUv + vec2(float(x), float(y)) * stepUv;
+            float zS = linearize(texture(uDepth, uv).r);
+            float w = exp(-abs(zS - zC) * 1.4);
+            sum += texture(uAo, uv).r * w;
+            totalW += w;
+        }
+    }
+    float ao = sum / max(totalW, 1e-4);
+    outColor = vec4(ao, ao, ao, 1.0);
+}
