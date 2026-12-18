@@ -196,23 +196,9 @@ MapWorldQuery::MapWorldQuery(const std::string& world_json_path, FlyoverClearanc
         lot.bridge_index = fp.has("bridgeIndex") ? fp.at("bridgeIndex").as_int() : -1;
         const std::size_t idx = footprints_.size();
         footprints_.push_back(lot);
-
-        const double hw = lot.w * 0.5 + map_collider_margin_;
-        const double hd = lot.depth * 0.5 + map_collider_margin_;
-        const double ac = std::abs(lot.c);
-        const double as = std::abs(lot.s);
-        const double rx = ac * hw + as * hd;
-        const double rz = as * hw + ac * hd;
-        const int left = static_cast<int>(std::floor((lot.x - rx) / kRoadCell));
-        const int right = static_cast<int>(std::floor((lot.x + rx) / kRoadCell));
-        const int top = static_cast<int>(std::floor((lot.z - rz) / kRoadCell));
-        const int bottom = static_cast<int>(std::floor((lot.z + rz) / kRoadCell));
-        for (int col = left; col <= right; ++col) {
-            for (int line = top; line <= bottom; ++line) {
-                footprint_grid_[pack_cell(col, line)].push_back(idx);
-            }
-        }
+        index_footprint(idx);
     }
+    static_footprint_count_ = footprints_.size();
 
     for (const auto& pd : root.at("puddles").as_array()) {
         puddles_.push_back({
@@ -220,6 +206,51 @@ MapWorldQuery::MapWorldQuery(const std::string& world_json_path, FlyoverClearanc
             pd.at("z").as_number(),
             pd.at("r2").as_number(),
         });
+    }
+}
+
+void MapWorldQuery::index_footprint(std::size_t idx) {
+    const Footprint& lot = footprints_[idx];
+    const double hw = lot.w * 0.5 + map_collider_margin_;
+    const double hd = lot.depth * 0.5 + map_collider_margin_;
+    const double ac = std::abs(lot.c);
+    const double as = std::abs(lot.s);
+    const double rx = ac * hw + as * hd;
+    const double rz = as * hw + ac * hd;
+    const int left = static_cast<int>(std::floor((lot.x - rx) / kRoadCell));
+    const int right = static_cast<int>(std::floor((lot.x + rx) / kRoadCell));
+    const int top = static_cast<int>(std::floor((lot.z - rz) / kRoadCell));
+    const int bottom = static_cast<int>(std::floor((lot.z + rz) / kRoadCell));
+    for (int col = left; col <= right; ++col) {
+        for (int line = top; line <= bottom; ++line) {
+            footprint_grid_[pack_cell(col, line)].push_back(idx);
+        }
+    }
+}
+
+std::size_t MapWorldQuery::add_obstacle_footprint(double x, double z, double width, double depth, double yaw, double top_y) {
+    Footprint lot;
+    lot.x = x;
+    lot.z = z;
+    lot.w = width;
+    lot.depth = depth;
+    lot.yaw = yaw;
+    lot.height = top_y;
+    lot.c = std::cos(yaw);
+    lot.s = std::sin(yaw);
+    lot.bridge_index = -1;
+    const std::size_t idx = footprints_.size();
+    footprints_.push_back(lot);
+    index_footprint(idx);
+    return idx;
+}
+
+void MapWorldQuery::clear_dynamic_obstacles() {
+    if (footprints_.size() == static_footprint_count_) return;
+    footprints_.resize(static_footprint_count_);
+    footprint_grid_.clear();
+    for (std::size_t i = 0; i < static_footprint_count_; ++i) {
+        index_footprint(i);
     }
 }
 

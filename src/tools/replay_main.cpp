@@ -631,8 +631,26 @@ int main(int argc, char** argv) {
                 if (native_world->course_surface_kind(fly_course, {114.0, 6.341, 94.0}) != "paved") {
                     throw std::runtime_error("MapWorldQuery::course_surface_kind flyover expected paved");
                 }
+
+                // Dynamic obstacle footprint injection & cleanup check
+                const double obs_x = 44.0, obs_z = 155.9;
+                if (!native_world->safe_to_ride(obs_x, obs_z, false, true)) {
+                    throw std::runtime_error("Expected dam road point (44.0, 155.9) to be clear before obstacle");
+                }
+                const double obs_top = native_world->ride_elevation(obs_x, obs_z) + 1.2;
+                native_world->add_obstacle_footprint(obs_x, obs_z, 2.2, 0.85, 0.56, obs_top);
+                if (native_world->safe_to_ride(obs_x, obs_z, false, true)) {
+                    throw std::runtime_error("MapWorldQuery::add_obstacle_footprint failed to block obstacle center");
+                }
+                if (!native_world->safe_to_ride(obs_x + 3.0, obs_z + 3.0, false, true)) {
+                    throw std::runtime_error("MapWorldQuery::add_obstacle_footprint unexpectedly blocked clear point 3m away");
+                }
+                native_world->clear_dynamic_obstacles();
+                if (!native_world->safe_to_ride(obs_x, obs_z, false, true)) {
+                    throw std::runtime_error("MapWorldQuery::clear_dynamic_obstacles failed to restore clear road");
+                }
             }
-            std::cout << "[OK] C++ self-test passed: divergence (ticks 512/1700), RFC 8259 JSON, default pressures, relocate_rider, and flyover courseGround\n";
+            std::cout << "[OK] C++ self-test passed: divergence (ticks 512/1700), RFC 8259 JSON, default pressures, relocate_rider, flyover courseGround, and dynamic obstacles\n";
         }
 
         return 0;

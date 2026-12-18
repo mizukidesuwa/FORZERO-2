@@ -33,6 +33,8 @@ public:
     bool safe_to_ride(double x, double z, bool exploring, bool check_walls) override;
     bool rain_puddle_at(double x, double z, bool rain) override;
     const std::vector<PuddleSite>& puddles() const { return puddles_; }
+    std::size_t add_obstacle_footprint(double x, double z, double width, double depth, double yaw, double top_y);
+    void clear_dynamic_obstacles();
 
 private:
     struct Box2D {
@@ -106,6 +108,7 @@ private:
     std::vector<Bridge> bridges_;
 
     std::vector<Footprint> footprints_;
+    std::size_t static_footprint_count_ = 0;
     std::unordered_map<std::int64_t, std::vector<std::size_t>> footprint_grid_;
 
     std::vector<PuddleSite> puddles_;
@@ -116,6 +119,7 @@ private:
     static bool contains(const Box2D& box, double x, double z);
     static bool close_to_block(double x, double z, const Footprint& block, double padding);
 
+    void index_footprint(std::size_t idx);
     double height_at_grid(int col, int row) const;
     double ride_elevation_inside(double x, double z) const;
     bool building_at(double x, double z, double margin, double y) const;

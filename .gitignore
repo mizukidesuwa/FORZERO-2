@@ -10,3 +10,4 @@ build-debug/
 .vs/
 .cache/
 compile_commands.json
+assets/**/*.fzmesh

@@ -33,3 +33,57 @@ if(MSVC)
 else()
     target_compile_options(forzero_replay PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+find_package(SDL3 QUIET)
+find_program(GLSLC_EXECUTABLE glslc)
+
+if(SDL3_FOUND AND GLSLC_EXECUTABLE)
+    set(SHADER_OUT_DIR "${CMAKE_BINARY_DIR}/shaders")
+    file(MAKE_DIRECTORY "${SHADER_OUT_DIR}")
+
+    set(SHADER_OUTPUTS "")
+    foreach(SHADER_SPEC
+        "sky.vert.glsl:vert:sky.vert.spv"
+        "sky.frag.glsl:frag:sky.frag.spv"
+        "world.vert.glsl:vert:world.vert.spv"
+        "world.frag.glsl:frag:world.frag.spv"
+        "shadow.vert.glsl:vert:shadow.vert.spv"
+        "shadow.frag.glsl:frag:shadow.frag.spv"
+    )
+        string(REPLACE ":" ";" PARTS "${SHADER_SPEC}")
+        list(GET PARTS 0 SRC_NAME)
+        list(GET PARTS 1 STAGE)
+        list(GET PARTS 2 OUT_NAME)
+        set(SRC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${SRC_NAME}")
+        set(OUT_PATH "${SHADER_OUT_DIR}/${OUT_NAME}")
+        add_custom_command(
+            OUTPUT "${OUT_PATH}"
+            COMMAND "${GLSLC_EXECUTABLE}" "-fshader-stage=${STAGE}" "${SRC_PATH}" -o "${OUT_PATH}"
+            DEPENDS "${SRC_PATH}"
+            COMMENT "Compiling shader ${SRC_NAME} -> ${OUT_NAME}"
+            VERBATIM
+        )
+        list(APPEND SHADER_OUTPUTS "${OUT_PATH}")
+    endforeach()
+
+    add_custom_target(forzero_shaders DEPENDS ${SHADER_OUTPUTS})
+
+    add_executable(forzero_app
+        src/render/mesh_pack.cpp
+        src/render/gltf_loader.cpp
+        src/render/rider_limbs.cpp
+        src/render/camera.cpp
+        src/render/gpu_renderer.cpp
+        src/platform/input_actions.cpp
+        src/app/app_main.cpp
+    )
+    add_dependencies(forzero_app forzero_shaders)
+    target_link_libraries(forzero_app PRIVATE forzero_sim SDL3::SDL3)
+    if(MSVC)
+        target_compile_options(forzero_app PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(forzero_app PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+else()
+    message(STATUS "SDL3 or glslc not found; building headless targets (forzero_sim, forzero_replay) only")
+endif()

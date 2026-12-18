@@ -1,10 +1,10 @@
 # FORZERO 二代开发计划
 
-**当前进度 · P0 工程起步已全部完成，准备进入 P1 骑过一个弯。** 已在独立 Git 仓库建立 C++20 工程（[CMakeLists.txt](../CMakeLists.txt)、[build.ps1](../scripts/build.ps1)）、无画面模拟核心（`src/core/`、`src/sim/`）与香港修订 5 原生 C++ 地图/碰撞查询引擎（`src/world/map_world_query.cpp`，加载离线导出的 `baselines/hk-dam-r5/world-tai-tam-tuk-r5.json`）。脱离一代查询回灌独立重放全部 4 组大坝场景（`standard`/`advanced` × `day`/`rain`，共 10,930 步），与一代 `ride-controls-v8` 达到机器精度级对齐（最大位置误差 `3.47e-13 m`、最大速度误差 `1.72e-14 m/s`），耗时 `39.60 ms`（均摊 `3.62 us/tick`，2200–2649 倍实时）；229,538 次历史地图查询逐条审计最大数值误差 `6.22e-15`，且 4 份原生导出轨迹均通过独立 Node 脚本 `replay-check.mjs` 交叉验收。尚未接入 SDL3 窗口/渲染或真机实骑。见[开发指导](../AGENTS.md)。
+**当前进度 · P1 骑过一个弯（Windows 桌面全部可验证项已完成：窗口/全屏可骑 + 实时阴影 + 车手动态四肢 + 外部 glTF `.glb` 材质/阴影/碰撞；待真人试玩与 iOS/Android 真机）。** P0 基线已提交至独立 Git 仓库（`c87523d`）；P1 Windows 原生客户端（`build/forzero_app.exe`）基于 SDL3 `3.4.18` + `SDL_GPU`（Vulkan 后端）+ 单源 GLSL 450→SPIR-V 着色器，完整接入 120 Hz 固定步进核心（`forzero_sim` + `MapWorldQuery`）、一代第三人称追尾镜头（`RideCamera`）、键鼠/手柄/触控统一动作输入、`2048×2048` 方向阴影贴图（3×3 tent PCF + texel 吸附）、一代自行车动态四肢（`RiderLimbsBuilder` + `bodyPose`）及原生 C++20 glTF 2.0 `.glb` 外部模型导入（PBR 材质、投射/接收实时阴影与 `MapWorldQuery` OBB 碰撞阻挡）。P0 4 组大坝场景（10,930 步）与 229,538 次查询回归保持零退化。见[开发指导](../AGENTS.md)。
 
 **首个可玩目标**　自由骑行时发现喜欢的弯，自己画条路线，按预算装车，跑计时，换个走线立即再来。先用一辆自行车把这段体验做完整。
 
-**下一步**　进入 **P1 骑过一个弯**：接入 SDL3 窗口、键鼠/触控/手柄统一动作输入与首个原生渲染的香港大坝弯道，在 Windows 窗口与全屏下可骑，再推进 iOS/Android 真机与外部模型检查。
+**下一步**　Windows 真人键鼠/手柄实骑体验与手感复核；具备 macOS/iOS 与 Android SDK/真机环境后推进 iPhone 离线构建（摇杆与切后台续骑）和 Android 真机验证；桌面端可并行进入 **P2 找回一代画面**（湿路倒影、雨丝、柏架山树冠与晴雨同机位画面对照）。
 
 [阶段安排](#分阶段迁移) · [技术选择](#纯-c-的范围) · [真机验收](#真机验收记录) · [玩法与内容](#玩法与内容) · [待定项](#留待开工后决定) · **[本轮拓展方向与原问题索引](DIRECTIONS.md)**
 
@@ -34,6 +34,26 @@
     - 记录预言机模式：10,930 步 `66.07 ms`，`maxPosErr <= 3.47e-13 m`、`maxSpdErr = 0 m/s`
     - 原生 `MapWorldQuery` 模式（无回灌）：加载地图 `2.67 ms`，10,930 步 `39.60 ms`（均摊 `3.62 us/tick`，2200–2649 倍实时），`maxPosErr <= 3.47e-13 m`、`maxSpdErr <= 1.72e-14 m/s`、`maxHdgErr <= 7.11e-15 rad`
     - 历史查询审计：229,538 次 FORZERO-6 查询逐条比对零偏差（最大数值误差 `6.22e-15`）；4 份原生导出轨迹均通过 `replay-check.mjs --compare` 独立校验
+- **P1 Windows 原生可骑切片（2026-12-18）**：
+  - 依赖与着色器：MSYS2 UCRT64 `mingw-w64-ucrt-x86_64-sdl3` (`3.4.18-1` + `vulkan-loader 1.4.363`) 与 `mingw-w64-ucrt-x86_64-shaderc` (`2026.4-1` / `glslc`)；GLSL 450 着色器位于 `shaders/{sky,world}.{vert,frag}.glsl`，构建期离线编译至 `build/shaders/*.spv`；`forzero_sim` 与 `forzero_replay` 保持零 SDL3 依赖。
+  - 复现命令（在二代根目录执行）：
+    - 导出大坝场景与原厂车静态网格：`node tools/hk-dam-baseline/export-scene-meshes.mjs`（生成 `assets/hk-dam-r5/scene.fzmesh`，`17.27 MiB`，10 个子网格，`assets/**/*.fzmesh` 已 gitignore）
+    - 构建：`powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Clean`（干净构建 `5.55s`，零警告，产出 `forzero_replay.exe`、`forzero_app.exe` 与 4 个 `.spv`）
+    - 交互运行：`.\build\forzero_app.exe`（`WASD`/方向键/`Shift` 骑行、`R` 回大坝起点、`B` 切弯前入弯位、`T` 切换晴雨、`M` 切换驾驶模式、`P`/`Esc` 暂停与失焦自动暂停、`F11`/`Alt+Enter` 切换全屏；支持 `SDL_Gamepad` 热插拔与指针/触控虚拟摇杆）
+  - 自动化验证与 AI 画面检查（NVIDIA GeForce RTX 5070 Ti Laptop GPU，`SDL_GPU` Vulkan 驱动）：
+    - P0 回归：`.\build\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test` 全通过（10,930 步原生 `47.23 ms`，`maxPosErr <= 3.47e-13 m`，229,538 次查询 `max err 6.22e-15`）
+    - 窗口晴天（`1280×720`，2000 步 / 1000 帧）：`avgFps=1236.1`；窗口雨天（`1280×720`，2000 步 / 1000 帧）：`avgFps=1104.3`；全屏晴天（`2560×1600`，400 步 / 200 帧）：`avgFps=779.6`
+    - AI 目视检查 5 张实机截屏（晴/雨大坝起点与弯心 + 全屏起点）：大潭花岗岩坝、石栏、路灯、棕榈、山体、海湾、弯道标识、路面标线、青色原厂车、蓝衣戴盔车手及地面接触阴影渲染正常，晴雨氛围与湿路反光区分清晰，全屏无拉伸或深度翻转；已知当前尚未接入车手动态四肢（`limbs.bicycle`），完整阴影贴图、雨丝与湿路平面反射属 P2。
+  - **P1 切片 2（2026-12-18，实时阴影 + 动态四肢 + 外部 glTF `.glb` 材质/阴影/碰撞）**：
+    - 新增 `shaders/shadow.{vert,frag}.glsl` 与 `world.{vert,frag}.glsl` 方向阴影通道（`2048×2048` `D32_FLOAT` 深度图、3×3 tent PCF、光照空间 texel 吸附防抖、晴/雨阴影强度区分）及外部模型 PBR 金属/粗糙度响应；新增 `src/render/rider_limbs.{hpp,cpp}`（继承一代 `models.js` 踏频/屈膝/握把动力学与 `trailKit` 配色，动态顶点缓冲零每帧分配）；新增零第三方依赖 C++20 glTF 2.0 `.glb` 加载器 `src/render/gltf_loader.{hpp,cpp}`、`MapWorldQuery::add_obstacle_footprint` / `clear_dynamic_obstacles` 与多材质测试模型生成脚本 `tools/hk-dam-baseline/make-test-glb.mjs`（产出 `assets/external/dam-roadblock.glb`，4 个 PBR 子网格：`2.18×1.28×0.86 m`）。
+    - 复现与验证命令：
+      - 生成测试 `.glb`：`node tools/hk-dam-baseline/make-test-glb.mjs`
+      - 干净构建：`powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Clean`（零警告，产出 6 个 `.spv` 与 `forzero_replay.exe` / `forzero_app.exe`）
+      - P0 + 动态障碍回归：`.\build\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test`（全通过，10,930 步原生 `53.09 ms`，`maxPosErr <= 3.47e-13 m`，229,538 次查询 `max err 6.22e-15`）
+      - 外部模型碰撞自检：`.\build\forzero_app.exe --external-model=assets/external/dam-roadblock.glb --verify-collision`（通过：`submeshes=4`、`peakSpeed=9.13 m/s`、`minDist=0.68 m`、`penetrated=false`）
+      - 实机运行（含按 `X` 在车前 12 m 切换测试路障）：`.\build\forzero_app.exe --external-model=assets/external/dam-roadblock.glb`
+    - 自动化与 AI 画面检查（`1280×720`，`SDL_GPU` Vulkan，RTX 5070 Ti Laptop GPU）：带实时阴影 + 动态四肢 + 外部 `.glb` 晴天 `881.1 FPS` / 雨天 `845.4 FPS`，完整弯道晴天 `954.2 FPS`；AI 目视检查 5 张 PNG（`build/p1-verify-s2/`）：骑手四肢与车体/脚踏/车把衔接自然，骑手与车体阴影正确投射在路障混凝土面上，大坝石栏、路灯与左侧树木阴影方向准确且无阴影痤疮或 Y 轴翻转，路障 4 种材质（哑光橙白条纹/拉丝金属/橡胶底座/琥珀警示灯）与晴雨光照区分清晰，骑手撞击后被物理拦停在路障前未穿透。
+  - **P1 仍待验证项**：Windows 真人键鼠/手柄/触控连续试玩手感；iOS 离线构建、摇杆与切后台续骑（需 macOS/Xcode 与 iPhone 真机）；Android 真机图形与输入（本机未安装 Android SDK/NDK）。
 
 ## 分阶段迁移
 
