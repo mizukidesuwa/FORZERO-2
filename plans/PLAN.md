@@ -1,10 +1,10 @@
 # FORZERO 二代开发计划
 
-**当前进度 · P3 跑通三张完整地图已完成切片 1 与半分辨率 SSAO 横条纹修复（香港 `tai-tam-tuk` rev 5、伦敦 UCL `bloomsbury-p6`、深圳大学粤海 `yuehai-p6` 统一原生二进制包 `FZMS v3 + FZWQ v1`、异步加载/取消、原子 GPU 切换与损坏/上传失败回滚）。** 在 **RTX 5070 Ti `1600×900` 晴/雨** 与 **AMD Radeon(TM) 610M `1280×720` 雨天（`present=immediate`）** 上全部通过 `香港 → 伦敦 → 香港 → 粤海 → 伦敦 → 粤海` 六跳及 3 项异常恢复自检：Radeon 610M 雨天香港 **`140.4 FPS`**、伦敦 **`132.6 FPS`**（首帧切换 `203.4 ms`）、粤海 **`97.1–101.4 FPS`**（首帧切换 `356–376 ms`）；RTX 5070 Ti 晴 `1135–1958 FPS`、雨 `1475–1849 FPS`；P0（10,930 步、229,538 次查询）与外部 `.glb` 碰撞自检零退化；`ssao.frag.glsl` / `ssao_blur.frag.glsl` 改用整数 `texelFetch` 彻底消除三图平坦路面与人行道的周期性横条纹。见[开发指导](../AGENTS.md)。
+**当前进度 · P4 第一个可反复玩的版本已完成切片 1（路线工坊、预算装车车库、检查门计时、个人最佳与半透明 3D 影子、一键重试、原生 2D HUD 与程序/WAV 音频；P3 切片 1 + SSAO 横条纹修复已提交 `591667a`）。** 在 **RTX 5070 Ti `1600×900` 晴** 与 **AMD Radeon(TM) 610M `1280×720` 雨** 上全部通过 `--verify-p4`：原厂 `build_bike(stock)` 与 `params.json` 逐字段误差 `< 1e-12`，`Cap400`/超预算/违禁件校验准确，平坦铺装验证 `climb` 起步加速与 `aero` 巡航极速（`42.66 → 47.24 km/h`），大潭水坝自定 3 门路线完成 Run 1（`00:09.422`）→ 一键重试带实时 PB 影子 Run 2（`00:07.375`, `-2.047S`, `NEW PB!`）与磁盘往返读取；P0（10,930 步、229,538 次查询）、外部 `.glb` 碰撞及 610M 三图回归（HK `153.7` / 伦敦 `113.6–129.3` / 粤海 `95.4–110.4 FPS`）均零退化。见[开发指导](../AGENTS.md)。
 
 **首个可玩目标**　自由骑行时发现喜欢的弯，自己画条路线，按预算装车，跑计时，换个走线立即再来。先用一辆自行车把这段体验做完整。
 
-**下一步**　推进 **P4 第一个可反复玩的版本**（从自由骑行进入路线工坊，自定路线、预算装车、计时、个人最佳与影子、一键重试、基础 HUD/音效与驾驶调校）。鉴于 Radeon 610M `1280×720` 雨天三图均已达 `97–140 FPS`，P3 进一步渲染/内存收尾（按层视距裁剪、双阴影图去拷贝、`priv`/UMA 分配池驻留排查、粤海细分铺装）暂缓为低优先级；具备 macOS/iOS 与 Android SDK/真机环境后同步推进移动端验收。
+**下一步**　真人试玩 P4 切片 1（手感、声音、HUD 密度与自制路线体验）并提交本切片；随后按需进入 **P4 切片 2**（更多自定路线管理/列表、影子领先/落后实时距离差与驾驶调校）或开启 **P5 深化驾驶**（真实入弯区间单练、按一代数据接入摩托车）。具备 macOS/iOS 与 Android SDK/真机环境后同步推进移动端验收。
 
 [阶段安排](#分阶段迁移) · [技术选择](#纯-c-的范围) · [真机验收](#真机验收记录) · [玩法与内容](#玩法与内容) · [待定项](#留待开工后决定) · **[本轮拓展方向与原问题索引](DIRECTIONS.md)**
 
@@ -108,6 +108,23 @@
     - **3 项恢复自检**：两张显卡上均通过——途中取消（保持粤海可骑）、坏 `.fzmesh` CRC32 与截断 `.fzwq`（捕获报错并保持粤海可骑）、注入 GPU 部分上传失败回滚（`gpuStatic` 不变、保持粤海可骑）及随后重试切入伦敦成功。
   - **AI 画面目视检查与横条纹修复**：查看 `build/p3-verify/{rtx-day,rtx-rain,610m-rain}/` 的 8 张 PNG（HK、伦敦 UCL、深圳粤海晴/雨）：建筑立面、树冠、棕榈、远塔、湿路倒影、雨丝、路灯与车尾灯光晕正常，无背面漏面、悬空或下陷。针对用户反馈与初版检查发现的三图平坦路面周期性横条纹，定位为半分辨率 SSAO 采样全分辨率深度缓冲时的 texel 边界浮点舍入抖动（法线从朝上翻为朝镜头导致约 4%–5% 自遮蔽条纹）；已将 `shaders/ssao.frag.glsl` 与 `shaders/ssao_blur.frag.glsl` 全部深度采样改为整数 `texelFetch`，增量重建（`0.30s`）并重跑 `--verify-three-maps`（`1600×900` 晴/雨）通过。像素列采样与 `build/p3-verify/ssao-fix-{day,rain}/` 4 张 PNG 目视检查确认周期性跌落与横条纹已彻底消除（伦敦 `y=640..860` 平稳 `130–132`，粤海 `72–74`），墙脚/路缘/树根处 SSAO 阴影完整保留。另观察到 `priv`（RTX `624.9 → 816.3 → 755.6 MiB`）与 610M UMA `ws`（`309.5 → 439.7 MiB`）在多轮大缓冲切换后存在升高（`gpuStatic` 准确释放，疑为 Vulkan 驱动/SDL_GPU 分配池缓存），暂记为后续压测观察项。
   - **未测项**：连续 30 分钟三图实骑压测、Windows 真人操作体验与 iOS/Android 真机跨图内存；粤海 `onLibraryPaving`/`onCityPaving`/`onLakePaving` 细分铺装查询及车流/路牌文本尚未迁入。
+- **P4 第一个可反复玩的版本 · 切片 1（2026-12-18，P3 切片 1 + SSAO 修复已提交至 `591667a`）**：
+  - **纯 C++ 核心（零 SDL3 依赖，归入 `forzero_sim`）**：
+    - `src/sim/bike_build.{hpp,cpp}`：完整移植一代 `parts.js` / `tuning-190.cjs` / `vehicles.js` 自行车 5 槽位配件表、价格、违禁件标记、预算分组（`Cap400` / `Cap700` / `Open` / `Party`）、5 套预设（`campus` ¥0 / `budget400` ¥400 / `gravel` ¥680 / `climb` ¥890 / `aero` ¥1120）与 `build_bike()` 计算。
+    - `src/race/time_trial.{hpp,cpp}`：移植 `crossesGate` 平面穿越判定、80 ms 影子采样与二分插值、三图内置已校验起步路线（`HK DAM SPRINT` / `UCL QUAD DASH` / `WENSHAN SPRINT`）、`TimeTrialSession` 状态机（自由骑行 / 工坊落门与撤销 / 3 秒倒计时 / 计时与分段差值 / 个人最佳保存 / 零重载一键重试）及 `saves/` JSON 读写（`saves/` 已加入 `.gitignore`）。
+    - `src/render/hud_overlay.{hpp,cpp}`：内建 5×7 点阵字体的纯 C++ 2D HUD 生成器（左上角地图/天气/配装/快捷键、顶部工坊/倒计时/计时/分段差/完赛面板、右下角时速表与冲刺耐力条、`Tab` 预算车库抽屉）。
+  - **渲染与音频接入**：
+    - 新增 `shaders/hud.{vert,frag}.glsl`（`CMakeLists.txt` 现离线编译 17 个 `.spv`）；`shaders/world.frag.glsl` 新增 `matId=8`（半透明青色全息影子车手）与 `matId=9`（3D 路线检查门拱门）；`GpuRenderer` 复用 FXAA 呈现通道直接绘制 HUD（零额外 RenderPass），并在 HDR 透明阶段叠加影子与检查门。
+    - 新增 `src/platform/audio_engine.{hpp,cpp}`（SDL3 `SDL_OpenAudioDeviceStream`：风噪/滚阻/雨声/花鼓低音量程序合成 + 倒计时/过门/完赛/PB 音效，自动检测 `assets/audio/{countdown,go,gate,finish,pb}.wav` 自定义覆盖，无声卡或 `--no-audio` 静默降级）。
+  - **交互按键**：`C` 落门（`Shift+C` 撤销）、`Enter` 开始自定或默认路线计时、`R` 计时中一键重试（自由骑行回起点）、`Tab` 开关预算车库（`↑/↓` 选槽位、`←/→` 换配件、`Q/E` 切预算组、`F5–F9` 预设）、`H` 显隐 HUD、`V` 静音、`1/2/3` 异步切图、`Esc` 关闭车库/退出计时/暂停。
+  - **复现命令与结果**：
+    - 干净构建：`powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Clean`（17 `.spv` + `forzero_replay.exe` + `forzero_app.exe`，零警告；修复左上角状态栏宽度后增量重建 `1.19s`）。
+    - P0 与 `.glb` 回归：`.\build\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test`（`maxPosErr <= 3.47e-13 m`，229,538 次查询 `max err 6.22e-15`）；`.\build\forzero_app.exe --external-model=assets/external/dam-roadblock.glb --verify-collision`（通过，`minDist=0.68 m`）。
+    - P4 全链路自检：
+      - RTX 5070 Ti `1600×900` 晴：`.\build\forzero_app.exe --verify-p4 --width=1600 --height=900 --weather=day --no-audio --save-dir=build/p4-verify/saves-day --capture-dir=build/p4-verify/day`（通过：`stock_bike` 误差 `< 1e-12`、`budget400=Y400 OK`、`aero` 超预算拒装、`glue` 违禁拒装；平路 `launch300t stock=55.26 vs climb=58.24 km/h`、`cruise1800t stock=42.66 vs aero=47.24 km/h`；Run 1 `00:09.422` → Run 2 带影子一键重试 `00:07.375` `-2.047S NEW PB!`；磁盘往返 `3 gates / 94 samples`）。
+      - AMD Radeon 610M `1280×720` 雨：`$env:VK_LOADER_DRIVERS_SELECT='*amd*'; .\build\forzero_app.exe --verify-p4 --width=1280 --height=720 --weather=rain --no-audio --save-dir=build/p4-verify/saves-rain --capture-dir=build/p4-verify/rain`（通过：Run 1 `00:09.424` → Run 2 `00:07.386` `-2.039S NEW PB!`）；紧接 `--verify-three-maps` 回归通过（HK `153.7` / 伦敦 `113.6–129.3` / 粤海 `95.4–110.4 FPS`，全部 3 项恢复自检通过）。
+  - **AI 画面检查**：检查 `build/p4-verify/day/{01-workshop-gates,02-timetrial-ghost,03-garage-hud}.png` 与 `rain/02-timetrial-ghost.png`：工坊绿/金检查门、计时青/红检查门、顶部计时与 PB/差值、右下角时速/耐力条与左侧预算车库抽屉文字清晰正立（已修复初版左上角超预算文案右溢并复验通过）。
+  - **未测项**：SDL3 真实扬声器听感（自动验证使用 `--no-audio`）、真人连续手搓自制弯道路线及 `3-2-1-GO!` 倒计时体验、中文字体渲染（当前内置 HUD 为 5×7 ASCII 英文点阵）；以及 `02-timetrial-ghost.png` 拍摄时慢车影子在快车镜头后方未同框（待真人或慢速跟跑场景复核影子半透明观感）。
 
 ## 分阶段迁移
 

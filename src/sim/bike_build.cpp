@@ -1,0 +1,350 @@
+#include "sim/bike_build.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace forzero {
+
+namespace {
+
+constexpr double kBaseRoadSpeed = 11.85;
+constexpr double kBaseSprintSpeed = 15.35;
+constexpr double kBaseGrassSpeed = 7.15;
+constexpr double kBaseRoadGrip = 11.15;
+constexpr double kBaseGrassGrip = 6.62;
+constexpr double kGlueGrassRatio = 0.88;
+
+struct TyreDef {
+    const char* key;
+    const char* name;
+    int price;
+    double road;
+    double gravel_ratio;
+    double grass;
+    double grip;
+    double loose;
+    double drag;
+    double grass_drag;
+    double grass_slowdown;
+    double wet_mitigate;
+    double rain_grip;
+    double puddle_mitigate;
+    double landing_stability;
+    double offroad_recovery_scale;
+};
+
+struct GearDef {
+    const char* key;
+    const char* name;
+    int price;
+    double force;
+    double high_force;
+    double top;
+    double uphill_loss_scale;
+};
+
+struct BrakeDef {
+    const char* key;
+    const char* name;
+    int price;
+    double power;
+    double turn_loss;
+    double wet_brake_mitigate;
+};
+
+struct FrameDef {
+    const char* key;
+    const char* name;
+    int price;
+    double top;
+    double sprint_top;
+    double force;
+    double grip;
+    double steer;
+    double drag;
+    double uphill_loss_scale;
+};
+
+struct SprintDef {
+    const char* key;
+    const char* name;
+    int price;
+    double force;
+    double top;
+    double drain;
+    double recover;
+};
+
+constexpr TyreDef kTyres[] = {
+    {"stock",     "STOCK",     0,   1.000, 0.87, 1.00, 1.00, 1.00, 1.00, 1.82, 4.25, 0.00, 1.00, 0.00, 0.00, 1.00},
+    {"usedSlick", "USED SLK",  60,  1.015, 0.68, 0.76, 0.89, 0.64, 0.96, 2.35, 5.60, 0.00, 0.58, 0.00, 0.00, 1.00},
+    {"traction",  "TRACTION",  180, 0.990, 0.94, 1.22, 0.97, 1.16, 1.03, 1.38, 3.00, 0.55, 1.00, 0.55, 0.12, 1.25},
+    {"race",      "RACE",      280, 1.029, 0.79, 0.91, 0.93, 0.88, 0.93, 2.02, 4.85, 0.00, 1.00, 0.00, 0.00, 1.00},
+    {"glue",      "GLUE*",     380, 1.000, 0.87, 1.00, 2.80, 4.90, 0.97, 1.22, 3.75, 0.00, 1.00, 0.00, 0.00, 1.00},
+};
+
+constexpr GearDef kGears[] = {
+    {"stock", "STOCK", 0,   1.00, 1.00, 1.000, 1.00},
+    {"short", "SHORT", 140, 1.29, 1.05, 0.995, 0.22},
+    {"long",  "LONG",  220, 0.83, 0.98, 1.055, 1.00},
+};
+
+constexpr BrakeDef kBrakes[] = {
+    {"stock",   "STOCK",   0,   1.00, 0.145, 0.00},
+    {"control", "CONTROL", 160, 0.88, 0.073, 0.55},
+    {"power",   "POWER",   210, 1.13, 0.228, 0.00},
+};
+
+constexpr FrameDef kFrames[] = {
+    {"stock",     "STOCK",     0,   1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00},
+    {"usedFrame", "USED FRM",  80,  0.99, 1.00, 1.06, 0.96, 1.06, 1.05, 1.00},
+    {"agile",     "AGILE",     280, 0.99, 0.99, 1.09, 1.03, 1.15, 1.04, 0.67},
+    {"aero",      "AERO",      360, 1.02, 1.05, 0.97, 0.95, 0.88, 0.91, 1.00},
+    {"gravity",   "GRAVITY*",  400, 1.15, 1.21, 1.36, 1.00, 1.06, 0.84, 1.00},
+};
+
+constexpr SprintDef kSprints[] = {
+    {"stock",     "STOCK",     0,   1.00, 1.000, 1.00, 1.00},
+    {"endurance", "ENDURANCE", 200, 0.90, 0.975, 0.72, 1.22},
+    {"burst",     "BURST",     260, 1.20, 1.070, 1.15, 0.96},
+    {"capacitor", "CAPACIT*",  360, 1.12, 1.080, 0.82, 3.00},
+    {"rocket",    "ROCKET*",   400, 1.65, 1.240, 2.00, 1.00},
+};
+
+template <typename T, std::size_t N>
+const T& find_def(const T (&table)[N], const std::string& key) {
+    for (const auto& item : table) {
+        if (key == item.key) return item;
+    }
+    return table[0];
+}
+
+} // namespace
+
+const std::string& BikeParts::slot(int index) const {
+    switch (index) {
+        case 0: return tyres;
+        case 1: return gears;
+        case 2: return brakes;
+        case 3: return frame;
+        default: return sprint;
+    }
+}
+
+std::string& BikeParts::slot(int index) {
+    switch (index) {
+        case 0: return tyres;
+        case 1: return gears;
+        case 2: return brakes;
+        case 3: return frame;
+        default: return sprint;
+    }
+}
+
+std::string budget_class_name(BudgetClass cls) {
+    switch (cls) {
+        case BudgetClass::Cap400: return "400";
+        case BudgetClass::Cap700: return "700";
+        case BudgetClass::Party:  return "party";
+        default: return "open";
+    }
+}
+
+std::string budget_class_label(BudgetClass cls) {
+    switch (cls) {
+        case BudgetClass::Cap400: return "CAP 400";
+        case BudgetClass::Cap700: return "CAP 700";
+        case BudgetClass::Party:  return "PARTY";
+        default: return "OPEN";
+    }
+}
+
+BudgetClass parse_budget_class(const std::string& s) {
+    if (s == "400") return BudgetClass::Cap400;
+    if (s == "700") return BudgetClass::Cap700;
+    if (s == "party") return BudgetClass::Party;
+    return BudgetClass::Open;
+}
+
+int budget_class_limit(BudgetClass cls) {
+    switch (cls) {
+        case BudgetClass::Cap400: return 400;
+        case BudgetClass::Cap700: return 700;
+        default: return -1;
+    }
+}
+
+bool budget_allows_illegal(BudgetClass cls) {
+    return cls == BudgetClass::Party;
+}
+
+const char* slot_label(int slot_index) {
+    switch (slot_index) {
+        case 0: return "TYRES";
+        case 1: return "GEARS";
+        case 2: return "BRAKES";
+        case 3: return "FRAME";
+        default: return "SPRINT";
+    }
+}
+
+bool part_is_illegal(const std::string& key) {
+    return key == "rocket" || key == "glue" || key == "gravity" || key == "capacitor";
+}
+
+int part_price(int slot_index, const std::string& key) {
+    switch (slot_index) {
+        case 0: return find_def(kTyres, key).price;
+        case 1: return find_def(kGears, key).price;
+        case 2: return find_def(kBrakes, key).price;
+        case 3: return find_def(kFrames, key).price;
+        default: return find_def(kSprints, key).price;
+    }
+}
+
+std::string part_display_name(int slot_index, const std::string& key) {
+    switch (slot_index) {
+        case 0: return find_def(kTyres, key).name;
+        case 1: return find_def(kGears, key).name;
+        case 2: return find_def(kBrakes, key).name;
+        case 3: return find_def(kFrames, key).name;
+        default: return find_def(kSprints, key).name;
+    }
+}
+
+std::vector<std::string> slot_option_keys(int slot_index) {
+    std::vector<std::string> out;
+    switch (slot_index) {
+        case 0: for (const auto& d : kTyres) out.emplace_back(d.key); break;
+        case 1: for (const auto& d : kGears) out.emplace_back(d.key); break;
+        case 2: for (const auto& d : kBrakes) out.emplace_back(d.key); break;
+        case 3: for (const auto& d : kFrames) out.emplace_back(d.key); break;
+        default: for (const auto& d : kSprints) out.emplace_back(d.key); break;
+    }
+    return out;
+}
+
+std::string cycle_part_option(int slot_index, const std::string& current, int dir, bool allow_illegal) {
+    const auto all = slot_option_keys(slot_index);
+    std::vector<std::string> keys;
+    for (const auto& k : all) {
+        if (allow_illegal || !part_is_illegal(k)) keys.push_back(k);
+    }
+    if (keys.empty()) return "stock";
+    int idx = 0;
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        if (keys[i] == current) {
+            idx = static_cast<int>(i);
+            break;
+        }
+    }
+    const int n = static_cast<int>(keys.size());
+    idx = (idx + dir % n + n) % n;
+    return keys[static_cast<std::size_t>(idx)];
+}
+
+BikeParts sanitize_bike_parts(const BikeParts& parts) {
+    BikeParts clean;
+    clean.tyres  = find_def(kTyres, parts.tyres).key;
+    clean.gears  = find_def(kGears, parts.gears).key;
+    clean.brakes = find_def(kBrakes, parts.brakes).key;
+    clean.frame  = find_def(kFrames, parts.frame).key;
+    clean.sprint = find_def(kSprints, parts.sprint).key;
+    return clean;
+}
+
+BudgetSummary summarize_budget(const BikeParts& parts, BudgetClass cls) {
+    const BikeParts clean = sanitize_bike_parts(parts);
+    BudgetSummary out;
+    out.total_price =
+        part_price(0, clean.tyres) +
+        part_price(1, clean.gears) +
+        part_price(2, clean.brakes) +
+        part_price(3, clean.frame) +
+        part_price(4, clean.sprint);
+    out.illegal = part_is_illegal(clean.tyres) ||
+                  part_is_illegal(clean.frame) ||
+                  part_is_illegal(clean.sprint);
+    out.limit = budget_class_limit(cls);
+    out.over = (out.limit >= 0 && out.total_price > out.limit) ? (out.total_price - out.limit) : 0;
+
+    if (out.illegal && !budget_allows_illegal(cls)) {
+        out.valid = false;
+        out.violation = "ILLEGAL PART";
+    } else if (out.over > 0) {
+        out.valid = false;
+        out.violation = "OVER BUDGET +Y" + std::to_string(out.over);
+    }
+    return out;
+}
+
+BikeTuning build_bike(const BikeParts& parts, double landing_stability_cap) {
+    const auto& t = find_def(kTyres, parts.tyres);
+    const auto& g = find_def(kGears, parts.gears);
+    const auto& b = find_def(kBrakes, parts.brakes);
+    const auto& f = find_def(kFrames, parts.frame);
+    const auto& s = find_def(kSprints, parts.sprint);
+
+    const bool magic_grip = (std::string(t.key) == "glue");
+    const bool rocket_boost = (std::string(s.key) == "rocket");
+    const bool magic_gravity = (std::string(f.key) == "gravity");
+    const bool magic_energy = (std::string(s.key) == "capacitor");
+    const bool side_wind = (std::string(f.key) == "usedFrame");
+    const bool illegal = magic_grip || rocket_boost || magic_gravity || magic_energy;
+
+    const double road_speed = kBaseRoadSpeed * t.road * g.top * f.top;
+
+    BikeTuning out;
+    out.tyres = t.key;
+    out.gears = g.key;
+    out.brakes = b.key;
+    out.frame = f.key;
+    out.sprint = s.key;
+    out.tyre_road_scale = t.road;
+    out.road_speed = road_speed;
+    out.uphill_loss_scale = g.uphill_loss_scale * f.uphill_loss_scale;
+    out.sprint_speed = kBaseSprintSpeed * t.road * g.top * f.sprint_top * s.top;
+    out.grass_speed = magic_grip ? (road_speed * kGlueGrassRatio) : (kBaseGrassSpeed * t.grass);
+    out.force = g.force * f.force;
+    out.high_force = g.high_force;
+    out.road_grip = kBaseRoadGrip * t.grip * f.grip;
+    out.high_road_grip_scale = 1.0;
+    out.grass_grip = kBaseGrassGrip * t.loose;
+    out.corner_pace = std::sqrt(t.grip * f.grip);
+    out.rolling = t.drag * f.drag;
+    out.grass_rolling = t.grass_drag;
+    out.grass_slowdown = t.grass_slowdown;
+    out.brake_power = b.power;
+    out.brake_turn_loss = b.turn_loss;
+    out.steer_scale = f.steer;
+    out.high_steer_scale = f.steer;
+    out.sprint_force = s.force;
+    out.sprint_drain = s.drain;
+    out.sprint_recover = s.recover;
+    out.wet_mitigate = t.wet_mitigate;
+    out.wet_brake_mitigate = b.wet_brake_mitigate;
+    out.rain_grip = t.rain_grip;
+    out.gravel_ratio = t.gravel_ratio;
+    out.puddle_mitigate = t.puddle_mitigate;
+    out.landing_stability = std::min(landing_stability_cap, t.landing_stability);
+    out.offroad_recovery_scale = t.offroad_recovery_scale;
+    out.illegal = illegal;
+    out.magic_grip = magic_grip;
+    out.rocket_boost = rocket_boost;
+    out.magic_gravity = magic_gravity;
+    out.magic_energy = magic_energy;
+    out.side_wind = side_wind;
+    return out;
+}
+
+std::vector<BikePreset> bike_presets() {
+    return {
+        {"campus",    "CAMPUS STOCK", {"stock",    "stock", "stock",   "stock",     "stock"}},
+        {"budget400", "BUDGET 400",   {"traction", "short", "stock",   "usedFrame", "stock"}},
+        {"gravel",    "GRAVEL 680",   {"traction", "short", "control", "stock",     "endurance"}},
+        {"climb",     "CLIMB 890",    {"stock",    "short", "power",   "agile",     "burst"}},
+        {"aero",      "AERO 1120",    {"race",     "long",  "stock",   "aero",      "burst"}},
+    };
+}
+
+} // namespace forzero

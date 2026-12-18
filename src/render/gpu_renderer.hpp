@@ -1,7 +1,9 @@
 #pragma once
 
+#include "race/time_trial.hpp"
 #include "render/camera.hpp"
 #include "render/gltf_loader.hpp"
+#include "render/hud_overlay.hpp"
 #include "render/mesh_pack.hpp"
 #include "render/rider_limbs.hpp"
 #include "sim/rider.hpp"
@@ -90,7 +92,12 @@ public:
         double time_sec,
         const ExternalInstance* external = nullptr,
         const std::string& capture_bmp_path = "",
-        GpuProfileMode profile_mode = GpuProfileMode::Off);
+        GpuProfileMode profile_mode = GpuProfileMode::Off,
+        const GhostPose* ghost = nullptr,
+        const std::vector<RouteGate>* gates = nullptr,
+        int active_gate_index = -1,
+        bool workshop_mode = false,
+        const std::vector<HudVertex>* hud_verts = nullptr);
 
     std::string driver_name() const;
     std::string active_present_mode_name() const { return active_present_mode_; }
@@ -117,6 +124,7 @@ private:
     SDL_GPUGraphicsPipeline* sky_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* world_cull_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* world_nocull_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* ghost_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* shadow_cull_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* shadow_nocull_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* rain_pipeline_ = nullptr;
@@ -126,6 +134,8 @@ private:
     SDL_GPUGraphicsPipeline* tone_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* fxaa_swapchain_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* fxaa_capture_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* hud_swapchain_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* hud_capture_pipeline_ = nullptr;
 
     SDL_GPUTexture* hdr_target_ = nullptr;
     SDL_GPUTexture* wet_scene_ = nullptr;
@@ -156,6 +166,7 @@ private:
     std::vector<Vec3> lamp_sites_;
 
     RiderLimbsBuilder limbs_builder_;
+    RiderLimbsBuilder ghost_limbs_builder_;
     SDL_GPUBuffer* limb_vb_ = nullptr;
     SDL_GPUBuffer* limb_ib_ = nullptr;
     SDL_GPUTransferBuffer* limb_tb_ = nullptr;
@@ -163,13 +174,36 @@ private:
     std::uint32_t limb_ib_cap_ = 0;
     std::uint32_t limb_tb_cap_ = 0;
 
+    SDL_GPUBuffer* ghost_limb_vb_ = nullptr;
+    SDL_GPUBuffer* ghost_limb_ib_ = nullptr;
+    SDL_GPUTransferBuffer* ghost_limb_tb_ = nullptr;
+    std::uint32_t ghost_limb_vb_cap_ = 0;
+    std::uint32_t ghost_limb_ib_cap_ = 0;
+    std::uint32_t ghost_limb_tb_cap_ = 0;
+
+    SDL_GPUBuffer* gate_vb_ = nullptr;
+    SDL_GPUBuffer* gate_ib_ = nullptr;
+    SDL_GPUTransferBuffer* gate_tb_ = nullptr;
+    std::uint32_t gate_vb_cap_ = 0;
+    std::uint32_t gate_ib_cap_ = 0;
+    std::uint32_t gate_tb_cap_ = 0;
+
+    SDL_GPUBuffer* hud_vb_ = nullptr;
+    SDL_GPUTransferBuffer* hud_tb_ = nullptr;
+    std::uint32_t hud_vb_cap_ = 0;
+    std::uint32_t hud_tb_cap_ = 0;
+
     SDL_GPUShader* load_shader(
         const std::string& path,
         SDL_GPUShaderStage stage,
         std::uint32_t num_uniform_buffers,
         std::uint32_t num_samplers = 0);
     void ensure_targets(std::uint32_t w, std::uint32_t h);
-    void ensure_limb_buffers(std::uint32_t v_bytes, std::uint32_t i_bytes);
+    void ensure_dyn_mesh_buffers(
+        SDL_GPUBuffer*& vb, SDL_GPUBuffer*& ib, SDL_GPUTransferBuffer*& tb,
+        std::uint32_t& vb_cap, std::uint32_t& ib_cap, std::uint32_t& tb_cap,
+        std::uint32_t v_bytes, std::uint32_t i_bytes);
+    void ensure_hud_buffers(std::uint32_t v_bytes);
     GpuSubmesh upload_mesh_buffers(
         const std::string& name,
         std::uint32_t material_id,

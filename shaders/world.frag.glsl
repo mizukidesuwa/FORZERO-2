@@ -162,6 +162,22 @@ void main() {
         return;
     }
 
+    // Translucent holographic ghost rider/bike (matId == 8)
+    if (matId == 8) {
+        float rimG = pow(1.0 - max(abs(dot(n, viewDir)), 0.0), 2.2);
+        vec3 ghostCol = mix(vec3(0.18, 0.78, 0.96), vec3(0.62, 1.0, 1.0), rimG) * 1.35;
+        outColor = vec4(applyFog(ghostCol, viewDir, sunDir), mix(0.28, 0.72, rimG));
+        return;
+    }
+
+    // Emissive 3D route checkpoint gates (matId == 9)
+    if (matId == 9) {
+        float shadeG = 0.80 + 0.20 * max(n.y, 0.0);
+        vec3 gateCol = vColor * 1.55 * shadeG;
+        outColor = vec4(applyFog(gateCol, viewDir, sunDir), 0.74);
+        return;
+    }
+
     // Directional shadow (3x3 tent PCF; overcast rain softens shadows per FORZERO-6)
     float shadow = 1.0;
     if (matId != 4 && uMatProps.w > 0.001) {

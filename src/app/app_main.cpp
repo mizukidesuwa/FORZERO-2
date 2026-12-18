@@ -1,10 +1,14 @@
 #include "core/math.hpp"
+#include "platform/audio_engine.hpp"
 #include "platform/input_actions.hpp"
 #include "platform/memory_stats.hpp"
+#include "race/time_trial.hpp"
 #include "render/camera.hpp"
 #include "render/gltf_loader.hpp"
 #include "render/gpu_renderer.hpp"
+#include "render/hud_overlay.hpp"
 #include "render/mesh_pack.hpp"
+#include "sim/bike_build.hpp"
 #include "sim/input.hpp"
 #include "sim/params.hpp"
 #include "sim/rider.hpp"
@@ -98,12 +102,29 @@ const MapDescriptor* find_map_desc(const std::vector<MapDescriptor>& catalog, co
     return nullptr;
 }
 
+std::string short_map_label(const std::string& id) {
+    if (id == "bloomsbury") return "LONDON UCL";
+    if (id == "yuehai") return "SZU YUEHAI";
+    return "HK TAI TAM";
+}
+
+BudgetClass cycle_budget_class(BudgetClass cls, int dir) {
+    constexpr BudgetClass kOrder[] = {BudgetClass::Cap400, BudgetClass::Cap700, BudgetClass::Open, BudgetClass::Party};
+    int idx = 2;
+    for (int i = 0; i < 4; ++i) {
+        if (kOrder[i] == cls) { idx = i; break; }
+    }
+    idx = (idx + dir + 4) % 4;
+    return kOrder[idx];
+}
+
 void spawn_rider_on_map(
     Rider& rider,
     RideCamera& camera,
     const SimParams& params,
     MapWorldQuery& world,
-    const std::string& preset_name) {
+    const std::string& preset_name,
+    const BikeParts& parts) {
     if (world.campus() == "tai-tam-tuk") {
         rider = make_cyclist(params, world);
         if (preset_name == "bend") {
@@ -126,6 +147,25 @@ void spawn_rider_on_map(
         rider.speed = 0.0;
         rider.travel = 0.0;
     }
+    rider.bike = build_bike(parts, params.cornering.landing_stability_cap);
+    camera.reset();
+}
+
+void place_rider_at_route_start(
+    Rider& rider,
+    RideCamera& camera,
+    const SimParams& params,
+    MapWorldQuery& world,
+    const CustomRoute& route,
+    const BikeParts& parts) {
+    rider = make_cyclist(params, world);
+    const double sx = route.start_pos.x;
+    const double sz = route.start_pos.z;
+    const double sy = world.ride_elevation(sx, sz) + params.course.spawn.y;
+    relocate_rider(rider, {sx, sy, sz}, route.start_heading, params);
+    rider.speed = 0.0;
+    rider.travel = 0.0;
+    rider.bike = build_bike(parts, params.cornering.landing_stability_cap);
     camera.reset();
 }
 
@@ -235,7 +275,8 @@ int run_three_maps_verify(
     const WeatherParams& weather = params.weather_for(is_rain ? "rain" : "day");
     RideCamera camera;
     Rider rider;
-    spawn_rider_on_map(rider, camera, params, *active_world, "");
+    BikeParts stock_parts;
+    spawn_rider_on_map(rider, camera, params, *active_world, "", stock_parts);
 
     auto pump_quit = [&]() {
         SDL_Event ev;
@@ -337,8 +378,8 @@ int run_three_maps_verify(
         const double decode_ms = bundle->decode_ms;
         const double upload_ms = renderer.replace_map_meshes(bundle->mesh, false);
         active_world = std::move(bundle->world);
-        bundle.reset(); // Release CPU staging MeshPack before riding
-        spawn_rider_on_map(rider, camera, params, *active_world, "");
+        bundle.reset();
+        spawn_rider_on_map(rider, camera, params, *active_world, "", stock_parts);
 
         int pw = init_w, ph = init_h;
         SDL_GetWindowSizeInPixels(window, &pw, &ph);
@@ -364,7 +405,6 @@ int run_three_maps_verify(
               << " " << init_w << "x" << init_h
               << " weather=" << (is_rain ? "rain" : "day") << ") ===\n";
 
-    // 1. First visit HK -> London -> HK -> Yuehai -> London -> Yuehai
     ride_segment("1-hk-first", ride_frames, "01-hk-first.bmp", 0.0, 0.0, 0.0, 0.0, 0.0);
     async_switch("bloomsbury", "2-hk->london", "02-london-first.bmp");
     async_switch("tai-tam-tuk", "3-london->hk", "");
@@ -372,7 +412,6 @@ int run_three_maps_verify(
     async_switch("bloomsbury", "5-yuehai->london", "");
     async_switch("yuehai", "6-london->yuehai", "");
 
-    // 7. Mid-load cancellation test
     {
         MapAsyncLoader loader;
         loader.start(*find_map_desc(catalog, "bloomsbury"), params.flyover_clearance);
@@ -385,7 +424,6 @@ int run_three_maps_verify(
         std::cout << "[PASS] Recovery #1: Mid-load cancel kept yuehai active and rideable\n";
     }
 
-    // 8. Corrupted package recovery test (.fzmesh CRC + .fzwq truncation)
     {
         const fs::path tmp_dir = fs::path("build/tmp-corrupt");
         const std::string bad_mesh = (tmp_dir / "bad.fzmesh").string();
@@ -412,7 +450,6 @@ int run_three_maps_verify(
         ride_segment("8-corrupt-keep-yuehai", 20, "", 0.0, 0.0, 0.0, 0.0, 0.0);
     }
 
-    // 9. Injected GPU upload failure rollback + successful retry
     {
         MapAsyncLoader loader;
         loader.start(*find_map_desc(catalog, "bloomsbury"), params.flyover_clearance);
@@ -441,12 +478,271 @@ int run_three_maps_verify(
         const double retry_upl = renderer.replace_map_meshes(bundle->mesh, /*inject_upload_fail=*/false);
         active_world = std::move(bundle->world);
         bundle.reset();
-        spawn_rider_on_map(rider, camera, params, *active_world, "");
+        spawn_rider_on_map(rider, camera, params, *active_world, "", stock_parts);
         ride_segment("9b-retry-london-ok", 45, "", read_ms, decode_ms, retry_upl, 0.0, 0.0);
         std::cout << "[PASS] Recovery #3b: Retry upload into London succeeded cleanly\n";
     }
 
     std::cout << "=== THREE-MAP VERIFICATION PASSED ===\n";
+    return 0;
+}
+
+int run_p4_verify(
+    const SimParams& params,
+    MapWorldQuery& world,
+    GpuRenderer& renderer,
+    SDL_Window* window,
+    bool is_rain,
+    const std::string& capture_dir,
+    const std::string& save_dir,
+    int init_w,
+    int init_h) {
+    const std::string weather_str = is_rain ? "rain" : "day";
+    const WeatherParams& weather = params.weather_for(weather_str);
+    std::cout << "=== P4 VERIFICATION START (map=" << world.campus()
+              << " weather=" << weather_str << " " << init_w << "x" << init_h << ") ===\n";
+
+    // 1. Bike build parity vs params.json stock_bike
+    const BikeTuning rebuilt = build_bike(BikeParts{}, params.cornering.landing_stability_cap);
+    const BikeTuning& ref = params.stock_bike;
+    auto check_eq = [](const char* name, double a, double b) {
+        if (std::abs(a - b) > 1e-12) {
+            throw std::runtime_error(std::string("stock_bike mismatch on ") + name +
+                                     ": got=" + std::to_string(a) + " expected=" + std::to_string(b));
+        }
+    };
+    check_eq("road_speed", rebuilt.road_speed, ref.road_speed);
+    check_eq("sprint_speed", rebuilt.sprint_speed, ref.sprint_speed);
+    check_eq("grass_speed", rebuilt.grass_speed, ref.grass_speed);
+    check_eq("force", rebuilt.force, ref.force);
+    check_eq("high_force", rebuilt.high_force, ref.high_force);
+    check_eq("road_grip", rebuilt.road_grip, ref.road_grip);
+    check_eq("grass_grip", rebuilt.grass_grip, ref.grass_grip);
+    check_eq("corner_pace", rebuilt.corner_pace, ref.corner_pace);
+    check_eq("rolling", rebuilt.rolling, ref.rolling);
+    check_eq("grass_rolling", rebuilt.grass_rolling, ref.grass_rolling);
+    check_eq("grass_slowdown", rebuilt.grass_slowdown, ref.grass_slowdown);
+    check_eq("brake_power", rebuilt.brake_power, ref.brake_power);
+    check_eq("brake_turn_loss", rebuilt.brake_turn_loss, ref.brake_turn_loss);
+    check_eq("steer_scale", rebuilt.steer_scale, ref.steer_scale);
+    check_eq("sprint_force", rebuilt.sprint_force, ref.sprint_force);
+    check_eq("sprint_drain", rebuilt.sprint_drain, ref.sprint_drain);
+    check_eq("sprint_recover", rebuilt.sprint_recover, ref.sprint_recover);
+    check_eq("gravel_ratio", rebuilt.gravel_ratio, ref.gravel_ratio);
+    std::cout << "[PASS] Bike build parity: build_bike(stock) matches params.stock_bike (< 1e-12)\n";
+
+    // 2. Budget validation checks
+    const auto presets = bike_presets();
+    const BikeParts& stock_parts = presets[0].parts;
+    const BikeParts& budget400_parts = presets[1].parts;
+    const BikeParts& aero_parts = presets[4].parts;
+    BikeParts illegal_parts; illegal_parts.tyres = "glue";
+    const auto s400 = summarize_budget(budget400_parts, BudgetClass::Cap400);
+    const auto s_over = summarize_budget(aero_parts, BudgetClass::Cap400);
+    const auto s_ill = summarize_budget(illegal_parts, BudgetClass::Open);
+    if (!s400.valid || s400.total_price != 400) throw std::runtime_error("Cap400 budget400 preset check failed");
+    if (s_over.valid || s_over.over <= 0) throw std::runtime_error("Cap400 aero over-budget rejection failed");
+    if (s_ill.valid || !s_ill.illegal) throw std::runtime_error("Illegal glue tyre rejection failed");
+    std::cout << "[PASS] Budget rules: budget400=Y" << s400.total_price << " OK, aero rejected (+"
+              << s_over.over << "), glue rejected (illegal)\n";
+
+    // 3. Pure bike-build physics checks on a flat open paved test world (no parapet collisions)
+    struct FlatPavedWorld final : WorldQuery {
+        std::string campus_id = "flat-test";
+        std::string rev = "1";
+        const std::string& campus() const override { return campus_id; }
+        const std::string& map_revision() const override { return rev; }
+        Vec3 course_ground(const CourseParams&, const Vec3& spawn) override { return {spawn.x, spawn.y, spawn.z}; }
+        std::string course_surface_kind(const CourseParams&, const Vec3&) override { return "paved"; }
+        std::optional<double> flyover_at(double, double) override { return std::nullopt; }
+        double ride_elevation(double, double) override { return 0.0; }
+        std::string surface_kind_at(double, double, bool, bool) override { return "paved"; }
+        std::optional<std::string> detail_at(double, double, const std::string&, bool) override { return std::nullopt; }
+        double rider_grade(const Vec3&, double) override { return 0.0; }
+        std::optional<double> terrain_mesh_height(double, double) override { return 0.0; }
+        bool in_bounds(double, double) override { return true; }
+        bool water_hazard_at(double, double, std::optional<double>) override { return false; }
+        bool cliff_hazard_at(double, double, double, std::optional<double>) override { return false; }
+        bool safe_to_ride(double, double, bool, bool) override { return true; }
+    };
+    FlatPavedWorld flat_world;
+    const BikeParts& climb_parts = presets[3].parts;
+    auto measure_flat = [&](const BikeParts& p, int ticks, bool sprint) {
+        Rider r = make_cyclist(params, flat_world);
+        r.bike = build_bike(p, params.cornering.landing_stability_cap);
+        DriveInput in;
+        in.gas = true;
+        in.sprint = sprint;
+        for (int t = 0; t < ticks; ++t) {
+            move_cyclist(r, in, params.clock.physics_step, false,
+                         t * params.clock.physics_step, t * params.clock.step_ms,
+                         weather, RideMode::Standard, true, flat_world, params);
+        }
+        return r.speed;
+    };
+    const double launch_stock = measure_flat(stock_parts, 300, true);
+    const double launch_climb = measure_flat(climb_parts, 300, true);
+    const double cruise_stock = measure_flat(stock_parts, 1800, false);
+    const double cruise_aero  = measure_flat(aero_parts, 1800, false);
+    if (!(launch_climb > launch_stock + 0.3)) {
+        throw std::runtime_error("Expected climb launch faster than stock");
+    }
+    if (!(cruise_aero > cruise_stock + 0.5)) {
+        throw std::runtime_error("Expected aero cruise faster than stock (stock=" +
+                                 std::to_string(cruise_stock) + " aero=" + std::to_string(cruise_aero) + ")");
+    }
+    std::cout << "[PASS] Build physics: launch300t stock=" << std::fixed << std::setprecision(2)
+              << (launch_stock * 3.6) << " vs climb=" << (launch_climb * 3.6)
+              << " km/h | cruise1800t stock=" << (cruise_stock * 3.6)
+              << " vs aero=" << (cruise_aero * 3.6) << " km/h\n";
+
+    // 4. Workshop -> Run 1 (stock, Open) -> Instant Retry -> Run 2 (climb w/ Ghost) -> Disk Round-Trip
+    TimeTrialSession tt;
+    tt.set_save_root(save_dir);
+    std::error_code ec;
+    fs::remove_all(save_dir, ec);
+
+    RideCamera camera;
+    Rider rider;
+    spawn_rider_on_map(rider, camera, params, world, "", stock_parts);
+    tt.enter_workshop(world.campus(), world.map_revision());
+    struct DamGate { double x, z, hdg; };
+    const DamGate dam_gates[] = {
+        {-65.03, 117.13, 0.0904},
+        {-20.94, 125.09, 0.3434},
+        { 24.92, 146.46, 0.4636},
+    };
+    for (const auto& dg : dam_gates) {
+        const double gy = world.ride_elevation(dg.x, dg.z) + params.course.spawn.y;
+        if (!tt.drop_gate({dg.x, gy, dg.z}, dg.hdg, world, 10.0)) {
+            throw std::runtime_error("Failed to drop workshop gate");
+        }
+    }
+
+    auto render_view = [&](const std::string& bmp_name, bool garage_open, const std::string& toast, double sim_t) {
+        int pw = init_w, ph = init_h;
+        SDL_GetWindowSizeInPixels(window, &pw, &ph);
+        const double aspect = (ph > 0) ? (static_cast<double>(pw) / static_cast<double>(ph)) : (16.0 / 9.0);
+        const CameraFrame& cam = camera.update_third_person(rider, world, aspect, 1.0 / 60.0);
+        const auto ghost = tt.current_ghost(world);
+
+        HudState hs;
+        hs.map_label = short_map_label(world.campus());
+        hs.is_rain = is_rain;
+        hs.speed_kmh = rider.speed * 3.6;
+        hs.energy01 = rider.energy;
+        hs.sprinting = rider.sprinting;
+        hs.parts = (tt.phase() == TrialPhase::Racing || tt.phase() == TrialPhase::Finished) ? tt.active_parts() : stock_parts;
+        if (garage_open) hs.parts = aero_parts;
+        hs.budget_class = garage_open ? BudgetClass::Cap700 : BudgetClass::Open;
+        hs.garage_open = garage_open;
+        hs.garage_slot = 3;
+        hs.trial_phase = tt.phase();
+        hs.route_name = tt.active_route().name;
+        hs.gate_index = tt.next_gate();
+        hs.gate_total = static_cast<int>(tt.active_route().gates.size());
+        hs.workshop_gate_count = static_cast<int>(tt.workshop_gates().size());
+        hs.countdown_ticks = tt.countdown_ticks();
+        hs.elapsed_ms = tt.elapsed_ms();
+        if (tt.pb_record().has_value()) hs.pb_ms = tt.pb_record()->time_ms;
+        hs.last_split_delta_ms = tt.last_split_delta_ms();
+        hs.last_finish_delta_ms = tt.last_finish_delta_ms();
+        hs.last_finish_ms = tt.last_finish_ms();
+        hs.last_new_pb = tt.last_was_new_pb();
+        hs.ghost_active = ghost.has_value();
+        hs.toast_text = toast;
+
+        const auto hud = build_game_hud(hs, pw, ph);
+        const bool ws_mode = (tt.phase() == TrialPhase::Workshop);
+        const std::vector<RouteGate>& gate_list = ws_mode ? tt.workshop_gates() : tt.active_route().gates;
+        const std::string cap = (!capture_dir.empty() && !bmp_name.empty())
+            ? (fs::path(capture_dir) / bmp_name).string()
+            : "";
+        renderer.render_frame(
+            cam, rider, is_rain, sim_t, nullptr, cap, GpuProfileMode::Off,
+            ghost.has_value() ? &(*ghost) : nullptr,
+            gate_list.empty() ? nullptr : &gate_list,
+            ws_mode ? -1 : tt.next_gate(),
+            ws_mode,
+            &hud);
+    };
+
+    // Capture workshop gates view
+    render_view("01-workshop-gates.bmp", false, "3 GATES DROPPED", 0.0);
+
+    if (!tt.finish_workshop_and_race(world, BudgetClass::Open, weather_str, stock_parts, 0)) {
+        throw std::runtime_error("finish_workshop_and_race failed");
+    }
+
+    auto run_attempt = [&](const BikeParts& parts, bool sprint, bool capture_mid) -> double {
+        place_rider_at_route_start(rider, camera, params, world, tt.active_route(), parts);
+        bool mid_captured = false;
+        bool saw_ghost = false;
+        for (int t = 0; t < 2400 && tt.phase() == TrialPhase::Racing; ++t) {
+            const Vec3 prev = rider.position;
+            DriveInput in;
+            in.gas = true;
+            in.sprint = sprint;
+            const int gi = tt.next_gate();
+            if (gi >= 0 && static_cast<std::size_t>(gi) < tt.active_route().gates.size()) {
+                const auto& tg = tt.active_route().gates[static_cast<std::size_t>(gi)];
+                const double aim = std::atan2(tg.pos.z - rider.position.z, tg.pos.x - rider.position.x);
+                const double err = std::atan2(std::sin(aim - rider.heading), std::cos(aim - rider.heading));
+                in.has_steering = true;
+                in.steering = clamp(err * 2.4, -1.0, 1.0);
+            }
+            move_cyclist(rider, in, params.clock.physics_step, false,
+                         t * params.clock.physics_step, t * params.clock.step_ms,
+                         weather, RideMode::Standard, true, world, params);
+            const auto ev = tt.step(prev, rider, world, params.clock.step_ms);
+            if (tt.current_ghost(world).has_value()) saw_ghost = true;
+            if (capture_mid && !mid_captured && t >= 420) {
+                mid_captured = true;
+                render_view("02-timetrial-ghost.bmp", false, "GHOST ACTIVE", t * params.clock.physics_step);
+            }
+            if (ev.finished) break;
+        }
+        if (tt.phase() != TrialPhase::Finished) {
+            throw std::runtime_error(
+                "Timed run did not cross finish gate (nextGate=" + std::to_string(tt.next_gate()) +
+                " pos=[" + std::to_string(rider.position.x) + "," + std::to_string(rider.position.z) +
+                "] hdg=" + std::to_string(rider.heading) + " spd=" + std::to_string(rider.speed) + ")");
+        }
+        if (capture_mid && !saw_ghost) {
+            throw std::runtime_error("Run 2 did not produce an active PB ghost");
+        }
+        return tt.last_finish_ms();
+    };
+
+    const double run1_ms = run_attempt(stock_parts, false, false);
+    std::cout << "[PASS] Timed Run 1 (stock, Open): finished in " << format_race_time(run1_ms)
+              << " newPB=" << (tt.last_was_new_pb() ? "true" : "false") << "\n";
+
+    // Instant retry with Climb build (higher launch + sprint force) under same Open class & weather -> races Run 1 ghost and beats it
+    tt.retry(BudgetClass::Open, weather_str, climb_parts, 0);
+    const double run2_ms = run_attempt(climb_parts, true, true);
+    if (!tt.last_was_new_pb() || !(run2_ms < run1_ms)) {
+        throw std::runtime_error("Expected Run 2 (climb) to beat Run 1 (stock) PB!");
+    }
+    std::cout << "[PASS] Timed Run 2 (climb, Instant Retry w/ Ghost): finished in " << format_race_time(run2_ms)
+              << " delta=" << format_delta_time(run2_ms - run1_ms) << " newPB=true\n";
+
+    // Capture Garage overlay view
+    render_view("03-garage-hud.bmp", true, "GARAGE OPEN", 2.5);
+
+    // 5. Disk round-trip check
+    const auto reloaded_route = load_route_json(tt.route_path_for(tt.active_route()));
+    const auto reloaded_rec = load_record_json(tt.record_path_for(tt.active_route(), BudgetClass::Open, weather_str));
+    if (!reloaded_route.has_value() || reloaded_route->gates.size() != 3) {
+        throw std::runtime_error("Route JSON round-trip failed");
+    }
+    if (!reloaded_rec.has_value() || std::abs(reloaded_rec->time_ms - run2_ms) > 1e-2 || reloaded_rec->samples.size() < 5) {
+        throw std::runtime_error("Record JSON round-trip failed");
+    }
+    std::cout << "[PASS] Disk persistence: route gates=" << reloaded_route->gates.size()
+              << " record=" << format_race_time(reloaded_rec->time_ms)
+              << " samples=" << reloaded_rec->samples.size() << "\n";
+    std::cout << "=== P4 VERIFICATION PASSED ===\n";
     return 0;
 }
 
@@ -461,6 +757,7 @@ int main(int argc, char** argv) {
         std::string shader_dir;
         std::string script_inputs_path;
         std::string capture_dir;
+        std::string save_dir = "saves";
         std::string weather_name = "day";
         std::string preset_name = "dam";
         std::string external_model_path;
@@ -471,8 +768,10 @@ int main(int argc, char** argv) {
         bool start_fullscreen = false;
         bool verify_collision = false;
         bool verify_three_maps = false;
+        bool verify_p4 = false;
         bool prefer_low_power = false;
         bool shadow_cache = true;
+        bool enable_audio = true;
         int init_w = 1280;
         int init_h = 720;
         int exit_after_ticks = -1;
@@ -489,6 +788,7 @@ int main(int argc, char** argv) {
             else if (arg.rfind("--shader-dir=", 0) == 0) shader_dir = arg.substr(13);
             else if (arg.rfind("--script-inputs=", 0) == 0) script_inputs_path = arg.substr(16);
             else if (arg.rfind("--capture-dir=", 0) == 0) capture_dir = arg.substr(14);
+            else if (arg.rfind("--save-dir=", 0) == 0) save_dir = arg.substr(11);
             else if (arg.rfind("--capture-ticks=", 0) == 0) capture_ticks = parse_int_list(arg.substr(16));
             else if (arg.rfind("--weather=", 0) == 0) weather_name = arg.substr(10);
             else if (arg.rfind("--preset=", 0) == 0) preset_name = arg.substr(9);
@@ -507,7 +807,9 @@ int main(int argc, char** argv) {
             else if (arg == "--fullscreen") start_fullscreen = true;
             else if (arg == "--verify-collision") verify_collision = true;
             else if (arg == "--verify-three-maps") verify_three_maps = true;
+            else if (arg == "--verify-p4") verify_p4 = true;
             else if (arg == "--low-power") prefer_low_power = true;
+            else if (arg == "--no-audio") enable_audio = false;
             else if (arg == "--shadow-cache=on") shadow_cache = true;
             else if (arg == "--shadow-cache=off") shadow_cache = false;
             else if (arg.rfind("--exit-after-ticks=", 0) == 0) exit_after_ticks = std::stoi(arg.substr(19));
@@ -565,7 +867,7 @@ int main(int argc, char** argv) {
         SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
         if (start_fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
 
-        SDL_Window* window = SDL_CreateWindow("FORZERO-2 | HK / London / Yuehai (P3)", init_w, init_h, flags);
+        SDL_Window* window = SDL_CreateWindow("FORZERO-2 | Workshop / Garage / Time Trial (P4)", init_w, init_h, flags);
         if (!window) {
             SDL_Quit();
             throw std::runtime_error(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
@@ -584,19 +886,58 @@ int main(int argc, char** argv) {
             return rc;
         }
 
+        if (verify_p4) {
+            const int rc = run_p4_verify(
+                params, *world, renderer, window, (weather_name == "rain"),
+                capture_dir, save_dir, init_w, init_h);
+            renderer.shutdown();
+            SDL_DestroyWindow(window);
+            SDL_Quit();
+            return rc;
+        }
+
         const double fence_overhead_ms = (profile_mode != GpuProfileMode::Off) ? renderer.calibrate_fence_overhead_ms() : 0.0;
+
+        AudioEngine audio;
+        audio.init(enable_audio && scripted_inputs.empty());
 
         InputActions actions;
         RideCamera camera;
+        BikeParts bike_parts;
+        BudgetClass budget_class = BudgetClass::Open;
+        bool garage_open = false;
+        int garage_slot = 0;
+        bool hud_visible = true;
+        std::string toast_text;
+        double toast_timer = 0.0;
+
+        auto show_toast = [&](const std::string& msg, double sec = 2.0) {
+            toast_text = msg;
+            toast_timer = sec;
+        };
+
         Rider rider;
-        spawn_rider_on_map(rider, camera, params, *world, preset_name);
+        spawn_rider_on_map(rider, camera, params, *world, preset_name, bike_parts);
         RideMode ride_mode = RideMode::Standard;
         bool is_rain = (weather_name == "rain");
         bool is_fullscreen = start_fullscreen;
         bool paused = false;
         bool running = true;
 
+        TimeTrialSession time_trial;
+        time_trial.set_save_root(save_dir);
         MapAsyncLoader map_loader;
+
+        const auto presets = bike_presets();
+        auto apply_parts_if_valid = [&](const BikeParts& next_parts) {
+            bike_parts = next_parts;
+            const auto bud = summarize_budget(bike_parts, budget_class);
+            if (bud.valid) {
+                rider.bike = build_bike(bike_parts, params.cornering.landing_stability_cap);
+            } else {
+                show_toast(bud.violation);
+            }
+        };
 
         std::optional<ExternalModel> ext_model;
         ExternalInstance ext_inst{};
@@ -628,7 +969,7 @@ int main(int argc, char** argv) {
                 std::cerr << "[MAP] Missing package files for " << dst_id << "\n";
                 return;
             }
-            std::cout << "[MAP] Async loading " << dst_id << " (" << desc->title << ")...\n";
+            show_toast("LOADING " + dst_id);
             map_loader.start(*desc, params.flyover_clearance);
         };
 
@@ -662,8 +1003,11 @@ int main(int argc, char** argv) {
             const double frame_dt = std::min(0.05, std::chrono::duration<double>(now - prev_time).count());
             prev_time = now;
             const double elapsed_ms = std::chrono::duration<double, std::milli>(now - app_start).count();
+            if (toast_timer > 0.0) {
+                toast_timer -= frame_dt;
+                if (toast_timer <= 0.0) toast_text.clear();
+            }
 
-            // Poll background async map loader
             const AsyncLoadState lstate = map_loader.state();
             if (lstate == AsyncLoadState::Ready) {
                 auto bundle = map_loader.take_ready();
@@ -672,7 +1016,8 @@ int main(int argc, char** argv) {
                         const double upload_ms = renderer.replace_map_meshes(bundle->mesh, false);
                         world = std::move(bundle->world);
                         ext_inst.visible = false;
-                        spawn_rider_on_map(rider, camera, params, *world, "");
+                        time_trial.enter_free_ride();
+                        spawn_rider_on_map(rider, camera, params, *world, "", bike_parts);
                         const ProcessMemoryStats mem = query_process_memory();
                         std::cout << "[MAP] Switched to " << world->campus()
                                   << " | read=" << std::fixed << std::setprecision(1) << bundle->read_ms << "ms"
@@ -680,8 +1025,10 @@ int main(int argc, char** argv) {
                                   << " upload=" << upload_ms << "ms"
                                   << " ws=" << mem.working_set_mb << "MiB"
                                   << " gpuStatic=" << (static_cast<double>(renderer.gpu_static_mesh_bytes()) / 1048576.0) << "MiB\n";
+                        show_toast("ARRIVED: " + short_map_label(world->campus()));
                     } catch (const std::exception& e) {
                         std::cerr << "[MAP] GPU swap failed, keeping " << world->campus() << ": " << e.what() << "\n";
+                        show_toast("MAP SWAP FAILED");
                     }
                 }
             } else if (lstate == AsyncLoadState::Failed) {
@@ -689,6 +1036,7 @@ int main(int argc, char** argv) {
                 const std::string tid = map_loader.target_id();
                 map_loader.cancel();
                 std::cerr << "[MAP] Load failed for " << tid << ", keeping " << world->campus() << ": " << err << "\n";
+                show_toast("MAP LOAD FAILED");
             }
 
             int win_w = init_w, win_h = init_h;
@@ -696,6 +1044,7 @@ int main(int argc, char** argv) {
 
             SDL_Event ev;
             while (SDL_PollEvent(&ev)) {
+                bool consumed_by_ui = false;
                 if (ev.type == SDL_EVENT_QUIT) {
                     running = false;
                 } else if (ev.type == SDL_EVENT_WINDOW_MINIMIZED || ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
@@ -704,41 +1053,137 @@ int main(int argc, char** argv) {
                         actions.release_all();
                     }
                 } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
-                    if (ev.key.scancode == SDL_SCANCODE_F11 ||
-                        (ev.key.scancode == SDL_SCANCODE_RETURN && (ev.key.mod & SDL_KMOD_ALT))) {
+                    const auto sc = ev.key.scancode;
+                    const bool shift = (ev.key.mod & SDL_KMOD_SHIFT) != 0;
+                    if (sc == SDL_SCANCODE_F11 || (sc == SDL_SCANCODE_RETURN && (ev.key.mod & SDL_KMOD_ALT))) {
                         is_fullscreen = !is_fullscreen;
                         SDL_SetWindowFullscreen(window, is_fullscreen);
-                    } else if (ev.key.scancode == SDL_SCANCODE_P || ev.key.scancode == SDL_SCANCODE_ESCAPE) {
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_TAB) {
+                        garage_open = !garage_open;
+                        if (garage_open) actions.release_all();
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_H) {
+                        hud_visible = !hud_visible;
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_V) {
+                        audio.set_muted(!audio.is_muted());
+                        show_toast(audio.is_muted() ? "AUDIO MUTED" : "AUDIO ON");
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_ESCAPE) {
+                        if (garage_open) {
+                            garage_open = false;
+                        } else if (time_trial.phase() != TrialPhase::FreeRide) {
+                            time_trial.enter_free_ride();
+                            show_toast("FREE RIDE");
+                        } else {
+                            paused = !paused;
+                            if (paused) actions.release_all();
+                        }
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_P) {
                         paused = !paused;
                         if (paused) actions.release_all();
-                    } else if (ev.key.scancode == SDL_SCANCODE_1) {
-                        request_map_switch("tai-tam-tuk");
-                    } else if (ev.key.scancode == SDL_SCANCODE_2) {
-                        request_map_switch("bloomsbury");
-                    } else if (ev.key.scancode == SDL_SCANCODE_3) {
-                        request_map_switch("yuehai");
-                    } else if (ev.key.scancode == SDL_SCANCODE_BACKSPACE) {
+                        consumed_by_ui = true;
+                    } else if (garage_open && (sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_DOWN ||
+                                               sc == SDL_SCANCODE_LEFT || sc == SDL_SCANCODE_RIGHT ||
+                                               sc == SDL_SCANCODE_Q || sc == SDL_SCANCODE_E)) {
+                        if (sc == SDL_SCANCODE_UP) garage_slot = (garage_slot + 4) % 5;
+                        else if (sc == SDL_SCANCODE_DOWN) garage_slot = (garage_slot + 1) % 5;
+                        else if (sc == SDL_SCANCODE_Q) {
+                            budget_class = cycle_budget_class(budget_class, -1);
+                            apply_parts_if_valid(bike_parts);
+                        } else if (sc == SDL_SCANCODE_E) {
+                            budget_class = cycle_budget_class(budget_class, 1);
+                            apply_parts_if_valid(bike_parts);
+                        } else {
+                            const int dir = (sc == SDL_SCANCODE_RIGHT) ? 1 : -1;
+                            BikeParts next = bike_parts;
+                            next.slot(garage_slot) = cycle_part_option(
+                                garage_slot, next.slot(garage_slot), dir, budget_allows_illegal(budget_class));
+                            apply_parts_if_valid(next);
+                        }
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_F5) { apply_parts_if_valid(presets[0].parts); show_toast("PRESET: STOCK"); consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_F6) { budget_class = BudgetClass::Cap400; apply_parts_if_valid(presets[1].parts); show_toast("PRESET: Y400"); consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_F7) { budget_class = BudgetClass::Cap700; apply_parts_if_valid(presets[2].parts); show_toast("PRESET: GRAVEL"); consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_F8) { budget_class = BudgetClass::Open; apply_parts_if_valid(presets[3].parts); show_toast("PRESET: CLIMB"); consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_F9) { budget_class = BudgetClass::Open; apply_parts_if_valid(presets[4].parts); show_toast("PRESET: AERO"); consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_1) { request_map_switch("tai-tam-tuk"); consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_2) { request_map_switch("bloomsbury"); consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_3) { request_map_switch("yuehai"); consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_BACKSPACE) {
                         if (map_loader.state() == AsyncLoadState::Loading) {
                             map_loader.cancel();
-                            std::cout << "[MAP] Cancelled pending load, staying on " << world->campus() << "\n";
+                            show_toast("LOAD CANCELLED");
                         }
-                    } else if (ev.key.scancode == SDL_SCANCODE_R) {
-                        spawn_rider_on_map(rider, camera, params, *world, "");
-                    } else if (ev.key.scancode == SDL_SCANCODE_B && world->campus() == "tai-tam-tuk") {
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_C) {
+                        if (shift) {
+                            if (time_trial.undo_gate()) show_toast("GATE UNDONE");
+                        } else {
+                            if (time_trial.drop_gate(rider.position, rider.heading, *world, 10.0)) {
+                                show_toast("GATE " + std::to_string(time_trial.workshop_gates().size()) + " PLACED");
+                            } else {
+                                show_toast("MOVE 10M FROM PREV GATE");
+                            }
+                        }
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_RETURN) {
+                        const auto bud = summarize_budget(bike_parts, budget_class);
+                        if (!bud.valid) {
+                            show_toast("FIX BUILD: " + bud.violation);
+                        } else if (time_trial.phase() == TrialPhase::Workshop) {
+                            if (time_trial.finish_workshop_and_race(*world, budget_class, is_rain ? "rain" : "day", bike_parts, 360)) {
+                                place_rider_at_route_start(rider, camera, params, *world, time_trial.active_route(), bike_parts);
+                                show_toast("CUSTOM ROUTE START");
+                            } else {
+                                show_toast("DROP AT LEAST 2 GATES");
+                            }
+                        } else {
+                            const CustomRoute starter = make_starter_route(*world, params);
+                            time_trial.start_route(starter, budget_class, is_rain ? "rain" : "day", bike_parts, 360);
+                            place_rider_at_route_start(rider, camera, params, *world, starter, bike_parts);
+                            show_toast(starter.name);
+                        }
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_R) {
+                        if (time_trial.phase() == TrialPhase::Countdown ||
+                            time_trial.phase() == TrialPhase::Racing ||
+                            time_trial.phase() == TrialPhase::Finished) {
+                            const auto bud = summarize_budget(bike_parts, budget_class);
+                            if (!bud.valid) {
+                                show_toast("FIX BUILD: " + bud.violation);
+                            } else {
+                                time_trial.retry(budget_class, is_rain ? "rain" : "day", bike_parts, 360);
+                                place_rider_at_route_start(rider, camera, params, *world, time_trial.active_route(), bike_parts);
+                                show_toast("INSTANT RETRY");
+                            }
+                        } else {
+                            spawn_rider_on_map(rider, camera, params, *world, "", bike_parts);
+                        }
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_B && world->campus() == "tai-tam-tuk") {
+                        time_trial.enter_free_ride();
                         relocate_rider(rider, kBendEntryPos, kBendEntryHeading, params);
                         rider.speed = 8.5;
                         camera.reset();
-                    } else if (ev.key.scancode == SDL_SCANCODE_G && world->campus() == "tai-tam-tuk") {
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_G && world->campus() == "tai-tam-tuk") {
+                        time_trial.enter_free_ride();
                         relocate_rider(rider, world->course_ground(params.course, kRidgeCanopySpawn), kRidgeCanopyHeading, params);
                         rider.speed = 0.0;
                         camera.reset();
-                    } else if (ev.key.scancode == SDL_SCANCODE_T) {
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_T) {
                         is_rain = !is_rain;
-                    } else if (ev.key.scancode == SDL_SCANCODE_M) {
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_M) {
                         ride_mode = (ride_mode == RideMode::Standard) ? RideMode::Advanced
                                   : (ride_mode == RideMode::Advanced) ? RideMode::Pro
                                   : RideMode::Standard;
-                    } else if (ev.key.scancode == SDL_SCANCODE_X) {
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_X) {
                         if (ext_inst.visible) {
                             ext_inst.visible = false;
                             world->clear_dynamic_obstacles();
@@ -751,12 +1196,28 @@ int main(int argc, char** argv) {
                                 place_external_model(glb, ex, ez, eyaw, ext_place.scale);
                             }
                         }
+                        consumed_by_ui = true;
                     }
                 }
-                actions.handle_event(ev, elapsed_ms, win_w, win_h, params);
+                if (!consumed_by_ui) {
+                    actions.handle_event(ev, elapsed_ms, win_w, win_h, params);
+                }
             }
 
             const WeatherParams& weather = params.weather_for(is_rain ? "rain" : "day");
+            auto handle_trial_event = [&](const TrialStepEvent& tev) {
+                if (tev.countdown_tick) audio.play_countdown(false);
+                if (tev.go_signal) audio.play_countdown(true);
+                if (tev.gate_crossed && !tev.finished) {
+                    const bool ahead = !tev.split_delta_ms.has_value() || *tev.split_delta_ms <= 0.0;
+                    audio.play_gate(ahead);
+                }
+                if (tev.finished) {
+                    audio.play_finish(tev.new_pb);
+                    show_toast(tev.new_pb ? "NEW PERSONAL BEST!" : "FINISH! R:RETRY", 3.0);
+                }
+            };
+
             if (!paused) {
                 if (!scripted_inputs.empty()) {
                     for (int k = 0; k < 2; ++k) {
@@ -771,15 +1232,22 @@ int main(int argc, char** argv) {
                 } else {
                     accumulator += frame_dt;
                     while (accumulator >= params.clock.physics_step) {
-                        const DriveInput in = actions.sample(elapsed_ms, sim_ticks, params);
-                        const double clock_sec = static_cast<double>(sim_ticks) * params.clock.physics_step;
-                        const double now_ms = static_cast<double>(sim_ticks) * params.clock.step_ms;
-                        move_cyclist(rider, in, params.clock.physics_step, false, clock_sec, now_ms, weather, ride_mode, true, *world, params);
+                        const Vec3 prev_pos = rider.position;
+                        if (time_trial.phase() != TrialPhase::Countdown) {
+                            const DriveInput in = actions.sample(elapsed_ms, sim_ticks, params);
+                            const double clock_sec = static_cast<double>(sim_ticks) * params.clock.physics_step;
+                            const double now_ms = static_cast<double>(sim_ticks) * params.clock.step_ms;
+                            move_cyclist(rider, in, params.clock.physics_step, false, clock_sec, now_ms, weather, ride_mode, true, *world, params);
+                        }
+                        const TrialStepEvent tev = time_trial.step(prev_pos, rider, *world, params.clock.step_ms);
+                        handle_trial_event(tev);
                         accumulator -= params.clock.physics_step;
                         ++sim_ticks;
                     }
                 }
             }
+
+            audio.update(frame_dt, paused ? 0.0 : rider.speed, rider.paved, is_rain, rider.brake, rider.sprinting);
 
             int pix_w = win_w, pix_h = win_h;
             SDL_GetWindowSizeInPixels(window, &pix_w, &pix_h);
@@ -813,11 +1281,61 @@ int main(int argc, char** argv) {
                 }
             }
 
+            std::optional<GhostPose> ghost_opt = time_trial.current_ghost(*world);
+            std::vector<HudVertex> hud_verts;
+            if (scripted_inputs.empty() && hud_visible) {
+                HudState hs;
+                hs.visible = true;
+                hs.map_label = short_map_label(world->campus());
+                hs.is_rain = is_rain;
+                hs.ride_mode = ride_mode;
+                hs.paused = paused;
+                hs.muted = audio.is_muted();
+                hs.loading_map = (map_loader.state() == AsyncLoadState::Loading);
+                hs.loading_target = map_loader.target_id();
+                hs.speed_kmh = rider.speed * 3.6;
+                hs.energy01 = rider.energy;
+                hs.sprinting = rider.sprinting;
+                hs.parts = bike_parts;
+                hs.budget_class = budget_class;
+                hs.garage_open = garage_open;
+                hs.garage_slot = garage_slot;
+                hs.trial_phase = time_trial.phase();
+                hs.route_name = time_trial.active_route().name;
+                hs.gate_index = time_trial.next_gate();
+                hs.gate_total = static_cast<int>(time_trial.active_route().gates.size());
+                hs.workshop_gate_count = static_cast<int>(time_trial.workshop_gates().size());
+                hs.countdown_ticks = time_trial.countdown_ticks();
+                hs.elapsed_ms = time_trial.elapsed_ms();
+                if (time_trial.pb_record().has_value()) hs.pb_ms = time_trial.pb_record()->time_ms;
+                hs.last_split_delta_ms = time_trial.last_split_delta_ms();
+                hs.last_finish_delta_ms = time_trial.last_finish_delta_ms();
+                hs.last_finish_ms = time_trial.last_finish_ms();
+                hs.last_new_pb = time_trial.last_was_new_pb();
+                hs.ghost_active = ghost_opt.has_value();
+                hs.toast_text = toast_text;
+                hud_verts = build_game_hud(hs, pix_w, pix_h);
+            }
+
+            const bool ws_mode = (time_trial.phase() == TrialPhase::Workshop);
+            const std::vector<RouteGate>* gate_ptr = nullptr;
+            if (ws_mode && !time_trial.workshop_gates().empty()) {
+                gate_ptr = &time_trial.workshop_gates();
+            } else if ((time_trial.phase() == TrialPhase::Countdown || time_trial.phase() == TrialPhase::Racing) &&
+                       !time_trial.active_route().gates.empty()) {
+                gate_ptr = &time_trial.active_route().gates;
+            }
+
             const double time_sec = !scripted_inputs.empty()
                 ? (static_cast<double>(sim_ticks) * params.clock.physics_step)
                 : (elapsed_ms * 0.001);
             const FrameGpuStats st = renderer.render_frame(
-                cam, rider, is_rain, time_sec, ext_inst.visible ? &ext_inst : nullptr, capture_path, profile_mode);
+                cam, rider, is_rain, time_sec, ext_inst.visible ? &ext_inst : nullptr, capture_path, profile_mode,
+                ghost_opt.has_value() ? &(*ghost_opt) : nullptr,
+                gate_ptr,
+                ws_mode ? -1 : time_trial.next_gate(),
+                ws_mode,
+                hud_verts.empty() ? nullptr : &hud_verts);
 
             if (st.rendered) {
                 ++valid_frames;
@@ -862,14 +1380,10 @@ int main(int argc, char** argv) {
                 char title[256];
                 std::snprintf(
                     title, sizeof(title),
-                    "FORZERO-2 [%s] | %.1f km/h | %s | %s | %.0f FPS%s%s | 1:HK 2:UCL 3:SZU Backspace:Cancel R:Spawn T:Weather",
+                    "FORZERO-2 [%s] | %.1f km/h | %.0f FPS | 1/2/3:Map C:Gate Enter:Race Tab:Garage R:Retry H:HUD V:Audio",
                     world->campus().c_str(),
                     rider.speed * 3.6,
-                    ride_mode_name(ride_mode).c_str(),
-                    is_rain ? "rain" : "day",
-                    current_fps,
-                    (map_loader.state() == AsyncLoadState::Loading) ? " [LOADING]" : "",
-                    paused ? " [PAUSED]" : "");
+                    current_fps);
                 SDL_SetWindowTitle(window, title);
             }
 
@@ -941,6 +1455,7 @@ int main(int argc, char** argv) {
             }
         }
 
+        audio.shutdown();
         map_loader.cancel_and_wait();
         renderer.shutdown();
         SDL_DestroyWindow(window);

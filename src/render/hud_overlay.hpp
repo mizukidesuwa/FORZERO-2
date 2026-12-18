@@ -1,0 +1,89 @@
+#pragma once
+
+#include "race/time_trial.hpp"
+#include "sim/bike_build.hpp"
+#include "sim/params.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace forzero {
+
+struct HudVertex {
+    float x = 0.0f;
+    float y = 0.0f;
+    float r = 1.0f;
+    float g = 1.0f;
+    float b = 1.0f;
+    float a = 1.0f;
+};
+
+struct HudColor {
+    float r = 1.0f;
+    float g = 1.0f;
+    float b = 1.0f;
+    float a = 1.0f;
+};
+
+struct HudState {
+    bool visible = true;
+    std::string map_label;
+    bool is_rain = false;
+    RideMode ride_mode = RideMode::Standard;
+    bool paused = false;
+    bool muted = false;
+    bool loading_map = false;
+    std::string loading_target;
+
+    double speed_kmh = 0.0;
+    double energy01 = 1.0;
+    bool sprinting = false;
+
+    BikeParts parts;
+    BudgetClass budget_class = BudgetClass::Open;
+    bool garage_open = false;
+    int garage_slot = 0;
+
+    TrialPhase trial_phase = TrialPhase::FreeRide;
+    std::string route_name;
+    int gate_index = 1;
+    int gate_total = 0;
+    int workshop_gate_count = 0;
+    int countdown_ticks = 0;
+    double elapsed_ms = 0.0;
+    std::optional<double> pb_ms;
+    std::optional<double> last_split_delta_ms;
+    std::optional<double> last_finish_delta_ms;
+    double last_finish_ms = 0.0;
+    bool last_new_pb = false;
+    bool ghost_active = false;
+    std::string toast_text;
+};
+
+class HudBuilder {
+public:
+    HudBuilder(int width, int height);
+
+    void add_rect(float x, float y, float w, float h, HudColor c);
+    void add_bar(float x, float y, float w, float h, float fill01, HudColor fg, HudColor bg);
+    void add_text(float x, float y, float scale, const std::string& text, HudColor c);
+    float measure_text(float scale, const std::string& text) const;
+
+    const std::vector<HudVertex>& vertices() const { return verts_; }
+
+private:
+    float inv_w_ = 1.0f / 1280.0f;
+    float inv_h_ = 1.0f / 720.0f;
+    std::vector<HudVertex> verts_;
+
+    void push_quad(float x0, float y0, float x1, float y1, HudColor c);
+};
+
+std::string format_race_time(double ms);
+std::string format_delta_time(double delta_ms);
+
+std::vector<HudVertex> build_game_hud(const HudState& state, int width, int height);
+
+} // namespace forzero

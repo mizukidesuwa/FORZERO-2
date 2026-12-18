@@ -15,8 +15,11 @@ add_library(forzero_sim STATIC
     src/sim/wheel_contact.cpp
     src/sim/dynamics.cpp
     src/sim/rider.cpp
+    src/sim/bike_build.cpp
+    src/race/time_trial.cpp
     src/world/map_world_query.cpp
     src/render/mesh_pack.cpp
+    src/render/hud_overlay.cpp
     src/world/map_manager.cpp
 )
 
@@ -60,6 +63,8 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
         "post.vert.glsl:vert:post.vert.spv"
         "tone.frag.glsl:frag:tone.frag.spv"
         "fxaa.frag.glsl:frag:fxaa.frag.spv"
+        "hud.vert.glsl:vert:hud.vert.spv"
+        "hud.frag.glsl:frag:hud.frag.spv"
     )
         string(REPLACE ":" ";" PARTS "${SHADER_SPEC}")
         list(GET PARTS 0 SRC_NAME)
@@ -86,6 +91,7 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
         src/render/gpu_renderer.cpp
         src/platform/input_actions.cpp
         src/platform/memory_stats.cpp
+        src/platform/audio_engine.cpp
         src/app/app_main.cpp
     )
     add_dependencies(forzero_app forzero_shaders)

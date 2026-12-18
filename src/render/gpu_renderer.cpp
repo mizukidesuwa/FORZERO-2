@@ -21,6 +21,88 @@ double ms_since(SteadyClock::time_point t0) {
     return std::chrono::duration<double, std::milli>(SteadyClock::now() - t0).count();
 }
 
+void push_gate_box(
+    std::vector<float>& verts,
+    std::vector<std::uint32_t>& indices,
+    const Vec3& center,
+    const Vec3& right,
+    const Vec3& fwd,
+    double half_w,
+    double half_h,
+    double half_d,
+    float r, float g, float b) {
+    auto corner = [&](double sx, double sy, double sz) -> Vec3 {
+        return {
+            center.x + right.x * sx + fwd.x * sz,
+            center.y + sy,
+            center.z + right.z * sx + fwd.z * sz,
+        };
+    };
+    auto add_face = [&](const Vec3& a, const Vec3& b0, const Vec3& c, const Vec3& d, const Vec3& n) {
+        const std::uint32_t base = static_cast<std::uint32_t>(verts.size() / 11);
+        const Vec3 ps[4] = {a, b0, c, d};
+        for (const auto& p : ps) {
+            verts.push_back(static_cast<float>(p.x));
+            verts.push_back(static_cast<float>(p.y));
+            verts.push_back(static_cast<float>(p.z));
+            verts.push_back(static_cast<float>(n.x));
+            verts.push_back(static_cast<float>(n.y));
+            verts.push_back(static_cast<float>(n.z));
+            verts.push_back(r);
+            verts.push_back(g);
+            verts.push_back(b);
+            verts.push_back(0.0f);
+            verts.push_back(0.0f);
+        }
+        indices.push_back(base + 0); indices.push_back(base + 1); indices.push_back(base + 2);
+        indices.push_back(base + 0); indices.push_back(base + 2); indices.push_back(base + 3);
+    };
+    const Vec3 p000 = corner(-half_w, -half_h, -half_d);
+    const Vec3 p100 = corner( half_w, -half_h, -half_d);
+    const Vec3 p110 = corner( half_w,  half_h, -half_d);
+    const Vec3 p010 = corner(-half_w,  half_h, -half_d);
+    const Vec3 p001 = corner(-half_w, -half_h,  half_d);
+    const Vec3 p101 = corner( half_w, -half_h,  half_d);
+    const Vec3 p111 = corner( half_w,  half_h,  half_d);
+    const Vec3 p011 = corner(-half_w,  half_h,  half_d);
+    add_face(p001, p101, p111, p011, fwd);
+    add_face(p100, p000, p010, p110, {-fwd.x, 0.0, -fwd.z});
+    add_face(p000, p001, p011, p010, {-right.x, 0.0, -right.z});
+    add_face(p101, p100, p110, p111, right);
+    add_face(p011, p111, p110, p010, {0.0, 1.0, 0.0});
+    add_face(p000, p100, p101, p001, {0.0, -1.0, 0.0});
+}
+
+void build_gates_geometry(
+    const std::vector<RouteGate>& gates,
+    int active_idx,
+    bool workshop_mode,
+    std::vector<float>& out_verts,
+    std::vector<std::uint32_t>& out_indices) {
+    out_verts.clear();
+    out_indices.clear();
+    if (gates.empty()) return;
+    const int n = static_cast<int>(gates.size());
+    for (int i = 0; i < n; ++i) {
+        if (!workshop_mode && active_idx >= 0 && i < active_idx) continue;
+        const auto& g = gates[static_cast<std::size_t>(i)];
+        float r = 0.85f, gr = 0.90f, b = 0.98f;
+        if (i == 0 && workshop_mode) { r = 0.25f; gr = 0.95f; b = 0.48f; }
+        else if (i == n - 1 && !workshop_mode) { r = 1.0f; gr = 0.34f; b = 0.28f; }
+        else if (i == active_idx) { r = 0.20f; gr = 0.94f; b = 1.0f; }
+        else if (workshop_mode) { r = 1.0f; gr = 0.82f; b = 0.24f; }
+
+        const double hw = g.half_width;
+        const double pylon_h = 4.2;
+        const Vec3 left_base{g.pos.x - g.side.x * hw, g.pos.y + pylon_h * 0.5, g.pos.z - g.side.z * hw};
+        const Vec3 right_base{g.pos.x + g.side.x * hw, g.pos.y + pylon_h * 0.5, g.pos.z + g.side.z * hw};
+        const Vec3 top_bar{g.pos.x, g.pos.y + pylon_h, g.pos.z};
+        push_gate_box(out_verts, out_indices, left_base, g.side, g.forward, 0.22, pylon_h * 0.5, 0.22, r, gr, b);
+        push_gate_box(out_verts, out_indices, right_base, g.side, g.forward, 0.22, pylon_h * 0.5, 0.22, r, gr, b);
+        push_gate_box(out_verts, out_indices, top_bar, g.side, g.forward, hw + 0.22, 0.28, 0.22, r, gr, b);
+    }
+}
+
 struct Plane {
     double a = 0.0, b = 0.0, c = 0.0, d = 0.0;
 };
@@ -405,6 +487,8 @@ void GpuRenderer::init(
     SDL_GPUShader* ssao_blur_fs = load_shader((sdir / "ssao_blur.frag.spv").string(), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 2);
     SDL_GPUShader* tone_fs      = load_shader((sdir / "tone.frag.spv").string(),      SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 2);
     SDL_GPUShader* fxaa_fs      = load_shader((sdir / "fxaa.frag.spv").string(),      SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+    SDL_GPUShader* hud_vs       = load_shader((sdir / "hud.vert.spv").string(),       SDL_GPU_SHADERSTAGE_VERTEX,   0, 0);
+    SDL_GPUShader* hud_fs       = load_shader((sdir / "hud.frag.spv").string(),       SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
 
     SDL_GPUColorTargetDescription hdr_desc{};
     hdr_desc.format = hdr_format_;
@@ -523,8 +607,13 @@ void GpuRenderer::init(
         world_cull_pipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &pi);
         pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         world_nocull_pipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &pi);
-        if (!world_cull_pipeline_ || !world_nocull_pipeline_) {
-            throw std::runtime_error(std::string("World pipelines failed: ") + SDL_GetError());
+
+        // Alpha-blended, no depth write variant for ghost rider and 3D route gates
+        pi.target_info.color_target_descriptions = &hdr_alpha_desc;
+        pi.depth_stencil_state.enable_depth_write = false;
+        ghost_pipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &pi);
+        if (!world_cull_pipeline_ || !world_nocull_pipeline_ || !ghost_pipeline_) {
+            throw std::runtime_error(std::string("World/ghost pipelines failed: ") + SDL_GetError());
         }
     }
 
@@ -620,6 +709,52 @@ void GpuRenderer::init(
         }
     }
 
+    // 9. Native 2D HUD Overlay (Swapchain + RGBA8 Capture variants)
+    {
+        SDL_GPUColorTargetDescription sw_alpha{};
+        sw_alpha.format = swapchain_format_;
+        sw_alpha.blend_state.enable_blend = true;
+        sw_alpha.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        sw_alpha.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        sw_alpha.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        sw_alpha.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        sw_alpha.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        sw_alpha.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+
+        SDL_GPUColorTargetDescription ldr_alpha = sw_alpha;
+        ldr_alpha.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+
+        SDL_GPUVertexBufferDescription hvb{};
+        hvb.slot = 0;
+        hvb.pitch = sizeof(HudVertex);
+        hvb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+
+        SDL_GPUVertexAttribute hattrs[2]{};
+        hattrs[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 0};
+        hattrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 2 * sizeof(float)};
+
+        SDL_GPUGraphicsPipelineCreateInfo pi{};
+        pi.vertex_shader = hud_vs;
+        pi.fragment_shader = hud_fs;
+        pi.vertex_input_state.vertex_buffer_descriptions = &hvb;
+        pi.vertex_input_state.num_vertex_buffers = 1;
+        pi.vertex_input_state.vertex_attributes = hattrs;
+        pi.vertex_input_state.num_vertex_attributes = 2;
+        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pi.target_info.num_color_targets = 1;
+        pi.target_info.color_target_descriptions = &sw_alpha;
+        pi.target_info.has_depth_stencil_target = false;
+        hud_swapchain_pipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &pi);
+
+        pi.target_info.color_target_descriptions = &ldr_alpha;
+        hud_capture_pipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &pi);
+        if (!hud_swapchain_pipeline_ || !hud_capture_pipeline_) {
+            throw std::runtime_error(std::string("HUD pipelines failed: ") + SDL_GetError());
+        }
+    }
+
     SDL_ReleaseGPUShader(device_, sky_vs);
     SDL_ReleaseGPUShader(device_, sky_fs);
     SDL_ReleaseGPUShader(device_, world_vs);
@@ -635,6 +770,8 @@ void GpuRenderer::init(
     SDL_ReleaseGPUShader(device_, ssao_blur_fs);
     SDL_ReleaseGPUShader(device_, tone_fs);
     SDL_ReleaseGPUShader(device_, fxaa_fs);
+    SDL_ReleaseGPUShader(device_, hud_vs);
+    SDL_ReleaseGPUShader(device_, hud_fs);
 
     // Shadow depth targets & samplers
     {
@@ -838,31 +975,53 @@ void GpuRenderer::ensure_targets(std::uint32_t w, std::uint32_t h) {
     target_h_ = h;
 }
 
-void GpuRenderer::ensure_limb_buffers(std::uint32_t v_bytes, std::uint32_t i_bytes) {
-    if (v_bytes > limb_vb_cap_) {
-        if (limb_vb_) SDL_ReleaseGPUBuffer(device_, limb_vb_);
-        limb_vb_cap_ = std::max(v_bytes, 256u * 1024u);
+void GpuRenderer::ensure_dyn_mesh_buffers(
+    SDL_GPUBuffer*& vb, SDL_GPUBuffer*& ib, SDL_GPUTransferBuffer*& tb,
+    std::uint32_t& vb_cap, std::uint32_t& ib_cap, std::uint32_t& tb_cap,
+    std::uint32_t v_bytes, std::uint32_t i_bytes) {
+    if (v_bytes > vb_cap) {
+        if (vb) SDL_ReleaseGPUBuffer(device_, vb);
+        vb_cap = std::max(v_bytes, 256u * 1024u);
         SDL_GPUBufferCreateInfo bi{};
         bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
-        bi.size = limb_vb_cap_;
-        limb_vb_ = SDL_CreateGPUBuffer(device_, &bi);
+        bi.size = vb_cap;
+        vb = SDL_CreateGPUBuffer(device_, &bi);
     }
-    if (i_bytes > limb_ib_cap_) {
-        if (limb_ib_) SDL_ReleaseGPUBuffer(device_, limb_ib_);
-        limb_ib_cap_ = std::max(i_bytes, 64u * 1024u);
+    if (i_bytes > ib_cap) {
+        if (ib) SDL_ReleaseGPUBuffer(device_, ib);
+        ib_cap = std::max(i_bytes, 64u * 1024u);
         SDL_GPUBufferCreateInfo bi{};
         bi.usage = SDL_GPU_BUFFERUSAGE_INDEX;
-        bi.size = limb_ib_cap_;
-        limb_ib_ = SDL_CreateGPUBuffer(device_, &bi);
+        bi.size = ib_cap;
+        ib = SDL_CreateGPUBuffer(device_, &bi);
     }
     const std::uint32_t total = v_bytes + i_bytes;
-    if (total > limb_tb_cap_) {
-        if (limb_tb_) SDL_ReleaseGPUTransferBuffer(device_, limb_tb_);
-        limb_tb_cap_ = std::max(total, 320u * 1024u);
+    if (total > tb_cap) {
+        if (tb) SDL_ReleaseGPUTransferBuffer(device_, tb);
+        tb_cap = std::max(total, 320u * 1024u);
         SDL_GPUTransferBufferCreateInfo ti{};
         ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-        ti.size = limb_tb_cap_;
-        limb_tb_ = SDL_CreateGPUTransferBuffer(device_, &ti);
+        ti.size = tb_cap;
+        tb = SDL_CreateGPUTransferBuffer(device_, &ti);
+    }
+}
+
+void GpuRenderer::ensure_hud_buffers(std::uint32_t v_bytes) {
+    if (v_bytes > hud_vb_cap_) {
+        if (hud_vb_) SDL_ReleaseGPUBuffer(device_, hud_vb_);
+        hud_vb_cap_ = std::max(v_bytes, 512u * 1024u);
+        SDL_GPUBufferCreateInfo bi{};
+        bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+        bi.size = hud_vb_cap_;
+        hud_vb_ = SDL_CreateGPUBuffer(device_, &bi);
+    }
+    if (v_bytes > hud_tb_cap_) {
+        if (hud_tb_) SDL_ReleaseGPUTransferBuffer(device_, hud_tb_);
+        hud_tb_cap_ = std::max(v_bytes, 512u * 1024u);
+        SDL_GPUTransferBufferCreateInfo ti{};
+        ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        ti.size = hud_tb_cap_;
+        hud_tb_ = SDL_CreateGPUTransferBuffer(device_, &ti);
     }
 }
 
@@ -873,7 +1032,12 @@ FrameGpuStats GpuRenderer::render_frame(
     double time_sec,
     const ExternalInstance* external,
     const std::string& capture_bmp_path,
-    GpuProfileMode profile_mode) {
+    GpuProfileMode profile_mode,
+    const GhostPose* ghost,
+    const std::vector<RouteGate>* gates,
+    int active_gate_index,
+    bool workshop_mode,
+    const std::vector<HudVertex>* hud_verts) {
     FrameGpuStats stats{};
     const bool per_stage = (profile_mode == GpuProfileMode::PerStage);
 
@@ -916,7 +1080,7 @@ FrameGpuStats GpuRenderer::render_frame(
     const std::uint32_t limb_v_bytes = static_cast<std::uint32_t>(limbs.vertices.size() * sizeof(float));
     const std::uint32_t limb_i_bytes = static_cast<std::uint32_t>(limbs.indices.size() * sizeof(std::uint32_t));
     if (limb_v_bytes > 0 && limb_i_bytes > 0) {
-        ensure_limb_buffers(limb_v_bytes, limb_i_bytes);
+        ensure_dyn_mesh_buffers(limb_vb_, limb_ib_, limb_tb_, limb_vb_cap_, limb_ib_cap_, limb_tb_cap_, limb_v_bytes, limb_i_bytes);
         void* mapped = SDL_MapGPUTransferBuffer(device_, limb_tb_, true);
         std::memcpy(mapped, limbs.vertices.data(), limb_v_bytes);
         std::memcpy(static_cast<char*>(mapped) + limb_v_bytes, limbs.indices.data(), limb_i_bytes);
@@ -932,6 +1096,97 @@ FrameGpuStats GpuRenderer::render_frame(
         SDL_UploadToGPUBuffer(copy, &src_i, &dst_i, true);
         SDL_EndGPUCopyPass(copy);
         if (per_stage) stats.limbs_upload_ms = submit_and_wait_ms(c);
+    }
+
+    // Optional ghost rider/bike pose & upload
+    Mat4 ghost_root, ghost_fork, ghost_steer, ghost_body_world;
+    Vec3 ghost_front_hub{};
+    double ghost_turn = 0.0, ghost_spin = 0.0;
+    std::uint32_t ghost_limb_idx_count = 0;
+    if (ghost != nullptr) {
+        Rider gr{};
+        gr.position = ghost->position;
+        gr.heading = ghost->heading;
+        gr.speed = ghost->speed;
+        gr.travel = ghost->travel;
+        gr.steering = ghost->steering;
+        gr.lean = 0.0;
+        const Vec3 gpos = {ghost->position.x, ghost->position.y + 0.004, ghost->position.z};
+        ghost_root = mat4_placement(gpos, 0.0, -ghost->heading, 0.0);
+        ghost_turn = -0.253 * ghost->steering;
+        ghost_spin = -ghost->travel / bike_tyre_radius_;
+        ghost_fork = mat4_placement(bike_pivot_, 0.0, ghost_turn, 0.0);
+        ghost_steer = mat4_multiply(ghost_fork, mat4_placement({-bike_pivot_.x, -bike_pivot_.y, -bike_pivot_.z}));
+        ghost_front_hub = mat4_transform_point(ghost_steer, bike_front_);
+        const RiderLimbsMesh& glimbs = ghost_limbs_builder_.build(gr, ghost_steer);
+        ghost_body_world = mat4_multiply(ghost_root, glimbs.body_pose);
+        const std::uint32_t gv_bytes = static_cast<std::uint32_t>(glimbs.vertices.size() * sizeof(float));
+        const std::uint32_t gi_bytes = static_cast<std::uint32_t>(glimbs.indices.size() * sizeof(std::uint32_t));
+        if (gv_bytes > 0 && gi_bytes > 0) {
+            ghost_limb_idx_count = static_cast<std::uint32_t>(glimbs.indices.size());
+            ensure_dyn_mesh_buffers(ghost_limb_vb_, ghost_limb_ib_, ghost_limb_tb_,
+                                    ghost_limb_vb_cap_, ghost_limb_ib_cap_, ghost_limb_tb_cap_, gv_bytes, gi_bytes);
+            void* mapped = SDL_MapGPUTransferBuffer(device_, ghost_limb_tb_, true);
+            std::memcpy(mapped, glimbs.vertices.data(), gv_bytes);
+            std::memcpy(static_cast<char*>(mapped) + gv_bytes, glimbs.indices.data(), gi_bytes);
+            SDL_UnmapGPUTransferBuffer(device_, ghost_limb_tb_);
+            SDL_GPUCommandBuffer* c = per_stage ? SDL_AcquireGPUCommandBuffer(device_) : cmd;
+            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(c);
+            SDL_GPUTransferBufferLocation sv{ghost_limb_tb_, 0};
+            SDL_GPUBufferRegion dv{ghost_limb_vb_, 0, gv_bytes};
+            SDL_UploadToGPUBuffer(copy, &sv, &dv, true);
+            SDL_GPUTransferBufferLocation si{ghost_limb_tb_, gv_bytes};
+            SDL_GPUBufferRegion di{ghost_limb_ib_, 0, gi_bytes};
+            SDL_UploadToGPUBuffer(copy, &si, &di, true);
+            SDL_EndGPUCopyPass(copy);
+            if (per_stage) submit_and_wait_ms(c);
+        }
+    }
+
+    // Optional 3D route checkpoint gates geometry upload
+    std::uint32_t gate_idx_count = 0;
+    if (gates != nullptr && !gates->empty()) {
+        std::vector<float> gv;
+        std::vector<std::uint32_t> gi;
+        build_gates_geometry(*gates, active_gate_index, workshop_mode, gv, gi);
+        if (!gv.empty() && !gi.empty()) {
+            const std::uint32_t gvb = static_cast<std::uint32_t>(gv.size() * sizeof(float));
+            const std::uint32_t gib = static_cast<std::uint32_t>(gi.size() * sizeof(std::uint32_t));
+            gate_idx_count = static_cast<std::uint32_t>(gi.size());
+            ensure_dyn_mesh_buffers(gate_vb_, gate_ib_, gate_tb_, gate_vb_cap_, gate_ib_cap_, gate_tb_cap_, gvb, gib);
+            void* mapped = SDL_MapGPUTransferBuffer(device_, gate_tb_, true);
+            std::memcpy(mapped, gv.data(), gvb);
+            std::memcpy(static_cast<char*>(mapped) + gvb, gi.data(), gib);
+            SDL_UnmapGPUTransferBuffer(device_, gate_tb_);
+            SDL_GPUCommandBuffer* c = per_stage ? SDL_AcquireGPUCommandBuffer(device_) : cmd;
+            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(c);
+            SDL_GPUTransferBufferLocation sv{gate_tb_, 0};
+            SDL_GPUBufferRegion dv{gate_vb_, 0, gvb};
+            SDL_UploadToGPUBuffer(copy, &sv, &dv, true);
+            SDL_GPUTransferBufferLocation si{gate_tb_, gvb};
+            SDL_GPUBufferRegion di{gate_ib_, 0, gib};
+            SDL_UploadToGPUBuffer(copy, &si, &di, true);
+            SDL_EndGPUCopyPass(copy);
+            if (per_stage) submit_and_wait_ms(c);
+        }
+    }
+
+    // Optional 2D HUD overlay upload
+    std::uint32_t hud_vert_count = 0;
+    if (hud_verts != nullptr && !hud_verts->empty()) {
+        const std::uint32_t hvb = static_cast<std::uint32_t>(hud_verts->size() * sizeof(HudVertex));
+        hud_vert_count = static_cast<std::uint32_t>(hud_verts->size());
+        ensure_hud_buffers(hvb);
+        void* mapped = SDL_MapGPUTransferBuffer(device_, hud_tb_, true);
+        std::memcpy(mapped, hud_verts->data(), hvb);
+        SDL_UnmapGPUTransferBuffer(device_, hud_tb_);
+        SDL_GPUCommandBuffer* c = per_stage ? SDL_AcquireGPUCommandBuffer(device_) : cmd;
+        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(c);
+        SDL_GPUTransferBufferLocation sv{hud_tb_, 0};
+        SDL_GPUBufferRegion dv{hud_vb_, 0, hvb};
+        SDL_UploadToGPUBuffer(copy, &sv, &dv, true);
+        SDL_EndGPUCopyPass(copy);
+        if (per_stage) submit_and_wait_ms(c);
     }
 
     float sun_dir[3] = {is_rain ? 0.36f : -0.55f, is_rain ? 0.74f : 0.63f, is_rain ? 0.56f : 0.54f};
@@ -1354,6 +1609,44 @@ FrameGpuStats GpuRenderer::render_frame(
         }
     };
 
+    auto draw_ghost_and_gates = [&](SDL_GPUCommandBuffer* c, SDL_GPURenderPass* pass) {
+        if (ghost == nullptr && gate_idx_count == 0) return;
+        SDL_BindGPUGraphicsPipeline(pass, ghost_pipeline_);
+        SDL_BindGPUFragmentSamplers(pass, 0, world_samplers, 2);
+        auto emit_one = [&](SDL_GPUBuffer* vb, SDL_GPUBuffer* ib, std::uint32_t idx_count, float mat_id, const Mat4& model) {
+            std::memcpy(vubo.model, model.m.data(), sizeof(vubo.model));
+            frag.params[3] = mat_id;
+            frag.sun_scatter[3] = 0.0f;
+            SDL_PushGPUVertexUniformData(c, 0, &vubo, sizeof(vubo));
+            SDL_PushGPUFragmentUniformData(c, 0, &frag, sizeof(frag));
+            SDL_GPUBufferBinding vbb{vb, 0};
+            SDL_GPUBufferBinding ibb{ib, 0};
+            SDL_BindGPUVertexBuffers(pass, 0, &vbb, 1);
+            SDL_BindGPUIndexBuffer(pass, &ibb, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+            SDL_DrawGPUIndexedPrimitives(pass, idx_count, 1, 0, 0, 0);
+        };
+        if (gate_idx_count > 0 && gate_vb_ && gate_ib_) {
+            emit_one(gate_vb_, gate_ib_, gate_idx_count, 9.0f, ident);
+        }
+        if (ghost != nullptr) {
+            if (auto it = bike_meshes_.find("bike_frame"); it != bike_meshes_.end())
+                emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, ghost_root);
+            if (auto it = bike_meshes_.find("bike_body"); it != bike_meshes_.end())
+                emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, ghost_body_world);
+            if (auto it = bike_meshes_.find("bike_steering"); it != bike_meshes_.end())
+                emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, ghost_steer));
+            if (auto it = bike_meshes_.find("bike_fork_lower"); it != bike_meshes_.end())
+                emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, ghost_fork));
+            if (auto it = bike_meshes_.find("bike_wheel"); it != bike_meshes_.end()) {
+                emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, mat4_placement(bike_rear_, 0.0, 0.0, ghost_spin)));
+                emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, mat4_placement(ghost_front_hub, 0.0, ghost_turn, ghost_spin)));
+            }
+            if (ghost_limb_idx_count > 0 && ghost_limb_vb_ && ghost_limb_ib_) {
+                emit_one(ghost_limb_vb_, ghost_limb_ib_, ghost_limb_idx_count, 8.0f, ghost_root);
+            }
+        }
+    };
+
     auto draw_lamp_glows = [&](SDL_GPUCommandBuffer* c, SDL_GPURenderPass* pass) {
         if (glow_count <= 0) return;
         SDL_BindGPUGraphicsPipeline(pass, glow_pipeline_);
@@ -1433,6 +1726,7 @@ FrameGpuStats GpuRenderer::render_frame(
                 draw_static_submesh(c, pass_b, bound, m, 1.0f);
             }
             draw_dynamic_actors(c, pass_b, bound);
+            draw_ghost_and_gates(c, pass_b);
             draw_lamp_glows(c, pass_b);
             if (!per_stage) draw_rain(c, pass_b);
             SDL_EndGPURenderPass(pass_b);
@@ -1470,6 +1764,7 @@ FrameGpuStats GpuRenderer::render_frame(
             draw_static_submesh(c, pass, bound, m, 0.0f);
         }
         draw_dynamic_actors(c, pass, bound);
+        draw_ghost_and_gates(c, pass);
         draw_lamp_glows(c, pass);
         SDL_EndGPURenderPass(pass);
         if (per_stage) stats.scene_pre_wet_ms = submit_and_wait_ms(c);
@@ -1588,6 +1883,12 @@ FrameGpuStats GpuRenderer::render_frame(
         SDL_BindGPUFragmentSamplers(fpass, 0, &fbind, 1);
         SDL_PushGPUFragmentUniformData(cmd, 0, &fubo, sizeof(fubo));
         SDL_DrawGPUPrimitives(fpass, 3, 1, 0, 0);
+        if (hud_vert_count > 0 && hud_vb_) {
+            SDL_BindGPUGraphicsPipeline(fpass, hud_swapchain_pipeline_);
+            SDL_GPUBufferBinding hbb{hud_vb_, 0};
+            SDL_BindGPUVertexBuffers(fpass, 0, &hbb, 1);
+            SDL_DrawGPUPrimitives(fpass, hud_vert_count, 1, 0, 0);
+        }
         SDL_EndGPURenderPass(fpass);
 
         if (per_stage) {
@@ -1614,6 +1915,12 @@ FrameGpuStats GpuRenderer::render_frame(
         SDL_BindGPUFragmentSamplers(fpass, 0, &fbind, 1);
         SDL_PushGPUFragmentUniformData(cmd, 0, &fubo, sizeof(fubo));
         SDL_DrawGPUPrimitives(fpass, 3, 1, 0, 0);
+        if (hud_vert_count > 0 && hud_vb_) {
+            SDL_BindGPUGraphicsPipeline(fpass, hud_capture_pipeline_);
+            SDL_GPUBufferBinding hbb{hud_vb_, 0};
+            SDL_BindGPUVertexBuffers(fpass, 0, &hbb, 1);
+            SDL_DrawGPUPrimitives(fpass, hud_vert_count, 1, 0, 0);
+        }
         SDL_EndGPURenderPass(fpass);
 
         SDL_GPUBlitInfo blit{};
@@ -1696,6 +2003,20 @@ void GpuRenderer::shutdown() {
     if (limb_tb_) { SDL_ReleaseGPUTransferBuffer(device_, limb_tb_); limb_tb_ = nullptr; }
     limb_vb_cap_ = limb_ib_cap_ = limb_tb_cap_ = 0;
 
+    if (ghost_limb_vb_) { SDL_ReleaseGPUBuffer(device_, ghost_limb_vb_); ghost_limb_vb_ = nullptr; }
+    if (ghost_limb_ib_) { SDL_ReleaseGPUBuffer(device_, ghost_limb_ib_); ghost_limb_ib_ = nullptr; }
+    if (ghost_limb_tb_) { SDL_ReleaseGPUTransferBuffer(device_, ghost_limb_tb_); ghost_limb_tb_ = nullptr; }
+    ghost_limb_vb_cap_ = ghost_limb_ib_cap_ = ghost_limb_tb_cap_ = 0;
+
+    if (gate_vb_) { SDL_ReleaseGPUBuffer(device_, gate_vb_); gate_vb_ = nullptr; }
+    if (gate_ib_) { SDL_ReleaseGPUBuffer(device_, gate_ib_); gate_ib_ = nullptr; }
+    if (gate_tb_) { SDL_ReleaseGPUTransferBuffer(device_, gate_tb_); gate_tb_ = nullptr; }
+    gate_vb_cap_ = gate_ib_cap_ = gate_tb_cap_ = 0;
+
+    if (hud_vb_) { SDL_ReleaseGPUBuffer(device_, hud_vb_); hud_vb_ = nullptr; }
+    if (hud_tb_) { SDL_ReleaseGPUTransferBuffer(device_, hud_tb_); hud_tb_ = nullptr; }
+    hud_vb_cap_ = hud_tb_cap_ = 0;
+
     if (hdr_target_)           { SDL_ReleaseGPUTexture(device_, hdr_target_);           hdr_target_ = nullptr; }
     if (wet_scene_)            { SDL_ReleaseGPUTexture(device_, wet_scene_);            wet_scene_ = nullptr; }
     if (ssao_raw_)             { SDL_ReleaseGPUTexture(device_, ssao_raw_);             ssao_raw_ = nullptr; }
@@ -1710,6 +2031,7 @@ void GpuRenderer::shutdown() {
     if (sky_pipeline_)            { SDL_ReleaseGPUGraphicsPipeline(device_, sky_pipeline_);            sky_pipeline_ = nullptr; }
     if (world_cull_pipeline_)     { SDL_ReleaseGPUGraphicsPipeline(device_, world_cull_pipeline_);     world_cull_pipeline_ = nullptr; }
     if (world_nocull_pipeline_)   { SDL_ReleaseGPUGraphicsPipeline(device_, world_nocull_pipeline_);   world_nocull_pipeline_ = nullptr; }
+    if (ghost_pipeline_)          { SDL_ReleaseGPUGraphicsPipeline(device_, ghost_pipeline_);          ghost_pipeline_ = nullptr; }
     if (shadow_cull_pipeline_)    { SDL_ReleaseGPUGraphicsPipeline(device_, shadow_cull_pipeline_);    shadow_cull_pipeline_ = nullptr; }
     if (shadow_nocull_pipeline_)  { SDL_ReleaseGPUGraphicsPipeline(device_, shadow_nocull_pipeline_);  shadow_nocull_pipeline_ = nullptr; }
     if (rain_pipeline_)           { SDL_ReleaseGPUGraphicsPipeline(device_, rain_pipeline_);           rain_pipeline_ = nullptr; }
@@ -1719,6 +2041,8 @@ void GpuRenderer::shutdown() {
     if (tone_pipeline_)           { SDL_ReleaseGPUGraphicsPipeline(device_, tone_pipeline_);           tone_pipeline_ = nullptr; }
     if (fxaa_swapchain_pipeline_) { SDL_ReleaseGPUGraphicsPipeline(device_, fxaa_swapchain_pipeline_); fxaa_swapchain_pipeline_ = nullptr; }
     if (fxaa_capture_pipeline_)   { SDL_ReleaseGPUGraphicsPipeline(device_, fxaa_capture_pipeline_);   fxaa_capture_pipeline_ = nullptr; }
+    if (hud_swapchain_pipeline_)  { SDL_ReleaseGPUGraphicsPipeline(device_, hud_swapchain_pipeline_);  hud_swapchain_pipeline_ = nullptr; }
+    if (hud_capture_pipeline_)    { SDL_ReleaseGPUGraphicsPipeline(device_, hud_capture_pipeline_);    hud_capture_pipeline_ = nullptr; }
     if (window_) SDL_ReleaseWindowFromGPUDevice(device_, window_);
     SDL_DestroyGPUDevice(device_);
     device_ = nullptr;

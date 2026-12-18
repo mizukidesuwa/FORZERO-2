@@ -12,3 +12,4 @@ build-*/
 compile_commands.json
 assets/**/*.fzmesh
 assets/**/*.fzwq
+saves/

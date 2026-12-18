@@ -1,0 +1,504 @@
+#include "race/time_trial.hpp"
+
+#include "core/json.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+
+namespace fs = std::filesystem;
+
+namespace forzero {
+
+namespace {
+
+constexpr double kSampleIntervalMs = 80.0;
+constexpr double kMaxSamples = 8200.0;
+
+double dot3(const Vec3& a, const Vec3& b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+Vec3 sub3(const Vec3& a, const Vec3& b) {
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+
+Vec3 lerp3(const Vec3& a, const Vec3& b, double t) {
+    return {mix(a.x, b.x, t), mix(a.y, b.y, t), mix(a.z, b.z, t)};
+}
+
+std::string json_escape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 2);
+    for (char c : s) {
+        if (c == '\\') out += "\\\\";
+        else if (c == '"') out += "\\\"";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c == '\t') out += "\\t";
+        else out += c;
+    }
+    return out;
+}
+
+double round_q(double x, double factor) {
+    return std::round(x * factor) / factor;
+}
+
+} // namespace
+
+std::optional<double> crosses_gate(
+    const RouteGate& gate,
+    const Vec3& prev_pos,
+    const Vec3& next_pos,
+    double margin) {
+    const double a = dot3(sub3(prev_pos, gate.pos), gate.forward);
+    const double b = dot3(sub3(next_pos, gate.pos), gate.forward);
+    if (a > 0.0 || b <= 0.0) return std::nullopt;
+    const double denom = b - a;
+    if (std::abs(denom) < 1e-12) return std::nullopt;
+    const double at = -a / denom;
+    const Vec3 hit = lerp3(prev_pos, next_pos, at);
+    if (gate.rise > 0.4 && std::abs(hit.y - gate.pos.y - gate.rise) > 0.85) return std::nullopt;
+    const double offset = dot3(sub3(hit, gate.pos), gate.side);
+    if (std::abs(offset) <= gate.half_width + margin) {
+        return at;
+    }
+    return std::nullopt;
+}
+
+std::optional<GhostPose> sample_ghost_at(
+    const RunRecord& record,
+    double t_ms,
+    MapWorldQuery& world) {
+    if (record.samples.size() < 2 || t_ms < 0.0 || t_ms > record.time_ms + 1400.0) {
+        return std::nullopt;
+    }
+    const auto& pts = record.samples;
+    const double clamped_t = clamp(t_ms, 0.0, record.time_ms);
+    std::size_t lo = 0;
+    std::size_t hi = pts.size() - 1;
+    while (hi - lo > 1) {
+        const std::size_t mid = (lo + hi) >> 1;
+        if (pts[mid].t_ms <= clamped_t) lo = mid;
+        else hi = mid;
+    }
+    const auto& a = pts[lo];
+    const auto& b = pts[hi];
+    const double f = clamp((clamped_t - a.t_ms) / std::max(1e-5, b.t_ms - a.t_ms), 0.0, 1.0);
+    const double d_hdg = std::atan2(std::sin(b.heading - a.heading), std::cos(b.heading - a.heading));
+    const double gx = mix(a.x, b.x, f);
+    const double gz = mix(a.z, b.z, f);
+    const double gy = world.ride_elevation(gx, gz) + mix(a.y_rel, b.y_rel, f);
+    GhostPose out;
+    out.position = {gx, gy, gz};
+    out.heading = a.heading + d_hdg * f;
+    out.speed = mix(a.speed, b.speed, f);
+    out.travel = mix(a.travel, b.travel, f);
+    out.steering = mix(a.steering, b.steering, f);
+    return out;
+}
+
+RouteGate make_gate_from_pose(const Vec3& pos, double heading, double half_width) {
+    const double ch = std::cos(heading);
+    const double sh = std::sin(heading);
+    RouteGate g;
+    g.pos = pos;
+    g.forward = {ch, 0.0, sh};
+    g.side = {-sh, 0.0, ch};
+    g.half_width = half_width;
+    g.rise = 0.0;
+    return g;
+}
+
+CustomRoute make_starter_route(MapWorldQuery& world, const SimParams& params) {
+    struct GateSpec { double x, z, hdg; };
+    auto build_from_specs = [&](const char* id, const char* name, double half_w, std::initializer_list<GateSpec> specs) {
+        CustomRoute r;
+        r.id = id;
+        r.name = name;
+        r.campus = world.campus();
+        r.map_revision = world.map_revision();
+        bool first = true;
+        for (const auto& gs : specs) {
+            const double gy = world.ride_elevation(gs.x, gs.z) + params.course.spawn.y;
+            if (first) {
+                r.start_pos = {gs.x, gy, gs.z};
+                r.start_heading = gs.hdg;
+                first = false;
+            }
+            r.gates.push_back(make_gate_from_pose({gs.x, gy, gs.z}, gs.hdg, half_w));
+        }
+        return r;
+    };
+
+    if (world.campus() == "tai-tam-tuk") {
+        return build_from_specs("dam-sprint", "HK DAM SPRINT", 5.2, {
+            {-65.03, 117.13, 0.0904},
+            {-20.94, 125.09, 0.3434},
+            { 24.92, 146.46, 0.4636},
+            { 62.30, 183.11, 0.9000},
+        });
+    }
+    if (world.campus() == "bloomsbury") {
+        return build_from_specs("ucl-quad-dash", "UCL QUAD DASH", 5.5, {
+            { -40.00, -194.00, 2.6224},
+            { -79.39, -171.49, 2.6224},
+            {-123.45, -147.55, 2.6571},
+            {-168.16, -118.59, 1.1278},
+        });
+    }
+    return build_from_specs("wenshan-sprint", "WENSHAN SPRINT", 5.8, {
+        {104.40, -0.20, 2.8548},
+        { 60.72, 10.69, 2.9474},
+        { 11.13, 20.44, 2.9474},
+        {-42.77, 30.34, 2.9678},
+    });
+}
+
+bool save_route_json(const CustomRoute& route, const std::string& path) {
+    std::error_code ec;
+    fs::create_directories(fs::path(path).parent_path(), ec);
+    std::ofstream ofs(path, std::ios::trunc);
+    if (!ofs) return false;
+    ofs << std::fixed << std::setprecision(6);
+    ofs << "{\n"
+        << "  \"schema\": \"forzero-route-v1\",\n"
+        << "  \"id\": \"" << json_escape(route.id) << "\",\n"
+        << "  \"name\": \"" << json_escape(route.name) << "\",\n"
+        << "  \"campus\": \"" << json_escape(route.campus) << "\",\n"
+        << "  \"mapRevision\": \"" << json_escape(route.map_revision) << "\",\n"
+        << "  \"startPos\": [" << route.start_pos.x << ", " << route.start_pos.y << ", " << route.start_pos.z << "],\n"
+        << "  \"startHeading\": " << route.start_heading << ",\n"
+        << "  \"gates\": [\n";
+    for (std::size_t i = 0; i < route.gates.size(); ++i) {
+        const auto& g = route.gates[i];
+        ofs << "    {\"pos\": [" << g.pos.x << ", " << g.pos.y << ", " << g.pos.z << "], "
+            << "\"forward\": [" << g.forward.x << ", " << g.forward.y << ", " << g.forward.z << "], "
+            << "\"side\": [" << g.side.x << ", " << g.side.y << ", " << g.side.z << "], "
+            << "\"halfWidth\": " << g.half_width << ", \"rise\": " << g.rise << "}"
+            << (i + 1 < route.gates.size() ? "," : "") << "\n";
+    }
+    ofs << "  ]\n}\n";
+    return static_cast<bool>(ofs);
+}
+
+std::optional<CustomRoute> load_route_json(const std::string& path) {
+    if (!fs::exists(path)) return std::nullopt;
+    try {
+        const JsonValue root = parse_json_file(path);
+        CustomRoute r;
+        r.id = root.at("id").as_string();
+        r.name = root.at("name").as_string();
+        r.campus = root.at("campus").as_string();
+        r.map_revision = root.at("mapRevision").as_string();
+        const auto& sp = root.at("startPos").as_array();
+        r.start_pos = {sp[0].as_number(), sp[1].as_number(), sp[2].as_number()};
+        r.start_heading = root.at("startHeading").as_number();
+        for (const auto& gj : root.at("gates").as_array()) {
+            RouteGate g;
+            const auto& p = gj.at("pos").as_array();
+            const auto& f = gj.at("forward").as_array();
+            const auto& s = gj.at("side").as_array();
+            g.pos = {p[0].as_number(), p[1].as_number(), p[2].as_number()};
+            g.forward = {f[0].as_number(), f[1].as_number(), f[2].as_number()};
+            g.side = {s[0].as_number(), s[1].as_number(), s[2].as_number()};
+            g.half_width = gj.number_or("halfWidth", 5.5);
+            g.rise = gj.number_or("rise", 0.0);
+            r.gates.push_back(g);
+        }
+        if (r.gates.size() < 2) return std::nullopt;
+        return r;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+bool save_record_json(const RunRecord& rec, const std::string& path) {
+    std::error_code ec;
+    fs::create_directories(fs::path(path).parent_path(), ec);
+    std::ofstream ofs(path, std::ios::trunc);
+    if (!ofs) return false;
+    ofs << std::fixed << std::setprecision(4);
+    ofs << "{\n"
+        << "  \"schema\": \"forzero-record-v1\",\n"
+        << "  \"routeId\": \"" << json_escape(rec.route_id) << "\",\n"
+        << "  \"campus\": \"" << json_escape(rec.campus) << "\",\n"
+        << "  \"budgetClass\": \"" << json_escape(rec.budget_class) << "\",\n"
+        << "  \"weather\": \"" << json_escape(rec.weather) << "\",\n"
+        << "  \"parts\": {\"tyres\":\"" << json_escape(rec.parts.tyres)
+        << "\",\"gears\":\"" << json_escape(rec.parts.gears)
+        << "\",\"brakes\":\"" << json_escape(rec.parts.brakes)
+        << "\",\"frame\":\"" << json_escape(rec.parts.frame)
+        << "\",\"sprint\":\"" << json_escape(rec.parts.sprint) << "\"},\n"
+        << "  \"timeMs\": " << rec.time_ms << ",\n"
+        << "  \"splitsMs\": [";
+    for (std::size_t i = 0; i < rec.splits_ms.size(); ++i) {
+        ofs << rec.splits_ms[i] << (i + 1 < rec.splits_ms.size() ? "," : "");
+    }
+    ofs << "],\n  \"samples\": [\n";
+    for (std::size_t i = 0; i < rec.samples.size(); ++i) {
+        const auto& s = rec.samples[i];
+        ofs << "    [" << s.t_ms << "," << s.x << "," << s.y_rel << "," << s.z << ","
+            << s.heading << "," << s.speed << "," << s.travel << "," << s.steering << "]"
+            << (i + 1 < rec.samples.size() ? "," : "") << "\n";
+    }
+    ofs << "  ]\n}\n";
+    return static_cast<bool>(ofs);
+}
+
+std::optional<RunRecord> load_record_json(const std::string& path) {
+    if (!fs::exists(path)) return std::nullopt;
+    try {
+        const JsonValue root = parse_json_file(path);
+        RunRecord rec;
+        rec.route_id = root.at("routeId").as_string();
+        rec.campus = root.at("campus").as_string();
+        rec.budget_class = root.at("budgetClass").as_string();
+        rec.weather = root.at("weather").as_string();
+        const auto& pj = root.at("parts");
+        rec.parts.tyres = pj.at("tyres").as_string();
+        rec.parts.gears = pj.at("gears").as_string();
+        rec.parts.brakes = pj.at("brakes").as_string();
+        rec.parts.frame = pj.at("frame").as_string();
+        rec.parts.sprint = pj.at("sprint").as_string();
+        rec.time_ms = root.at("timeMs").as_number();
+        for (const auto& sv : root.at("splitsMs").as_array()) {
+            rec.splits_ms.push_back(sv.as_number());
+        }
+        for (const auto& row : root.at("samples").as_array()) {
+            const auto& arr = row.as_array();
+            if (arr.size() < 8) continue;
+            rec.samples.push_back({
+                arr[0].as_number(), arr[1].as_number(), arr[2].as_number(), arr[3].as_number(),
+                arr[4].as_number(), arr[5].as_number(), arr[6].as_number(), arr[7].as_number(),
+            });
+        }
+        if (rec.time_ms <= 0.0 || rec.samples.size() < 2) return std::nullopt;
+        return rec;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+std::string TimeTrialSession::route_path_for(const CustomRoute& route) const {
+    return (fs::path(save_root_) / "routes" / (route.campus + "_" + route.id + ".json")).string();
+}
+
+std::string TimeTrialSession::record_path_for(
+    const CustomRoute& route, BudgetClass budget_cls, const std::string& weather) const {
+    const std::string fname =
+        route.campus + "_" + route.id + "_" + budget_class_name(budget_cls) + "_" + weather + ".json";
+    return (fs::path(save_root_) / "records" / fname).string();
+}
+
+void TimeTrialSession::enter_free_ride() {
+    phase_ = TrialPhase::FreeRide;
+    workshop_gates_.clear();
+    countdown_ticks_ = 0;
+    last_countdown_sec_ = -1;
+}
+
+void TimeTrialSession::enter_workshop(const std::string& campus, const std::string& map_revision) {
+    phase_ = TrialPhase::Workshop;
+    ws_campus_ = campus;
+    ws_revision_ = map_revision;
+    workshop_gates_.clear();
+}
+
+bool TimeTrialSession::drop_gate(const Vec3& pos, double heading, MapWorldQuery& world, double min_spacing_m) {
+    if (phase_ != TrialPhase::Workshop) {
+        enter_workshop(world.campus(), world.map_revision());
+    }
+    if (!workshop_gates_.empty()) {
+        const Vec3& prev = workshop_gates_.back().pos;
+        if (std::hypot(pos.x - prev.x, pos.z - prev.z) < min_spacing_m) {
+            return false;
+        }
+    } else {
+        ws_start_pos_ = pos;
+        ws_start_heading_ = heading;
+    }
+    workshop_gates_.push_back(make_gate_from_pose(pos, heading, 5.5));
+    return true;
+}
+
+bool TimeTrialSession::undo_gate() {
+    if (phase_ != TrialPhase::Workshop || workshop_gates_.empty()) return false;
+    workshop_gates_.pop_back();
+    return true;
+}
+
+bool TimeTrialSession::finish_workshop_and_race(
+    MapWorldQuery& world,
+    BudgetClass budget_cls,
+    const std::string& weather,
+    const BikeParts& parts,
+    int countdown_ticks) {
+    if (phase_ != TrialPhase::Workshop || workshop_gates_.size() < 2) return false;
+    CustomRoute r;
+    r.id = "custom";
+    r.name = "CUSTOM ROUTE";
+    r.campus = ws_campus_.empty() ? world.campus() : ws_campus_;
+    r.map_revision = ws_revision_.empty() ? world.map_revision() : ws_revision_;
+    r.start_pos = ws_start_pos_;
+    r.start_heading = ws_start_heading_;
+    r.gates = workshop_gates_;
+    save_route_json(r, route_path_for(r));
+    workshop_gates_.clear();
+    start_route(r, budget_cls, weather, parts, countdown_ticks);
+    return true;
+}
+
+void TimeTrialSession::start_route(
+    const CustomRoute& route,
+    BudgetClass budget_cls,
+    const std::string& weather,
+    const BikeParts& parts,
+    int countdown_ticks) {
+    route_ = route;
+    active_budget_ = budget_cls;
+    active_weather_ = weather;
+    active_parts_ = parts;
+    pb_record_ = load_record_json(record_path_for(route_, active_budget_, active_weather_));
+    begin_attempt(countdown_ticks);
+}
+
+void TimeTrialSession::retry(
+    BudgetClass budget_cls,
+    const std::string& weather,
+    const BikeParts& parts,
+    int countdown_ticks) {
+    if (route_.gates.size() < 2) return;
+    active_parts_ = parts;
+    if (budget_cls != active_budget_ || weather != active_weather_) {
+        active_budget_ = budget_cls;
+        active_weather_ = weather;
+        pb_record_ = load_record_json(record_path_for(route_, active_budget_, active_weather_));
+    }
+    begin_attempt(countdown_ticks);
+}
+
+void TimeTrialSession::begin_attempt(int countdown_ticks) {
+    elapsed_ms_ = 0.0;
+    next_sample_ms_ = 0.0;
+    next_gate_ = 1;
+    splits_ms_.clear();
+    splits_ms_.push_back(0.0); // Gate 0 = start line
+    samples_.clear();
+    last_new_pb_ = false;
+    last_split_delta_ms_.reset();
+    last_finish_delta_ms_.reset();
+    countdown_ticks_ = std::max(0, countdown_ticks);
+    last_countdown_sec_ = -1;
+    phase_ = (countdown_ticks_ > 0) ? TrialPhase::Countdown : TrialPhase::Racing;
+}
+
+void TimeTrialSession::record_sample(double t_ms, const Rider& rider, MapWorldQuery& world) {
+    if (samples_.size() >= static_cast<std::size_t>(kMaxSamples)) return;
+    const double y_rel = rider.position.y - world.ride_elevation(rider.position.x, rider.position.z);
+    samples_.push_back({
+        round_q(t_ms, 1000.0),
+        round_q(rider.position.x, 1000.0),
+        round_q(y_rel, 1000.0),
+        round_q(rider.position.z, 1000.0),
+        round_q(rider.heading, 10000.0),
+        round_q(rider.speed, 1000.0),
+        round_q(rider.travel, 1000.0),
+        round_q(rider.steering, 1000.0),
+    });
+}
+
+TrialStepEvent TimeTrialSession::step(
+    const Vec3& prev_pos,
+    const Rider& rider,
+    MapWorldQuery& world,
+    double step_ms) {
+    TrialStepEvent ev;
+    if (phase_ == TrialPhase::Countdown) {
+        const int sec_left = (countdown_ticks_ + 119) / 120;
+        if (sec_left != last_countdown_sec_ && sec_left > 0) {
+            last_countdown_sec_ = sec_left;
+            ev.countdown_tick = true;
+        }
+        --countdown_ticks_;
+        if (countdown_ticks_ <= 0) {
+            phase_ = TrialPhase::Racing;
+            ev.go_signal = true;
+            record_sample(0.0, rider, world);
+            next_sample_ms_ = kSampleIntervalMs;
+        }
+        return ev;
+    }
+
+    if (phase_ != TrialPhase::Racing) return ev;
+
+    if (samples_.empty()) {
+        record_sample(0.0, rider, world);
+        next_sample_ms_ = kSampleIntervalMs;
+    }
+
+    const double prev_ms = elapsed_ms_;
+    elapsed_ms_ += step_ms;
+
+    if (elapsed_ms_ >= next_sample_ms_) {
+        record_sample(elapsed_ms_, rider, world);
+        next_sample_ms_ += kSampleIntervalMs;
+    }
+
+    if (next_gate_ >= 0 && static_cast<std::size_t>(next_gate_) < route_.gates.size()) {
+        const auto cross = crosses_gate(route_.gates[static_cast<std::size_t>(next_gate_)], prev_pos, rider.position, 0.35);
+        if (cross.has_value()) {
+            const double hit_ms = prev_ms + step_ms * (*cross);
+            ev.gate_crossed = true;
+            ev.gate_index = next_gate_;
+            splits_ms_.push_back(hit_ms);
+
+            if (pb_record_.has_value() && static_cast<std::size_t>(next_gate_) < pb_record_->splits_ms.size()) {
+                last_split_delta_ms_ = hit_ms - pb_record_->splits_ms[static_cast<std::size_t>(next_gate_)];
+                ev.split_delta_ms = last_split_delta_ms_;
+            }
+
+            ++next_gate_;
+            if (static_cast<std::size_t>(next_gate_) >= route_.gates.size()) {
+                record_sample(hit_ms, rider, world);
+                elapsed_ms_ = hit_ms;
+                last_finish_ms_ = hit_ms;
+
+                RunRecord run;
+                run.route_id = route_.id;
+                run.campus = route_.campus;
+                run.budget_class = budget_class_name(active_budget_);
+                run.weather = active_weather_;
+                run.parts = active_parts_;
+                run.time_ms = hit_ms;
+                run.splits_ms = splits_ms_;
+                run.samples = samples_;
+                last_record_ = run;
+
+                if (pb_record_.has_value()) {
+                    last_finish_delta_ms_ = hit_ms - pb_record_->time_ms;
+                }
+                if (!pb_record_.has_value() || hit_ms < pb_record_->time_ms) {
+                    last_new_pb_ = true;
+                    pb_record_ = run;
+                    save_record_json(run, record_path_for(route_, active_budget_, active_weather_));
+                }
+                ev.finished = true;
+                ev.new_pb = last_new_pb_;
+                phase_ = TrialPhase::Finished;
+            }
+        }
+    }
+    return ev;
+}
+
+std::optional<GhostPose> TimeTrialSession::current_ghost(MapWorldQuery& world) const {
+    if (phase_ != TrialPhase::Racing || !pb_record_.has_value()) return std::nullopt;
+    return sample_ghost_at(*pb_record_, elapsed_ms_, world);
+}
+
+} // namespace forzero
