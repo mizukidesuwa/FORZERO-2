@@ -3,6 +3,7 @@
 #include "platform/input_actions.hpp"
 #include "platform/memory_stats.hpp"
 #include "race/player_profile.hpp"
+#include "race/practice_session.hpp"
 #include "race/time_trial.hpp"
 #include "render/camera.hpp"
 #include "render/gltf_loader.hpp"
@@ -920,6 +921,267 @@ int run_p4_verify(
     return 0;
 }
 
+int run_p5_practice_verify(
+    const SimParams& params,
+    MapWorldQuery& world,
+    GpuRenderer& renderer,
+    SDL_Window* window,
+    bool is_rain,
+    const std::string& capture_dir,
+    const std::string& save_dir,
+    int init_w,
+    int init_h) {
+    const std::string weather_str = is_rain ? "rain" : "day";
+    const WeatherParams& weather = params.weather_for(weather_str);
+    const RideMode mode = RideMode::Advanced;
+    std::error_code ec;
+    fs::remove_all(save_dir, ec);
+
+    std::cout << "=== P5 PRACTICE VERIFICATION START (map=" << world.campus()
+              << " weather=" << weather_str << " mode=advanced " << init_w << "x" << init_h << ") ===\n";
+
+    BikeParts stock_parts;
+    RideCamera camera;
+    const CustomRoute dam_route = make_starter_route(world, params);
+    Rider rider;
+    place_rider_at_route_start(rider, camera, params, world, dam_route, stock_parts);
+    rider.speed = 11.8;
+
+    PracticeSession practice;
+    const std::string ctx = world.campus() + "|" + weather_str + "|advanced|stock";
+
+    // 1. Drive 660 ticks (5.5s) along verified on-road HK Dam R5 gates with real trail-braking + lean in the curve
+    std::vector<RecordedTick> ref_states;
+    std::vector<Rider> ref_riders;
+    ref_states.reserve(660);
+    ref_riders.reserve(660);
+    bool had_real_corner_state = false;
+    std::size_t wp_idx = 1;
+
+    for (int t = 0; t < 660; ++t) {
+        const double clock_sec = static_cast<double>(t) * params.clock.physics_step;
+        const double now_ms = static_cast<double>(t) * params.clock.step_ms;
+        if (wp_idx + 1 < dam_route.gates.size()) {
+            const auto& g = dam_route.gates[wp_idx];
+            if (std::hypot(g.pos.x - rider.position.x, g.pos.z - rider.position.z) < 8.0) ++wp_idx;
+        }
+        const auto& tg = dam_route.gates[wp_idx];
+        const double aim = std::atan2(tg.pos.z - rider.position.z, tg.pos.x - rider.position.x);
+        const double err = std::atan2(std::sin(aim - rider.heading), std::cos(aim - rider.heading));
+
+        DriveInput in;
+        in.has_steering = true;
+        in.steering = clamp(err * 2.5, -1.0, 1.0);
+        if (t >= 340 && t < 470) {
+            in.brake = true;
+            in.brake_pressure = 0.40;
+            in.digital_brake = false;
+        } else {
+            in.gas = true;
+            in.gas_pressure = (t >= 470 && t < 540) ? 0.72 : 1.0;
+        }
+
+        practice.record_pre_step(t, clock_sec, now_ms, rider, in, ctx);
+        ref_riders.push_back(rider);
+        RecordedTick rt;
+        rt.sim_tick = t; rt.input = in; rt.pos = rider.position;
+        rt.speed = rider.speed; rt.lean = rider.lean;
+        ref_states.push_back(rt);
+
+        move_cyclist(rider, in, params.clock.physics_step, false, clock_sec, now_ms, weather, mode, true, world, params);
+
+        if (t >= 340 && t <= 480) {
+            if (rider.speed > 4.0 && std::abs(rider.lean) > 0.04 &&
+                (std::abs(rider.suspension.front.travel) > 1e-5 || rider.brake > 0.1)) {
+                had_real_corner_state = true;
+            }
+        }
+    }
+    if (!had_real_corner_state) {
+        throw std::runtime_error("Scripted bend run did not produce real corner-entry lean/brake/suspension state");
+    }
+    std::cout << "[PASS] Recorded 660 ticks (5.5s) on HK Dam asphalt (paved=" << (rider.paved ? "true" : "false")
+              << ") with live lean/brake/suspension state\n";
+
+    auto render_practice_view = [&](const std::string& bmp_name, const std::string& toast, double sim_t) {
+        int pw = init_w, ph = init_h;
+        SDL_GetWindowSizeInPixels(window, &pw, &ph);
+        const double aspect = (ph > 0) ? (static_cast<double>(pw) / static_cast<double>(ph)) : (16.0 / 9.0);
+        const CameraFrame& cam = camera.update_third_person(rider, world, aspect, 1.0 / 60.0);
+        const auto ghost = practice.practice_ghost(world);
+
+        HudState hs;
+        hs.map_label = short_map_label(world.campus());
+        hs.is_rain = is_rain;
+        hs.ride_mode = mode;
+        hs.speed_kmh = rider.speed * 3.6;
+        hs.energy01 = rider.energy;
+        hs.sprinting = rider.sprinting;
+        hs.parts = stock_parts;
+        hs.budget_class = BudgetClass::Open;
+        hs.ghost_enabled = true;
+        hs.ghost_active = ghost.has_value();
+        hs.ghost_gap_m = practice.practice_ghost_gap_m(rider, world);
+        hs.practice_phase = practice.phase();
+        hs.practice_is_section = practice.is_section_drill();
+        hs.practice_lead_in_sec = practice.lead_in_remaining_sec();
+        hs.practice_elapsed_ms = practice.elapsed_ms();
+        hs.practice_stats = practice.stats();
+        hs.practice_entry_offset_sec = practice.entry_section_sec();
+        hs.practice_entry_lean_deg = rider.lean * (180.0 / kPi);
+        hs.toast_text = toast;
+
+        const auto hud = build_game_hud(hs, pw, ph);
+        const auto& pgates = practice.practice_gates();
+        const std::string cap = (!capture_dir.empty() && !bmp_name.empty())
+            ? (fs::path(capture_dir) / bmp_name).string()
+            : "";
+        renderer.render_frame(
+            cam, rider, is_rain, sim_t, nullptr, cap, GpuProfileMode::Off,
+            ghost.has_value() ? &(*ghost) : nullptr,
+            pgates.empty() ? nullptr : &pgates,
+            0, false, &hud);
+    };
+
+    // 2. Anchor section (lookback=3.0s, lead_in=0.8s) and verify bit-exact reconstruction at takeover
+    if (!practice.anchor_section_from_history(3.0, 0.8, rider, world, weather, mode, params)) {
+        throw std::runtime_error("anchor_section_from_history failed");
+    }
+    const int takeover_tick = practice.takeover_sim_tick();
+    const Rider& orig_at_takeover = ref_riders.at(static_cast<std::size_t>(takeover_tick));
+
+    int lead_steps = 0;
+    while (practice.phase() == PracticePhase::LeadInReplay && lead_steps < 200) {
+        practice.step_lead_in(rider, world, weather, mode, params);
+        ++lead_steps;
+    }
+    if (practice.phase() != PracticePhase::Active) {
+        throw std::runtime_error("LeadInReplay did not transition to Active");
+    }
+    const double pos_err = std::hypot(rider.position.x - orig_at_takeover.position.x,
+                                      rider.position.z - orig_at_takeover.position.z);
+    const double spd_err = std::abs(rider.speed - orig_at_takeover.speed);
+    const double lean_err = std::abs(rider.lean - orig_at_takeover.lean);
+    const double susp_err = std::abs(rider.suspension.front.travel - orig_at_takeover.suspension.front.travel);
+    if (pos_err > 1e-12 || spd_err > 1e-12 || lean_err > 1e-12 || susp_err > 1e-12) {
+        throw std::runtime_error(
+            "Bit-exact corner takeover mismatch: posErr=" + std::to_string(pos_err) +
+            " spdErr=" + std::to_string(spd_err) + " leanErr=" + std::to_string(lean_err) +
+            " suspErr=" + std::to_string(susp_err));
+    }
+
+    // Feed exact original recorded inputs from takeover onward to verify section timing parity
+    for (int t = takeover_tick; t < 660 && practice.phase() == PracticePhase::Active; ++t) {
+        const Vec3 prev = rider.position;
+        const auto& rt = ref_states[static_cast<std::size_t>(t)];
+        move_cyclist(rider, rt.input, params.clock.physics_step, false,
+                     t * params.clock.physics_step, t * params.clock.step_ms,
+                     weather, mode, true, world, params);
+        practice.step_active(prev, rider, params.clock.step_ms);
+    }
+    if (practice.phase() != PracticePhase::SectionFinished) {
+        throw std::runtime_error("Original-input section replay did not cross exit gate");
+    }
+    const double orig_time_err_ms = std::abs(practice.stats().section_ms - practice.stats().orig_section_ms);
+    if (orig_time_err_ms > 20.0) {
+        throw std::runtime_error("Original-input section time diverged unexpectedly: errMs=" + std::to_string(orig_time_err_ms));
+    }
+    std::cout << "[PASS] Bit-exact takeover: tick=" << takeover_tick
+              << " posErr=" << std::scientific << std::setprecision(2) << pos_err
+              << " spdErr=" << spd_err << " leanErr=" << lean_err << " suspErr=" << susp_err
+              << " | replayErr=" << std::fixed << std::setprecision(3) << orig_time_err_ms << "ms\n";
+
+    // 3. Restart section, capture Lead-In -> Active w/ Practice Ghost -> Faster Completion + PB Isolation
+    if (!practice.restart_section(rider, world, weather, mode, params)) {
+        throw std::runtime_error("restart_section failed");
+    }
+    camera.reset();
+    int lcap = 0;
+    while (practice.phase() == PracticePhase::LeadInReplay) {
+        practice.step_lead_in(rider, world, weather, mode, params);
+        ++lcap;
+        if (lcap == 40) {
+            render_practice_view("01-practice-leadin.bmp", "REPLAYING ENTRY LINE", lcap * params.clock.physics_step);
+        }
+    }
+    bool saw_practice_ghost = false;
+    bool captured_active = false;
+    const RouteGate& exit_gate = practice.practice_gates().front();
+    for (int t = 0; t < 1200 && practice.phase() == PracticePhase::Active; ++t) {
+        const Vec3 prev = rider.position;
+        DriveInput in;
+        in.gas = true;
+        in.sprint = true;
+        const double aim = std::atan2(exit_gate.pos.z - rider.position.z, exit_gate.pos.x - rider.position.x);
+        const double err = std::atan2(std::sin(aim - rider.heading), std::cos(aim - rider.heading));
+        in.has_steering = true;
+        in.steering = clamp(err * 2.2, -1.0, 1.0);
+        move_cyclist(rider, in, params.clock.physics_step, false,
+                     (takeover_tick + t) * params.clock.physics_step,
+                     (takeover_tick + t) * params.clock.step_ms,
+                     weather, mode, true, world, params);
+        practice.step_active(prev, rider, params.clock.step_ms);
+        if (practice.practice_ghost(world).has_value()) saw_practice_ghost = true;
+        if (!captured_active && t == 140) {
+            captured_active = true;
+            camera.reset();
+            render_practice_view("02-practice-active.bmp", "BEAT ORIGINAL CORNER LINE", t * params.clock.physics_step);
+        }
+    }
+    if (practice.phase() != PracticePhase::SectionFinished || !saw_practice_ghost ||
+        !(practice.stats().section_ms < practice.stats().orig_section_ms)) {
+        throw std::runtime_error(
+            "Improved practice drill check failed: phase=" + std::to_string(static_cast<int>(practice.phase())) +
+            " ghost=" + std::to_string(saw_practice_ghost) +
+            " ms=" + std::to_string(practice.stats().section_ms) +
+            " orig=" + std::to_string(practice.stats().orig_section_ms));
+    }
+    camera.reset();
+    render_practice_view("03-practice-summary.bmp", "UNOFFICIAL PRACTICE RESULT", 3.2);
+
+    // Verify ZERO files written into official records dir
+    const fs::path records_dir = fs::path(save_dir) / "records";
+    if (fs::exists(records_dir, ec) && !fs::is_empty(records_dir, ec)) {
+        throw std::runtime_error("Practice mode polluted official records/ directory!");
+    }
+    std::cout << "[PASS] Improved drill + PB isolation: " << format_race_time(practice.stats().section_ms)
+              << " vs orig " << format_race_time(practice.stats().orig_section_ms)
+              << " (" << format_delta_time(practice.stats().section_ms - practice.stats().orig_section_ms)
+              << ") | official records untouched=true\n";
+
+    // 4. Shift entry earlier (-0.5s or -1.0s) and verify section length increased & takeover moved earlier
+    const double prev_span = practice.entry_section_sec();
+    const int prev_to_tick = practice.takeover_sim_tick();
+    if (!practice.shift_entry_seconds(-0.5, rider, world, weather, mode, params)) {
+        throw std::runtime_error("shift_entry_seconds(-0.5) failed");
+    }
+    if (!(practice.entry_section_sec() > prev_span + 0.4) || !(practice.takeover_sim_tick() < prev_to_tick)) {
+        throw std::runtime_error("shift_entry_seconds did not move entry earlier");
+    }
+    std::cout << "[PASS] Shift entry earlier: span " << std::fixed << std::setprecision(2)
+              << prev_span << "s -> " << practice.entry_section_sec()
+              << "s (tick " << prev_to_tick << " -> " << practice.takeover_sim_tick() << ")\n";
+
+    // 5. Quick Rewind check (returns seamlessly to Off after lead-in replay)
+    practice.exit_practice();
+    if (!practice.start_quick_rewind(2.5, 0.8, rider, world, weather, mode, params) ||
+        practice.phase() != PracticePhase::LeadInReplay) {
+        throw std::runtime_error("start_quick_rewind failed");
+    }
+    int qw_steps = 0;
+    while (practice.phase() == PracticePhase::LeadInReplay && qw_steps < 200) {
+        practice.step_lead_in(rider, world, weather, mode, params);
+        ++qw_steps;
+    }
+    if (practice.phase() != PracticePhase::Off || rider.speed <= 1.0) {
+        throw std::runtime_error("Quick rewind did not cleanly restore FreeRide momentum");
+    }
+    std::cout << "[PASS] Quick Rewind: replayed " << qw_steps << " ticks -> seamless FreeRide (speed="
+              << std::setprecision(2) << (rider.speed * 3.6) << " km/h)\n";
+    std::cout << "=== P5 PRACTICE VERIFICATION PASSED ===\n";
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -943,6 +1205,7 @@ int main(int argc, char** argv) {
         bool verify_collision = false;
         bool verify_three_maps = false;
         bool verify_p4 = false;
+        bool verify_p5_practice = false;
         bool prefer_low_power = false;
         bool shadow_cache = true;
         bool enable_audio = true;
@@ -985,6 +1248,7 @@ int main(int argc, char** argv) {
             else if (arg == "--verify-collision") verify_collision = true;
             else if (arg == "--verify-three-maps") verify_three_maps = true;
             else if (arg == "--verify-p4") verify_p4 = true;
+            else if (arg == "--verify-p5-practice") verify_p5_practice = true;
             else if (arg == "--low-power") prefer_low_power = true;
             else if (arg == "--no-audio") enable_audio = false;
             else if (arg == "--shadow-cache=on") shadow_cache = true;
@@ -1000,7 +1264,7 @@ int main(int argc, char** argv) {
         const auto catalog = build_map_catalog();
         const bool interactive_profile =
             script_inputs_path.empty() && !verify_collision && !verify_three_maps && !verify_p4 &&
-            exit_after_frames < 0 && exit_after_ticks < 0;
+            !verify_p5_practice && exit_after_frames < 0 && exit_after_ticks < 0;
         const std::string profile_path = (fs::path(save_dir) / "profile.json").string();
         PlayerProfile profile;
         const bool had_profile = interactive_profile && load_player_profile(profile_path, profile);
@@ -1086,6 +1350,16 @@ int main(int argc, char** argv) {
             return rc;
         }
 
+        if (verify_p5_practice) {
+            const int rc = run_p5_practice_verify(
+                params, *world, renderer, window, (weather_name == "rain"),
+                capture_dir, save_dir, init_w, init_h);
+            renderer.shutdown();
+            SDL_DestroyWindow(window);
+            SDL_Quit();
+            return rc;
+        }
+
         const double fence_overhead_ms = (profile_mode != GpuProfileMode::Off) ? renderer.calibrate_fence_overhead_ms() : 0.0;
 
         AudioEngine audio;
@@ -1146,6 +1420,7 @@ int main(int argc, char** argv) {
 
         TimeTrialSession time_trial;
         time_trial.set_save_root(save_dir);
+        PracticeSession practice;
         MapAsyncLoader map_loader;
 
         auto refresh_route_list = [&]() {
@@ -1277,6 +1552,8 @@ int main(int argc, char** argv) {
                         world = std::move(bundle->world);
                         ext_inst.visible = false;
                         time_trial.enter_free_ride();
+                        practice.exit_practice();
+                        practice.clear_history();
                         spawn_rider_on_map(rider, camera, params, *world, "", bike_parts, driving_tuning);
                         if (interactive_profile) {
                             if (auto it = profile.map_poses.find(world->campus()); it != profile.map_poses.end()) {
@@ -1430,7 +1707,13 @@ int main(int argc, char** argv) {
                 }
             };
             auto ui_retry_or_respawn = [&]() {
-                if (time_trial.phase() == TrialPhase::Countdown ||
+                if (practice.phase() != PracticePhase::Off && practice.is_section_drill()) {
+                    const WeatherParams& wp = params.weather_for(is_rain ? "rain" : "day");
+                    if (practice.restart_section(rider, *world, wp, ride_mode, params)) {
+                        camera.reset();
+                        show_toast("PRACTICE REPEAT");
+                    }
+                } else if (time_trial.phase() == TrialPhase::Countdown ||
                     time_trial.phase() == TrialPhase::Racing ||
                     time_trial.phase() == TrialPhase::Finished) {
                     const auto bud = summarize_budget(bike_parts, budget_class);
@@ -1441,7 +1724,38 @@ int main(int argc, char** argv) {
                         show_toast("INSTANT RETRY");
                     }
                 } else {
+                    practice.clear_history();
                     spawn_rider_on_map(rider, camera, params, *world, "", bike_parts, driving_tuning);
+                }
+            };
+            auto ui_quick_rewind = [&]() {
+                const WeatherParams& wp = params.weather_for(is_rain ? "rain" : "day");
+                time_trial.enter_free_ride();
+                if (practice.start_quick_rewind(3.0, 0.8, rider, *world, wp, ride_mode, params)) {
+                    actions.release_all();
+                    camera.reset();
+                    show_toast("REWIND -3.0S");
+                } else {
+                    show_toast("RIDE 1S+ TO REWIND");
+                }
+            };
+            auto ui_anchor_practice = [&]() {
+                const WeatherParams& wp = params.weather_for(is_rain ? "rain" : "day");
+                time_trial.enter_free_ride();
+                if (practice.anchor_section_from_history(4.0, 0.8, rider, *world, wp, ride_mode, params)) {
+                    actions.release_all();
+                    camera.reset();
+                    show_toast("PRACTICE DRILL ANCHORED");
+                } else {
+                    show_toast("RIDE 2S+ TO DRILL");
+                }
+            };
+            auto ui_shift_practice = [&](double delta_sec) {
+                if (practice.phase() == PracticePhase::Off || !practice.is_section_drill()) return;
+                const WeatherParams& wp = params.weather_for(is_rain ? "rain" : "day");
+                if (practice.shift_entry_seconds(delta_sec, rider, *world, wp, ride_mode, params)) {
+                    camera.reset();
+                    show_toast(delta_sec < 0.0 ? "ENTRY EARLIER -1.0S" : "ENTRY LATER +1.0S");
                 }
             };
 
@@ -1495,6 +1809,11 @@ int main(int argc, char** argv) {
                     } else if (btn == SDL_GAMEPAD_BUTTON_EAST) {
                         if (garage_open) { garage_open = false; consumed_by_ui = true; }
                         else if (routes_open) { routes_open = false; consumed_by_ui = true; }
+                        else if (practice.phase() != PracticePhase::Off) {
+                            practice.exit_practice();
+                            show_toast("FREE RIDE");
+                            consumed_by_ui = true;
+                        }
                         else if (time_trial.phase() == TrialPhase::Workshop || time_trial.phase() == TrialPhase::Finished) {
                             time_trial.enter_free_ride();
                             show_toast("FREE RIDE");
@@ -1504,6 +1823,12 @@ int main(int argc, char** argv) {
                         if (routes_open) ui_delete_selected_route();
                         else if (garage_open && (garage_tab == 1 || garage_tab == 2)) ui_garage_reset_defaults();
                         else ui_retry_or_respawn();
+                        consumed_by_ui = true;
+                    } else if (btn == SDL_GAMEPAD_BUTTON_LEFT_STICK && !garage_open && !routes_open) {
+                        ui_quick_rewind();
+                        consumed_by_ui = true;
+                    } else if (btn == SDL_GAMEPAD_BUTTON_RIGHT_STICK && !garage_open && !routes_open) {
+                        ui_anchor_practice();
                         consumed_by_ui = true;
                     }
                 } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
@@ -1535,7 +1860,10 @@ int main(int argc, char** argv) {
                     } else if (sc == SDL_SCANCODE_ESCAPE) {
                         if (garage_open) garage_open = false;
                         else if (routes_open) routes_open = false;
-                        else if (time_trial.phase() != TrialPhase::FreeRide) {
+                        else if (practice.phase() != PracticePhase::Off) {
+                            practice.exit_practice();
+                            show_toast("FREE RIDE");
+                        } else if (time_trial.phase() != TrialPhase::FreeRide) {
                             time_trial.enter_free_ride();
                             show_toast("FREE RIDE");
                         } else {
@@ -1576,6 +1904,18 @@ int main(int argc, char** argv) {
                             apply_parts_if_valid(bike_parts);
                         } else if (sc == SDL_SCANCODE_RETURN && garage_tab == 2) ui_garage_action();
                         else if (sc == SDL_SCANCODE_BACKSPACE && (garage_tab == 1 || garage_tab == 2)) ui_garage_reset_defaults();
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_Z) {
+                        ui_quick_rewind();
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_F3) {
+                        ui_anchor_practice();
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_F4 && practice.phase() != PracticePhase::Off) {
+                        ui_shift_practice(-1.0);
+                        consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_F2 && practice.phase() != PracticePhase::Off) {
+                        ui_shift_practice(1.0);
                         consumed_by_ui = true;
                     } else if (sc == SDL_SCANCODE_F5) { apply_parts_if_valid(presets[0].parts); show_toast("PRESET: STOCK"); consumed_by_ui = true; }
                     else if (sc == SDL_SCANCODE_F6) { budget_class = BudgetClass::Cap400; apply_parts_if_valid(presets[1].parts); show_toast("PRESET: Y400"); consumed_by_ui = true; }
@@ -1678,18 +2018,53 @@ int main(int argc, char** argv) {
                     }
                 } else {
                     accumulator += frame_dt;
+                    const std::string practice_ctx = world->campus() + "|" + (is_rain ? "rain" : "day") + "|" +
+                        ride_mode_name(ride_mode) + "|" + bike_parts.tyres + "," + bike_parts.gears + "," +
+                        bike_parts.brakes + "," + bike_parts.frame + "," + bike_parts.sprint + "|" +
+                        std::to_string(static_cast<int>(std::llround(driving_tuning.tyre_pressure * 100.0))) + "," +
+                        std::to_string(static_cast<int>(std::llround(driving_tuning.brake_bias * 100.0))) + "," +
+                        std::to_string(static_cast<int>(std::llround(driving_tuning.steer_response * 100.0))) + "," +
+                        std::to_string(static_cast<int>(std::llround(driving_tuning.gear_trim * 100.0)));
                     while (accumulator >= params.clock.physics_step) {
                         const Vec3 prev_pos = rider.position;
-                        if (time_trial.phase() != TrialPhase::Countdown) {
+                        if (practice.phase() == PracticePhase::LeadInReplay) {
+                            const PracticeStepResult pres = practice.step_lead_in(rider, *world, weather, ride_mode, params);
+                            if (pres.lead_in_finished) {
+                                audio.play_countdown(true);
+                                show_toast(practice.is_section_drill() ? "TAKEOVER! GO!" : "RESUMED", 1.2);
+                            }
+                        } else if (practice.phase() == PracticePhase::Active) {
                             const DriveInput in = actions.sample(elapsed_ms, sim_ticks, params);
                             last_gas_held = in.gas;
                             last_brake_held = in.brake;
                             const double clock_sec = static_cast<double>(sim_ticks) * params.clock.physics_step;
                             const double now_ms = static_cast<double>(sim_ticks) * params.clock.step_ms;
                             move_cyclist(rider, in, params.clock.physics_step, false, clock_sec, now_ms, weather, ride_mode, true, *world, params);
+                            const PracticeStepResult pres = practice.step_active(prev_pos, rider, params.clock.step_ms);
+                            if (pres.section_finished) {
+                                audio.play_finish(pres.new_best);
+                                show_toast(pres.new_best ? "NEW PRACTICE BEST!" : "SECTION DONE! R:REPEAT", 2.5);
+                            }
+                        } else if (practice.phase() == PracticePhase::SectionFinished) {
+                            const DriveInput in = actions.sample(elapsed_ms, sim_ticks, params);
+                            last_gas_held = in.gas;
+                            last_brake_held = in.brake;
+                            const double clock_sec = static_cast<double>(sim_ticks) * params.clock.physics_step;
+                            const double now_ms = static_cast<double>(sim_ticks) * params.clock.step_ms;
+                            move_cyclist(rider, in, params.clock.physics_step, false, clock_sec, now_ms, weather, ride_mode, true, *world, params);
+                        } else {
+                            if (time_trial.phase() != TrialPhase::Countdown) {
+                                const DriveInput in = actions.sample(elapsed_ms, sim_ticks, params);
+                                last_gas_held = in.gas;
+                                last_brake_held = in.brake;
+                                const double clock_sec = static_cast<double>(sim_ticks) * params.clock.physics_step;
+                                const double now_ms = static_cast<double>(sim_ticks) * params.clock.step_ms;
+                                practice.record_pre_step(sim_ticks, clock_sec, now_ms, rider, in, practice_ctx);
+                                move_cyclist(rider, in, params.clock.physics_step, false, clock_sec, now_ms, weather, ride_mode, true, *world, params);
+                            }
+                            const TrialStepEvent tev = time_trial.step(prev_pos, rider, *world, params.clock.step_ms);
+                            handle_trial_event(tev);
                         }
-                        const TrialStepEvent tev = time_trial.step(prev_pos, rider, *world, params.clock.step_ms);
-                        handle_trial_event(tev);
                         accumulator -= params.clock.physics_step;
                         ++sim_ticks;
                     }
@@ -1732,7 +2107,13 @@ int main(int argc, char** argv) {
                 }
             }
 
-            std::optional<GhostPose> ghost_opt = ghost_enabled ? time_trial.current_ghost(*world) : std::nullopt;
+            const bool in_practice = (practice.phase() != PracticePhase::Off);
+            std::optional<GhostPose> ghost_opt;
+            if (in_practice && practice.phase() == PracticePhase::Active && ghost_enabled) {
+                ghost_opt = practice.practice_ghost(*world);
+            } else if (!in_practice && ghost_enabled) {
+                ghost_opt = time_trial.current_ghost(*world);
+            }
             const BikePaint cur_paint = find_bike_paint(paint_id);
             const float cur_paint_rgb[3] = {cur_paint.r, cur_paint.g, cur_paint.b};
             const bool apply_paint = (cur_paint.id != "classic");
@@ -1786,14 +2167,31 @@ int main(int argc, char** argv) {
                 hs.last_new_pb = time_trial.last_was_new_pb();
                 hs.ghost_enabled = ghost_enabled;
                 hs.ghost_active = ghost_opt.has_value();
-                if (ghost_enabled) hs.ghost_gap_m = time_trial.ghost_gap_meters(rider, *world);
+                if (ghost_enabled) {
+                    hs.ghost_gap_m = in_practice
+                        ? practice.practice_ghost_gap_m(rider, *world)
+                        : time_trial.ghost_gap_meters(rider, *world);
+                }
+                hs.practice_phase = practice.phase();
+                hs.practice_is_section = practice.is_section_drill();
+                hs.practice_lead_in_sec = practice.lead_in_remaining_sec();
+                hs.practice_elapsed_ms = practice.elapsed_ms();
+                hs.practice_stats = practice.stats();
+                hs.practice_entry_offset_sec = practice.entry_section_sec();
+                if (const auto* atk = practice.anchored_takeover_tick()) {
+                    hs.practice_entry_lean_deg = atk->lean * (180.0 / kPi);
+                }
                 hs.toast_text = toast_text;
                 hud_verts = build_game_hud(hs, pix_w, pix_h);
             }
 
             const bool ws_mode = (time_trial.phase() == TrialPhase::Workshop);
             const std::vector<RouteGate>* gate_ptr = nullptr;
-            if (ws_mode && !time_trial.workshop_gates().empty()) {
+            int active_gate_idx = ws_mode ? -1 : time_trial.next_gate();
+            if (in_practice && practice.is_section_drill() && !practice.practice_gates().empty()) {
+                gate_ptr = &practice.practice_gates();
+                active_gate_idx = 0;
+            } else if (ws_mode && !time_trial.workshop_gates().empty()) {
                 gate_ptr = &time_trial.workshop_gates();
             } else if ((time_trial.phase() == TrialPhase::Countdown || time_trial.phase() == TrialPhase::Racing) &&
                        !time_trial.active_route().gates.empty()) {
@@ -1807,7 +2205,7 @@ int main(int argc, char** argv) {
                 cam, rider, is_rain, time_sec, ext_inst.visible ? &ext_inst : nullptr, capture_path, profile_mode,
                 ghost_opt.has_value() ? &(*ghost_opt) : nullptr,
                 gate_ptr,
-                ws_mode ? -1 : time_trial.next_gate(),
+                active_gate_idx,
                 ws_mode,
                 hud_verts.empty() ? nullptr : &hud_verts,
                 apply_paint ? cur_paint_rgb : nullptr);

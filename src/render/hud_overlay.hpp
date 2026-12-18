@@ -1,5 +1,6 @@
 #pragma once
 
+#include "race/practice_session.hpp"
 #include "race/time_trial.hpp"
 #include "sim/bike_build.hpp"
 #include "sim/params.hpp"
@@ -86,6 +87,15 @@ struct HudState {
     bool ghost_enabled = true;
     bool ghost_active = false;
     std::optional<double> ghost_gap_m;
+
+    PracticePhase practice_phase = PracticePhase::Off;
+    bool practice_is_section = false;
+    double practice_lead_in_sec = 0.0;
+    double practice_elapsed_ms = 0.0;
+    PracticeSectionStats practice_stats;
+    double practice_entry_offset_sec = 0.0;
+    double practice_entry_lean_deg = 0.0;
+
     std::string toast_text;
 };
 

@@ -1,10 +1,10 @@
 # FORZERO 二代开发计划
 
-**当前进度 · P4 第一个可反复玩的版本已全部完成（Windows 核心，3 个独立提交：切片 1 `be9aa07` · 切片 2 `68cc1ff` · 切片 3 待本提交落盘）。** 完整闭环已就绪：自由骑行 → 路线工坊（`C`/`Shift+C` 落门与撤销，顺序保存 `custom-1`/`custom-2`…）→ 多路线库（`L` 选图/开跑/删除与 PB 显示）→ 预算装车车库（`Tab` 三页签：`PARTS` 五槽位 + 7 色车架实时涂装 + `Q/E` 分组预算与 `F5–F9` 预设；`TUNING` 零成本物理驾驶调校四预设 + 四参数双向滑条，中性严格对齐 P0；`AUDIO` 音量/静音/滑行棘轮音效/自定义 `assets/audio/*.wav` 扫描与试听/一键恢复默认）→ 检查门计时与实时 3D 青色影子车手（含前方/落后米数差与 `O` 开关）→ 一键零重载重试（`R`）→ `saves/profile.json` 全量持久化（地图、上次安全停驻位姿、装车、涂装、调校、影子、音频）与手柄全流程闭环（`Start`/`Back`/`LB`/`RB`/`D-Pad`/`A`/`B`/`Y`）。
+**当前进度 · P4 已全部完成（`be9aa07` · `68cc1ff` · `1b77362`），P5 深化驾驶 · 切片 1 已完成（待本提交落盘）。** P4 完整闭环与 P5 真实入弯状态单练均已落地：自由骑行 → 路线工坊（`C`/`Shift+C`）→ 多路线库（`L`）→ 预算装车/涂装/零成本驾驶调校/自定义音效车库（`Tab` 三页签）→ 检查门计时与 3D 青色影子 → `saves/profile.json` 持久化 → 手柄全流程闭环 → **P5 切片 1 滚动 30s 输入回溯与区间单练**（`Z` 快速回退 3.0s / `F3` 锚定 4.0s 入弯单练 / `F4`/`F2` 前后挪入弯点 / `R` 一键重练 / `Esc` 退出 / 手柄 `L3`/`R3`；0.8s 导引回放后比特级接管，单练影子 + 终点拱门，严格隔离正式 `records/`）。
 
 **首个可玩目标**　自由骑行时发现喜欢的弯，自己画条路线，按预算装车，跑计时，换个走线立即再来。先用一辆自行车把这段体验做完整。
 
-**下一步**　真人试玩 P4 完整闭环（键鼠/手柄手感、真实扬声器试听棘轮与 WAV 音效、HUD 密度与自制路线体验）；确认满意后可进入 **P5 深化驾驶**（真实入弯区间单练、按一代数据接入摩托车）。具备 macOS/iOS 与 Android SDK/真机环境后同步推进移动端验收。
+**下一步**　按一代数据推进 **P5 深化驾驶 · 切片 2（接入越野小摩托 `trail`）**（`../FORZERO-6/` 车辆/配件/动力/控制/技能/模型源码已定位）；另待真人试玩 P4 闭环与 P5 导引接管手感、真实手柄 `L3`/`R3` 与扬声器听感。具备 macOS/iOS 与 Android SDK/真机环境后同步推进移动端验收。
 
 [阶段安排](#分阶段迁移) · [技术选择](#纯-c-的范围) · [真机验收](#真机验收记录) · [玩法与内容](#玩法与内容) · [待定项](#留待开工后决定) · **[本轮拓展方向与原问题索引](DIRECTIONS.md)**
 
@@ -125,6 +125,15 @@
       - AMD Radeon 610M `1280×720` 雨：`$env:VK_LOADER_DRIVERS_SELECT='*amd*'; .\build\forzero_app.exe --verify-p4 --width=1280 --height=720 --weather=rain --no-audio --save-dir=build/p4-verify/saves-rain --capture-dir=build/p4-verify/rain`（通过：Run 1 `00:09.424` → Run 2 `00:07.386` `-2.039S NEW PB!`）；紧接 `--verify-three-maps` 回归通过（HK `153.7` / 伦敦 `113.6–129.3` / 粤海 `95.4–110.4 FPS`，全部 3 项恢复自检通过）。
   - **AI 画面检查**：检查 `build/p4-verify/day/{01-workshop-gates,02-timetrial-ghost,03-garage-hud}.png` 与 `rain/02-timetrial-ghost.png`：工坊绿/金检查门、计时青/红检查门、顶部计时与 PB/差值、右下角时速/耐力条与左侧预算车库抽屉文字清晰正立（已修复初版左上角超预算文案右溢并复验通过）。
   - **未测项**：SDL3 真实扬声器听感（自动验证使用 `--no-audio`）、真人连续手搓自制弯道路线及 `3-2-1-GO!` 倒计时体验、中文字体渲染（当前内置 HUD 为 5×7 ASCII 英文点阵）；以及 `02-timetrial-ghost.png` 拍摄时慢车影子在快车镜头后方未同框（待真人或慢速跟跑场景复核影子半透明观感）。
+- **P5 深化驾驶 · 切片 1（2026-12-18，P4 已提交至 `1b77362`）**：
+  - **纯 C++ 输入回溯与区间单练核心（零 SDL3 依赖，归入 `forzero_sim`）**：新增 `src/race/practice_session.{hpp,cpp}`，维护滚动 3,600 步（30 s @ 120 Hz）`DriveInput` 环形队列与每 30 步（0.25 s）`RiderSnapshot` 快照，上下文键（`campus|weather|mode|parts|tuning`）变化或切图自动清空；支持 `LeadInReplay`（0.8 s 原输入导引回放后比特级接管）、`Active` 与 `SectionFinished` 状态机，复用 `time_trial.hpp` 拱门穿越与影子插值，严格调用 `time_trial.enter_free_ride()` 隔离正式 `records/` PB。
+  - **HUD 与交互入口**：`src/render/hud_overlay.{hpp,cpp}` 新增顶部 `UNOFFICIAL` 单练导引/计时/结算横幅并更新左上角提示；`src/app/app_main.cpp` 接入 `Z`（快速回退 3.0 s / 0.8 s 导引回放后回自由骑行）、`F3`（锚定 4.0 s 入弯区间单练）、`F4`/`F2`（入弯点提前/延后 1.0 s）、`R`/`Y`（一键重练）、`Esc`/`B`（退出单练）及手柄 `L3`/`R3`（`LEFT_STICK`/`RIGHT_STICK`），同时新增 `--verify-p5-practice` 端到端校验（香港大坝柏油弯道 `make_starter_route` 路线、660 步 / 5.5 s 含循迹刹车）。
+  - **复现与验证结果**：
+    - 干净构建 `scripts/build.ps1 -Clean`（零警告，增量重建 `4.56s`）；`src/sim/*.{hpp,cpp}`、`src/race/*.{hpp,cpp}`、`src/render/hud_overlay.{hpp,cpp}` 零 SDL3 头文件检查通过。
+    - P0 回归：`.\build\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test`（10,930 步原生 `40.46 ms`，`maxPosErr <= 3.47e-13 m`，229,538 次查询 `max err=6.22e-15`）；`--verify-p4`（`1600×900` 晴）在仅调整 `run_p5_practice_verify` 脚本路径前已通过。
+    - `--verify-p5-practice` 双 GPU 实测（RTX 5070 Ti `1600×900` 雨天 & AMD Radeon(TM) 610M `1280×720` 雨天，均通过）：大坝沥青路面（`paved=true`）记录 660 步含真实倾角/刹车/避震状态；比特级接管 `tick=299 posErr=0.00e+00 spdErr=0.00e+00 leanErr=0.00e+00 suspErr=0.00e+00 | replayErr=0.000ms`；更优走线与 PB 隔离 `00:01.998 vs orig 00:03.000 (-1.002S) | official records untouched=true`；前移入弯点 `span 3.00s -> 3.50s (tick 299 -> 239)`；快速回退 `replayed 96 ticks -> seamless FreeRide (speed=40.74 km/h)`。
+  - **AI 画面目视检查**：查看 `build/p5-s1/rtx-rain/{01-practice-leadin,02-practice-active,03-practice-summary}.png`（`1600×900`）与 `build/p5-s1/610m-rain/02-practice-active.png`（`1280×720`）：车手与出口拱门均位于香港大坝柏油路面及石栏之间，`UNOFFICIAL` 顶部横幅、底部提示条与左上角状态卡在两种分辨率下均无重叠或裁切。已记录两项细微视觉现象：`01-practice-leadin` 近零倾角时显示 `LEAN -0 DEG`（`%+.0f` 负零格式），以及 `02-practice-active` 截图瞬间影子车手在快车后方 `+4.6M` 处未入画。
+  - **未测项**：真人体验 0.8 s 导引到接管的瞬时手感、真实手柄 `L3`/`R3` 操作、真实扬声器听感与 iOS/Android 真机验证。
 
 ## 分阶段迁移
 

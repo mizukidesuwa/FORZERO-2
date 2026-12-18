@@ -201,12 +201,95 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
         if (!bud.valid) bstr += " " + bud.violation;
         hb.add_text(px + 12.0f * ui, py + 31.0f * ui, 1.45f * ui, bstr, bud.valid ? accent_green : accent_red);
 
-        hb.add_text(px + 12.0f * ui, py + 53.0f * ui, 1.2f * ui,
-                    "1-3:MAP C:GATE TAB:GAR L:ROUTES O:GHOST", dim);
+        hb.add_text(px + 12.0f * ui, py + 53.0f * ui, 1.15f * ui,
+                    "1-3:MAP C:GATE TAB:GAR L:RTE Z:RWD F3:DRILL", dim);
     }
 
-    // 2. Top-center active mode banner
-    if (st.trial_phase == TrialPhase::Workshop) {
+    // 2. Top-center active mode banner (Practice takes precedence over Trial; mutually exclusive)
+    if (st.practice_phase == PracticePhase::LeadInReplay) {
+        const float pw = 368.0f * ui;
+        const float ph = 92.0f * ui;
+        const float bx = (width - pw) * 0.5f;
+        hb.add_rect(bx, 14.0f * ui, pw, ph, panel_bg);
+        hb.add_rect(bx, 14.0f * ui, pw, 4.0f * ui, accent_gold);
+
+        const std::string hdr = st.practice_is_section
+            ? "PRACTICE LEAD-IN (UNOFFICIAL)"
+            : "REWIND LEAD-IN";
+        hb.add_text((width - hb.measure_text(1.45f * ui, hdr)) * 0.5f, 24.0f * ui, 1.45f * ui, hdr, accent_gold);
+
+        char tbuf[48];
+        std::snprintf(tbuf, sizeof(tbuf), "TAKEOVER IN %.1fS", std::max(0.0, st.practice_lead_in_sec));
+        hb.add_text((width - hb.measure_text(2.2f * ui, tbuf)) * 0.5f, 46.0f * ui, 2.2f * ui, tbuf, white);
+
+        char ebuf[80];
+        if (st.practice_is_section) {
+            std::snprintf(ebuf, sizeof(ebuf), "ENTRY %.1f KM/H  LEAN %+.0f DEG  SPAN %.1fS",
+                          st.practice_stats.entry_speed_kmh, st.practice_entry_lean_deg, st.practice_entry_offset_sec);
+        } else {
+            std::snprintf(ebuf, sizeof(ebuf), "ENTRY %.1f KM/H  LEAN %+.0f DEG",
+                          st.practice_stats.entry_speed_kmh, st.practice_entry_lean_deg);
+        }
+        hb.add_text((width - hb.measure_text(1.25f * ui, ebuf)) * 0.5f, 76.0f * ui, 1.25f * ui, ebuf, accent_cyan);
+    } else if (st.practice_phase == PracticePhase::Active) {
+        const float pw = 398.0f * ui;
+        const float ph = 104.0f * ui;
+        const float bx = (width - pw) * 0.5f;
+        hb.add_rect(bx, 14.0f * ui, pw, ph, panel_bg);
+        hb.add_rect(bx, 14.0f * ui, pw, 4.0f * ui, accent_gold);
+
+        const std::string badge = "PRACTICE DRILL (UNOFFICIAL)";
+        hb.add_text((width - hb.measure_text(1.25f * ui, badge)) * 0.5f, 22.0f * ui, 1.25f * ui, badge, accent_gold);
+
+        const std::string tstr = format_race_time(st.practice_elapsed_ms);
+        hb.add_text((width - hb.measure_text(2.5f * ui, tstr)) * 0.5f, 38.0f * ui, 2.5f * ui, tstr, white);
+
+        std::string left_info = "ORIG " + format_race_time(st.practice_stats.orig_section_ms);
+        if (st.practice_stats.best_ms.has_value()) {
+            left_info += "  BEST " + format_race_time(*st.practice_stats.best_ms);
+        }
+        hb.add_text(bx + 12.0f * ui, 66.0f * ui, 1.25f * ui, left_info, dim);
+
+        if (st.ghost_gap_m.has_value()) {
+            char gbuf[32];
+            std::snprintf(gbuf, sizeof(gbuf), "GHOST %+.1fM", *st.ghost_gap_m);
+            const HudColor gcol = (*st.ghost_gap_m >= 0.0) ? accent_green : accent_gold;
+            hb.add_text(bx + pw - hb.measure_text(1.3f * ui, gbuf) - 12.0f * ui, 66.0f * ui, 1.3f * ui, gbuf, gcol);
+        }
+        const std::string hint = "R:REPEAT  F4:-1S EARLIER  F2:+1S  ESC:EXIT";
+        hb.add_text((width - hb.measure_text(1.2f * ui, hint)) * 0.5f, 88.0f * ui, 1.2f * ui, hint, accent_cyan);
+    } else if (st.practice_phase == PracticePhase::SectionFinished) {
+        const float pw = 420.0f * ui;
+        const float ph = 126.0f * ui;
+        const float bx = (width - pw) * 0.5f;
+        const float by = height * 0.14f;
+        hb.add_rect(bx, by, pw, ph, panel_bg);
+        hb.add_rect(bx, by, pw, 4.0f * ui, st.practice_stats.new_best ? accent_green : accent_gold);
+
+        const std::string hdr = st.practice_stats.new_best
+            ? "NEW PRACTICE BEST! (UNOFFICIAL)"
+            : "PRACTICE COMPLETE (UNOFFICIAL)";
+        hb.add_text((width - hb.measure_text(1.65f * ui, hdr)) * 0.5f, by + 12.0f * ui, 1.65f * ui,
+                    hdr, st.practice_stats.new_best ? accent_green : accent_gold);
+
+        const std::string ft = format_race_time(st.practice_stats.section_ms);
+        hb.add_text((width - hb.measure_text(3.0f * ui, ft)) * 0.5f, by + 34.0f * ui, 3.0f * ui, ft, white);
+
+        const double vs_orig = st.practice_stats.section_ms - st.practice_stats.orig_section_ms;
+        const std::string dstr = "VS ORIG " + format_delta_time(vs_orig);
+        hb.add_text((width - hb.measure_text(1.45f * ui, dstr)) * 0.5f, by + 64.0f * ui, 1.45f * ui,
+                    dstr, vs_orig <= 0.0 ? accent_green : accent_red);
+
+        char spbuf[80];
+        std::snprintf(spbuf, sizeof(spbuf), "ENTRY %.1f  APEX %.1f  EXIT %.1f KM/H",
+                      st.practice_stats.entry_speed_kmh,
+                      st.practice_stats.min_apex_kmh,
+                      st.practice_stats.exit_speed_kmh);
+        hb.add_text((width - hb.measure_text(1.3f * ui, spbuf)) * 0.5f, by + 86.0f * ui, 1.3f * ui, spbuf, accent_cyan);
+
+        const std::string hint = "R:REPEAT  F4:EARLIER  ESC:FREE RIDE";
+        hb.add_text((width - hb.measure_text(1.25f * ui, hint)) * 0.5f, by + 106.0f * ui, 1.25f * ui, hint, dim);
+    } else if (st.trial_phase == TrialPhase::Workshop) {
         const std::string txt = "WORKSHOP: " + std::to_string(st.workshop_gate_count) +
                                 " GATES | C:DROP SHIFT+C:UNDO ENTER:START";
         const float s = 1.65f * ui;

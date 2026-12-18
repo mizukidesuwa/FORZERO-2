@@ -18,6 +18,7 @@ add_library(forzero_sim STATIC
     src/sim/bike_build.cpp
     src/race/time_trial.cpp
     src/race/player_profile.cpp
+    src/race/practice_session.cpp
     src/world/map_world_query.cpp
     src/render/mesh_pack.cpp
     src/render/hud_overlay.cpp
