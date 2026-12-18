@@ -152,6 +152,46 @@ CustomRoute make_starter_route(MapWorldQuery& world, const SimParams& params) {
             {-168.16, -118.59, 1.1278},
         });
     }
+    if (world.campus() == "shunde") {
+        return build_from_specs("qingyun-sprint", "QINGYUN SPRINT", 5.5, {
+            {   0.00,   0.00, -3.1324},
+            { -41.96,   9.99,  2.3839},
+            { -75.11,  45.98,  2.6552},
+            {-110.02,  80.60,  2.0998},
+        });
+    }
+    if (world.campus() == "shunde2") {
+        return build_from_specs("qiai-sprint", "QIAI LAKE SPRINT", 5.5, {
+            {  0.03, -14.30, -3.1388},
+            {-42.00,  -5.91,  1.9575},
+            {-76.85,  27.61,  2.5797},
+            {-90.82,  74.11,  1.5846},
+        });
+    }
+    if (world.campus() == "gdut") {
+        return build_from_specs("gdut-sprint", "GDUT CAMPUS RUN", 5.8, {
+            {381.60, 577.60, -1.5708},
+            {381.60, 532.60, -1.5708},
+            {381.60, 482.60, -1.5708},
+            {381.60, 432.60, -1.5708},
+        });
+    }
+    if (world.campus() == "zzu") {
+        return build_from_specs("zzu-sprint", "ZZU CAMPUS RUN", 5.8, {
+            {46.37, 987.06, -1.5416},
+            {47.68, 942.08, -1.5416},
+            {49.14, 892.10, -1.5416},
+            {50.61, 842.12, -1.5416},
+        });
+    }
+    if (world.campus() == "whut") {
+        return build_from_specs("whut-sprint", "WHUT CAMPUS RUN", 5.8, {
+            {-852.00,  79.37, 0.2018},
+            {-807.91,  88.34, 0.1821},
+            {-758.57,  96.42, 0.1614},
+            {-709.22, 104.46, 0.1614},
+        });
+    }
     return build_from_specs("wenshan-sprint", "WENSHAN SPRINT", 5.8, {
         {104.40, -0.20, 2.8548},
         { 60.72, 10.69, 2.9474},

@@ -36,6 +36,13 @@ struct HudRouteItem {
     std::optional<double> pb_ms;
 };
 
+struct HudMapItem {
+    std::string id;
+    std::string label;
+    int key_num = 1;
+    bool active = false;
+};
+
 struct HudState {
     bool visible = true;
     std::string map_label;
@@ -77,6 +84,10 @@ struct HudState {
     bool routes_open = false;
     int route_cursor = 0;
     std::vector<HudRouteItem> route_items;
+
+    bool maps_open = false;
+    int map_cursor = 0;
+    std::vector<HudMapItem> map_items;
 
     TrialPhase trial_phase = TrialPhase::FreeRide;
     std::string route_name;

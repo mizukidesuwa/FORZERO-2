@@ -204,7 +204,7 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
         hb.add_text(px + 12.0f * ui, py + 31.0f * ui, 1.45f * ui, bstr, bud.valid ? accent_green : accent_red);
 
         hb.add_text(px + 12.0f * ui, py + 53.0f * ui, 1.15f * ui,
-                    "1-3:MAP F1:VEH C:GATE TAB:GAR L:RTE Z/F3", dim);
+                    "1-8:MAP N:MAPS F1:VEH TAB:GAR L:RTE", dim);
     }
 
     // 2. Top-center active mode banner (Practice takes precedence over Trial; mutually exclusive)
@@ -658,6 +658,39 @@ std::vector<HudVertex> build_game_hud(const HudState& st, int width, int height)
         hb.add_rect(px + 12.0f * ui, py + ph - 36.0f * ui, pw - 24.0f * ui, 1.0f * ui, bar_bg);
         hb.add_text(px + 14.0f * ui, py + ph - 24.0f * ui, 1.2f * ui,
                     "UP/DN:SEL  ENTER:RACE  DEL:DEL  L/ESC:CLOSE", dim);
+    }
+
+    // 6. Map Selector Overlay (N)
+    if (st.maps_open) {
+        const float pw = 340.0f * ui;
+        const int show_count = std::max(1, static_cast<int>(st.map_items.size()));
+        const float ph = (112.0f + static_cast<float>(show_count) * 30.0f) * ui;
+        const float px = static_cast<float>(width) - pw - 18.0f * ui;
+        const float py = 106.0f * ui;
+        hb.add_rect(px, py, pw, ph, {0.03f, 0.06f, 0.10f, 0.91f});
+        hb.add_rect(px, py, pw, 4.0f * ui, accent_cyan);
+
+        hb.add_text(px + 14.0f * ui, py + 14.0f * ui, 2.0f * ui, "MAP SELECT", white);
+        hb.add_text(px + 14.0f * ui, py + 38.0f * ui, 1.25f * ui,
+                    "ACTIVE: " + to_upper(st.map_label), accent_green);
+
+        const int total = static_cast<int>(st.map_items.size());
+        const int cur = (total > 0) ? std::clamp(st.map_cursor, 0, total - 1) : 0;
+        for (int i = 0; i < total; ++i) {
+            const auto& item = st.map_items[static_cast<std::size_t>(i)];
+            const float ry = py + 62.0f * ui + static_cast<float>(i) * 30.0f * ui;
+            const bool sel = (i == cur);
+            if (sel) hb.add_rect(px + 8.0f * ui, ry - 4.0f * ui, pw - 16.0f * ui, 24.0f * ui, {0.14f, 0.34f, 0.44f, 0.78f});
+            const std::string label = (sel ? "> " : "  ") +
+                                      std::string("[") + std::to_string(item.key_num) + "] " +
+                                      (item.active ? "* " : "  ") +
+                                      to_upper(item.label);
+            const HudColor col = item.active ? accent_green : (sel ? accent_gold : white);
+            hb.add_text(px + 12.0f * ui, ry + 2.0f * ui, 1.45f * ui, label, col);
+        }
+        hb.add_rect(px + 12.0f * ui, py + ph - 36.0f * ui, pw - 24.0f * ui, 1.0f * ui, bar_bg);
+        hb.add_text(px + 14.0f * ui, py + ph - 24.0f * ui, 1.15f * ui,
+                    "UP/DN:SEL ENT:GO 1-8:QUICK N/ESC:CLOSE", dim);
     }
 
     return std::vector<HudVertex>(hb.vertices().begin(), hb.vertices().end());

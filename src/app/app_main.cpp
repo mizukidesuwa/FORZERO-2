@@ -94,6 +94,11 @@ std::vector<MapDescriptor> build_map_catalog() {
         {"tai-tam-tuk", "HK Tai Tam Dam", "assets/maps/tai-tam-tuk/scene.fzmesh", "assets/maps/tai-tam-tuk/world.fzwq"},
         {"bloomsbury", "London UCL", "assets/maps/bloomsbury/scene.fzmesh", "assets/maps/bloomsbury/world.fzwq"},
         {"yuehai", "SZU Yuehai", "assets/maps/yuehai/scene.fzmesh", "assets/maps/yuehai/world.fzwq"},
+        {"shunde", "Shunde Shunfeng", "assets/maps/shunde/scene.fzmesh", "assets/maps/shunde/world.fzwq"},
+        {"shunde2", "Qiai Lake Ridge", "assets/maps/shunde2/scene.fzmesh", "assets/maps/shunde2/world.fzwq"},
+        {"gdut", "GDUT University Town", "assets/maps/gdut/scene.fzmesh", "assets/maps/gdut/world.fzwq"},
+        {"zzu", "ZZU Main Campus", "assets/maps/zzu/scene.fzmesh", "assets/maps/zzu/world.fzwq"},
+        {"whut", "WHUT Nanhu Campus", "assets/maps/whut/scene.fzmesh", "assets/maps/whut/world.fzwq"},
     };
 }
 
@@ -107,6 +112,11 @@ const MapDescriptor* find_map_desc(const std::vector<MapDescriptor>& catalog, co
 std::string short_map_label(const std::string& id) {
     if (id == "bloomsbury") return "LONDON UCL";
     if (id == "yuehai") return "SZU YUEHAI";
+    if (id == "shunde") return "SHUNDE PARK";
+    if (id == "shunde2") return "QIAI LAKE";
+    if (id == "gdut") return "GDUT CAMPUS";
+    if (id == "zzu") return "ZZU CAMPUS";
+    if (id == "whut") return "WHUT CAMPUS";
     return "HK TAI TAM";
 }
 
@@ -1457,6 +1467,222 @@ int run_p5_trail_verify(
     return 0;
 }
 
+int run_eight_maps_verify(
+    const std::vector<MapDescriptor>& catalog,
+    const SimParams& params,
+    GpuRenderer& renderer,
+    SDL_Window* window,
+    std::unique_ptr<MapWorldQuery>& active_world,
+    bool is_rain,
+    const std::string& capture_dir,
+    int init_w,
+    int init_h) {
+    using Clock = std::chrono::steady_clock;
+    const WeatherParams& weather = params.weather_for(is_rain ? "rain" : "day");
+    RideCamera camera;
+    Rider rider;
+    BikeParts stock_parts;
+    if (!capture_dir.empty()) {
+        fs::create_directories(capture_dir);
+    }
+
+    auto pump_quit = [&]() {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_EVENT_QUIT) return false;
+        }
+        return true;
+    };
+
+    auto make_hud_verts = [&](const MapWorldQuery& w, const Rider& r, VehicleId veh, int pw, int ph, bool show_maps_overlay) {
+        HudState hs;
+        hs.visible = true;
+        hs.map_label = short_map_label(w.campus());
+        hs.is_rain = is_rain;
+        hs.ride_mode = RideMode::Standard;
+        hs.speed_kmh = r.speed * 3.6;
+        hs.energy01 = r.energy;
+        hs.vehicle = veh;
+        hs.gear = r.gear;
+        hs.rpm = r.rpm;
+        hs.maps_open = show_maps_overlay;
+        if (show_maps_overlay) {
+            for (std::size_t i = 0; i < catalog.size(); ++i) {
+                const bool act = (catalog[i].id == w.campus());
+                if (act) hs.map_cursor = static_cast<int>(i);
+                hs.map_items.push_back({catalog[i].id, short_map_label(catalog[i].id), static_cast<int>(i + 1), act});
+            }
+        }
+        return build_game_hud(hs, pw, ph);
+    };
+
+    const std::vector<std::string> tour = {
+        "tai-tam-tuk", "shunde", "shunde2", "gdut", "zzu", "whut", "bloomsbury", "yuehai", "shunde"
+    };
+    const auto is_new_map = [](const std::string& id) {
+        return id == "shunde" || id == "shunde2" || id == "gdut" || id == "zzu" || id == "whut";
+    };
+
+    double first_shunde_ws = -1.0;
+    double final_shunde_ws = -1.0;
+    double peak_ws_overall = 0.0;
+
+    for (std::size_t hop = 0; hop < tour.size(); ++hop) {
+        if (!pump_quit()) break;
+        const std::string& dst_id = tour[hop];
+        double read_ms = 0.0, decode_ms = 0.0, upload_ms = 0.0;
+
+        if (active_world->campus() != dst_id) {
+            const MapDescriptor* desc = find_map_desc(catalog, dst_id);
+            if (!desc) throw std::runtime_error("Unknown map id in tour: " + dst_id);
+            MapAsyncLoader loader;
+            loader.start(*desc, params.flyover_clearance);
+            while (loader.state() == AsyncLoadState::Loading) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if (loader.state() != AsyncLoadState::Ready) {
+                throw std::runtime_error("Async load failed for " + dst_id + ": " + loader.error());
+            }
+            auto bundle = loader.take_ready();
+            read_ms = bundle->read_ms;
+            decode_ms = bundle->decode_ms;
+            upload_ms = renderer.replace_map_meshes(bundle->mesh, false);
+            active_world = std::move(bundle->world);
+            bundle.reset();
+        }
+
+        // 1. Spawn & elevation check
+        spawn_rider_on_map(rider, camera, params, *active_world, "", stock_parts, {}, VehicleId::Bike);
+        const double sx = rider.position.x, sz = rider.position.z;
+        const double sy = active_world->ride_elevation(sx, sz);
+        if (!std::isfinite(sy) || !active_world->safe_to_ride(sx, sz, false, false)) {
+            throw std::runtime_error("Spawn unsafe or non-finite on " + dst_id);
+        }
+        const std::string spawn_surf = active_world->surface_kind_at(sx, sz, false, false);
+        if (spawn_surf != "paved") {
+            throw std::runtime_error("Spawn not paved on " + dst_id + ": " + spawn_surf);
+        }
+
+        // 2. Starter route verification
+        const CustomRoute starter = make_starter_route(*active_world, params);
+        if (starter.gates.size() < 3) {
+            throw std::runtime_error("Starter route has < 3 gates on " + dst_id);
+        }
+        for (std::size_t gi = 0; gi < starter.gates.size(); ++gi) {
+            const auto& g = starter.gates[gi];
+            if (!active_world->safe_to_ride(g.pos.x, g.pos.z, false, false)) {
+                throw std::runtime_error("Starter gate " + std::to_string(gi) + " unsafe on " + dst_id);
+            }
+            const std::string gs = active_world->surface_kind_at(g.pos.x, g.pos.z, false, false);
+            if (gs != "paved") {
+                throw std::runtime_error("Starter gate " + std::to_string(gi) + " not paved on " + dst_id + ": " + gs);
+            }
+        }
+
+        // 3. 240-tick (2.0s) Bike ride check
+        DriveInput gas;
+        gas.gas = true;
+        gas.gas_pressure = 1.0;
+        const Vec3 p0 = rider.position;
+        for (int t = 0; t < 240; ++t) {
+            move_cyclist(rider, gas, params.clock.physics_step, false,
+                         static_cast<double>(t) * params.clock.physics_step,
+                         static_cast<double>(t) * params.clock.step_ms,
+                         weather, RideMode::Standard, true, *active_world, params);
+        }
+        const double bike_moved = std::hypot(rider.position.x - p0.x, rider.position.z - p0.z);
+        if (!std::isfinite(rider.position.x) || !std::isfinite(rider.position.y) || !std::isfinite(rider.position.z) ||
+            rider.position.y < -10.0 || bike_moved < 5.0) {
+            throw std::runtime_error("Bike 240-tick check failed on " + dst_id + " moved=" + std::to_string(bike_moved));
+        }
+
+        // 4. Optional Trail check on shunde2 and whut
+        double trail_moved = -1.0;
+        if ((dst_id == "shunde2" || dst_id == "whut") && hop < 8 && renderer.has_vehicle_pack(VehicleId::Trail)) {
+            Rider tr;
+            RideCamera tc;
+            spawn_rider_on_map(tr, tc, params, *active_world, "", stock_parts, {}, VehicleId::Trail);
+            const Vec3 tp0 = tr.position;
+            for (int t = 0; t < 240; ++t) {
+                move_cyclist(tr, gas, params.clock.physics_step, false,
+                             static_cast<double>(t) * params.clock.physics_step,
+                             static_cast<double>(t) * params.clock.step_ms,
+                             weather, RideMode::Standard, true, *active_world, params);
+            }
+            trail_moved = std::hypot(tr.position.x - tp0.x, tr.position.z - tp0.z);
+            if (!std::isfinite(tr.position.y) || tr.position.y < -10.0 || trail_moved < 5.0) {
+                throw std::runtime_error("Trail 240-tick check failed on " + dst_id + " moved=" + std::to_string(trail_moved));
+            }
+        }
+
+        // 5. Render 16 settled frames & capture new-map BMPs (+ Map Selector HUD on final shunde hop)
+        int pw = init_w, ph = init_h;
+        SDL_GetWindowSizeInPixels(window, &pw, &ph);
+        const double aspect = (ph > 0) ? (static_cast<double>(pw) / static_cast<double>(ph)) : (16.0 / 9.0);
+        camera.reset();
+        std::vector<double> dt_ms;
+        auto prev_t = Clock::now();
+        int valid = 0;
+        const bool is_return_shunde = (hop == 8 && dst_id == "shunde");
+        const bool want_cap = !capture_dir.empty() && ((is_new_map(dst_id) && hop < 8) || is_return_shunde);
+        const std::string cap_name = is_return_shunde ? "p6_map_selector.bmp" : ("p6_" + dst_id + ".bmp");
+        for (int f = 0; f < 16; ++f) {
+            if (!pump_quit()) break;
+            const CameraFrame& cam = camera.update_third_person(rider, *active_world, aspect, 1.0 / 60.0);
+            const auto hv = make_hud_verts(*active_world, rider, VehicleId::Bike, pw, ph, is_return_shunde);
+            std::string cap_path;
+            if (want_cap && f == 14) {
+                cap_path = (fs::path(capture_dir) / cap_name).string();
+            }
+            const FrameGpuStats st = renderer.render_frame(
+                cam, rider, is_rain, 1.0 + f * (1.0 / 60.0), nullptr, cap_path, GpuProfileMode::Off,
+                nullptr, nullptr, -1, false, hv.empty() ? nullptr : &hv, nullptr);
+            const auto now = Clock::now();
+            if (st.rendered) {
+                ++valid;
+                if (f >= 4 && cap_path.empty()) {
+                    dt_ms.push_back(std::chrono::duration<double, std::milli>(now - prev_t).count());
+                }
+            }
+            prev_t = now;
+        }
+        const double mean_ms = dt_ms.empty() ? 0.0
+            : (std::accumulate(dt_ms.begin(), dt_ms.end(), 0.0) / static_cast<double>(dt_ms.size()));
+        const double fps = (mean_ms > 1e-4) ? (1000.0 / mean_ms) : 0.0;
+        const ProcessMemoryStats mem = query_process_memory();
+        peak_ws_overall = std::max(peak_ws_overall, mem.peak_working_set_mb);
+        if (hop == 1 && dst_id == "shunde") first_shunde_ws = mem.working_set_mb;
+        if (is_return_shunde) final_shunde_ws = mem.working_set_mb;
+        const double gpu_mb = static_cast<double>(renderer.gpu_static_mesh_bytes()) / (1024.0 * 1024.0);
+
+        std::cout << "[P6-MAP] hop=" << (hop + 1) << "/" << tour.size() << " "
+                  << std::left << std::setw(12) << dst_id << std::right << std::fixed
+                  << " valid=" << valid
+                  << " bike=" << std::setprecision(1) << bike_moved << "m";
+        if (trail_moved >= 0.0) std::cout << " trail=" << trail_moved << "m";
+        std::cout << " gates=" << starter.gates.size()
+                  << " fps=" << fps
+                  << " ms=" << std::setprecision(2) << mean_ms
+                  << " | r=" << std::setprecision(1) << read_ms
+                  << " d=" << decode_ms
+                  << " u=" << upload_ms << "ms"
+                  << " | ws=" << mem.working_set_mb
+                  << " peak=" << mem.peak_working_set_mb
+                  << " gpu=" << gpu_mb << "MiB"
+                  << (want_cap ? (" | shot=" + cap_name) : "") << "\n";
+        if (valid < 10) {
+            throw std::runtime_error("Too few valid frames rendered on " + dst_id);
+        }
+    }
+
+    const double ws_delta = (first_shunde_ws >= 0.0 && final_shunde_ws >= 0.0)
+        ? (final_shunde_ws - first_shunde_ws) : 0.0;
+    std::cout << "[VERIFY-EIGHT-MAPS] PASS | hops=" << tour.size()
+              << " peakWS=" << std::fixed << std::setprecision(1) << peak_ws_overall << "MiB"
+              << " shundeReturnDelta=" << std::showpos << ws_delta << std::noshowpos << "MiB\n";
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1480,6 +1706,7 @@ int main(int argc, char** argv) {
         bool start_fullscreen = false;
         bool verify_collision = false;
         bool verify_three_maps = false;
+        bool verify_eight_maps = false;
         bool verify_p4 = false;
         bool verify_p5_practice = false;
         bool verify_p5_trail = false;
@@ -1526,6 +1753,7 @@ int main(int argc, char** argv) {
             else if (arg == "--fullscreen") start_fullscreen = true;
             else if (arg == "--verify-collision") verify_collision = true;
             else if (arg == "--verify-three-maps") verify_three_maps = true;
+            else if (arg == "--verify-eight-maps") verify_eight_maps = true;
             else if (arg == "--verify-p4") verify_p4 = true;
             else if (arg == "--verify-p5-practice") verify_p5_practice = true;
             else if (arg == "--verify-p5-trail") verify_p5_trail = true;
@@ -1543,7 +1771,7 @@ int main(int argc, char** argv) {
 
         const auto catalog = build_map_catalog();
         const bool interactive_profile =
-            script_inputs_path.empty() && !verify_collision && !verify_three_maps && !verify_p4 &&
+            script_inputs_path.empty() && !verify_collision && !verify_three_maps && !verify_eight_maps && !verify_p4 &&
             !verify_p5_practice && !verify_p5_trail && exit_after_frames < 0 && exit_after_ticks < 0;
         const std::string profile_path = (fs::path(save_dir) / "profile.json").string();
         PlayerProfile profile;
@@ -1628,6 +1856,16 @@ int main(int argc, char** argv) {
             return rc;
         }
 
+        if (verify_eight_maps) {
+            const int rc = run_eight_maps_verify(
+                catalog, params, renderer, window, world, (weather_name == "rain"),
+                capture_dir, init_w, init_h);
+            renderer.shutdown();
+            SDL_DestroyWindow(window);
+            SDL_Quit();
+            return rc;
+        }
+
         if (verify_p4) {
             const int rc = run_p4_verify(
                 params, *world, renderer, window, (weather_name == "rain"),
@@ -1689,6 +1927,8 @@ int main(int argc, char** argv) {
         bool routes_open = false;
         int route_cursor = 0;
         std::vector<RouteLibraryEntry> route_entries;
+        bool maps_open = false;
+        int map_cursor = 0;
         bool hud_visible = true;
         std::string toast_text;
         double toast_timer = 0.0;
@@ -1927,11 +2167,25 @@ int main(int argc, char** argv) {
             // Shared UI helpers used by both keyboard and SDL_Gamepad
             auto ui_toggle_garage = [&]() {
                 garage_open = !garage_open;
-                if (garage_open) { routes_open = false; actions.release_all(); }
+                if (garage_open) { routes_open = false; maps_open = false; actions.release_all(); }
             };
             auto ui_toggle_routes = [&]() {
                 routes_open = !routes_open;
-                if (routes_open) { garage_open = false; actions.release_all(); refresh_route_list(); }
+                if (routes_open) { garage_open = false; maps_open = false; actions.release_all(); refresh_route_list(); }
+            };
+            auto ui_toggle_maps = [&]() {
+                maps_open = !maps_open;
+                if (maps_open) {
+                    garage_open = false;
+                    routes_open = false;
+                    actions.release_all();
+                    for (std::size_t i = 0; i < catalog.size(); ++i) {
+                        if (catalog[i].id == world->campus()) {
+                            map_cursor = static_cast<int>(i);
+                            break;
+                        }
+                    }
+                }
             };
             auto ui_start_selected_route = [&]() {
                 if (route_entries.empty()) return;
@@ -2118,7 +2372,8 @@ int main(int argc, char** argv) {
                         garage_tab = (garage_tab + (btn == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER ? 1 : 2)) % 3;
                         consumed_by_ui = true;
                     } else if (btn == SDL_GAMEPAD_BUTTON_DPAD_UP) {
-                        if (routes_open && !route_entries.empty()) route_cursor = (route_cursor + static_cast<int>(route_entries.size()) - 1) % static_cast<int>(route_entries.size());
+                        if (maps_open && !catalog.empty()) map_cursor = (map_cursor + static_cast<int>(catalog.size()) - 1) % static_cast<int>(catalog.size());
+                        else if (routes_open && !route_entries.empty()) route_cursor = (route_cursor + static_cast<int>(route_entries.size()) - 1) % static_cast<int>(route_entries.size());
                         else if (garage_open) ui_garage_nav(-1);
                         else {
                             if (time_trial.drop_gate(rider.position, rider.heading, *world, 10.0))
@@ -2127,28 +2382,34 @@ int main(int argc, char** argv) {
                         }
                         consumed_by_ui = true;
                     } else if (btn == SDL_GAMEPAD_BUTTON_DPAD_DOWN) {
-                        if (routes_open && !route_entries.empty()) route_cursor = (route_cursor + 1) % static_cast<int>(route_entries.size());
+                        if (maps_open && !catalog.empty()) map_cursor = (map_cursor + 1) % static_cast<int>(catalog.size());
+                        else if (routes_open && !route_entries.empty()) route_cursor = (route_cursor + 1) % static_cast<int>(route_entries.size());
                         else if (garage_open) ui_garage_nav(1);
                         else if (time_trial.undo_gate()) show_toast("GATE UNDONE");
                         consumed_by_ui = true;
                     } else if (btn == SDL_GAMEPAD_BUTTON_DPAD_LEFT) {
                         if (garage_open) ui_garage_adjust(-1);
-                        else if (!routes_open) { is_rain = !is_rain; persist_profile(); }
+                        else if (!routes_open && !maps_open) { is_rain = !is_rain; persist_profile(); }
                         consumed_by_ui = true;
                     } else if (btn == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
                         if (garage_open) ui_garage_adjust(1);
-                        else if (!routes_open) {
+                        else if (!routes_open && !maps_open) {
                             ride_mode = (ride_mode == RideMode::Standard) ? RideMode::Advanced
                                       : (ride_mode == RideMode::Advanced) ? RideMode::Pro : RideMode::Standard;
                             persist_profile();
                         }
                         consumed_by_ui = true;
                     } else if (btn == SDL_GAMEPAD_BUTTON_SOUTH) {
-                        if (routes_open) { ui_start_selected_route(); consumed_by_ui = true; }
+                        if (maps_open && !catalog.empty()) {
+                            request_map_switch(catalog[static_cast<std::size_t>(map_cursor)].id);
+                            maps_open = false;
+                            consumed_by_ui = true;
+                        } else if (routes_open) { ui_start_selected_route(); consumed_by_ui = true; }
                         else if (garage_open && garage_tab == 2) { ui_garage_action(); consumed_by_ui = true; }
                         else if (time_trial.phase() == TrialPhase::Workshop) { ui_enter_race_or_finish_ws(); consumed_by_ui = true; }
                     } else if (btn == SDL_GAMEPAD_BUTTON_EAST) {
-                        if (garage_open) { garage_open = false; consumed_by_ui = true; }
+                        if (maps_open) { maps_open = false; consumed_by_ui = true; }
+                        else if (garage_open) { garage_open = false; consumed_by_ui = true; }
                         else if (routes_open) { routes_open = false; consumed_by_ui = true; }
                         else if (practice.phase() != PracticePhase::Off) {
                             practice.exit_practice();
@@ -2185,6 +2446,9 @@ int main(int argc, char** argv) {
                     } else if (sc == SDL_SCANCODE_L) {
                         ui_toggle_routes();
                         consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_N) {
+                        ui_toggle_maps();
+                        consumed_by_ui = true;
                     } else if (sc == SDL_SCANCODE_O) {
                         ghost_enabled = !ghost_enabled;
                         show_toast(ghost_enabled ? "GHOST ON" : "GHOST OFF");
@@ -2199,7 +2463,8 @@ int main(int argc, char** argv) {
                         persist_profile();
                         consumed_by_ui = true;
                     } else if (sc == SDL_SCANCODE_ESCAPE) {
-                        if (garage_open) garage_open = false;
+                        if (maps_open) maps_open = false;
+                        else if (garage_open) garage_open = false;
                         else if (routes_open) routes_open = false;
                         else if (practice.phase() != PracticePhase::Off) {
                             practice.exit_practice();
@@ -2215,6 +2480,17 @@ int main(int argc, char** argv) {
                     } else if (sc == SDL_SCANCODE_P) {
                         paused = !paused;
                         if (paused) actions.release_all();
+                        consumed_by_ui = true;
+                    } else if (maps_open && (sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_DOWN || sc == SDL_SCANCODE_RETURN)) {
+                        if (!catalog.empty()) {
+                            const int n = static_cast<int>(catalog.size());
+                            if (sc == SDL_SCANCODE_UP) map_cursor = (map_cursor + n - 1) % n;
+                            else if (sc == SDL_SCANCODE_DOWN) map_cursor = (map_cursor + 1) % n;
+                            else if (sc == SDL_SCANCODE_RETURN) {
+                                request_map_switch(catalog[static_cast<std::size_t>(map_cursor)].id);
+                                maps_open = false;
+                            }
+                        }
                         consumed_by_ui = true;
                     } else if (routes_open && (sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_DOWN ||
                                                sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_DELETE)) {
@@ -2266,9 +2542,14 @@ int main(int argc, char** argv) {
                     else if (sc == SDL_SCANCODE_F7) { const auto vp = vehicle_presets(active_vehicle); budget_class = BudgetClass::Cap700; apply_parts_if_valid(vp[2].parts); show_toast("PRESET: " + vp[2].name); consumed_by_ui = true; }
                     else if (sc == SDL_SCANCODE_F8) { const auto vp = vehicle_presets(active_vehicle); budget_class = BudgetClass::Open; apply_parts_if_valid(vp[3].parts); show_toast("PRESET: " + vp[3].name); consumed_by_ui = true; }
                     else if (sc == SDL_SCANCODE_F9) { const auto vp = vehicle_presets(active_vehicle); budget_class = BudgetClass::Open; apply_parts_if_valid(vp[4].parts); show_toast("PRESET: " + vp[4].name); consumed_by_ui = true; }
-                    else if (sc == SDL_SCANCODE_1) { request_map_switch("tai-tam-tuk"); consumed_by_ui = true; }
-                    else if (sc == SDL_SCANCODE_2) { request_map_switch("bloomsbury"); consumed_by_ui = true; }
-                    else if (sc == SDL_SCANCODE_3) { request_map_switch("yuehai"); consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_1) { request_map_switch("tai-tam-tuk"); maps_open = false; consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_2) { request_map_switch("bloomsbury"); maps_open = false; consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_3) { request_map_switch("yuehai"); maps_open = false; consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_4) { request_map_switch("shunde"); maps_open = false; consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_5) { request_map_switch("shunde2"); maps_open = false; consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_6) { request_map_switch("gdut"); maps_open = false; consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_7) { request_map_switch("zzu"); maps_open = false; consumed_by_ui = true; }
+                    else if (sc == SDL_SCANCODE_8) { request_map_switch("whut"); maps_open = false; consumed_by_ui = true; }
                     else if (sc == SDL_SCANCODE_BACKSPACE) {
                         if (map_loader.state() == AsyncLoadState::Loading) {
                             map_loader.cancel();
@@ -2515,6 +2796,13 @@ int main(int argc, char** argv) {
                 if (routes_open) {
                     for (const auto& e : route_entries) {
                         hs.route_items.push_back({e.route.id, e.route.name, static_cast<int>(e.route.gates.size()), e.builtin, e.pb_ms});
+                    }
+                }
+                hs.maps_open = maps_open;
+                hs.map_cursor = map_cursor;
+                if (maps_open) {
+                    for (std::size_t i = 0; i < catalog.size(); ++i) {
+                        hs.map_items.push_back({catalog[i].id, short_map_label(catalog[i].id), static_cast<int>(i + 1), catalog[i].id == world->campus()});
                     }
                 }
                 hs.trial_phase = time_trial.phase();

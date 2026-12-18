@@ -4,22 +4,41 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import '../../FORZERO-6/src/world/bundled-maps.js';
-import { ROAD_Y, clamp, lerpPoint, mix } from '../../FORZERO-6/src/core/math.js';
+import { CITY_ASPHALT, ROAD_Y, clamp, lerpPoint, mix } from '../../FORZERO-6/src/core/math.js';
 import { setActiveCampus } from '../../FORZERO-6/src/core/state.js';
 import { mapColliderMargin } from '../../FORZERO-6/src/data/map-authoring.js';
+import { campusGeometry } from '../../FORZERO-6/src/data/campus-survey.js';
+import { shundeSummitStyle } from '../../FORZERO-6/src/data/map-assets.js';
+import { shunde2Road } from '../../FORZERO-6/src/data/shunde2-road.js';
 import { flyoverClearance } from '../../FORZERO-6/src/data/traffic.js';
 import { rainPuddleSites } from '../../FORZERO-6/src/world/environment.js';
 import { buildRidingScene } from '../../FORZERO-6/src/world/scene-builder.js';
 import {
-  campusFootprint, courseFrame, foliage, indexStreets, lampSites, masonry, pavement,
+  along, campusFixtures, campusFootprint, courseFrame, foliage, indexStreets, lampSites, masonry, pavement,
   road, scenery, street, streetCell, streetGapSquared, terrain, treeSites, urban, water,
 } from '../../FORZERO-6/src/world/geometry.js';
 import { getCampusProvider } from '../../FORZERO-6/src/world/registry.js';
 import { createMapPackageScene } from '../../FORZERO-6/src/world/map-package-scene.js';
 import { validateMapPackage } from '../../FORZERO-6/src/world/map-package-format.js';
+import { campusLayout } from '../../FORZERO-6/src/world/maps/campuses/layout.js';
 import { ridgelines } from '../../FORZERO-6/src/render/ridgelines.js';
 import { FRONT, makeRider, REAR, TYRE_RADIUS } from '../../FORZERO-6/src/ride/models.js';
 import { mapDefinition } from '../../FORZERO-6/src/data/maps.js';
+
+import {
+  mountainIsGravel, parkWaterPoly, parkWidth,
+} from '../../FORZERO-6/src/world/maps/shunde.js';
+import {
+  guihaiWalk, mountainRoads, orchidIslandRim, parkBounds, parkHills, parkPath,
+  parkPavilion, parkTower, pavilionRim, pavilionWalk, shundeHighRiskShortcuts,
+} from '../../FORZERO-6/src/world/maps/shunde/layout.js';
+import { summitCenter } from '../../FORZERO-6/src/world/maps/shunde/overlook.js';
+
+import { park2WidthAt } from '../../FORZERO-6/src/world/maps/shunde2.js';
+import {
+  park2Bounds, park2BridgePath, park2CanalPoly, park2LakePoly, park2LocalRoads,
+  park2Path, park2RoadDistance, park2WestWalk,
+} from '../../FORZERO-6/src/world/maps/shunde2/layout.js';
 
 import * as bData from '../../FORZERO-6/src/data/bloomsbury.js';
 import { terrainGrid as bTerrainGrid } from '../../FORZERO-6/src/data/bloomsbury-altitude.js';
@@ -124,9 +143,31 @@ function encodeFzmsV3({ mapId, mapRevision, bounds, entries, rig, lamps }) {
     const f32 = vArr instanceof Float32Array
       ? vArr.subarray(0, vCount * 11)
       : Float32Array.from(vArr.slice(0, vCount * 11));
-    const u32 = iArr instanceof Uint32Array
+    const rawU32 = iArr instanceof Uint32Array
       ? iArr.subarray(0, iCount)
       : Uint32Array.from(iArr.slice(0, iCount));
+
+    let u32 = rawU32;
+    if (item.name === 'terrain' || item.name === 'road' || item.name === 'pavement' || item.name === 'water') {
+      u32 = new Uint32Array(rawU32);
+      const triCount = Math.floor(iCount / 3);
+      for (let t = 0; t < triCount; t++) {
+        const i0 = u32[t * 3] * 11;
+        const i1 = u32[t * 3 + 1] * 11;
+        const i2 = u32[t * 3 + 2] * 11;
+        const ax = f32[i1] - f32[i0], ay = f32[i1 + 1] - f32[i0 + 1], az = f32[i1 + 2] - f32[i0 + 2];
+        const bx = f32[i2] - f32[i0], by = f32[i2 + 1] - f32[i0 + 1], bz = f32[i2 + 2] - f32[i0 + 2];
+        const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+        const nx = f32[i0 + 3] + f32[i1 + 3] + f32[i2 + 3];
+        const ny = f32[i0 + 4] + f32[i1 + 4] + f32[i2 + 4];
+        const nz = f32[i0 + 5] + f32[i1 + 5] + f32[i2 + 5];
+        if (cx * nx + cy * ny + cz * nz < -1e-10) {
+          const tmp = u32[t * 3 + 1];
+          u32[t * 3 + 1] = u32[t * 3 + 2];
+          u32[t * 3 + 2] = tmp;
+        }
+      }
+    }
 
     const winding = auditWinding(item.name, f32, vCount, u32, iCount);
     const flags = winding.backCull ? FLAG_BACK_CULL : 0;
@@ -210,8 +251,9 @@ class BinWriter {
 
 function encodeFzwqV1(w) {
   const out = new BinWriter();
+  const hasTunnels = Array.isArray(w.tunnels) && w.tunnels.length > 0;
   out.pushBuf(Buffer.from('FZWQ', 'ascii'));
-  out.u32(1);
+  out.u32(hasTunnels ? 2 : 1);
   out.u32(0); // CRC placeholder at offset 8
   out.fixedStr(w.id, 32);
   out.fixedStr(w.mapRevision, 32);
@@ -377,6 +419,16 @@ function encodeFzwqV1(w) {
   out.u32(w.puddles.length);
   for (const p of w.puddles) {
     out.f64(p.x); out.f64(p.z); out.f64(p.r2);
+  }
+
+  // 15. Optional underpass tunnels (FZWQ v2)
+  if (hasTunnels) {
+    out.u32(w.tunnels.length);
+    for (const t of w.tunnels) {
+      out.f64(t.ax); out.f64(t.az); out.f64(t.bx); out.f64(t.bz);
+      out.f64(t.half); out.f64(t.apron); out.f64(t.ramp); out.f64(t.drop);
+      out.f64(t.shoulder); out.f64(t.wall);
+    }
   }
 
   const buf = out.finish();
@@ -621,6 +673,148 @@ function makeCourseSpawn(id, name, course, safeCheck) {
   return { id, name, x, z, heading };
 }
 
+function emitSplitPolylineRoads(path, halfWidthFn, surfaceAtFn, stepMeters = 3.0) {
+  const out = [];
+  const total = path.length;
+  if (!(total > 0)) return out;
+  const sampleCount = Math.max(1, Math.ceil(total / stepMeters));
+  let curPts = [];
+  let curSurface = null;
+  let curHw = 0;
+
+  const flush = () => {
+    if (curPts.length >= 2) {
+      out.push({ mode: 1, surface: curSurface, halfWidth: curHw, points: curPts });
+    }
+  };
+
+  for (let i = 0; i <= sampleCount; i++) {
+    const d = (i === sampleCount) ? total : Math.min(total, i * stepMeters);
+    const p = along(path, d);
+    const pt = [p[0], p[2]];
+    if (i === sampleCount) {
+      curPts.push(pt);
+      flush();
+      break;
+    }
+    const dMid = Math.min(total, d + Math.min(stepMeters, total - d) * 0.5);
+    const pm = along(path, dMid);
+    const surf = surfaceAtFn(dMid, pm[0], pm[2]);
+    const hw = halfWidthFn(dMid, pm[0], pm[2]);
+    if (curSurface === null) {
+      curSurface = surf;
+      curHw = hw;
+      curPts = [pt];
+    } else if (surf !== curSurface || Math.abs(hw - curHw) > 0.25) {
+      curPts.push(pt);
+      flush();
+      curSurface = surf;
+      curHw = hw;
+      curPts = [pt];
+    } else {
+      curPts.push(pt);
+    }
+  }
+  return out;
+}
+
+function triangulatePolygonFan(cx, cz, ring) {
+  const tris = [];
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    tris.push([cx, cz, a[0], a[1], b[0], b[1]]);
+  }
+  return tris;
+}
+
+function rectToTris(cx, cz, rx, rz) {
+  const x0 = cx - rx, x1 = cx + rx, z0 = cz - rz, z1 = cz + rz;
+  return [
+    [x0, z0, x1, z0, x1, z1],
+    [x0, z0, x1, z1, x0, z1],
+  ];
+}
+
+function ellipseToTris(cx, cz, rx, rz, segs = 16) {
+  const ring = [];
+  for (let i = 0; i < segs; i++) {
+    const a = (i * Math.PI * 2) / segs;
+    ring.push([cx + rx * Math.cos(a), cz + rz * Math.sin(a)]);
+  }
+  return triangulatePolygonFan(cx, cz, ring);
+}
+
+function sampleWorldGridHeight(w, x, z) {
+  if (x < w.bounds.minX || x > w.bounds.maxX || z < w.bounds.minZ || z > w.bounds.maxZ) return 0;
+  if (Array.isArray(w.tunnels)) {
+    for (const tn of w.tunnels) {
+      const length = Math.hypot(tn.bx - tn.ax, tn.bz - tn.az);
+      const dx = (tn.bx - tn.ax) / length;
+      const dz = (tn.bz - tn.az) / length;
+      const d = (x - tn.ax) * dx + (z - tn.az) * dz;
+      const off = (z - tn.az) * dx - (x - tn.ax) * dz;
+      const width = tn.half + tn.shoulder;
+      if (d >= tn.apron && d <= length - tn.apron && Math.abs(off) <= width) {
+        const u = clamp((Math.min(d, length - d) - tn.apron) / tn.ramp, 0, 1);
+        return -tn.drop * u * u * (3 - 2 * u);
+      }
+    }
+  }
+  const u = clamp((x - w.terrainWest) / w.terrainDx, 0, w.terrainCols);
+  const v = clamp((z - w.terrainNorth) / w.terrainDz, 0, w.terrainRows);
+  const i = Math.min(w.terrainCols - 1, Math.floor(u));
+  const j = Math.min(w.terrainRows - 1, Math.floor(v));
+  const s = u - i;
+  const t = v - j;
+  const stride = w.terrainCols + 1;
+  const a = w.heights[j * stride + i];
+  const c = w.heights[(j + 1) * stride + (i + 1)];
+  return s < t
+    ? a * (1 - t) + w.heights[(j + 1) * stride + i] * (t - s) + c * s
+    : a * (1 - s) + w.heights[j * stride + (i + 1)] * (s - t) + c * t;
+}
+
+function crossValidateAndLogStarter(mapId, worldData, prov, courses, elevTolerance) {
+  let maxErr = 0;
+  let checked = 0;
+  const errs = [];
+  for (const c of courses) {
+    const len = c.path?.length ?? 0;
+    if (!(len > 0)) continue;
+    const step = Math.max(8, Math.min(20, len / 40));
+    for (let d = 0; d <= len; d += step) {
+      const p = along(c.path, Math.min(d, len));
+      const x = p[0], z = p[2];
+      if (x < worldData.bounds.minX || x > worldData.bounds.maxX || z < worldData.bounds.minZ || z > worldData.bounds.maxZ) continue;
+      const expected = prov.rideElevation(x, z);
+      const got = sampleWorldGridHeight(worldData, x, z);
+      const err = Math.abs(got - expected);
+      if (err > maxErr) maxErr = err;
+      errs.push(err);
+      checked++;
+    }
+  }
+  errs.sort((a, b) => a - b);
+  const p99 = errs.length > 0 ? errs[Math.floor(errs.length * 0.99)] : 0;
+  console.log(`  [${mapId}] elev cross-check: ${checked} pts, p99=${p99.toFixed(4)}m, max=${maxErr.toFixed(4)}m`);
+  assert.ok(checked >= 150, `[${mapId}] Too few elev checks: ${checked}`);
+  assert.ok(maxErr < elevTolerance, `[${mapId}] Elevation mismatch max=${maxErr.toFixed(4)}m >= ${elevTolerance}m`);
+
+  const c0 = courses[0];
+  if (c0?.path && c0.path.length >= 150) {
+    const gates = [0, 45, 95, 145].map(d => {
+      const f = courseFrame(c0.path, d);
+      const x = f.p[0], z = f.p[2];
+      const hdg = Math.atan2(f.f[2], f.f[0]);
+      assert.ok(prov.safeToRide(x, z, false, false), `[${mapId}] starter gate d=${d} unsafe`);
+      assert.equal(prov.surfaceKindAt(x, z, false, false), 'paved', `[${mapId}] starter gate d=${d} not paved`);
+      return `{${x.toFixed(2)}, ${z.toFixed(2)}, ${hdg.toFixed(4)}}`;
+    });
+    console.log(`  [${mapId}] starter gates: ${gates.join(', ')}`);
+  }
+}
+
 async function exportMap(mapId, rig) {
   const t0 = performance.now();
   setActiveCampus(mapId);
@@ -820,6 +1014,326 @@ async function exportMap(mapId, rig) {
       trees: treeSites.map(t => ({ x: t[0], z: t[2], r: 0.31 })),
       puddles: rainPuddleSites('yuehai').map(p => ({ x: p.x, z: p.z, r2: p.r2 })),
     };
+  } else if (mapId === 'shunde') {
+    const bounds = { ...parkBounds };
+    const step = 2.0;
+    const cols = Math.ceil((bounds.maxX - bounds.minX) / step);
+    const rows = Math.ceil((bounds.maxZ - bounds.minZ) / step);
+    const heights = new Array((cols + 1) * (rows + 1));
+    for (let j = 0; j <= rows; j++) {
+      const z = bounds.minZ + j * step;
+      for (let i = 0; i <= cols; i++) {
+        const x = bounds.minX + i * step;
+        heights[j * (cols + 1) + i] = prov.rideElevation(x, z);
+      }
+    }
+
+    const roads = [
+      ...emitSplitPolylineRoads(parkPath, (_d, x, z) => parkWidth(x, z), () => 'paved', 3.0),
+      { mode: 1, surface: 'paved', halfWidth: pavilionWalk.width, points: pavilionWalk.rows.map(r => [r.p[0], r.p[2]]) },
+      { mode: 1, surface: 'paved', halfWidth: guihaiWalk.width, points: guihaiWalk.rows.map(r => [r.p[0], r.p[2]]) },
+    ];
+    for (const lane of mountainRoads) {
+      roads.push(...emitSplitPolylineRoads(
+        lane.path,
+        () => lane.path.width,
+        d => (mountainIsGravel(lane, d) ? 'gravel' : 'paved'),
+        2.5,
+      ));
+    }
+    for (const cut of shundeHighRiskShortcuts) {
+      roads.push({
+        mode: 1,
+        surface: cut.firm ? 'paved' : 'gravel',
+        halfWidth: cut.width * 0.5,
+        points: cut.points.map(p => [p[0], p[1]]),
+      });
+    }
+
+    const pavedTris = [
+      ...rectToTris(0, 0, 21, 26),
+      ...triangulatePolygonFan(parkPavilion[0], parkPavilion[1], pavilionRim),
+      ...ellipseToTris(summitCenter[0], summitCenter[2], shundeSummitStyle.radius, shundeSummitStyle.radius, 8),
+    ];
+
+    const footprints = campusFixtures.map(fp => ({
+      x: fp.x, z: fp.z, w: fp.w, depth: fp.depth,
+      yaw: fp.yaw ?? 0, low: -Infinity, height: fp.height ?? Infinity,
+      c: fp.c ?? 1, s: fp.s ?? 0, bridgeIndex: -1,
+    }));
+    footprints.push({ x: parkTower[0], z: parkTower[1], w: 30, depth: 28, yaw: 0, low: -Infinity, height: 40, c: 1, s: 0, bridgeIndex: -1 });
+    for (const [hx, hz, rx, rz] of parkHills) {
+      if (hx + rx * 0.7 < bounds.minX || hx - rx * 0.7 > bounds.maxX ||
+          hz + rz * 0.7 < bounds.minZ || hz - rz * 0.7 > bounds.maxZ) continue;
+      footprints.push({ x: hx, z: hz, w: rx * 1.4, depth: rz * 1.4, yaw: 0, low: -Infinity, height: Infinity, c: 1, s: 0, bridgeIndex: -1 });
+    }
+
+    const safeCheck = (x, z) => prov.safeToRide(x, z, false, false);
+    const spawns = [];
+    for (const c of courses.slice(0, 3)) {
+      const pt = c.start ?? c.points?.[0] ?? c.path?.rows?.[0]?.p;
+      if (pt && safeCheck(pt[0], pt[2])) {
+        spawns.push(makeCourseSpawn(c.id, c.name ?? c.id, c, safeCheck));
+      }
+    }
+    assert.ok(spawns.length > 0, 'shunde has no safe spawns');
+
+    worldData = {
+      id: mapId,
+      mapRevision: def.mapRevision,
+      mapColliderMargin: 0.28,
+      bounds,
+      terrainInterp: 1,
+      terrainWest: bounds.minX,
+      terrainNorth: bounds.minZ,
+      terrainDx: step,
+      terrainDz: step,
+      terrainCols: cols,
+      terrainRows: rows,
+      flags: 0,
+      spawns,
+      heights,
+      roads,
+      waterBoxes: [],
+      waterPolys: [ringBounds(parkWaterPoly)],
+      waterIslands: [ringBounds(orchidIslandRim)],
+      grassPolys: [],
+      pavedTris,
+      cliffs: [],
+      bridges: [],
+      flyoverDecks: [],
+      footprints,
+      polyLots: [],
+      trees: treeSites.map(t => ({ x: t[0], z: t[2], r: 0.28 })),
+      puddles: rainPuddleSites('shunde').map(p => ({ x: p.x, z: p.z, r2: p.r2 })),
+    };
+    crossValidateAndLogStarter(mapId, worldData, prov, courses, 0.25);
+  } else if (mapId === 'shunde2') {
+    const bounds = { ...park2Bounds };
+    const step = 2.0;
+    const cols = Math.ceil((bounds.maxX - bounds.minX) / step);
+    const rows = Math.ceil((bounds.maxZ - bounds.minZ) / step);
+    const heights = new Array((cols + 1) * (rows + 1));
+    for (let j = 0; j <= rows; j++) {
+      const z = bounds.minZ + j * step;
+      for (let i = 0; i <= cols; i++) {
+        const x = bounds.minX + i * step;
+        heights[j * (cols + 1) + i] = prov.rideElevation(x, z);
+      }
+    }
+
+    const gravelStart = park2RoadDistance(shunde2Road.mountainGravel.from);
+    const gravelEnd = park2RoadDistance(shunde2Road.mountainGravel.to);
+    const roads = [
+      ...emitSplitPolylineRoads(
+        park2Path,
+        d => park2WidthAt(d) * 0.5,
+        d => (d >= gravelStart && d < gravelEnd ? 'gravel' : 'paved'),
+        3.0,
+      ),
+      { mode: 1, surface: 'paved', halfWidth: park2BridgePath.width, points: park2BridgePath.rows.map(r => [r.p[0], r.p[2]]) },
+      { mode: 1, surface: 'gravel', halfWidth: park2WestWalk.width, points: park2WestWalk.rows.map(r => [r.p[0], r.p[2]]) },
+      ...park2LocalRoads.map(({ path, kind }) => ({
+        mode: 1,
+        surface: kind === 'paved' ? 'paved' : 'gravel',
+        halfWidth: path.width,
+        points: path.rows.map(r => [r.p[0], r.p[2]]),
+      })),
+    ];
+
+    const footprints = campusFixtures.map(fp => ({
+      x: fp.x, z: fp.z, w: fp.w, depth: fp.depth,
+      yaw: fp.yaw ?? 0, low: -Infinity, height: fp.height ?? Infinity,
+      c: fp.c ?? 1, s: fp.s ?? 0, bridgeIndex: -1,
+    }));
+
+    const safeCheck = (x, z) => prov.safeToRide(x, z, false, false);
+    const spawns = [];
+    for (const c of courses.slice(0, 3)) {
+      const pt = c.start ?? c.points?.[0] ?? c.path?.rows?.[0]?.p;
+      if (pt && safeCheck(pt[0], pt[2])) {
+        spawns.push(makeCourseSpawn(c.id, c.name ?? c.id, c, safeCheck));
+      }
+    }
+    assert.ok(spawns.length > 0, 'shunde2 has no safe spawns');
+
+    worldData = {
+      id: mapId,
+      mapRevision: def.mapRevision,
+      mapColliderMargin: 0.28,
+      bounds,
+      terrainInterp: 1,
+      terrainWest: bounds.minX,
+      terrainNorth: bounds.minZ,
+      terrainDx: step,
+      terrainDz: step,
+      terrainCols: cols,
+      terrainRows: rows,
+      flags: 0,
+      spawns,
+      heights,
+      roads,
+      waterBoxes: [],
+      waterPolys: [ringBounds(park2LakePoly), ringBounds(park2CanalPoly)],
+      waterIslands: [],
+      grassPolys: [],
+      pavedTris: [],
+      cliffs: [],
+      bridges: [],
+      flyoverDecks: [],
+      footprints,
+      polyLots: [],
+      trees: treeSites.map(t => ({ x: t[0], z: t[2], r: 0.28 })),
+      puddles: rainPuddleSites('shunde2').map(p => ({ x: p.x, z: p.z, r2: p.r2 })),
+    };
+    crossValidateAndLogStarter(mapId, worldData, prov, courses, 0.25);
+  } else if (mapId === 'gdut' || mapId === 'zzu' || mapId === 'whut') {
+    const bounds = { ...def.display.bounds };
+    const plan = prov.getCampusPlan();
+    const layout = campusLayout(plan);
+    const g = layout.grid;
+    const step = plan.hillStep;
+    const baseWest = g[0][0].x;
+    const baseNorth = g[0][0].z;
+
+    const terrainCols = g.length - 1;
+    const terrainRows = g[0].length - 1;
+    const terrainWest = baseWest;
+    const terrainNorth = baseNorth;
+    const heights = [];
+    for (let j = 0; j <= terrainRows; j++) {
+      for (let i = 0; i <= terrainCols; i++) {
+        heights.push(g[i][j].y);
+      }
+    }
+    // Verify border cells are 0 so clamping outside grid returns exact 0
+    for (let i = 0; i <= terrainCols; i++) {
+      assert.equal(heights[i], 0, `${mapId} north border non-zero at i=${i}`);
+      assert.equal(heights[terrainRows * (terrainCols + 1) + i], 0, `${mapId} south border non-zero at i=${i}`);
+    }
+    for (let j = 0; j <= terrainRows; j++) {
+      assert.equal(heights[j * (terrainCols + 1)], 0, `${mapId} west border non-zero at j=${j}`);
+      assert.equal(heights[j * (terrainCols + 1) + terrainCols], 0, `${mapId} east border non-zero at j=${j}`);
+    }
+
+    const roads = [];
+    for (const line of layout.lines) {
+      if (line.kind === 'deck') continue;
+      roads.push({
+        mode: 1,
+        surface: 'paved',
+        halfWidth: line.half,
+        points: line.path.rows.map(r => [r.p[0], r.p[2]]),
+      });
+    }
+    for (const tr of layout.trails) {
+      roads.push({
+        mode: 1,
+        surface: 'gravel',
+        halfWidth: campusGeometry.trailHalf,
+        points: tr.path.rows.map(r => [r.p[0], r.p[2]]),
+      });
+    }
+
+    const pavedTris = [];
+    for (const c of plan.courts) {
+      if (c.form === 'ring') pavedTris.push(...ellipseToTris(c.x, c.z, c.rx, c.rz, 16));
+      else pavedTris.push(...rectToTris(c.x, c.z, c.rx, c.rz));
+    }
+
+    const waterPolys = [...plan.lakes, ...(layout.stream.length ? [layout.stream] : [])].map(ring => ringBounds(ring));
+
+    const flyoverDecks = [];
+    for (const line of layout.lines) {
+      if (line.kind !== 'deck') continue;
+      const a = plan.nodes[line.nodes[0]];
+      const b = plan.nodes[line.nodes[1]];
+      const len = b[0] - a[0];
+      const steps = Math.ceil(len / 2.0);
+      const deckY = x => {
+        const t = clamp(Math.min(x - a[0], b[0] - x) / campusGeometry.ramp, 0, 1);
+        return CITY_ASPHALT + campusGeometry.clearance * t * t * (3 - 2 * t);
+      };
+      for (let k = 1; k <= steps; k++) {
+        const x0 = mix(a[0], b[0], (k - 1) / steps);
+        const x1 = mix(a[0], b[0], k / steps);
+        const dx = x1 - x0;
+        let flags = 0;
+        if (k === 1) flags |= DECK_FLAG_IS_START;
+        if (k === steps) flags |= DECK_FLAG_IS_END;
+        flyoverDecks.push({
+          ax: x0, az: a[1], bx: x1, bz: a[1],
+          ratio: 1 / Math.max(1e-6, dx * dx),
+          halfWidth: line.half,
+          y0: deckY(x0), y1: deckY(x1),
+          leftSlope0: 0, leftSlope1: 0, rightSlope0: 0, rightSlope1: 0,
+          fx0: 1, fz0: 0, fx1: 1, fz1: 0,
+          flags,
+        });
+      }
+    }
+
+    const footprints = prov.getBuildings().map(b => ({
+      x: b.x, z: b.z, w: b.w, depth: b.depth,
+      yaw: b.yaw ?? 0, low: -Infinity, height: b.height ?? Infinity,
+      c: b.c ?? 1, s: b.s ?? 0, bridgeIndex: -1,
+    }));
+
+    const tSpec = campusGeometry.tunnel;
+    const tunnels = layout.lines
+      .filter(line => line.kind === 'tunnel')
+      .map(line => {
+        const a = plan.nodes[line.nodes[0]];
+        const b = plan.nodes[line.nodes[1]];
+        return {
+          ax: a[0], az: a[1], bx: b[0], bz: b[1],
+          half: line.half,
+          apron: tSpec.apron, ramp: tSpec.ramp, drop: tSpec.drop,
+          shoulder: tSpec.shoulder, wall: tSpec.wall,
+        };
+      });
+
+    const safeCheck = (x, z) => prov.safeToRide(x, z, false, false);
+    const spawns = [];
+    for (const c of courses.slice(0, 3)) {
+      const pt = c.start ?? c.points?.[0] ?? c.path?.rows?.[0]?.p;
+      if (pt && safeCheck(pt[0], pt[2])) {
+        spawns.push(makeCourseSpawn(c.id, c.name ?? c.id, c, safeCheck));
+      }
+    }
+    assert.ok(spawns.length > 0, `${mapId} has no safe spawns`);
+
+    worldData = {
+      id: mapId,
+      mapRevision: def.mapRevision,
+      mapColliderMargin: 0.38,
+      bounds,
+      terrainInterp: 1,
+      terrainWest,
+      terrainNorth,
+      terrainDx: step,
+      terrainDz: step,
+      terrainCols,
+      terrainRows,
+      flags: 0,
+      spawns,
+      heights,
+      roads,
+      waterBoxes: [],
+      waterPolys,
+      waterIslands: [],
+      grassPolys: [],
+      pavedTris,
+      cliffs: [],
+      bridges: [],
+      flyoverDecks,
+      footprints,
+      polyLots: [],
+      trees: treeSites.map(t => ({ x: t[0], z: t[2], r: 0.28 })),
+      puddles: rainPuddleSites(mapId).map(p => ({ x: p.x, z: p.z, r2: p.r2 })),
+      tunnels,
+    };
+    crossValidateAndLogStarter(mapId, worldData, prov, courses, 1e-6);
   } else {
     throw new Error(`Unsupported map id: ${mapId}`);
   }
@@ -854,7 +1368,8 @@ async function exportMap(mapId, rig) {
 
 async function main() {
   const arg = process.argv.find(a => a.startsWith('--map='))?.slice(6) ?? 'all';
-  const targets = arg === 'all' ? ['tai-tam-tuk', 'bloomsbury', 'yuehai'] : [arg];
+  const allMaps = ['tai-tam-tuk', 'bloomsbury', 'yuehai', 'shunde', 'shunde2', 'gdut', 'zzu', 'whut'];
+  const targets = arg === 'all' ? allMaps : arg.split(',').map(s => s.trim()).filter(Boolean);
   const rig = makeRider();
   for (const id of targets) {
     await exportMap(id, rig);

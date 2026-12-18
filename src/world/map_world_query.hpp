@@ -155,6 +155,40 @@ private:
         double r = 0.31;
     };
 
+    struct UnderpassTunnel {
+        double ax = 0.0, az = 0.0;
+        double bx = 0.0, bz = 0.0;
+        double dx = 1.0, dz = 0.0;
+        double length = 0.0;
+        double half = 0.0;
+        double apron = 0.0;
+        double ramp = 1.0;
+        double drop = 0.0;
+        double shoulder = 0.0;
+        double wall = 0.0;
+        double width = 0.0;
+        double from = 0.0;
+        double to = 0.0;
+
+        double station(double px, double pz) const { return (px - ax) * dx + (pz - az) * dz; }
+        double offset(double px, double pz) const { return (pz - az) * dx - (px - ax) * dz; }
+        double grade(double d) const {
+            const double t = clamp((std::min(d, length - d) - apron) / ramp, 0.0, 1.0);
+            return -drop * t * t * (3.0 - 2.0 * t);
+        }
+        bool contains(double px, double pz, double margin = 0.0) const {
+            const double d = station(px, pz);
+            return d >= apron && d <= length - apron && std::abs(offset(px, pz)) <= width + margin;
+        }
+        std::optional<double> deck(double px, double pz) const {
+            const double d = station(px, pz);
+            if (d >= from && d <= to && std::abs(offset(px, pz)) <= width + wall + 1.0) {
+                return kCityAsphalt;
+            }
+            return std::nullopt;
+        }
+    };
+
     std::string id_;
     std::string map_revision_;
     FlyoverClearance clearance_;
@@ -205,6 +239,7 @@ private:
     std::unordered_map<std::int64_t, std::vector<std::size_t>> tree_grid_;
 
     std::vector<PuddleSite> puddles_;
+    std::vector<UnderpassTunnel> tunnels_;
 
     static constexpr double kRoadCell = 12.0;
     static std::int64_t pack_cell(int col, int row);

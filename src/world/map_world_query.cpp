@@ -467,7 +467,7 @@ void MapWorldQuery::load_fzwq_binary(
     BinReader r(bytes);
     r.skip(4); // "FZWQ"
     const std::uint32_t version = r.read<std::uint32_t>();
-    if (version != 1u) {
+    if (version != 1u && version != 2u) {
         throw std::runtime_error("Unsupported FZWQ version: " + std::to_string(version));
     }
     crc32_ = r.read<std::uint32_t>();
@@ -772,6 +772,38 @@ void MapWorldQuery::load_fzwq_binary(
         const double r2 = r.read<double>();
         puddles_.push_back({px, pz, r2});
     }
+
+    // 15. Optional underpass tunnels (FZWQ v2)
+    if (version >= 2u) {
+        const std::uint32_t tn_count = r.read<std::uint32_t>();
+        tunnels_.reserve(tn_count);
+        for (std::uint32_t i = 0; i < tn_count; ++i) {
+            UnderpassTunnel t;
+            t.ax = r.read<double>(); t.az = r.read<double>();
+            t.bx = r.read<double>(); t.bz = r.read<double>();
+            t.half = r.read<double>();
+            t.apron = r.read<double>();
+            t.ramp = r.read<double>();
+            t.drop = r.read<double>();
+            t.shoulder = r.read<double>();
+            t.wall = r.read<double>();
+            t.length = std::hypot(t.bx - t.ax, t.bz - t.az);
+            if (!(t.length > 1e-6) || !(t.ramp > 1e-6)) {
+                throw std::runtime_error("FZWQ invalid underpass tunnel: " + path);
+            }
+            t.dx = (t.bx - t.ax) / t.length;
+            t.dz = (t.bz - t.az) / t.length;
+            t.width = t.half + t.shoulder;
+            t.from = t.apron + t.ramp;
+            t.to = t.length - t.from;
+            if (t.to <= t.from) {
+                throw std::runtime_error("FZWQ underpass tunnel too short: " + path);
+            }
+            min_h = std::min(min_h, -t.drop);
+            tunnels_.push_back(t);
+        }
+        below_boundary_ = min_h - kRoadY;
+    }
 }
 
 std::size_t MapWorldQuery::add_obstacle_footprint(double x, double z, double width, double depth, double yaw, double top_y) {
@@ -806,6 +838,9 @@ double MapWorldQuery::height_at_grid(int col, int row) const {
 }
 
 double MapWorldQuery::ride_elevation_inside(double x, double z) const {
+    for (const auto& tn : tunnels_) {
+        if (tn.contains(x, z)) return tn.grade(tn.station(x, z));
+    }
     if (terrain_interp_ == 1u) {
         const double u = clamp((x - terrain_west_) / dx_, 0.0, static_cast<double>(columns_));
         const double v = clamp((z - terrain_north_) / dz_, 0.0, static_cast<double>(rows_));
@@ -883,6 +918,10 @@ std::optional<double> MapWorldQuery::sample_flyover_deck(double x, double z) con
 }
 
 std::optional<double> MapWorldQuery::flyover_at(double x, double z) {
+    for (const auto& tn : tunnels_) {
+        auto y = tn.deck(x, z);
+        if (y.has_value()) return y;
+    }
     for (const auto& br : bridges_) {
         auto y = br.deck_at(x, z);
         if (y.has_value()) return y;
@@ -898,6 +937,7 @@ bool MapWorldQuery::is_paved(double x, double z, double extra) const {
     if (it == road_grid_.end()) return false;
     for (std::size_t idx : it->second) {
         const auto& seg = road_segments_[idx];
+        if (seg.surface != "paved") continue;
         const double dx = x - seg.x;
         const double dz = z - seg.z;
         const double t = clamp((dx * seg.dx + dz * seg.dz) * seg.ratio, 0.0, 1.0);
@@ -961,7 +1001,26 @@ std::string MapWorldQuery::surface_kind_at(double x, double z, bool exploring, b
         return "paved";
     }
     if (terrain_interp_ == 1u) {
-        return (is_paved(x, z, 0.15) || on_plaza(x, z)) ? "paved" : "grass";
+        if (is_paved(x, z, 0.15) || on_plaza(x, z)) return "paved";
+        double closest = std::numeric_limits<double>::infinity();
+        std::string surface = "grass";
+        const auto it = road_grid_.find(street_cell(x, z));
+        if (it != road_grid_.end()) {
+            for (std::size_t idx : it->second) {
+                const auto& seg = road_segments_[idx];
+                if (seg.surface == "paved") continue;
+                const double dx = x - seg.x;
+                const double dz = z - seg.z;
+                const double t = clamp((dx * seg.dx + dz * seg.dz) * seg.ratio, 0.0, 1.0);
+                const double rx = dx - seg.dx * t;
+                const double rz = dz - seg.dz * t;
+                const double dist2 = rx * rx + rz * rz;
+                if (dist2 > seg.half_width_sq || dist2 >= closest) continue;
+                closest = dist2;
+                surface = seg.surface;
+            }
+        }
+        return surface;
     }
 
     double closest = std::numeric_limits<double>::infinity();
@@ -1000,7 +1059,7 @@ std::optional<std::string> MapWorldQuery::detail_at(double x, double z, const st
 double MapWorldQuery::rider_grade(const Vec3& pos, double heading) {
     const double a = std::cos(heading) * 0.5;
     const double b = std::sin(heading) * 0.5;
-    if (terrain_interp_ == 1u && deck_grid_.empty()) {
+    if (terrain_interp_ == 1u && deck_grid_.empty() && tunnels_.empty()) {
         const double dx = std::cos(heading);
         const double dz = std::sin(heading);
         return (ride_elevation_inside(pos.x + dx, pos.z + dz) - ride_elevation_inside(pos.x - dx, pos.z - dz)) * 0.5;
@@ -1015,7 +1074,7 @@ double MapWorldQuery::rider_grade(const Vec3& pos, double heading) {
 
 bool MapWorldQuery::water_hazard_at(double x, double z, std::optional<double> occupied_deck) {
     if (!water_polys_.empty()) {
-        if (!submerged(x, z) || is_paved(x, z, 0.05)) return false;
+        if (!submerged(x, z) || is_paved(x, z, 0.05) || on_plaza(x, z)) return false;
         if (occupied_deck.has_value() && *occupied_deck > ride_elevation_inside(x, z) + clearance_.access_height) {
             return false;
         }
@@ -1104,6 +1163,11 @@ bool MapWorldQuery::building_at(double x, double z, double margin, double y) con
 bool MapWorldQuery::safe_to_ride(double x, double z, bool exploring, bool skip_hazard) {
     (void)exploring;
     if (!in_bounds(x, z)) return false;
+    for (const auto& tn : tunnels_) {
+        if (!tn.deck(x, z).has_value() && tn.contains(x, z, 0.5) && std::abs(tn.offset(x, z)) > tn.width - 0.36) {
+            return false;
+        }
+    }
     if (building_at(x, z, map_collider_margin_, ride_elevation_inside(x, z))) return false;
     if (!trees_.empty() && tree_blocks(x, z)) return false;
     if (skip_hazard) return true;
