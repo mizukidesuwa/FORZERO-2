@@ -1,4 +1,5 @@
 #include "app/verify_ride_ui.hpp"
+#include "render/trail_pose.hpp"
 #include "app/ride_navigation.hpp"
 #include "core/json.hpp"
 #include "core/math.hpp"
@@ -1233,6 +1234,21 @@ int run_p5_trail_verify(
 
     // 1. Budget rules check
     const auto bud_climb = summarize_budget(VehicleId::Trail, climb_parts, BudgetClass::Cap400);
+    if (!capture_dir.empty()) {
+        RiderLimbsBuilder builder;
+        std::ofstream out(fs::path(capture_dir) / "trail-arms.bin", std::ios::binary);
+        for (double turn : {0., -1., 1., -.34, .5}) {
+            for (double pitch : {0., .165, -.155, .016, -.02}) {
+                const auto steer = mat4_multiply(mat4_placement({.48, .67, 0}, 0, -.25 * turn),
+                                                 mat4_placement({-.48, -.67, 0}));
+                const auto& mesh = builder.build_trail(steer, pitch);
+                if (mesh.vertices.empty() || mesh.indices.empty()) throw std::runtime_error("Missing trail arms");
+                out.write(reinterpret_cast<const char*>(mesh.vertices.data()), mesh.vertices.size() * sizeof(float));
+                out.write(reinterpret_cast<const char*>(mesh.indices.data()), mesh.indices.size() * sizeof(uint32_t));
+            }
+        }
+        if (!out.flush()) throw std::runtime_error("Cannot write trail arm samples");
+    }
     const auto bud_circuit = summarize_budget(VehicleId::Trail, circuit_parts, BudgetClass::Cap400);
     const auto bud_rocket = summarize_budget(VehicleId::Trail, illegal_parts, BudgetClass::Open);
     if (!bud_climb.valid || bud_climb.total_price != 400 || bud_circuit.valid || bud_rocket.valid) {
@@ -2059,8 +2075,10 @@ int main(int argc, char** argv) {
         actions.configure_touch(profile.touch_joystick, profile.touch_swapped);
         RideCamera camera;
         VehicleId active_vehicle = (had_profile && !cli_vehicle_set) ? profile.vehicle : parse_vehicle_id(vehicle_name);
+        double rider_brake_pitch = 0.;
         if (active_vehicle == VehicleId::Trail && !renderer.has_vehicle_pack(VehicleId::Trail)) {
-            std::cerr << "[WARN] trail.fzmesh not found; falling back to bicycle\n";
+            if (cli_vehicle_set) throw std::runtime_error("Trail unavailable. Run node tools/export-vehicles.mjs");
+            std::cerr << "[WARN] Trail unavailable. Run node tools/export-vehicles.mjs\n";
             active_vehicle = VehicleId::Bike;
         }
         BikeParts bike_parts = had_profile ? profile.parts : BikeParts{};
@@ -2184,7 +2202,7 @@ int main(int argc, char** argv) {
         auto switch_vehicle = [&](VehicleId next_v) {
             if (next_v == active_vehicle) return;
             if (next_v == VehicleId::Trail && !renderer.has_vehicle_pack(VehicleId::Trail)) {
-                show_toast("RUN EXPORT-VEHICLES.MJS");
+                show_toast("摩托车模型缺失或版本过旧，请更新车辆资源");
                 return;
             }
             active_vehicle = next_v;
@@ -3080,7 +3098,7 @@ int main(int argc, char** argv) {
                         consumed_by_ui = true;
                     }
                 }
-                if (!consumed_by_ui && !modal() && !paused) {
+                if (!consumed_by_ui && !modal() && !paused && scripted_inputs.empty()) {
                     const auto stamp = ev.common.timestamp;
                     const double age_ms = stamp && stamp < frame_ns ? (frame_ns - stamp) * 1e-6 : 0.;
                     actions.handle_event(ev, std::max(0., elapsed_ms - age_ms), win_w, win_h, params);
@@ -3193,6 +3211,7 @@ int main(int argc, char** argv) {
             SDL_GetWindowSizeInPixels(window, &pix_w, &pix_h);
             const double aspect = (pix_h > 0) ? (static_cast<double>(pix_w) / static_cast<double>(pix_h)) : (16.0 / 9.0);
             const double cam_dt = frozen ? 0.0 : !scripted_inputs.empty() ? (1.0 / 60.0) : frame_dt;
+            rider_brake_pitch = trail_brake_pitch(rider, params, rider_brake_pitch, cam_dt);
             const CameraFrame& cam = camera.update(rider, *world, aspect, cam_dt, active_camera_view, false);
 
             std::string capture_path;
@@ -3364,7 +3383,7 @@ int main(int argc, char** argv) {
                 active_gate_idx,
                 ws_mode,
                 hud_verts.empty() ? nullptr : &hud_verts,
-                apply_paint ? cur_paint_rgb : nullptr, &tire_effects);
+                apply_paint ? cur_paint_rgb : nullptr, &tire_effects, nullptr, rider_brake_pitch);
 
             if (st.rendered) {
                 ++valid_frames;

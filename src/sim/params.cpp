@@ -185,7 +185,14 @@ SimParams load_sim_params(const std::string& params_json_path) {
     p.gamepad_controls.dead_zone = gp.at("deadZone").as_number();
     p.gamepad_controls.trigger_threshold = gp.at("triggerThreshold").as_number();
 
-    const auto& ti = ctrl.at("rideFeedback").at("terrainImpact");
+    const auto& feedback = ctrl.at("rideFeedback");
+    const auto& load_response = feedback.at("loadResponse");
+    p.rider_pitch = {feedback.at("brakePitchRate").as_number(), feedback.at("brakePitchMax").as_number(),
+                     feedback.at("brakeDecelerationAtFullPitch").as_number(),
+                     load_response.at("deadBand").as_number(), load_response.at("fullDive").as_number(),
+                     load_response.at("fullDrive").as_number(), load_response.at("driveLimit").as_number(),
+                     load_response.at("moving").as_number()};
+    const auto& ti = feedback.at("terrainImpact");
     p.terrain_impact.decay_rate = ti.at("decayRate").as_number();
     p.terrain_impact.edge_impulse = ti.at("edgeImpulse").as_number();
     p.terrain_impact.minimum_speed = ti.at("minimumSpeed").as_number();

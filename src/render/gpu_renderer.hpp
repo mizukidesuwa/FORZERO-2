@@ -152,7 +152,8 @@ public:
         const std::vector<HudVertex>* hud_verts = nullptr,
         const float* bike_paint_rgb = nullptr,
         const TireEffectsState* tire_effects = nullptr,
-        const WakePair* wake = nullptr);
+        const WakePair* wake = nullptr,
+        double brake_pitch = 0.);
 
     std::string driver_name() const;
     std::string active_present_mode_name() const { return active_present_mode_; }

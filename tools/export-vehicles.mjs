@@ -1,9 +1,11 @@
 // @ts-check
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-import { makeTrailBike } from '../../FORZERO-6/src/ride/models.js';
+import { placement, transform } from '../../FORZERO-6/src/core/math.js';
+import { poweredRiderPose, riderSkinBodyCache, uploadPoweredRig } from '../../FORZERO-6/src/ride/models.js';
+import { skinForProfile } from '../../FORZERO-6/src/ride/rider-skin.js';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 const FLAG_BACK_CULL = 1 << 0;
@@ -117,20 +119,53 @@ function encodeFzmsV3Vehicle({ mapId, mapRevision, entries, rear, front, pivot, 
   return { buf, packed, crc };
 }
 
+// Keep the shapes that the 6.x ride renderer would upload, without a WebGL context.
+const cpu = { Mesh: class { constructor(shape) { this.shape = shape; } } };
+
+function trailRiderMeshes(rig) {
+  const entry = riderSkinBodyCache(cpu, 1).prepare(skinForProfile(null));
+  assert.equal(entry.skin.id, 'everyday-rider');
+  assert.ok(entry.fitted && entry.hasLegs && entry.hasArms);
+  const meshes = [];
+  for (let foot = 0; foot <= 5; foot++) {
+    const mounted = entry.mounted('trail', foot);
+    // Verify the selected body and its mount against an unsprung, upright ride pose.
+    // Arms are emitted dynamically by the native renderer as the handlebars turn.
+    const rider = { footStep: foot / 5, steering: 0, travel: 0 };
+    const pose = poweredRiderPose(rig, placement([0, 0, 0]), rider, entry, { arms() {}, mesh: null });
+    assert.ok(mounted !== rig.body && pose[1][0] === mounted, 'Expected the fitted trail rider');
+    assert.deepEqual(pose[1][1], rig.skinTransform);
+
+    // vehicleSkinTransform is translation and uniform scale, so normals stay unchanged.
+    const { vertices: source, indices } = mounted.shape;
+    const vertices = Float32Array.from(source);
+    for (let i = 0; i < source.length; i += 11) {
+      const p = transform(rig.skinTransform, source.slice(i, i + 3));
+      vertices.set(p.slice(0, 3), i);
+    }
+    assert.ok(vertices.every(Number.isFinite));
+    assert.ok(!meshes.some(m => m.shape.vertices.every((v, i) => v === vertices[i])),
+      `Duplicate mounted trail pose at foot step ${foot}`);
+    meshes.push({ name: `trail_rider_${foot}`, materialId: 5, shape: { vertices, indices } });
+  }
+  return meshes;
+}
+
 async function main() {
   const t0 = performance.now();
+  const args = process.argv.slice(2);
+  assert.ok(!args.length || (args.length === 1 && args[0] === '--check'), 'Usage: node tools/export-vehicles.mjs [--check]');
   const outDir = join(REPO_ROOT, 'assets', 'vehicles');
-  await mkdir(outDir, { recursive: true });
-
-  const model = makeTrailBike();
+  const model = uploadPoweredRig(cpu, 'trail');
   const entries = [
-    { name: 'trail_frame', materialId: 5, shape: model.frame },
-    { name: 'trail_steering', materialId: 5, shape: model.steering },
-    { name: 'trail_fork_lower', materialId: 5, shape: model.forkLower },
-    { name: 'trail_swing', materialId: 5, shape: model.swing },
-    { name: 'trail_body', materialId: 5, shape: model.body },
-    { name: 'trail_wheel', materialId: 5, shape: model.wheels },
+    { name: 'trail_frame', materialId: 5, shape: model.frame.shape },
+    { name: 'trail_steering', materialId: 5, shape: model.steering.shape },
+    { name: 'trail_fork_lower', materialId: 5, shape: model.forkLower.shape },
+    { name: 'trail_swing', materialId: 5, shape: model.swing.shape },
+    ...trailRiderMeshes(model),
+    { name: 'trail_wheel', materialId: 5, shape: model.wheels.shape },
   ];
+  assert.ok(!entries.some(m => m.name === 'trail_body' || m.shape === model.body.shape));
 
   const rear = model.mounts[0].center;
   const front = model.mounts[1].center;
@@ -139,7 +174,7 @@ async function main() {
 
   const fzms = encodeFzmsV3Vehicle({
     mapId: 'vehicle-trail',
-    mapRevision: '1',
+    mapRevision: '2',
     entries,
     rear,
     front,
@@ -148,7 +183,13 @@ async function main() {
   });
 
   const outPath = join(outDir, 'trail.fzmesh');
-  await writeFile(outPath, fzms.buf);
+  if (args.includes('--check')) {
+    const existing = await readFile(outPath);
+    assert.ok(existing.equals(fzms.buf), 'Stale trail.fzmesh. Run node tools/export-vehicles.mjs to regenerate it.');
+  } else {
+    await mkdir(outDir, { recursive: true });
+    await writeFile(outPath, fzms.buf);
+  }
   const dt = performance.now() - t0;
 
   console.log(

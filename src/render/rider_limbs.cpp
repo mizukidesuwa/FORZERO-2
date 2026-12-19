@@ -1,6 +1,8 @@
 #include "render/rider_limbs.hpp"
+#include "render/trail_pose.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace forzero {
@@ -29,6 +31,111 @@ constexpr float kColReflector[3] = {0xd1 / 255.0f, 0xa0 / 255.0f, 0x5a / 255.0f}
 
 Vec3 v_add(const Vec3& a, const Vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 Vec3 v_lerp(const Vec3& a, const Vec3& b, double t) { return {mix(a.x, b.x, t), mix(a.y, b.y, t), mix(a.z, b.z, t)}; }
+Vec3 v_sub(const Vec3& a, const Vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+Vec3 v_scale(const Vec3& a, double s) { return {a.x * s, a.y * s, a.z * s}; }
+double v_dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+Vec3 v_cross(const Vec3& a, const Vec3& b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+Vec3 v_unit(const Vec3& a) { return v_scale(a, 1.0 / std::max(std::hypot(a.x, a.y, a.z), 1e-8)); }
+
+// FORZERO-6 models.js: vehicleSkinTransform('trail') has unit scale.
+constexpr Vec3 kTrailMount{float(-0.270 + 0.222), float(0.843 - 0.990), 0.0};
+struct TrailArm {
+    Vec3 shoulder, cuff, elbow, wrist;
+    double yaw;
+};
+
+// fitEverydayArm / fitArm. Solve in rider coordinates, preserving the offset
+// of the sleeve cuff from the straight shoulder-to-elbow segment.
+TrailArm fit_trail_arm(double side, const Mat4& grip_pose) {
+    constexpr Vec3 waist{-0.193, 1.028, 0.0};
+    static const Mat4 torso = mat4_multiply(mat4_placement(waist, 0, 0, 0.23), mat4_placement(v_scale(waist, -1)));
+    const Vec3 shoulder{0.042, 1.302, side * 0.158};
+    const Vec3 cuff{0.128, 1.205, side * 0.194};
+    const Vec3 elbow{0.192, 1.133, side * 0.218};
+    const Vec3 grip{0.429, 1.052, side * 0.277};
+    const Vec3 upper = mat4_transform_point(torso, shoulder);
+    const Vec3 wrist = v_sub(mat4_transform_point(grip_pose, grip), kTrailMount);
+    const Vec3 delta = v_sub(wrist, upper);
+    const double length = std::max(0.001, std::hypot(delta.x, delta.y, delta.z));
+    const double reach = std::min(length, 0.30 + 0.32);
+    const double mid = (0.30 * 0.30 - 0.32 * 0.32 + reach * reach) / (2 * reach);
+    const double bend = std::sqrt(std::max(0.0, 0.30 * 0.30 - mid * mid));
+    const Vec3 axis = v_scale(delta, 1 / length), pole{-0.4, -0.9, side * 0.35};
+    const Vec3 projected = v_unit(v_sub(pole, v_scale(axis, v_dot(axis, pole))));
+    const Vec3 joint = v_add(v_lerp(upper, wrist, clamp(mid / reach, 0, 1)), v_scale(projected, bend));
+    const double t = (cuff.x - shoulder.x) / (elbow.x - shoulder.x);
+    const Vec3 hem = v_add(v_lerp(upper, joint, t), v_sub(cuff, v_lerp(shoulder, elbow, t)));
+    return {upper, hem, joint, wrist, std::atan2(grip.z - wrist.z, grip.x + 0.222)};
+}
+
+// core/shape.js beveledBoxFaces. Cache the glove's 18 panels and 8 corner triangles.
+struct GloveFace {
+    std::array<Vec3, 4> points;
+    Vec3 normal;
+    int count;
+};
+std::array<GloveFace, 26> glove_faces() {
+    std::array<GloveFace, 26> faces{};
+    std::size_t index = 0;
+    const auto corner = [](std::array<int, 3> sign, int face) {
+        constexpr double bevel = 0.060 * 0.16;
+        return Vec3{sign[0] * (0.044 - (face == 0 ? 0 : bevel)),
+                    sign[1] * (0.030 - (face == 1 ? 0 : bevel)),
+                    sign[2] * (0.035 - (face == 2 ? 0 : bevel))};
+    };
+    const auto add = [&](std::array<Vec3, 4> points, int count = 4) {
+        Vec3 n = v_unit(v_cross(v_sub(points[1], points[0]), v_sub(points[2], points[0])));
+        if (v_dot(points[0], n) < 0) {
+            std::reverse(points.begin(), points.begin() + count);
+            n = v_scale(n, -1);
+        }
+        faces[index++] = {points, n, count};
+    };
+    for (int axis = 0; axis < 3; ++axis) {
+        const int a = (axis + 1) % 3, b = (axis + 2) % 3;
+        const auto p = [&](int along, int u, int v, int face) {
+            std::array<int, 3> sign{};
+            sign[axis] = along;
+            sign[a] = u;
+            sign[b] = v;
+            return corner(sign, face);
+        };
+        for (int s : {-1, 1}) {
+            add({p(s, -1, -1, axis), p(s, 1, -1, axis), p(s, 1, 1, axis), p(s, -1, 1, axis)});
+        }
+        for (int u : {-1, 1}) for (int v : {-1, 1}) {
+            add({p(-1, u, v, a), p(1, u, v, a), p(1, u, v, b), p(-1, u, v, b)});
+        }
+    }
+    for (int x : {-1, 1}) for (int y : {-1, 1}) for (int z : {-1, 1}) {
+        const std::array<int, 3> sign{x, y, z};
+        add({corner(sign, 0), corner(sign, 1), corner(sign, 2)}, 3);
+    }
+    return faces;
+}
+
+// everyday-rider-mesh.js createTrailTubes. A shared ring bisects the elbow.
+using ArmRing = std::array<Vec3, 7>;
+ArmRing arm_ring(const Vec3& center, const Vec3& axis, double radius) {
+    static const auto circle = [] {
+        ArmRing points;
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const double angle = kTau * i / points.size();
+            points[i] = {std::cos(angle), std::sin(angle), 0};
+        }
+        return points;
+    }();
+    const Vec3 u = v_unit(v_cross(axis, std::abs(axis.z) > 0.9 ? Vec3{0, 1, 0} : Vec3{0, 0, 1}));
+    const Vec3 v = v_cross(axis, u);
+    ArmRing ring;
+    for (std::size_t i = 0; i < ring.size(); ++i) {
+        const Vec3 direction = v_add(v_scale(u, circle[i].x), v_scale(v, circle[i].y));
+        ring[i] = v_add(center, v_scale(direction, radius));
+    }
+    return ring;
+}
 
 Vec3 bend_leg(const Vec3& hip, const Vec3& ankle) {
     constexpr double upper = 0.402;
@@ -97,7 +204,7 @@ RiderLimbsBuilder::RiderLimbsBuilder() {
     out_.indices.reserve(4800);
 }
 
-void RiderLimbsBuilder::append_vertex(const Vec3& p, const Vec3& n, const float col[3]) {
+void RiderLimbsBuilder::append_vertex(const Vec3& p, const Vec3& n, const float col[3], float u, float v) {
     out_.vertices.push_back(static_cast<float>(p.x));
     out_.vertices.push_back(static_cast<float>(p.y));
     out_.vertices.push_back(static_cast<float>(p.z));
@@ -107,8 +214,8 @@ void RiderLimbsBuilder::append_vertex(const Vec3& p, const Vec3& n, const float 
     out_.vertices.push_back(col[0]);
     out_.vertices.push_back(col[1]);
     out_.vertices.push_back(col[2]);
-    out_.vertices.push_back(0.0f);
-    out_.vertices.push_back(0.0f);
+    out_.vertices.push_back(u);
+    out_.vertices.push_back(v);
 }
 
 void RiderLimbsBuilder::append_tube(
@@ -262,6 +369,70 @@ void RiderLimbsBuilder::append_ellipsoid(
             out_.indices.push_back(a + 1);
         }
     }
+}
+
+const RiderLimbsMesh& RiderLimbsBuilder::build_trail(const Mat4& steer_transform, double support_pitch) {
+    out_.vertices.clear();
+    out_.indices.clear();
+    out_.body_pose = mat4_identity();
+
+    // The renderer pitches the seated body about the footrests. Undo that
+    // rotation at the grips so the hands follow the handlebar under braking.
+    const Mat4 target = mat4_multiply(trail_support_pitch(support_pitch), steer_transform);
+    const TrailArm arms[] = {fit_trail_arm(-1, target), fit_trail_arm(1, target)};
+    const auto face = [&](const std::array<Vec3, 4>& points, int count, const Vec3& normal, const float* color) {
+        const auto start = static_cast<std::uint32_t>(out_.vertices.size() / 11);
+        for (int i = 0; i < count; ++i) {
+            append_vertex(v_add(points[i], kTrailMount), normal, color,
+                          count == 4 && (i == 1 || i == 2), count == 4 && i >= 2);
+        }
+        out_.indices.insert(out_.indices.end(), {start, start + 1, start + 2});
+        if (count == 4) out_.indices.insert(out_.indices.end(), {start, start + 2, start + 3});
+    };
+    // movingPoweredSkinArms emits the two gloves before flushing the tube chains.
+    static const auto glove = glove_faces();
+    for (const auto& arm : arms) {
+        const Mat4 pose = mat4_placement(arm.wrist, 0, arm.yaw, -0.13);
+        const Mat4 rotation = mat4_placement({}, 0, arm.yaw, -0.13);
+        for (const auto& panel : glove) {
+            std::array<Vec3, 4> points{};
+            for (int i = 0; i < panel.count; ++i) points[i] = mat4_transform_point(pose, panel.points[i]);
+            face(points, panel.count, mat4_transform_point(rotation, panel.normal), kColGlove);
+        }
+    }
+    const auto lid = [&](const ArmRing& ring, const float* color) {
+        const Vec3 normal = v_unit(v_cross(v_sub(ring[1], ring[0]), v_sub(ring[2], ring[0])));
+        for (std::size_t i = 1; i + 1 < ring.size(); ++i) {
+            face({ring[0], ring[i], ring[i + 1]}, 3, normal, color);
+        }
+    };
+    const auto join = [&](const ArmRing& a, const ArmRing& b, const float* color) {
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            const auto k = (i + 1) % a.size();
+            const Vec3 normal = v_unit(v_cross(v_sub(a[k], a[i]), v_sub(b[i], a[i])));
+            face({a[i], a[k], b[k], b[i]}, 4, normal, color);
+        }
+    };
+    for (const auto& arm : arms) {
+        const Vec3 sleeve = v_unit(v_sub(arm.cuff, arm.shoulder));
+        const Vec3 upper = v_unit(v_sub(arm.elbow, arm.cuff));
+        const Vec3 forearm = v_unit(v_sub(arm.wrist, arm.elbow));
+        const Vec3 cuff_axis = v_unit(v_add(sleeve, upper));
+        const auto shoulder = arm_ring(arm.shoulder, sleeve, 0.091);
+        const auto hem = arm_ring(arm.cuff, cuff_axis, 0.077);
+        const auto cuff = arm_ring(arm.cuff, cuff_axis, 0.055);
+        const auto elbow = arm_ring(arm.elbow, v_unit(v_add(upper, forearm)), 0.047);
+        const auto wrist = arm_ring(arm.wrist, forearm, 0.032);
+        auto back = shoulder;
+        std::reverse(back.begin(), back.end());
+        lid(back, kColJersey);
+        join(shoulder, hem, kColJersey);
+        join(hem, cuff, kColJersey);
+        join(cuff, elbow, kColSkin);
+        join(elbow, wrist, kColSkin);
+        lid(wrist, kColSkin);
+    }
+    return out_;
 }
 
 const RiderLimbsMesh& RiderLimbsBuilder::build(const Rider& rider, const Mat4& steer_transform, const Vec3& grip) {

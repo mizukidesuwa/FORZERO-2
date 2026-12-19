@@ -199,6 +199,11 @@ struct TouchButtons {
     double switch_inset, release_margin;
 };
 
+struct RiderPitchParams {
+    double rate, maximum, full_decel;
+    double dead_band, full_dive, full_drive, drive_limit, moving;
+};
+
 struct GamepadControls {
     double dead_zone = 0.0;
     double trigger_threshold = 0.0;
@@ -449,6 +454,7 @@ struct SimParams {
     GamepadControls gamepad_controls;
     TouchStick touch_stick{};
     TouchButtons touch_buttons{};
+    RiderPitchParams rider_pitch{};
     TerrainImpactFeedback terrain_impact;
     ChassisParams bike_chassis;
     ChassisParams trail_chassis;
