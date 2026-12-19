@@ -32,6 +32,12 @@ struct CustomRoute {
     std::vector<RouteGate> gates;
     // A network course has a run-up. Legacy routes spawn on the first line.
     bool starts_before_gate = false;
+    // Optional network metadata. Manual and older routes remain valid without it.
+    std::vector<std::string> waypoints;
+    std::vector<Vec3> preview;
+    double length_m = 0;
+    std::string route_code;
+    std::vector<std::string> gate_names;
     int first_timed_gate() const { return starts_before_gate ? 0 : 1; }
     int timed_gate_count() const { return gates.empty() ? 0 : static_cast<int>(gates.size()) - first_timed_gate(); }
 };
@@ -110,6 +116,7 @@ struct RouteLibraryEntry {
     bool builtin = false;
     std::optional<double> pb_ms;
     std::string pb_build_summary;
+    std::optional<BikeParts> best_parts;
 };
 
 class TimeTrialSession {
@@ -194,6 +201,7 @@ private:
     int last_countdown_sec_ = -1;
     double elapsed_ms_ = 0.0;
     double next_sample_ms_ = 0.0;
+    double sample_interval_ms_ = 0.0;
     int next_gate_ = 1;
     std::vector<double> splits_ms_;
     std::vector<GhostSample> samples_;

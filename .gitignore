@@ -12,4 +12,5 @@ build-*/
 compile_commands.json
 assets/**/*.fzmesh
 assets/**/*.fzwq
+assets/maps/*/workshop.json
 saves/

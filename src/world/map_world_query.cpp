@@ -902,7 +902,7 @@ std::optional<double> MapWorldQuery::terrain_mesh_height(double x, double z) {
     return ride_elevation_inside(x, z);
 }
 
-std::optional<double> MapWorldQuery::sample_flyover_deck(double x, double z) const {
+std::optional<double> MapWorldQuery::sample_flyover_deck(double x, double z, const Vec3* forward) const {
     const auto it = deck_grid_.find(street_cell(x, z));
     if (it == deck_grid_.end()) return std::nullopt;
     double best = std::numeric_limits<double>::infinity();
@@ -924,7 +924,8 @@ std::optional<double> MapWorldQuery::sample_flyover_deck(double x, double z) con
                             (is_end && (u - seg.dx) * seg.fx1 + (v - seg.dz) * seg.fz1 > 1e-8);
         if (beyond && is_start && fork_start) continue;
         best = dist2;
-        if (beyond) {
+        const double projection = forward ? forward->x * seg.dx + forward->z * seg.dz : 0;
+        if (beyond || (forward && projection * projection * seg.ratio < .5)) {
             height = std::nullopt;
         } else {
             const double lateral = (v * seg.dx - u * seg.dz) * std::sqrt(seg.ratio);
@@ -935,6 +936,24 @@ std::optional<double> MapWorldQuery::sample_flyover_deck(double x, double z) con
         }
     }
     return height;
+}
+
+// FORZERO-6 campuses/layout.js and yuehai-bridge.js deckAligned.
+// A route can cross a deck and also pass underneath it elsewhere.
+std::optional<double> MapWorldQuery::course_deck_at(double x, double z, Vec3 forward) const {
+    for (const auto& tn : tunnels_) {
+        if (auto deck = tn.deck(x, z)) {
+            const double along = forward.x * tn.dx + forward.z * tn.dz;
+            const double across = forward.z * tn.dx - forward.x * tn.dz;
+            return std::abs(along) < std::abs(across) ? deck : std::nullopt;
+        }
+    }
+    if (std::abs(forward.x) > std::abs(forward.z)) {
+        for (const auto& br : bridges_) {
+            if (auto deck = br.deck_at(x, z)) return deck;
+        }
+    }
+    return sample_flyover_deck(x, z, &forward);
 }
 
 std::optional<double> MapWorldQuery::flyover_at(double x, double z) {

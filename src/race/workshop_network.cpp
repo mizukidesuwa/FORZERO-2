@@ -225,7 +225,11 @@ WorkshopNetwork::WorkshopNetwork(const JsonValue& data) {
         require(!id.empty() && location.as_array().size() == 2 && nodes_.emplace(id, nodes_.size()).second, id);
         labels_.push_back(id);
     }
-    for (const auto& [id, label] : data.at("endpoints").as_object()) labels_[nodes_.at(id)] = label.as_string();
+    for (const auto* key : {"roadNames", "endpoints"}) {
+        if (const auto* names = data.find(key)) {
+            for (const auto& [id, label] : names->as_object()) labels_[nodes_.at(id)] = label.as_string();
+        }
+    }
     outgoing_.resize(nodes_.size());
     for (const auto& path : data.at("paths").as_array()) {
         auto& rows = paths_.emplace_back();
@@ -248,7 +252,7 @@ WorkshopNetwork::WorkshopNetwork(const JsonValue& data) {
                   count_field(item, "pathIndex"), base_index, item.at("start").as_number(),
                   item.at("end").as_number(), item.at("span").as_number(),
                   point(item.at("entry")), point(item.at("exit")), item.at("gateHalfWidth").as_number(),
-                  item.at("name").as_string()};
+                  item.at("name").as_string(), item.bool_or("elevated", false)};
         token(id, max_id);
         require(edge.path < paths_.size() && std::min(edge.start, edge.end) >= 0
                 && std::max(edge.start, edge.end) <= paths_[edge.path].back().distance
@@ -382,54 +386,58 @@ WorkshopRoute WorkshopNetwork::build(const std::vector<std::string>& waypoints) 
     std::vector<Index> stops;
     for (const auto& id : waypoints) {
         const auto it = nodes_.find(id);
-        if (it != nodes_.end()) stops.push_back(it->second);
+        if (it == nodes_.end()) continue;
+        stops.push_back(it->second);
+        result.waypoints.push_back(id);
     }
     const Index none = edges_.size();
     std::vector<bool> used(edges_.size());
     std::vector<Index> sections;
-    double span = 0;
+    // route-builder.js sampleEdgePolyline keeps completed legs visible on a bad pick.
+    auto reject = [&](Status reason) {
+        result.status = reason;
+        for (Index index : sections) {
+            const auto& edge = edges_[index];
+            const double steps = std::max(2., std::ceil(edge.span / 12));
+            for (double i = 0; i <= steps; ++i) {
+                const Vec3 p = along(paths_[edge.path], mix(edge.start, edge.end, i / steps));
+                if (reason != Status::Disconnected && !result.draft.empty()) {
+                    const Vec3 prev = result.draft.back();
+                    if (std::hypot(p.x - prev.x, p.z - prev.z) <= .5) continue;
+                }
+                result.draft.push_back(p);
+            }
+        }
+        return std::move(result);
+    };
     for (Index i = 1; i < stops.size(); ++i) {
         if (stops[i - 1] == stops[i]) continue;
         const bool close = i + 1 == stops.size() && stops[i] == stops.front();
         const auto leg = shortest_leg(stops[i - 1], stops[i], sections.empty() ? none : sections.back(),
                                       close && !sections.empty() ? sections.front() : none, used);
-        if (leg.empty()) {
-            result.status = Status::Disconnected;
-            return result;
-        }
+        if (leg.empty()) return reject(Status::Disconnected);
         for (Index index : leg) {
             const auto& edge = edges_[index];
-            if (!sections.empty() && edges_[sections.back()].to != edge.from) {
-                result.status = Status::Disconnected;
-                return result;
-            }
+            if (!sections.empty() && edges_[sections.back()].to != edge.from) return reject(Status::Disconnected);
             used[edge.base] = true;
+            result.flyover |= edge.elevated;
             sections.push_back(index);
             result.edges.push_back(edge.id);
-            span += edge.span;
+            result.span += edge.span;
         }
     }
     if (sections.empty()) return result;
-    if (sections.size() > max_edges_) {
-        result.status = Status::TooManyEdges;
-        return result;
-    }
+    if (sections.size() > max_edges_) return reject(Status::TooManyEdges);
     // validateRouteRef checks the raw chain before workshopLayout checks its smoothed length.
     result.loop = edges_[sections.front()].from == edges_[sections.back()].to;
-    if (span >= minimum_ && span <= maximum_) layout(std::move(sections), result);
-    if (result.path.empty() || result.path.back().distance > maximum_) {
-        result.status = Status::OutOfRange;
-        return result;
-    }
+    if (result.span >= minimum_ && result.span <= maximum_) layout(sections, result);
+    if (result.path.empty() || result.path.back().distance > maximum_) return reject(Status::OutOfRange);
     std::string code = code_prefix_;
     for (Index i = 0; i < result.edges.size(); ++i) {
         if (i) code += ',';
         code += token(result.edges[i], result.edges[i].size()) + "~1";
     }
-    if (code.size() > max_code_) {
-        result.status = Status::CodeTooLong;
-        return result;
-    }
+    if (code.size() > max_code_) return reject(Status::CodeTooLong);
     result.code = std::move(code);
     result.status = Status::Ready;
     return result;
@@ -442,16 +450,29 @@ CustomRoute WorkshopRoute::make_trial(MapWorldQuery& world, std::string id, std:
     trial.name = std::move(name);
     trial.campus = world.campus();
     trial.map_revision = world.map_revision();
+    trial.waypoints = waypoints;
+    trial.route_code = code;
+    trial.length_m = path.back().distance;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        if (i % 5 == 0 || i + 1 == path.size()) trial.preview.push_back(path[i].p);
+    }
     // Source network points are road-relative. Saved native routes use world space.
-    auto grounded = [&](Vec3 p) {
-        p.y += world.ride_elevation(p.x, p.z);
-        return p;
-    };
-    trial.start_pos = grounded(forward.spawn);
+    CourseParams course;
+    course.flyover = flyover;
+    trial.start_pos = world.course_ground(course, forward.spawn);
     trial.start_heading = forward.heading;
     trial.starts_before_gate = true;
     for (const auto& g : gates) {
-        trial.gates.push_back({grounded(g.p), g.forward, {-g.forward.z, 0, g.forward.x}, g.half_width, 0});
+        auto p = g.p;
+        const double ground = world.ride_elevation(p.x, p.z);
+        p.y += ground;
+        double rise = 0;
+        if (flyover) {
+            if (const auto deck = world.course_deck_at(p.x, p.z, g.forward))
+                rise = std::max(0., *deck - (ground + kCityAsphalt));
+        }
+        trial.gates.push_back({p, g.forward, {-g.forward.z, 0, g.forward.x}, g.half_width, rise});
+        trial.gate_names.push_back(g.name);
         trial.gates.back().sample_cross_slope(world);
     }
     return trial;

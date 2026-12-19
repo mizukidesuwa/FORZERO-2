@@ -1,4 +1,6 @@
 #include "render/hud_overlay.hpp"
+#include "app/garage.hpp"
+#include "app/route_editor.hpp"
 #include "core/touch_layout.hpp"
 #include "core/sound_slots.hpp"
 #include "render/ride_font.hpp"
@@ -294,62 +296,37 @@ void menu(Canvas& c, const HudState& s) {
     }
 }
 
+#include "render/time_trial_ui.inl"
+#include "render/garage.inl"
+#include "render/route_editor.inl"
+
 void drawer(Canvas& c, const HudState& s) {
     const float w = std::min(c.w, 490.f), edge = w - 30;
     const float y = std::max(22.f, (c.h - 650) * .4f);
     c.rect(0, 0, c.w, c.h, {0, 0, .02f, .28f});
     c.rect(0, 0, w, c.h, ink);
     c.chevron(34, y + 19, -1, ice);
-    c.text(57, y + 29, 26,
-           s.garage_open ? "车库与调校"
-           : s.maps_open ? "地图与旅行"
-                         : "计时与路线",
-           white, Face::Bold);
+    c.text(57, y + 29, 26, s.maps_open ? "地图与旅行" : "车库与调校", white, Face::Bold);
     c.text(edge, y + 26, 15, s.touch_ui ? "返回" : "返回  Esc", dim, Face::Body, 1);
     c.hit(Action::Back, 0, 0, y - 6, w, 56);
-    if (!s.garage_open) {
-        int n = s.maps_open ? int(s.map_items.size()) : int(s.route_items.size());
-        const int cursor = s.maps_open ? s.map_cursor : s.route_cursor;
-        c.text(30, y + 70, 15, s.maps_open ? "选择骑行地点" : "选择路线开始计时", ice);
-        c.text(edge, y + 70, 15, n ? fmt("第 %d 项，共 %d 项", cursor + 1, n) : "0", dim, Face::Bold, 1);
-        const float pitch = std::min(61.f, (c.h - y - 157) / 8);
-        const int base = std::max(0, std::min(n - 8, cursor - 3));
-        for (int i = base; i < std::min(n, base + 8); ++i) {
-            const float top = y + 90 + (i - base) * pitch;
-            const bool selected = i == cursor;
-            if (selected)
-                c.box(21, top, w - 42, pitch - 4, blue);
-            else
-                c.rect(30, top + pitch - 3, w - 60, 1, hair);
-            string name, detail;
-            if (s.maps_open) {
-                const auto& m = s.map_items[i];
-                name = m.label;
-                detail = m.active ? "当前地点" : "前往";
-            } else {
-                const auto& r = s.route_items[i];
-                name = r.builtin ? route_title(r.name) : r.name;
-                detail = r.pb_ms ? format_race_time(*r.pb_ms) : fmt("%d 道门", r.gates);
-            }
-            c.text(35, top + pitch / 2 + 4, 14, fmt("%02d", i + 1), selected ? white : dim, Face::Bold);
-            c.text(72, top + pitch / 2 + 5, 18, name, white, Face::Bold, 0, w - 225);
-            c.text(edge - 23, top + pitch / 2 + 4, 15, detail, selected ? white : ice, Face::Body, 1);
-            c.chevron(edge - 4, top + pitch / 2 - 2, 1, white);
-            c.hit(Action::Select, i, 21, top, w - 42, pitch - 4);
+    if (s.maps_open) {
+        const int n = int(s.map_items.size());
+        c.text(30, y + 70, 15, "选择骑行地点", ice);
+        c.text(edge, y + 70, 15, fmt("第 %d 项，共 %d 项", s.map_cursor+1, n), dim, Face::Bold, 1);
+        const float pitch = std::min(61.f, (c.h-y-157)/8);
+        for (int i=0; i<n; ++i) {
+            const float top=y+90+i*pitch;
+            const bool selected=i==s.map_cursor;
+            if (selected) c.box(21, top, w-42, pitch-4, blue);
+            else c.rect(30, top+pitch-3, w-60, 1, hair);
+            const auto& m=s.map_items[i];
+            c.text(35,top+pitch/2+4,14,fmt("%02d",i+1),selected ? white : dim,Face::Bold);
+            c.text(72,top+pitch/2+5,18,m.label,white,Face::Bold,0,w-225);
+            c.text(edge-23,top+pitch/2+4,15,m.active ? "当前地点" : "前往",selected ? white : ice,Face::Body,1);
+            c.chevron(edge-4,top+pitch/2-2,1,white);
+            c.hit(Action::Select,i,21,top,w-42,pitch-4);
         }
-        if (!s.maps_open && n > 8) {
-            c.text(40, c.h - 28, 16, "上一页", base > 0 ? white : dim, Face::Bold);
-            c.text(edge, c.h - 28, 16, "下一页", base + 8 < n ? white : dim, Face::Bold, 1);
-            if (base > 0)
-                c.hit(Action::Page, -8, 20, c.h - 60, 110, 56);
-            if (base + 8 < n)
-                c.hit(Action::Page, 8, w - 130, c.h - 60, 110, 56);
-        } else
-            c.text(30, c.h - 28, 14,
-                   s.touch_ui    ? "轻触列表选择，轻触顶部返回"
-                   : s.maps_open ? "↑ ↓ 选择     Enter 前往"
-                                 : "↑ ↓ 选择    Enter 发车    Delete 删除自定路线",
-                   dim);
+        c.text(30,c.h-28,14,s.touch_ui ? "轻触列表选择，轻触顶部返回" : "↑ ↓ 选择     Enter 前往",dim);
         return;
     }
     const char* tabs[] = {"装车", "驾驶调校", "声音"};
@@ -361,46 +338,20 @@ void drawer(Canvas& c, const HudState& s) {
         c.text(x + tw / 2, y + 85, 17, tabs[i], s.garage_tab == i ? white : dim, Face::Bold, .5f);
         c.hit(Action::Tab, i, x, y + 51, tw, 52);
     }
-    const bool parts = s.garage_tab == 0, tune = s.garage_tab == 1, bike = s.vehicle == VehicleId::Bike;
-    auto budget = summarize_budget(s.vehicle, s.parts, s.budget_class);
-    if (parts) {
-        const string limit =
-            budget.limit < 0 ? s.budget_class == BudgetClass::Party ? "派对" : "不限" : fmt("¥%d", budget.limit);
-        c.text(30, y + 138, 16, "预算" + limit + "，已用 ¥" + to_string(budget.total_price),
-               budget.valid ? ice : warning, Face::Bold);
-        c.text(edge, y + 138, 14, s.touch_ui ? "切换预算" : "Q 或 E 切换", dim, Face::Body, 1);
-        c.hit(Action::Budget, 0, 24, y + 108, w - 48, 43);
-    } else {
-        c.text(30, y + 138, 15, tune ? "调校不占用改装预算" : fmt("已载入 %d 个自定义音效", s.custom_wav_count),
-               ice);
-        c.text(edge, y + 138, 15, "恢复默认", white, Face::Bold, 1);
-        c.hit(Action::Reset, 0, edge - 90, y + 107, 96, 45);
-    }
-    const char* cycle[] = {"车型", "轮胎", "传动", "制动", "车架", "冲刺", "涂装"};
-    const char* moto[] = {"车型", "轮胎", "传动", "悬挂", "制动", "增压"};
+    const bool tune = s.garage_tab == 1, bike = s.vehicle == VehicleId::Bike;
+    c.text(30, y + 138, 15, tune ? "调校不占用改装预算" : fmt("已载入 %d 个自定义音效", s.custom_wav_count),ice);
+    c.text(edge, y + 138, 15, "恢复默认", white, Face::Bold, 1);
+    c.hit(Action::Reset, 0, edge - 90, y + 107, 96, 45);
     const char* tuning[] = {"预设", "胎压", "制动分配", "转向响应", "传动微调"};
     const char* sound[] = {"音量", "静音", "音源", "试听", "重新扫描"};
-    float pitch = std::min(parts ? 49.f : 62.f, (c.h - y - 279) / (parts ? 7 : 5));
-    for (int i = 0; i < (parts ? (bike ? 7 : 6) : 5); ++i) {
+    const float pitch = std::min(62.f, (c.h - y - 279) / 5);
+    for (int i = 0; i < 5; ++i) {
         const float top = y + 156 + i * pitch;
-        const bool sel = i == (parts ? s.garage_slot : tune ? s.tuning_row : s.audio_row);
+        const bool sel = i == (tune ? s.tuning_row : s.audio_row);
         if (sel)
             c.box(20, top, w - 40, pitch - 3, {.09f, .21f, .44f, 1});
-        string label = parts ? (bike ? cycle[i] : moto[i]) : tune ? tuning[i] : sound[i], val;
-        if (parts) {
-            if (i == 0)
-                val = bike ? "自行车" : "摩托车";
-            else if (i == 6) {
-                val = s.paint_name;
-                c.box(85, top + pitch * .5f - 9, 22, 15, s.paint_swatch, 3);
-            } else {
-                const auto& id = s.parts.slot(i - 1);
-                val = (id == "stock" ? "原厂" : part_display_name(s.vehicle, i - 1, id)) + "   ¥" +
-                      to_string(part_price(s.vehicle, i - 1, id));
-                if (part_is_illegal(id))
-                    val = "违规  " + val;
-            }
-        } else if (tune)
+        string label = tune ? tuning[i] : sound[i], val;
+        if (tune)
             val = i ? fmt("%+.0f%%", 100 * s.tuning.param(i - 1)) : s.tuning_preset_label;
         else if (i == 0)
             val = fmt("%.0f%%", 100 * s.audio_volume);
@@ -413,14 +364,14 @@ void drawer(Canvas& c, const HudState& s) {
         c.text(33, top + pitch * .5f + 5, 16, label, sel ? white : dim);
         c.text((w + 98) * .5f, top + pitch * .5f + 5, 16, val, white, Face::Bold, .5f, w - 215);
         c.hit(Action::Select, i, 20, top, w - 40, pitch - 3);
-        if (parts || tune || i != 4)
+        if (tune || i != 4)
             for (int d : {-1, 1}) {
                 float x = d == -1 ? 145 : edge - 10;
                 c.chevron(x, top + pitch * .5f - 1, float(d), sel ? white : dim);
                 c.hit(Action::Adjust, (i + 1) * d, x - 22, top, 44, pitch - 3);
             }
     }
-    if (parts || tune) {
+    if (tune) {
         const auto bt = build_tuned_vehicle(s.vehicle, s.parts, s.tuning);
         c.text(30, c.h - 83, 15,
                fmt("公路 %.1f    %s %.1f km/h", bt.road_speed * 3.6, bike ? "冲刺" : "增压", bt.sprint_speed * 3.6),
@@ -432,8 +383,7 @@ void drawer(Canvas& c, const HudState& s) {
     }
     if (!s.toast_text.empty() || s.loading_map) return;
     c.text(30, c.h - 24, 14,
-           s.touch_ui ? (parts || tune ? "轻触箭头调整，轻触顶部返回" : "轻触箭头选声音，再点名称试听")
-           : parts    ? "[ ] 切换分页    ← → 调整    F5–F9 预设"
+           s.touch_ui ? (tune ? "轻触箭头调整，轻触顶部返回" : "轻触箭头选声音，再点名称试听")
            : tune     ? "[ ] 切换分页    ← → 调整"
                       : "← → 调整    Enter 试听或扫描",
            dim);
@@ -446,21 +396,20 @@ void minimap(Canvas& c, const HudState& s, float x, float y, float size) {
     const float ratio = r / 110;
     auto px = [&](double u) { return cx + float(u - s.position.x) * ratio; };
     auto py = [&](double v) { return cy + float(v - s.position.z) * ratio; };
+    auto segment = [&](double x1, double z1, double x2, double z2, Color tint, float thickness) {
+        chart_line(c,px(x1),py(z1),px(x2),py(z2),cx,cy,r,r,thickness,tint);
+    };
     if (s.world)
-        for (auto seg : s.world->nearby_roads(s.position.x, s.position.z, 110)) {
-            const float a = px(seg.x), b = py(seg.z), dx = px(seg.end_x) - a, dy = py(seg.end_z) - b;
-            float lo = 0, hi = 1;
-            auto clip = [&](float t, float delta) {
-                if (std::abs(delta) < .001f)
-                    return std::abs(t) <= r;
-                float u = (-r - t) / delta, v = (r - t) / delta;
-                lo = std::max(lo, std::min(u, v));
-                hi = std::min(hi, std::max(u, v));
-                return hi > lo;
-            };
-            if (clip(a - cx, dx) && clip(b - cy, dy))
-                c.line(a + lo * dx, b + lo * dy, a + hi * dx, b + hi * dy, 3, {.54f, .66f, .78f, 1});
+        for (auto seg : s.world->nearby_roads(s.position.x, s.position.z, 110))
+            segment(seg.x,seg.z,seg.end_x,seg.end_z,{.54f,.66f,.78f,1},3);
+    if (s.route_preview) {
+        const auto& points=s.route_preview->preview;
+        for (size_t i=1;i<points.size();++i) {
+            const auto& a=points[i-1];
+            const auto& b=points[i];
+            segment(a.x,a.z,b.x,b.z,ice,4);
         }
+    }
     if (s.gates)
         for (size_t i = s.gates->size(); i-- > 0;) {
             // Draw the current gate last when a loop shares its start and finish.
@@ -633,7 +582,13 @@ void race_info(Canvas& c, const HudState& s) {
         c.text(x + w - 16, y + 61, 19, format_delta_time(*delta), *delta <= 0 ? ice : warning, Face::Bold, 1);
     string note = s.ghost_enabled ? (s.ghost_active ? "影子已启用" : "暂无影子") : "影子已关闭";
     if (s.ghost_gap_m)
-        note = fmt("影子间距 %+.1f m", *s.ghost_gap_m);
+        note = std::abs(*s.ghost_gap_m)<.05 ? "与影子并排" : fmt("影子间距 %+.1f m", *s.ghost_gap_m);
+    if (!practice && s.route_preview && size_t(s.gate_index)<s.route_preview->gate_names.size() &&
+        size_t(s.gate_index)<s.route_preview->gates.size()) {
+        const auto& p=s.route_preview->gates[s.gate_index].pos;
+        const auto target=s.route_preview->gate_names[s.gate_index]+fmt("  %.0f m",std::hypot(p.x-s.position.x,p.z-s.position.z));
+        c.text(x+w-17,y+92,14,target,ice,Face::Bold,1,w-178);
+    }
     if (practice && finish)
         note = fmt("入弯 %.1f    弯心 %.1f    出弯 %.1f km/h", stats.entry_speed_kmh, stats.min_apex_kmh,
                    stats.exit_speed_kmh);
@@ -642,7 +597,7 @@ void race_info(Canvas& c, const HudState& s) {
                    s.practice_entry_offset_sec);
     else if (practice)
         note = fmt("原段 %.3f s   ", stats.orig_section_ms * .001) + note + "   按 F4 或 F2 调整";
-    c.text(x + 17, y + 92, 14, note, dim, Face::Body, 0, w - 34);
+    c.text(x + 17, y + 92, 14, note, dim, Face::Body, 0, practice ? w-34 : 142.f);
     if (finish) {
         c.box(x + 15, y + 108, w - 30, 43, blue);
         c.text(c.w / 2, y + 136, 17, s.touch_ui ? "立即重试" : "按 R 立即重试", white, Face::Bold, .5f);
@@ -657,10 +612,18 @@ std::vector<HudVertex> build_game_hud(const HudState& s, int width, int height, 
     if (!s.visible || width <= 0 || height <= 0)
         return {};
     Canvas c(width, height, buttons);
-    if (s.maps_open || s.routes_open || s.garage_open)
+    if (s.editor)
+        draw_route_editor(c,s);
+    else if (s.routes_open && s.route_preview)
+        route_library(c,s);
+    else if (s.garage_open && s.garage_tab==0)
+        garage_parts(c,s);
+    else if (s.maps_open || s.routes_open || s.garage_open)
         drawer(c, s);
     else if (s.menu_open)
         menu(c, s);
+    else if (s.result && !s.paused)
+        trial_result(c,s);
     else {
         instruments(c, s);
         race_info(c, s);
@@ -675,7 +638,7 @@ std::vector<HudVertex> build_game_hud(const HudState& s, int width, int height, 
         float tw = std::min(c.w - 32, c.measure(message, 16, Face::Bold) + 42);
         const bool drawer_open = s.garage_open || s.maps_open || s.routes_open || s.menu_open;
         const bool free_ride = s.trial_phase == TrialPhase::FreeRide && s.practice_phase == PracticePhase::Off;
-        const float y = drawer_open ? c.h - 50 : s.touch_ui && c.w < tw + 645 ? (free_ride ? 272 : c.h - 285)
+        const float y = s.routes_open && c.w<810 ? c.h*.5f-22 : drawer_open ? c.h - 47 : s.touch_ui && c.w < tw + 645 ? (free_ride ? 272 : c.h - 285)
                                                    : s.touch_ui || c.w < 650 ? c.h - 69 : c.h - 201;
         c.box((c.w - tw) / 2, y, tw, 44, ink);
         c.text(c.w / 2, y + 28, 16, message, white, Face::Bold, .5f, tw - 24);

@@ -7,6 +7,7 @@ import '../../../FORZERO-6/src/world/bundled-maps.js';
 import { mapDefinition, mapDefinitions } from '../../../FORZERO-6/src/data/maps.js';
 import { routeRules, workshopGates } from '../../../FORZERO-6/src/data/routes.js';
 import { buildCustomNetworkRoute } from '../../../FORZERO-6/src/world/route-builder.js';
+import { createWorldQuery } from '../../../FORZERO-6/src/world/query.js';
 import { resolveRouteRef } from '../../../FORZERO-6/src/world/route-resolver.js';
 import { makeNetworkCourse, networkForCampus } from '../../../FORZERO-6/src/world/seed-courses.js';
 import { getCampusProvider } from '../../../FORZERO-6/src/world/registry.js';
@@ -14,8 +15,6 @@ import { validateMapPackage } from '../../../FORZERO-6/src/world/map-package-for
 
 const root = resolve(import.meta.dirname, '../..');
 const output = join(root, 'build/route-workshop');
-const campus = 'bloomsbury';
-const file = join(output, campus + '.json');
 const check = process.argv[2] === '--check';
 assert.equal(process.argv.length, check ? 3 : 2, 'Usage: node tools/route-workshop/export.mjs [--check]');
 
@@ -60,8 +59,8 @@ async function checkHongKong() {
 }
 
 /** Keep source order for nearest-node ties and equal-cost Dijkstra choices.
- * @param {ReturnType<typeof networkForCampus>} network */
-function snapshot(network) {
+ * @param {string} campus @param {ReturnType<typeof networkForCampus>} network */
+function snapshot(campus, network) {
   const { revision, minimum, maximum, approach, points, endpoints } = network;
   const paths = [];
   const indices = new Map();
@@ -71,11 +70,11 @@ function snapshot(network) {
     const { path, ...edge } = original;
     if (!indices.has(path)) indices.set(path, paths.push(path) - 1);
     edges.push({ ...edge, pathIndex: indices.get(path), reverse: network.edgeById(id, -1).id,
-      gateHalfWidth: network.gateHalfWidth(original) });
+      gateHalfWidth: network.gateHalfWidth(original), elevated: network.elevated?.(original) || undefined });
   }
   return {
     campus, mapRevision: mapDefinition(campus)?.mapRevision, revision, minimum, maximum, approach,
-    routeRules, workshopGates, points, endpoints, paths, edges,
+    routeRules, workshopGates, points, endpoints, roadNames: network.roadNames, paths, edges,
   };
 }
 
@@ -97,18 +96,46 @@ function restore(data) {
       return (direction === 1 ? edge : byId.get(edge?.reverse)) ?? null;
     },
     gateHalfWidth: edge => edge.gateHalfWidth,
+    elevated: edge => Boolean(edge.elevated),
   };
 }
 
-// Original workshop regression cases from FORZERO-6/scripts/verify-route-builder-chase.mjs.
-const routes = [
-  ['-262,236.5', '295,437.8'],
-  '-551.7,876.8 -727.5,10.2 741.2,-751.2 1500.3,648 182.6,843.8 557,102.4 -551.7,876.8'.split(' '),
-];
+// Retain the London regression pair from verify-route-builder-chase.mjs. Exercise
+// bridges, the WHUT underpass and endpoints without landmarks.
+/** @type {Record<string, string[]>} */
+const routes = {
+  bloomsbury: [
+    '-262,236.5 295,437.8',
+    '-551.7,876.8 -727.5,10.2 741.2,-751.2 1500.3,648 182.6,843.8 557,102.4 -551.7,876.8',
+  ],
+  shunde2: [
+    'gate westEntry westCrossing westFork dikeVillageFork villageWestMerge villageCrossing villageExit',
+    'bridgeNorth gate westEntry villageExit bridgeSouth eastEntry bridgeNorth',
+  ],
+  gdut: [
+    'westJoin park eastJoin rampW rampE midGate metro eastRd outerEast outerB outerA south',
+    'southArts arts library square eastJunction lab4 lab3 lab2 lab1 csEast cs admin complex southArts',
+  ],
+  zzu: [
+    'southR fiveE tech sci pei towerE yu artsS qimingN yuEnd east',
+    'southL pine north med southR southL',
+  ],
+  whut: [
+    'alley three',
+    'main eastGate northB north court jhN jhWest jh main',
+    'dorm nh west boW bo boE ridge east circle portal mouth exit turn plaza bend jh main eastGate',
+  ],
+  yuehai: [
+    'p211 p212 p206 p207 p208 p209 p719 p708 p925 p926 p462 p927 p308 p928 p1358 p1359',
+    'p236 p237 p266 p271 p270 p275 p274 p285 p299 p233 p234 p235 p236',
+  ],
+};
 
-/** @param {ReturnType<typeof networkForCampus>} network */
-function examples(network) {
-  return routes.map(waypoints => {
+/** @param {string} campus @param {ReturnType<typeof networkForCampus>} network */
+function examples(campus, network) {
+  const world = createWorldQuery(campus, mapDefinition(campus)?.mapRevision);
+  return routes[campus].map(chain => {
+    const waypoints = chain.split(' ');
     const draft = buildCustomNetworkRoute(campus, waypoints, network);
     assert.ok(draft.valid && draft.preview && draft.code, draft.error);
     const resolved = resolveRouteRef(draft.code, { networkFor: () => network, makeNetworkCourse });
@@ -118,14 +145,17 @@ function examples(network) {
     assert.deepEqual(event.gates.map(gate => gate.p), draft.preview.gates);
     const loop = waypoints[0] === waypoints.at(-1);
     assert.equal(draft.preview.loop, loop);
-    if (loop) {
+    if (campus === 'bloomsbury' && loop) {
       assert.ok(draft.totalLength > 8500 && draft.edges.length > 250 && code.length > 2048);
-    } else {
+    } else if (campus === 'bloomsbury') {
       assert.equal(draft.edges.length, 34);
       assert.equal(event.gates.length, 8);
     }
+    // Keep terrain differences separate from route coordinates and bridge rise.
+    const ground = { spawn: world.courseGround(event, event.spawn)[1],
+      gates: event.gates.map(gate => world.courseGround(event, gate.p, gate.rise, gate.f)[1]) };
     return { waypoints, loop, edges: draft.edges, code, layout, length: event.length,
-      polyline: draft.polyline, gates: event.gates, approach: event.networkApproach };
+      polyline: draft.polyline, gates: event.gates, approach: event.networkApproach, ground };
   });
 }
 
@@ -138,35 +168,41 @@ function encode(data) {
   }) + '\n';
 }
 
-await checkHongKong();
-for (const map of mapDefinitions()) {
-  const graph = networkForCampus(map.id, map.mapRevision);
-  assert.equal(Boolean(graph), Boolean(map.workshop), map.id);
-  if (graph) {
-    assert.equal(graph.revision, map.workshop?.revision);
-    console.log(map.id, map.mapRevision, graph.revision, graph.edgeIds.length, 'directed edges');
-  }
-}
-const source = networkForCampus(campus);
-const expected = encode({ ...snapshot(source), examples: examples(source) });
-const raw = check ? await readFile(file, 'utf8') : expected;
-if (raw !== expected) {
+/** @param {string} file @param {string} expected */
+async function writeOrCheck(file, expected) {
+  if (!check) return writeFile(file, expected);
+  const raw = await readFile(file, 'utf8');
+  if (raw === expected) return;
   let i = 0;
   while (raw[i] === expected[i]) i++;
   assert.fail(file + ' differs from source at character ' + i +
     ', expected ' + JSON.stringify(expected.slice(i, i + 40)) + ', got ' + JSON.stringify(raw.slice(i, i + 40)));
 }
-const data = JSON.parse(raw);
-const restored = restore(data);
-for (const [id, outgoing] of source.edges) {
-  assert.deepEqual(restored.edges.get(id).map(edge => edge.id), outgoing.map(edge => edge.id), id);
+await checkHongKong();
+if (!check) await mkdir(output, { recursive: true });
+const exported = [];
+for (const { id: campus, mapRevision, workshop } of mapDefinitions()) {
+  const source = networkForCampus(campus, mapRevision);
+  assert.equal(Boolean(source), Boolean(workshop), campus);
+  if (!source) continue;
+  assert.equal(source.revision, workshop?.revision);
+  const data = snapshot(campus, source);
+  const asset = encode(data);
+  const restored = restore(JSON.parse(asset));
+  for (const [id, outgoing] of source.edges) {
+    assert.deepEqual(restored.edges.get(id).map(edge => edge.id), outgoing.map(edge => edge.id), id);
+  }
+  const cases = examples(campus, source);
+  assert.deepEqual(JSON.parse(encode(examples(campus, restored))), JSON.parse(encode(cases)));
+  const dir = join(root, 'assets/maps', campus);
+  if (!check) await mkdir(dir, { recursive: true });
+  await writeOrCheck(join(dir, 'workshop.json'), asset);
+  await writeOrCheck(join(output, campus + '.json'), encode({ ...data, examples: cases }));
+  exported.push(campus);
+  console.log(check ? 'Checked' : 'Exported', campus, mapRevision, source.revision,
+    restored.edges.size, 'nodes,', data.paths.length, 'paths,', data.edges.length, 'directed edges');
+  for (const route of cases) {
+    console.log(route.loop ? 'Loop' : 'Open', route.edges.length, 'edges,', route.length, 'm,', route.gates.length, 'gates');
+  }
 }
-assert.deepEqual(JSON.parse(encode(examples(restored))), data.examples);
-if (!check) {
-  await mkdir(output, { recursive: true });
-  await writeFile(file, raw);
-}
-console.log(check ? 'Checked' : 'Exported', file, restored.edges.size, 'nodes,', data.paths.length, 'paths');
-for (const route of data.examples) {
-  console.log(route.loop ? 'Loop' : 'Open', route.edges.length, 'edges,', route.length, 'm,', route.gates.length, 'gates');
-}
+assert.deepEqual(exported.sort(), Object.keys(routes).sort());

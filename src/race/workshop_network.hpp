@@ -33,6 +33,10 @@ struct WorkshopRoute {
     enum class Status { NeedPoints, Disconnected, TooManyEdges, OutOfRange, CodeTooLong, Ready };
     Status status = Status::NeedPoints;
     bool loop = false;
+    bool flyover = false;
+    double span = 0; // Total edge length before corner smoothing and gate insets.
+    std::vector<Vec3> draft; // Coarse preview when the selected edges cannot form a timed course.
+    std::vector<std::string> waypoints; // Selected junctions, not every node traversed.
     std::vector<std::string> edges; // Directed IDs in traversal order, each with R1 direction +1.
     std::vector<WorkshopSample> path;
     std::vector<WorkshopGate> gates;
@@ -45,6 +49,7 @@ struct WorkshopRoute {
 class WorkshopNetwork {
 public:
     explicit WorkshopNetwork(const JsonValue& snapshot);
+    const auto& paths() const { return paths_; }
     WorkshopRoute build(const std::vector<std::string>& waypoints) const;
 
 private:
@@ -57,6 +62,7 @@ private:
         Vec3 entry, exit;
         double half_width;
         std::string name;
+        bool elevated;
     };
     std::unordered_map<std::string, Index> nodes_;
     std::vector<std::vector<Index>> outgoing_;

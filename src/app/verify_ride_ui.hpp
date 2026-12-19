@@ -19,6 +19,7 @@ class RideUiCheck {
     double race_ms_ = 0;
     int race_frame_ = 0;
     bool captured_approach_ = false, crossed_start_ = false;
+protected:
     static void push(SDL_Event e) {
         if (!SDL_PushEvent(&e))
             throw std::runtime_error(SDL_GetError());

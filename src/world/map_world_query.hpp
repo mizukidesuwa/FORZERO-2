@@ -41,6 +41,7 @@ public:
     Vec3 course_ground(const CourseParams& course, const Vec3& spawn) override;
     std::string course_surface_kind(const CourseParams& course, const Vec3& pos) override;
     std::optional<double> flyover_at(double x, double z) override;
+    std::optional<double> course_deck_at(double x, double z, Vec3 forward) const;
     double ride_elevation(double x, double z) override;
     std::string surface_kind_at(double x, double z, bool exploring, bool on_deck) override;
     std::optional<std::string> detail_at(double x, double z, const std::string& kind, bool deck) override;
@@ -271,7 +272,7 @@ private:
     bool is_paved(double x, double z, double extra) const;
     bool on_plaza(double x, double z) const;
     bool submerged(double x, double z) const;
-    std::optional<double> sample_flyover_deck(double x, double z) const;
+    std::optional<double> sample_flyover_deck(double x, double z, const Vec3* forward = nullptr) const;
     bool tree_blocks(double x, double z) const;
     bool building_at(double x, double z, double margin, double y) const;
 };

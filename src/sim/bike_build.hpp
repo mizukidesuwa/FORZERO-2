@@ -2,6 +2,7 @@
 
 #include "sim/params.hpp"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -84,6 +85,7 @@ BikeParts sanitize_bike_parts(const BikeParts& parts);
 BikeParts sanitize_parts(VehicleId vehicle, const BikeParts& parts);
 BudgetSummary summarize_budget(const BikeParts& parts, BudgetClass cls);
 BudgetSummary summarize_budget(VehicleId vehicle, const BikeParts& parts, BudgetClass cls);
+std::optional<BikeParts> budget_swap(VehicleId vehicle, const BikeParts& parts, int keep, BudgetClass cls);
 BikeTuning build_bike(const BikeParts& parts, double landing_stability_cap = 0.3);
 BikeTuning build_vehicle_tuning(VehicleId vehicle, const BikeParts& parts, double landing_stability_cap = 0.3);
 BikeTuning apply_driving_tuning(const BikeTuning& base, const DrivingTuning& tuning);

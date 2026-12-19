@@ -1,6 +1,7 @@
 #include "sim/bike_build.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace forzero {
@@ -417,6 +418,30 @@ BudgetSummary summarize_budget(VehicleId vehicle, const BikeParts& parts, Budget
     return out;
 }
 
+// FORZERO-6 src/ride/budget.js. Preserve the preview, then minimize replacements,
+// then minimize the cost sacrificed. Slot order breaks any remaining tie.
+std::optional<BikeParts> budget_swap(VehicleId vehicle, const BikeParts& parts, int keep, BudgetClass cls) {
+    const auto summary = summarize_budget(vehicle, parts, cls);
+    if (summary.illegal || !summary.over) return std::nullopt;
+    std::optional<BikeParts> best;
+    int fewest = 6, highest = -1;
+    for (unsigned mask = 1; mask < 32; ++mask) {
+        if (keep >= 0 && keep < 5 && (mask & (1u << keep))) continue;
+        const int count = std::popcount(mask);
+        if (count > fewest) continue;
+        int total = summary.total_price;
+        for (int i = 0; i < 5; ++i)
+            if (mask & (1u << i)) total -= part_price(vehicle, i, parts.slot(i));
+        if (total > summary.limit || (count == fewest && total <= highest)) continue;
+        fewest = count;
+        highest = total;
+        best = parts;
+        for (int i = 0; i < 5; ++i)
+            if (mask & (1u << i)) best->slot(i) = "stock";
+    }
+    return best;
+}
+
 BikeTuning build_bike(const BikeParts& parts, double landing_stability_cap) {
     const auto& t = find_def(kTyres, parts.tyres);
     const auto& g = find_def(kGears, parts.gears);
@@ -753,13 +778,13 @@ BikeTuning build_tuned_vehicle(VehicleId vehicle, const BikeParts& parts, const 
 
 std::vector<BikePaint> bike_paints() {
     return {
-        {"classic",  "TEAL",     0.161f, 0.455f, 0.427f},
-        {"shared",   "YELLOW",   0.910f, 0.678f, 0.145f},
-        {"bay",      "BAY BLUE", 0.247f, 0.475f, 0.694f},
-        {"red",      "CRIMSON",  0.725f, 0.333f, 0.267f},
-        {"white",    "PEARL",    0.843f, 0.847f, 0.808f},
-        {"amethyst", "AMETHYST", 0.494f, 0.298f, 0.722f},
-        {"obsidian", "OBSIDIAN", 0.165f, 0.161f, 0.192f},
+        {"classic",  "荔园青",    0.161f, 0.455f, 0.427f},
+        {"shared",   "共享单车黄", 0.910f, 0.678f, 0.145f},
+        {"bay",      "海湾蓝",    0.247f, 0.475f, 0.694f},
+        {"red",      "赤霞红",    0.725f, 0.333f, 0.267f},
+        {"white",    "云白",      0.843f, 0.847f, 0.808f},
+        {"amethyst", "紫水晶",    0.494f, 0.298f, 0.722f},
+        {"obsidian", "暗曜金",    0.165f, 0.161f, 0.192f},
     };
 }
 

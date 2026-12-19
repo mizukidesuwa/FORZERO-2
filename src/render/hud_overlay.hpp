@@ -12,6 +12,9 @@
 
 namespace forzero {
 
+struct GarageState;
+struct RouteEditor;
+
 struct HudVertex {
     float x = 0.0f;
     float y = 0.0f;
@@ -76,6 +79,13 @@ enum class UiAction {
     Page,
     Select,
     Budget,
+    GarageCommand,
+    EditorCommand,
+    OpenEditor,
+    RoutePick,
+    RouteDelete,
+    RouteRename,
+    ResultPage,
     Reset,
     Unpause
 };
@@ -136,6 +146,7 @@ struct HudState {
     std::string paint_name = "TEAL";
     HudColor paint_swatch{0.161f, 0.455f, 0.427f, 1.0f};
     bool garage_open = false;
+    const GarageState* garage_state = nullptr;
     int garage_tab = 0; // 0=PARTS, 1=TUNING, 2=AUDIO
     int garage_slot = 0;
 
@@ -150,6 +161,15 @@ struct HudState {
     int audio_preview_slot = 0;
 
     bool routes_open = false;
+    bool workshop_available = false;
+    bool draft_available = false;
+    const RouteEditor* editor = nullptr;
+    const CustomRoute* route_preview = nullptr;
+    const std::vector<MapWorldQuery::RoadLine>* course_roads = nullptr;
+    bool confirm_delete = false, renaming_route = false;
+    std::string route_input;
+    const RunRecord* result = nullptr;
+    int split_page = 0;
     int route_cursor = 0;
     std::vector<HudRouteItem> route_items;
 

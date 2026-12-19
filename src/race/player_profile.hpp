@@ -4,7 +4,9 @@
 #include "sim/bike_build.hpp"
 #include "sim/params.hpp"
 
+#include <array>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace forzero {
@@ -14,8 +16,26 @@ struct SavedPose {
     double heading = 0.0;
 };
 
+struct GarageLoadout {
+    std::string name;
+    BikeParts parts;
+    std::string paint_id = "classic";
+    bool operator==(const GarageLoadout&) const = default;
+};
+
+using GarageSlots = std::array<GarageLoadout, 4>;
+struct GarageLibrary {
+    GarageSlots bike, trail;
+    GarageSlots& slots(VehicleId v) { return v == VehicleId::Bike ? bike : trail; }
+    const GarageSlots& slots(VehicleId v) const { return v == VehicleId::Bike ? bike : trail; }
+    bool operator==(const GarageLibrary&) const = default;
+};
+const GarageLibrary& default_loadouts();
+std::string clean_loadout_name(std::string_view text);
+
 struct PlayerProfile {
     std::string last_map = "tai-tam-tuk";
+    std::string last_route;
     bool is_rain = false;
     RideMode ride_mode = RideMode::Standard;
     VehicleId vehicle = VehicleId::Bike;
@@ -23,6 +43,7 @@ struct PlayerProfile {
     BikeParts trail_parts;
     BudgetClass budget_class = BudgetClass::Open;
     std::string paint_id = "classic";
+    GarageLibrary loadouts = default_loadouts();
     DrivingTuning tuning;
     bool ghost_enabled = true;
     bool touch_joystick = false, touch_swapped = false;
