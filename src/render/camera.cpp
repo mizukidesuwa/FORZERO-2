@@ -165,47 +165,188 @@ Mat4 mat4_ortho_zo(double left, double right, double bottom, double top, double 
     return out;
 }
 
-const CameraFrame& RideCamera::update_third_person(const Rider& rider, WorldQuery& query, double aspect, double dt) {
-    // Matches FORZERO-6 alternateCamera.third & ride-camera.js
-    const double distance = aspect < 1.0 ? 6.7 : 6.3;
-    const double shoulder = aspect < 1.0 ? 0.6 : 0.94;
-    const double height = 3.05;
-    const double look_ahead = 5.0;
-    const double look_height = 1.82;
+const char* camera_view_name(CameraView view) {
+    switch (view) {
+        case CameraView::First: return "first";
+        case CameraView::Second: return "second";
+        case CameraView::Side: return "side";
+        case CameraView::Third:
+        default: return "third";
+    }
+}
 
+namespace {
+
+template <typename HitFn>
+Vec3 avoid_obstacle(const Vec3& origin, const Vec3& eye, HitFn&& hit) {
+    constexpr int kSteps = 20;
+    double clear = 0.0;
+    for (int i = 1; i <= kSteps; ++i) {
+        const double part = static_cast<double>(i) / static_cast<double>(kSteps);
+        if (hit(mix(origin.x, eye.x, part), mix(origin.z, eye.z, part), mix(origin.y, eye.y, part))) {
+            double lo = clear;
+            double hi = part;
+            for (int k = 0; k < 8; ++k) {
+                const double mid = (lo + hi) * 0.5;
+                if (hit(mix(origin.x, eye.x, mid), mix(origin.z, eye.z, mid), mix(origin.y, eye.y, mid))) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            return v_lerp(origin, eye, std::max(0.0, lo - 0.006));
+        }
+        clear = part;
+    }
+    return eye;
+}
+
+} // namespace
+
+const CameraFrame& RideCamera::update(
+    const Rider& rider,
+    WorldQuery& query,
+    double aspect,
+    double dt,
+    CameraView view,
+    bool postcard) {
+    const bool portrait = aspect < 1.0;
     const Vec3 f = {std::cos(rider.heading), 0.0, std::sin(rider.heading)};
     const Vec3 s = {-f.z, 0.0, f.x};
     const Vec3 p = rider.position;
 
-    Vec3 eye = v_add(p, v_add(v_scale(f, -distance), v_add(v_scale(s, shoulder), {0.0, height, 0.0})));
-    Vec3 target = v_add(p, v_add(v_scale(f, look_ahead + std::max(0.0, rider.speed) * 0.087), {0.0, look_height, 0.0}));
-
-    if (rider.slide_angle != 0.0) {
-        const double follow = clamp(rider.slide_angle * 0.52, -0.32, 0.32);
-        eye = v_add(eye, v_scale(s, -distance * std::sin(follow)));
-        target = v_add(target, v_scale(s, look_ahead * std::sin(follow)));
-    }
-
-    target.y += query.ride_elevation(target.x, target.z) - query.ride_elevation(p.x, p.z);
-
+    auto blocked = [&](double x, double z, double y) {
+        return query.is_camera_blocked(x, z, 0.3, y);
+    };
     auto ground_y = [&](double x, double z) {
         const double e = query.ride_elevation(x, z);
         const auto m = query.terrain_mesh_height(x, z);
         return m.has_value() ? std::max(e, *m) : e;
     };
+    auto terrain_hit = [&](double x, double z, double y) {
+        return y < ground_y(x, z) + 0.12;
+    };
+    auto obstacle = [&](double x, double z, double y) {
+        return blocked(x, z, y) || terrain_hit(x, z, y);
+    };
+    auto side_obstacle = [&](double x, double z, double y) {
+        return obstacle(x, z, y) || query.is_tree_blocked(x, z, 0.31);
+    };
+
+    if (view == CameraView::First) {
+        const double eye_h = (rider.vehicle == VehicleId::Trail) ? 1.82 : 1.78;
+        const double pitch = rider.has_terrain_contact ? rider.terrain_contact.pitch : 0.0;
+        const double max_slope = 13.0 * kPi / 180.0;
+        const double slope = clamp(pitch * 0.82, -max_slope, max_slope);
+        const double response = (dt > 0.0) ? (1.0 - std::exp(-10.0 * dt)) : 1.0;
+        const double gaze = mix(state_.initialized ? state_.gaze : slope, slope, response);
+        const double max_lead = 5.0 * kPi / 180.0;
+        const double turning = clamp(rider.yaw_rate * 0.11, -max_lead, max_lead);
+        const double lead = mix(state_.initialized ? state_.lead : 0.0, turning * clamp(rider.speed / 7.0, 0.0, 1.0), response);
+        const double posture = rider.stand * 0.05 - rider.tuck * 0.12;
+        const double lift = mix(state_.initialized ? state_.lift : 0.0, posture, response);
+        const Vec3 origin = v_add(p, {0.0, eye_h + lift, 0.0});
+        const Vec3 eye = avoid_obstacle(origin, v_add(origin, v_scale(f, 0.18)), obstacle);
+        const double drift = clamp(rider.slide_angle * 0.35, -0.23, 0.23);
+        const double travel = mix(state_.initialized ? state_.travel : drift, drift, response);
+        const double aim_hdg = rider.heading + lead + travel;
+        Vec3 target = v_add(eye, v_scale({std::cos(aim_hdg), 0.0, std::sin(aim_hdg)}, 14.0));
+        target.y += std::tan(gaze - 6.0 * kPi / 180.0) * 14.0;
+        const double fov = portrait ? 1.15 : 1.02;
+        const double tan_y = std::tan(fov * 0.5);
+        state_.eye = eye;
+        state_.target = target;
+        state_.tan_half_fov_x = tan_y * aspect;
+        state_.tan_half_fov_y = tan_y;
+        state_.near_z = 0.20;
+        state_.far_z = 4200.0;
+        state_.view = view_at(eye, target, state_.right, state_.up, state_.back);
+        state_.vp = mat4_multiply(mat4_perspective_zo(fov, aspect, state_.near_z, state_.far_z), state_.view);
+        state_.initialized = true;
+        state_.postcard = false;
+        state_.gaze = gaze;
+        state_.lead = lead;
+        state_.lift = lift;
+        state_.travel = travel;
+        return state_;
+    }
+
+    auto side_comp = [&](double look_ahead, Vec3& out_eye, Vec3& out_target) {
+        out_eye = v_add(p, v_add(v_scale(f, 2.35), v_add(v_scale(s, 8.9), {0.0, 4.15, 0.0})));
+        out_target = v_add(p, v_add(v_scale(f, look_ahead), v_add(v_scale(s, -3.12), {0.0, 1.64, 0.0})));
+    };
+
+    if (view == CameraView::Side) {
+        const double speed_k = clamp(rider.speed / 12.0, 0.0, 1.0);
+        const double look = portrait ? (-0.80 + 0.33 * speed_k) : (-1.05 + 1.32 * speed_k);
+        Vec3 eye{}, target{};
+        side_comp(look, eye, target);
+        const Vec3 focus = v_add(p, {0.0, 1.02, 0.0});
+        eye = avoid_obstacle(focus, eye, side_obstacle);
+        const double fov = portrait ? 0.88 : 0.81;
+        const double tan_y = std::tan(fov * 0.5);
+        state_.eye = eye;
+        state_.target = target;
+        state_.tan_half_fov_x = tan_y * aspect;
+        state_.tan_half_fov_y = tan_y;
+        state_.near_z = 0.56;
+        state_.far_z = 4200.0;
+        state_.view = view_at(eye, target, state_.right, state_.up, state_.back);
+        state_.vp = mat4_multiply(mat4_perspective_zo(fov, aspect, state_.near_z, state_.far_z), state_.view);
+        state_.initialized = true;
+        state_.postcard = false;
+        return state_;
+    }
+
+    // Second or Third person (exact FORZERO-6 ride-camera.js)
+    Vec3 eye{}, target{};
+    const bool use_postcard = (view == CameraView::Third && postcard);
+    if (view == CameraView::Second) {
+        eye = v_add(p, v_add(v_scale(f, 6.0), v_add(v_scale(s, 0.7), {0.0, 2.65, 0.0})));
+        target = v_add(p, {0.0, 1.30, 0.0});
+    } else if (use_postcard) {
+        side_comp(portrait ? 0.0 : -1.05, eye, target);
+    } else {
+        const double distance = portrait ? 6.7 : 6.3;
+        const double shoulder = portrait ? 0.6 : 0.94;
+        const double height = 3.05;
+        const double look_ahead = 5.0;
+        const double look_height = 1.82;
+
+        eye = v_add(p, v_add(v_scale(f, -distance), v_add(v_scale(s, shoulder), {0.0, height, 0.0})));
+        target = v_add(p, v_add(v_scale(f, look_ahead + std::max(0.0, rider.speed) * 0.087), {0.0, look_height, 0.0}));
+
+        if (rider.slide_angle != 0.0) {
+            const double follow = clamp(rider.slide_angle * 0.52, -0.32, 0.32);
+            eye = v_add(eye, v_scale(s, -distance * std::sin(follow)));
+            target = v_add(target, v_scale(s, look_ahead * std::sin(follow)));
+        }
+    }
+
+    target.y += query.ride_elevation(target.x, target.z) - query.ride_elevation(p.x, p.z);
+
+    Vec3 origin = v_add(p, v_add(v_scale(f, -0.57), {0.0, 2.7, 0.0}));
+    if (blocked(origin.x, origin.z, origin.y)) origin = {p.x, p.y + 2.15, p.z};
+    const Vec3 rider_focus = v_add(p, {0.0, 1.30, 0.0});
     auto place_eye = [&](Vec3 pos) {
         pos.y = std::max(pos.y, ground_y(pos.x, pos.z) + 1.45);
-        return pos;
+        const Vec3 outside_wall = avoid_obstacle(origin, pos, blocked);
+        const Vec3 above_terrain = avoid_obstacle(rider_focus, outside_wall, terrain_hit);
+        const bool moved = (above_terrain.x != outside_wall.x || above_terrain.y != outside_wall.y || above_terrain.z != outside_wall.z);
+        return moved ? avoid_obstacle(rider_focus, above_terrain, blocked) : above_terrain;
     };
 
     eye = place_eye(eye);
     if (state_.initialized && dt > 0.0) {
-        const double smooth = 1.0 - std::exp(-dt * 7.85);
+        const double smooth = 1.0 - std::exp(-dt * (state_.postcard == use_postcard ? 7.85 : 4.9));
         eye = place_eye(v_lerp(state_.eye, eye, smooth));
         target = v_lerp(state_.target, target, smooth);
     }
+    if (eye.x == target.x && eye.z == target.z) {
+        target = v_add(target, v_scale(f, view == CameraView::Second ? -1.0 : 1.0));
+    }
 
-    const double fov = aspect < 1.0 ? 1.01 : 0.96;
+    const double fov = use_postcard ? (portrait ? 0.88 : 0.81) : (portrait ? 1.01 : 0.96);
     const double tan_y = std::tan(fov * 0.5);
     state_.eye = eye;
     state_.target = target;
@@ -216,7 +357,12 @@ const CameraFrame& RideCamera::update_third_person(const Rider& rider, WorldQuer
     state_.view = view_at(eye, target, state_.right, state_.up, state_.back);
     state_.vp = mat4_multiply(mat4_perspective_zo(fov, aspect, state_.near_z, state_.far_z), state_.view);
     state_.initialized = true;
+    state_.postcard = use_postcard;
     return state_;
+}
+
+const CameraFrame& RideCamera::update_third_person(const Rider& rider, WorldQuery& query, double aspect, double dt) {
+    return update(rider, query, aspect, dt, CameraView::Third, false);
 }
 
 } // namespace forzero

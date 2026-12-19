@@ -5,13 +5,15 @@ layout(location = 0) out vec4 outColor;
 
 layout(set = 2, binding = 0) uniform sampler2D uSource;
 layout(set = 2, binding = 1) uniform sampler2D uAo;
+layout(set = 2, binding = 2) uniform sampler2D uBloom;
+layout(set = 2, binding = 3) uniform sampler2D uDepth;
 
 layout(set = 3, binding = 0) uniform ToneUBO {
-    vec4 uParams;   // x = exposure, yzw = unused
+    vec4 uParams;   // x = exposure, y = bloomStrength, z = clipNear (0 disables focusFar), w = clipFar
     vec4 uAoParams; // x = aoStrength, yzw = unused
 };
 
-// Exact FORZERO-6 AgX tone mapping & sunlit midtone color grade (post-process.js)
+// Exact FORZERO-6 AgX tone mapping, restrained Dual Kawase Bloom, & far focus (post-process.js)
 const mat3 agxMat = mat3(
     0.842479062253094,  0.0423282422610123, 0.0423756549057051,
     0.0784335999999992, 0.878468636469772,  0.0784336,
@@ -30,12 +32,44 @@ vec3 agxContrast(vec3 x) {
          - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
 }
 
+float linearize(float d) {
+    float n = uParams.z;
+    float f = uParams.w;
+    return (n * f) / max(f - d * (f - n), 1e-4);
+}
+
+vec3 focusFar(vec2 uv, vec3 center) {
+    if (uParams.z <= 0.0) return center;
+    ivec2 sz = textureSize(uSource, 0);
+    ivec2 dsz = textureSize(uDepth, 0);
+    ivec2 dpx = clamp(ivec2(uv * vec2(dsz)), ivec2(0), dsz - ivec2(1));
+    float z = linearize(texelFetch(uDepth, dpx, 0).r);
+    float amount = smoothstep(38.0, 148.0, z);
+    if (amount < 0.01) return center;
+    vec2 scale = vec2(1.0 / float(max(sz.x, 1)), 1.0 / float(max(sz.y, 1)));
+    vec2 radius = scale * (1.45 * amount / 900.0) / scale.y;
+    vec3 sum = center;
+    float weight = 1.0;
+    vec2 dir = vec2(1.0, 0.0);
+    for (int i = 0; i < 8; ++i) {
+        vec2 p = clamp(uv + radius * dir, vec2(0.0), vec2(1.0));
+        ivec2 spx = clamp(ivec2(p * vec2(dsz)), ivec2(0), dsz - ivec2(1));
+        float farWeight = smoothstep(23.0, 42.0, linearize(texelFetch(uDepth, spx, 0).r));
+        sum += textureLod(uSource, p, 0.0).rgb * farWeight;
+        weight += farWeight;
+        dir = mat2(0.707107, 0.707107, -0.707107, 0.707107) * dir;
+    }
+    return sum / weight;
+}
+
 void main() {
-    vec3 hdr = texture(uSource, vUv).rgb;
+    vec3 hdr = textureLod(uSource, vUv, 0.0).rgb;
+    hdr = focusFar(vUv, hdr);
     float ao = texture(uAo, vUv).r;
     float lumaHdr = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
     float aoMix = mix(1.0, ao, uAoParams.x * (1.0 - 0.35 * clamp(lumaHdr, 0.0, 1.0)));
-    hdr *= aoMix * uParams.x;
+    hdr = hdr * aoMix + texture(uBloom, vUv).rgb * uParams.y;
+    hdr *= uParams.x;
 
     vec3 val = agxMat * max(hdr, vec3(1e-6));
     val = clamp(log2(val), -12.47393, 4.026069);

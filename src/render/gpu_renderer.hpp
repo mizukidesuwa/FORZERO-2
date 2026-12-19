@@ -4,8 +4,11 @@
 #include "render/camera.hpp"
 #include "render/gltf_loader.hpp"
 #include "render/hud_overlay.hpp"
+#include "render/map_extras.hpp"
 #include "render/mesh_pack.hpp"
+#include "render/radiance_grid.hpp"
 #include "render/rider_limbs.hpp"
+#include "render/tire_effects.hpp"
 #include "sim/rider.hpp"
 
 #include <SDL3/SDL.h>
@@ -19,17 +22,24 @@ namespace forzero {
 
 enum class GpuProfileMode { Off, SingleFence, PerStage };
 enum class PresentModeChoice { Vsync, Immediate, Mailbox };
+enum class WeatherKind { Day, Sunset, Night, Rain };
+
+WeatherKind parse_weather_kind(const std::string& name);
+const char* weather_kind_name(WeatherKind w);
 
 struct FrameGpuStats {
     bool rendered = false;
     double swapchain_wait_ms = 0.0;
     double limbs_upload_ms = 0.0;
+    double indirect_ms = 0.0;
     double shadow_ms = 0.0;
+    double reflect_ms = 0.0;
     double scene_pre_wet_ms = 0.0;
     double wet_capture_ms = 0.0;
     double scene_post_wet_ms = 0.0;
     double rain_ms = 0.0;
     double ssao_ms = 0.0;
+    double bloom_ms = 0.0;
     double tone_ms = 0.0;
     double fxaa_ms = 0.0;
     double final_blit_ms = 0.0;
@@ -38,6 +48,9 @@ struct FrameGpuStats {
     std::uint32_t draw_calls_main = 0;
     std::uint32_t tris_shadow = 0;
     std::uint32_t tris_main = 0;
+    bool reflect_executed = false;
+    bool reflect_refreshed = false;
+    std::uint32_t prop_instances_drawn = 0;
 };
 
 struct GpuSubmesh {
@@ -50,7 +63,40 @@ struct GpuSubmesh {
     float roughness = 0.65f;
     float metallic = 0.0f;
     bool back_cull = false;
-    std::vector<MeshChunk> chunks; // Non-empty for spatially chunked static meshes
+    Vec3 aabb_min{0.0, 0.0, 0.0};
+    Vec3 aabb_max{0.0, 0.0, 0.0};
+    std::vector<MeshChunk> chunks;
+};
+
+struct GpuPropProto {
+    std::string name;
+    bool casts_shadow = false;
+    bool is_foliage = false;
+    bool is_avenue = false;
+    float radius = 1.0f;
+    float bottom = 0.0f;
+    float top = 1.0f;
+    SDL_GPUBuffer* vb = nullptr;
+    SDL_GPUBuffer* ib = nullptr;
+    std::uint32_t index_count = 0;
+    SDL_GPUBuffer* far_vb = nullptr;
+    SDL_GPUBuffer* far_ib = nullptr;
+    std::uint32_t far_index_count = 0;
+    std::vector<PropInstanceData> instances;
+    std::size_t gpu_bytes = 0;
+};
+
+struct GpuSignGroup {
+    SDL_GPUTexture* texture = nullptr;
+    SDL_GPUBuffer* vb = nullptr;
+    SDL_GPUBuffer* ib = nullptr;
+    std::uint32_t index_count = 0;
+    std::size_t gpu_bytes = 0;
+};
+
+struct WaterPatchBounds {
+    Vec3 lo{0.0, 0.0, 0.0};
+    Vec3 hi{0.0, 0.0, 0.0};
 };
 
 struct ExternalInstance {
@@ -81,8 +127,12 @@ public:
     void load_vehicle_pack(VehicleId vehicle, const MeshPack& pack);
     bool has_vehicle_pack(VehicleId vehicle) const;
 
-    // Atomically replaces static map meshes & lamp sites; rolls back partial uploads on failure.
-    double replace_map_meshes(const MeshPack& pack, bool inject_upload_fail = false);
+    // Atomically replaces static map meshes, lamp sites, radiance grid, and optional props/signs.
+    double replace_map_meshes(
+        const MeshPack& pack,
+        bool inject_upload_fail = false,
+        const PropPack* props = nullptr,
+        const SignPack* signs = nullptr);
     std::size_t gpu_static_mesh_bytes() const;
 
     double calibrate_fence_overhead_ms();
@@ -90,7 +140,7 @@ public:
     FrameGpuStats render_frame(
         const CameraFrame& cam,
         const Rider& rider,
-        bool is_rain,
+        WeatherKind weather,
         double time_sec,
         const ExternalInstance* external = nullptr,
         const std::string& capture_bmp_path = "",
@@ -100,7 +150,9 @@ public:
         int active_gate_index = -1,
         bool workshop_mode = false,
         const std::vector<HudVertex>* hud_verts = nullptr,
-        const float* bike_paint_rgb = nullptr);
+        const float* bike_paint_rgb = nullptr,
+        const TireEffectsState* tire_effects = nullptr,
+        const WakePair* wake = nullptr);
 
     std::string driver_name() const;
     std::string active_present_mode_name() const { return active_present_mode_; }
@@ -110,7 +162,12 @@ public:
     std::uint32_t last_height() const { return target_h_; }
 
 private:
-    static constexpr std::uint32_t kShadowMapSize = 2048;
+    static constexpr std::uint32_t kFarShadowMapSize = 1536;
+    static constexpr std::uint32_t kNearShadowMapSize = 2048;
+    static constexpr std::uint32_t kCloudTexSize = 1024;
+    static constexpr std::uint32_t kCanopyEdge = 512;
+    static constexpr std::uint32_t kProbeEdge = 256;
+    static constexpr std::uint32_t kRadEdge = 256;
 
     SDL_Window* window_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
@@ -118,45 +175,128 @@ private:
     SDL_GPUTextureFormat swapchain_format_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     std::string active_present_mode_ = "vsync";
     std::string hdr_format_name_ = "RGBA16F";
-    bool shadow_cache_enabled_ = false;
-    bool shadow_cache_valid_ = false;
-    bool shadow_cache_rain_ = false;
-    Vec3 shadow_anchor_{0.0, 0.0, 0.0};
-    Mat4 cached_light_vp_;
 
+    bool shadow_cache_enabled_ = true;
+    bool far_shadow_valid_ = false;
+    WeatherKind far_shadow_weather_ = WeatherKind::Day;
+    Vec3 far_shadow_anchor_{0.0, 0.0, 0.0};
+    Mat4 cached_far_light_vp_;
+
+    // Water & planar reflection cache
+    bool has_water_ = false;
+    float water_level_ = 0.017f;
+    std::vector<WaterPatchBounds> water_chunks_;
+    bool reflect_valid_ = false;
+    WeatherKind reflect_weather_ = WeatherKind::Day;
+    double reflect_last_time_ = -1e9;
+    Vec3 reflect_last_eye_{0.0, 0.0, 0.0};
+    Vec3 reflect_last_fwd_{0.0, 0.0, 1.0};
+
+    // Ground cover
+    float cover_origin_x_ = 0.0f;
+    float cover_origin_z_ = 0.0f;
+    float cover_inv_size_ = 0.0f;
+
+    // Indirect lighting state (lighting-field + radiance-volume)
+    RadianceGrid radiance_grid_;
+    std::uint32_t map_generation_ = 0;
+    std::uint32_t canopy_map_gen_ = 0;
+    WeatherKind canopy_weather_ = WeatherKind::Day;
+    bool canopy_valid_ = false;
+    float canopy_domain_[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // xyz = origin, w = 1/256
+    std::uint32_t canopy_rev_ = 0;
+    std::uint32_t rad_rev_ = 0;
+    std::uint32_t rad_last_canopy_rev_ = 0;
+    WeatherKind rad_weather_ = WeatherKind::Day;
+    bool rad_valid_ = false;
+    bool rad_origin_valid_ = false;
+    int rad_origin_x_ = 0;
+    int rad_origin_y_ = 0;
+    int rad_origin_z_ = 0;
+    std::vector<std::uint8_t> rad_staging_;
+
+    // Pipelines
+    SDL_GPUGraphicsPipeline* cloud_bake_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* sky_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* world_cull_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* world_nocull_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* prop_cull_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* prop_nocull_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* label_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* ghost_pipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* shadow_cull_pipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* shadow_nocull_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* shadow_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* prop_shadow_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* field_depth_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* prop_field_depth_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* field_gather_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* rad_inject_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* rad_transfer_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* rain_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* mote_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* puddle_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* tire_track_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* tire_particle_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* wake_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* glow_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* ssao_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* ssao_blur_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* bloom_prefilter_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* bloom_down_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* bloom_up_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* tone_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* fxaa_swapchain_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* fxaa_capture_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* hud_swapchain_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* hud_capture_pipeline_ = nullptr;
 
+    // Screen-sized & bloom targets
     SDL_GPUTexture* hdr_target_ = nullptr;
     SDL_GPUTexture* wet_scene_ = nullptr;
+    SDL_GPUTexture* reflect_target_ = nullptr;
+    SDL_GPUTexture* reflect_depth_ = nullptr;
     SDL_GPUTexture* ssao_raw_ = nullptr;
     SDL_GPUTexture* ssao_blur_ = nullptr;
+    SDL_GPUTexture* bloom_near_ = nullptr;
+    SDL_GPUTexture* bloom_mid_ = nullptr;
+    SDL_GPUTexture* bloom_far_ = nullptr;
+    SDL_GPUTexture* bloom_up_mid_ = nullptr;
+    SDL_GPUTexture* bloom_up_near_ = nullptr;
     SDL_GPUTexture* tone_target_ = nullptr;
-    SDL_GPUTexture* color_target_ = nullptr; // Used only on BMP capture frames
+    SDL_GPUTexture* color_target_ = nullptr;
     SDL_GPUTexture* depth_target_ = nullptr;
-    SDL_GPUTexture* shadow_target_ = nullptr;
-    SDL_GPUTexture* static_shadow_target_ = nullptr;
-    SDL_GPUSampler* shadow_sampler_ = nullptr;
+
+    // Persistent textures
+    SDL_GPUTexture* far_shadow_target_ = nullptr;
+    SDL_GPUTexture* near_shadow_target_ = nullptr;
+    SDL_GPUTexture* cloud_density_tex_ = nullptr;
+    SDL_GPUTexture* ground_noise_tex_ = nullptr;
+    SDL_GPUTexture* default_cover_tex_ = nullptr;
+    SDL_GPUTexture* default_zero_tex_ = nullptr;
+    SDL_GPUTexture* ground_cover_tex_ = nullptr;
+    SDL_GPUTexture* canopy_tex_ = nullptr;
+    SDL_GPUTexture* canopy_depth_ = nullptr;
+    SDL_GPUTexture* floor_tex_ = nullptr;
+    SDL_GPUTexture* floor_depth_ = nullptr;
+    SDL_GPUTexture* irradiance_tex_ = nullptr;
+    SDL_GPUTexture* rad_grid_tex_ = nullptr;
+    SDL_GPUTexture* rad_direct_tex_ = nullptr;
+    SDL_GPUTexture* rad_diffuse_tex_ = nullptr;
+    SDL_GPUTexture* rad_bounce1_tex_ = nullptr;
+    SDL_GPUTexture* rad_volume_tex_ = nullptr;
+    SDL_GPUTransferBuffer* rad_grid_tb_ = nullptr;
+
+    // Samplers
+    SDL_GPUSampler* shadow_cmp_sampler_ = nullptr;
+    SDL_GPUSampler* nearest_sampler_ = nullptr;
     SDL_GPUSampler* linear_sampler_ = nullptr;
-    std::uint32_t target_w_ = 0;
-    std::uint32_t target_h_ = 0;
-    std::uint32_t wet_w_ = 0;
-    std::uint32_t wet_h_ = 0;
-    std::uint32_t ao_w_ = 0;
-    std::uint32_t ao_h_ = 0;
+    SDL_GPUSampler* linear_mip_sampler_ = nullptr;
+    SDL_GPUSampler* repeat_linear_sampler_ = nullptr;
+
+    std::uint32_t target_w_ = 0, target_h_ = 0;
+    std::uint32_t wet_w_ = 0, wet_h_ = 0;
+    std::uint32_t reflect_w_ = 0, reflect_h_ = 0;
+    std::uint32_t ao_w_ = 0, ao_h_ = 0;
+    std::uint32_t bw4_ = 0, bh4_ = 0, bw8_ = 0, bh8_ = 0, bw16_ = 0, bh16_ = 0;
 
     Vec3 bike_rear_;
     Vec3 bike_front_;
@@ -171,6 +311,9 @@ private:
     bool has_trail_pack_ = false;
 
     std::vector<GpuSubmesh> static_meshes_;
+    std::vector<GpuSubmesh> puddle_meshes_;
+    std::vector<GpuPropProto> prop_protos_;
+    std::vector<GpuSignGroup> sign_groups_;
     std::unordered_map<std::string, GpuSubmesh> bike_meshes_;
     std::unordered_map<std::string, GpuSubmesh> trail_meshes_;
     std::vector<GpuSubmesh> external_meshes_;
@@ -181,28 +324,36 @@ private:
     SDL_GPUBuffer* limb_vb_ = nullptr;
     SDL_GPUBuffer* limb_ib_ = nullptr;
     SDL_GPUTransferBuffer* limb_tb_ = nullptr;
-    std::uint32_t limb_vb_cap_ = 0;
-    std::uint32_t limb_ib_cap_ = 0;
-    std::uint32_t limb_tb_cap_ = 0;
+    std::uint32_t limb_vb_cap_ = 0, limb_ib_cap_ = 0, limb_tb_cap_ = 0;
 
     SDL_GPUBuffer* ghost_limb_vb_ = nullptr;
     SDL_GPUBuffer* ghost_limb_ib_ = nullptr;
     SDL_GPUTransferBuffer* ghost_limb_tb_ = nullptr;
-    std::uint32_t ghost_limb_vb_cap_ = 0;
-    std::uint32_t ghost_limb_ib_cap_ = 0;
-    std::uint32_t ghost_limb_tb_cap_ = 0;
+    std::uint32_t ghost_limb_vb_cap_ = 0, ghost_limb_ib_cap_ = 0, ghost_limb_tb_cap_ = 0;
 
     SDL_GPUBuffer* gate_vb_ = nullptr;
     SDL_GPUBuffer* gate_ib_ = nullptr;
     SDL_GPUTransferBuffer* gate_tb_ = nullptr;
-    std::uint32_t gate_vb_cap_ = 0;
-    std::uint32_t gate_ib_cap_ = 0;
-    std::uint32_t gate_tb_cap_ = 0;
+    std::uint32_t gate_vb_cap_ = 0, gate_ib_cap_ = 0, gate_tb_cap_ = 0;
 
     SDL_GPUBuffer* hud_vb_ = nullptr;
     SDL_GPUTransferBuffer* hud_tb_ = nullptr;
-    std::uint32_t hud_vb_cap_ = 0;
-    std::uint32_t hud_tb_cap_ = 0;
+    std::uint32_t hud_vb_cap_ = 0, hud_tb_cap_ = 0;
+
+    SDL_GPUBuffer* prop_inst_vb_ = nullptr;
+    SDL_GPUTransferBuffer* prop_inst_tb_ = nullptr;
+    std::uint32_t prop_inst_cap_ = 0, prop_inst_tb_cap_ = 0;
+
+    SDL_GPUBuffer* track_vb_ = nullptr;
+    SDL_GPUTransferBuffer* track_tb_ = nullptr;
+    std::uint32_t track_vb_cap_ = 0, track_tb_cap_ = 0;
+
+    SDL_GPUBuffer* particle_vb_ = nullptr;
+    SDL_GPUTransferBuffer* particle_tb_ = nullptr;
+    std::uint32_t particle_vb_cap_ = 0, particle_tb_cap_ = 0;
+
+    SDL_GPUBuffer* wake_vb_ = nullptr;
+    SDL_GPUTransferBuffer* wake_tb_ = nullptr;
 
     SDL_GPUShader* load_shader(
         const std::string& path,
@@ -214,7 +365,12 @@ private:
         SDL_GPUBuffer*& vb, SDL_GPUBuffer*& ib, SDL_GPUTransferBuffer*& tb,
         std::uint32_t& vb_cap, std::uint32_t& ib_cap, std::uint32_t& tb_cap,
         std::uint32_t v_bytes, std::uint32_t i_bytes);
+    void ensure_dyn_vertex_buffer(
+        SDL_GPUBuffer*& vb, SDL_GPUTransferBuffer*& tb,
+        std::uint32_t& vb_cap, std::uint32_t& tb_cap,
+        std::uint32_t v_bytes, std::uint32_t min_bytes);
     void ensure_hud_buffers(std::uint32_t v_bytes);
+    void upload_raw_buffer(SDL_GPUBuffer* dst, const void* src_bytes, std::uint32_t total_bytes);
     GpuSubmesh upload_mesh_buffers(
         const std::string& name,
         std::uint32_t material_id,
@@ -225,7 +381,12 @@ private:
         bool spatial_chunk,
         float roughness = 0.65f,
         float metallic = 0.0f);
+    SDL_GPUTexture* upload_sign_array_texture(const SignGroupData& g);
     void release_external_meshes();
+    void release_prop_protos(std::vector<GpuPropProto>& protos);
+    void release_sign_groups(std::vector<GpuSignGroup>& groups);
+    SDL_GPUTexture* upload_rgba8_texture(std::uint32_t w, std::uint32_t h, const std::uint8_t* pixels);
+    SDL_GPUTexture* upload_r8_texture(std::uint32_t w, std::uint32_t h, const std::uint8_t* pixels);
     double submit_and_wait_ms(SDL_GPUCommandBuffer* cmd);
 };
 

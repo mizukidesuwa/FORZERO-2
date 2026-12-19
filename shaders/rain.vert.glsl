@@ -22,6 +22,6 @@ void main() {
     vec3 relative = mod(seed * span + drift * uEyeTime.w - uEyeTime.xyz, span) - span * 0.5;
     vec3 pos = uEyeTime.xyz + relative + (end == 1 ? drift * (0.014 + 0.012 * seed.y) : vec3(0.0));
     float d = length(relative);
-    vAlpha = (1.0 - smoothstep(9.0, 13.0, d)) * smoothstep(1.6, 3.7, d) * (0.11 + 0.12 * seed.x) * (end == 1 ? 1.0 : 0.24);
+    vAlpha = (1.0 - smoothstep(9.0, 13.0, d)) * smoothstep(1.6, 3.7, d) * (0.078 + 0.095 * seed.x) * (end == 1 ? 1.0 : 0.24);
     gl_Position = uVp * vec4(pos, 1.0);
 }

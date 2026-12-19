@@ -34,6 +34,14 @@ public:
         (void)x; (void)z; (void)rain;
         return false;
     }
+    virtual bool is_camera_blocked(double x, double z, double margin, double y) const {
+        (void)x; (void)z; (void)margin; (void)y;
+        return false;
+    }
+    virtual bool is_tree_blocked(double x, double z, double margin) const {
+        (void)x; (void)z; (void)margin;
+        return false;
+    }
 };
 
 struct PuddleSite {

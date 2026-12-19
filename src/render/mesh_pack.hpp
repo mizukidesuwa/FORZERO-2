@@ -13,6 +13,8 @@ namespace forzero {
 struct MeshChunk {
     std::uint32_t first_index = 0;
     std::uint32_t index_count = 0;
+    std::uint32_t far_first_index = 0;
+    std::uint32_t far_index_count = 0;
     Vec3 aabb_min{0.0, 0.0, 0.0};
     Vec3 aabb_max{0.0, 0.0, 0.0};
 };
@@ -44,6 +46,10 @@ struct MeshPack {
     float tyre_radius = 0.347f;
     std::vector<SubmeshData> submeshes;
     std::vector<Vec3> lamp_sites;
+    float cover_origin_x = 0.0f;
+    float cover_origin_z = 0.0f;
+    std::uint32_t cover_size = 0;
+    std::vector<std::uint8_t> cover_pixels;
 
     const SubmeshData* find(const std::string& name) const;
 };

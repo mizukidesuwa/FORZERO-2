@@ -3,7 +3,7 @@ project(forzero2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_STANDARD_EXTENSIONS OFF)
 
 add_library(forzero_sim STATIC
     src/core/json.cpp
@@ -21,6 +21,9 @@ add_library(forzero_sim STATIC
     src/race/practice_session.cpp
     src/world/map_world_query.cpp
     src/render/mesh_pack.cpp
+    src/render/map_extras.cpp
+    src/render/radiance_grid.cpp
+    src/render/tire_effects.cpp
     src/render/hud_overlay.cpp
     src/world/map_manager.cpp
 )
@@ -50,37 +53,72 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
 
     set(SHADER_OUTPUTS "")
     foreach(SHADER_SPEC
-        "sky.vert.glsl:vert:sky.vert.spv"
-        "sky.frag.glsl:frag:sky.frag.spv"
-        "world.vert.glsl:vert:world.vert.spv"
-        "world.frag.glsl:frag:world.frag.spv"
-        "shadow.vert.glsl:vert:shadow.vert.spv"
-        "shadow.frag.glsl:frag:shadow.frag.spv"
-        "rain.vert.glsl:vert:rain.vert.spv"
-        "rain.frag.glsl:frag:rain.frag.spv"
-        "glow.vert.glsl:vert:glow.vert.spv"
-        "glow.frag.glsl:frag:glow.frag.spv"
-        "ssao.frag.glsl:frag:ssao.frag.spv"
-        "ssao_blur.frag.glsl:frag:ssao_blur.frag.spv"
-        "post.vert.glsl:vert:post.vert.spv"
-        "tone.frag.glsl:frag:tone.frag.spv"
-        "fxaa.frag.glsl:frag:fxaa.frag.spv"
-        "hud.vert.glsl:vert:hud.vert.spv"
-        "hud.frag.glsl:frag:hud.frag.spv"
+        "sky.vert.glsl:vert:sky.vert.spv:"
+        "sky.frag.glsl:frag:sky.frag.spv:"
+        "cloud_bake.frag.glsl:frag:cloud_bake.frag.spv:"
+        "world.vert.glsl:vert:world.vert.spv:"
+        "world.vert.glsl:vert:prop.vert.spv:-DPROP_INSTANCES"
+        "world.vert.glsl:vert:label.vert.spv:-DLABEL_PASS"
+        "world.frag.glsl:frag:world.frag.spv:"
+        "world.frag.glsl:frag:label.frag.spv:-DLABEL_PASS"
+        "shadow.vert.glsl:vert:shadow.vert.spv:"
+        "shadow.vert.glsl:vert:prop_shadow.vert.spv:-DPROP_INSTANCES"
+        "shadow.frag.glsl:frag:shadow.frag.spv:"
+        "field_depth.vert.glsl:vert:field_depth.vert.spv:"
+        "field_depth.vert.glsl:vert:prop_field_depth.vert.spv:-DPROP_INSTANCES"
+        "field_depth.frag.glsl:frag:field_depth.frag.spv:"
+        "field_gather.frag.glsl:frag:field_gather.frag.spv:"
+        "rad_inject.frag.glsl:frag:rad_inject.frag.spv:"
+        "rad_transfer.frag.glsl:frag:rad_transfer.frag.spv:"
+        "rain.vert.glsl:vert:rain.vert.spv:"
+        "rain.frag.glsl:frag:rain.frag.spv:"
+        "mote.vert.glsl:vert:mote.vert.spv:"
+        "mote.frag.glsl:frag:mote.frag.spv:"
+        "puddle.vert.glsl:vert:puddle.vert.spv:"
+        "puddle.frag.glsl:frag:puddle.frag.spv:"
+        "tire_track.vert.glsl:vert:tire_track.vert.spv:"
+        "tire_track.frag.glsl:frag:tire_track.frag.spv:"
+        "tire_particle.vert.glsl:vert:tire_particle.vert.spv:"
+        "tire_particle.frag.glsl:frag:tire_particle.frag.spv:"
+        "wake.vert.glsl:vert:wake.vert.spv:"
+        "wake.frag.glsl:frag:wake.frag.spv:"
+        "glow.vert.glsl:vert:glow.vert.spv:"
+        "glow.frag.glsl:frag:glow.frag.spv:"
+        "ssao.frag.glsl:frag:ssao.frag.spv:"
+        "ssao_blur.frag.glsl:frag:ssao_blur.frag.spv:"
+        "bloom_prefilter.frag.glsl:frag:bloom_prefilter.frag.spv:"
+        "bloom_down.frag.glsl:frag:bloom_down.frag.spv:"
+        "bloom_up.frag.glsl:frag:bloom_up.frag.spv:"
+        "post.vert.glsl:vert:post.vert.spv:"
+        "tone.frag.glsl:frag:tone.frag.spv:"
+        "fxaa.frag.glsl:frag:fxaa.frag.spv:"
+        "hud.vert.glsl:vert:hud.vert.spv:"
+        "hud.frag.glsl:frag:hud.frag.spv:"
     )
         string(REPLACE ":" ";" PARTS "${SHADER_SPEC}")
         list(GET PARTS 0 SRC_NAME)
         list(GET PARTS 1 STAGE)
         list(GET PARTS 2 OUT_NAME)
+        list(GET PARTS 3 DEFINES)
         set(SRC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${SRC_NAME}")
         set(OUT_PATH "${SHADER_OUT_DIR}/${OUT_NAME}")
-        add_custom_command(
-            OUTPUT "${OUT_PATH}"
-            COMMAND "${GLSLC_EXECUTABLE}" "-fshader-stage=${STAGE}" "${SRC_PATH}" -o "${OUT_PATH}"
-            DEPENDS "${SRC_PATH}"
-            COMMENT "Compiling shader ${SRC_NAME} -> ${OUT_NAME}"
-            VERBATIM
-        )
+        if(DEFINES STREQUAL "")
+            add_custom_command(
+                OUTPUT "${OUT_PATH}"
+                COMMAND "${GLSLC_EXECUTABLE}" "-fshader-stage=${STAGE}" "${SRC_PATH}" -o "${OUT_PATH}"
+                DEPENDS "${SRC_PATH}"
+                COMMENT "Compiling shader ${SRC_NAME} -> ${OUT_NAME}"
+                VERBATIM
+            )
+        else()
+            add_custom_command(
+                OUTPUT "${OUT_PATH}"
+                COMMAND "${GLSLC_EXECUTABLE}" "-fshader-stage=${STAGE}" "${DEFINES}" "${SRC_PATH}" -o "${OUT_PATH}"
+                DEPENDS "${SRC_PATH}"
+                COMMENT "Compiling shader ${SRC_NAME} (${DEFINES}) -> ${OUT_NAME}"
+                VERBATIM
+            )
+        endif()
         list(APPEND SHADER_OUTPUTS "${OUT_PATH}")
     endforeach()
 

@@ -3,6 +3,7 @@
 #include "core/crc32.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -130,7 +131,156 @@ void prepare_mesh_chunks(SubmeshData& sm, double cell_size) {
         reordered.insert(reordered.end(), cell->tris.begin(), cell->tris.end());
         sm.chunks.push_back(ch);
     }
+
+    // Distant detail LOD proxies (exact FORZERO-6 distant-detail.js solidProxies / terrainPatches)
+    const float* v = sm.vertices.data();
+    const std::size_t orig_count = reordered.size();
+    if (sm.material_id == 0u) {
+        constexpr float kThreshold = 0.135f * 0.135f;
+        std::vector<std::uint32_t> far_buf;
+        for (auto& ch : sm.chunks) {
+            if (ch.index_count < 36u) continue;
+            far_buf.clear();
+            const std::uint32_t end = ch.first_index + ch.index_count;
+            for (std::uint32_t i = ch.first_index; i + 2u < end; i += 3u) {
+                const std::size_t a = static_cast<std::size_t>(reordered[i]) * 11u;
+                const std::size_t b = static_cast<std::size_t>(reordered[i + 1u]) * 11u;
+                const std::size_t c = static_cast<std::size_t>(reordered[i + 2u]) * 11u;
+                if (v[a + 10u] > -32.0f && v[b + 10u] > -32.0f && v[c + 10u] > -32.0f) {
+                    const float x = v[b] - v[a], y = v[b + 1u] - v[a + 1u], z = v[b + 2u] - v[a + 2u];
+                    const float u = v[c] - v[a], w = v[c + 1u] - v[a + 1u], t = v[c + 2u] - v[a + 2u];
+                    const float dx2 = x - u, dy2 = y - w, dz2 = z - t;
+                    const float edge2 = std::max({x * x + y * y + z * z, u * u + w * w + t * t, dx2 * dx2 + dy2 * dy2 + dz2 * dz2});
+                    const float cx = y * t - z * w, cy = z * u - x * t, cz = x * w - y * u;
+                    const float cross2 = cx * cx + cy * cy + cz * cz;
+                    if (cross2 <= kThreshold * edge2) continue;
+                }
+                far_buf.push_back(reordered[i]);
+                far_buf.push_back(reordered[i + 1u]);
+                far_buf.push_back(reordered[i + 2u]);
+            }
+            if (!far_buf.empty() && static_cast<double>(far_buf.size()) <= static_cast<double>(ch.index_count) * 0.74) {
+                ch.far_first_index = static_cast<std::uint32_t>(reordered.size());
+                ch.far_index_count = static_cast<std::uint32_t>(far_buf.size());
+                reordered.insert(reordered.end(), far_buf.begin(), far_buf.end());
+            }
+        }
+    } else if (sm.material_id == 1u) {
+        float step = 0.0f;
+        for (std::size_t i = 0; i + 5u < orig_count; i += 3u) {
+            const std::uint32_t a = reordered[i];
+            if (reordered[i + 1u] != a + 1u || reordered[i + 2u] != a + 2u ||
+                reordered[i + 3u] != a || reordered[i + 4u] != a + 2u || reordered[i + 5u] != a + 3u) continue;
+            const std::size_t p = static_cast<std::size_t>(a) * 11u;
+            if (p + 43u >= sm.vertices.size()) continue;
+            const float s = v[p + 13u] - v[p + 2u];
+            if (s > 0.0f && v[p + 11u] == v[p] && v[p + 22u] == v[p] + s &&
+                v[p + 24u] == v[p + 13u] && v[p + 33u] == v[p] + s && v[p + 35u] == v[p + 2u]) {
+                step = s;
+                break;
+            }
+        }
+        if (step > 0.0f) {
+            constexpr int kN = 4;
+            constexpr float kErrHalf = 0.11f;
+            constexpr float kColTol = 0.06f;
+            std::vector<std::uint32_t> far_buf;
+            for (auto& ch : sm.chunks) {
+                const std::uint32_t begin = ch.first_index;
+                const std::uint32_t end = begin + ch.index_count;
+                std::unordered_map<std::int64_t, std::array<std::uint32_t, kN * kN>> blocks;
+                std::unordered_map<std::int64_t, std::uint32_t> block_masks;
+                for (std::uint32_t i = begin; i + 5u < end; i += 3u) {
+                    const std::uint32_t a = reordered[i];
+                    if (reordered[i + 1u] != a + 1u || reordered[i + 2u] != a + 2u ||
+                        reordered[i + 3u] != a || reordered[i + 4u] != a + 2u || reordered[i + 5u] != a + 3u) continue;
+                    const std::size_t p = static_cast<std::size_t>(a) * 11u;
+                    if (p + 43u >= sm.vertices.size()) continue;
+                    const float x = v[p], z = v[p + 2u];
+                    if (v[p + 11u] != x || v[p + 13u] != z + step || v[p + 22u] != x + step ||
+                        v[p + 24u] != z + step || v[p + 33u] != x + step || v[p + 35u] != z) continue;
+                    const int col = static_cast<int>(std::lround(x / step));
+                    const int row = static_cast<int>(std::lround(z / step));
+                    const int bx = static_cast<int>(std::floor(static_cast<double>(col) / kN));
+                    const int bz = static_cast<int>(std::floor(static_cast<double>(row) / kN));
+                    const std::int64_t bkey = pack_grid_key(bx, bz);
+                    const int slot = (row - bz * kN) * kN + (col - bx * kN);
+                    blocks[bkey][static_cast<std::size_t>(slot)] = i;
+                    block_masks[bkey] |= (1u << slot);
+                    i += 3u;
+                }
+                std::unordered_map<std::uint32_t, bool> skip_offset;
+                std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> replace_fan;
+                for (const auto& [bkey, mask] : block_masks) {
+                    if (mask != ((1u << (kN * kN)) - 1u)) continue;
+                    const auto& blk = blocks[bkey];
+                    auto at = [&](int lx, int lz) -> std::uint32_t {
+                        const int cx_i = std::min(lx, kN - 1);
+                        const int cz_i = std::min(lz, kN - 1);
+                        const std::uint32_t off = blk[static_cast<std::size_t>(cz_i * kN + cx_i)];
+                        return reordered[off] + (lx == kN ? (lz == kN ? 2u : 3u) : (lz == kN ? 1u : 0u));
+                    };
+                    const std::size_t origin = static_cast<std::size_t>(at(0, 0)) * 11u;
+                    const float y0 = v[origin + 1u];
+                    const float dx = (v[static_cast<std::size_t>(at(kN, 0)) * 11u + 1u] - y0) / kN;
+                    const float dz = (v[static_cast<std::size_t>(at(0, kN)) * 11u + 1u] - y0) / kN;
+                    bool flat = true;
+                    for (int lz = 0; lz <= kN && flat; ++lz) {
+                        for (int lx = 0; lx <= kN; ++lx) {
+                            const std::size_t p = static_cast<std::size_t>(at(lx, lz)) * 11u;
+                            if (std::abs(v[p + 1u] - y0 - lx * dx - lz * dz) > kErrHalf ||
+                                std::max({std::abs(v[p + 6u] - v[origin + 6u]),
+                                          std::abs(v[p + 7u] - v[origin + 7u]),
+                                          std::abs(v[p + 8u] - v[origin + 8u])}) > kColTol) {
+                                flat = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (!flat) continue;
+                    std::vector<std::uint32_t> rim;
+                    rim.reserve(kN * 4);
+                    for (int k = 0; k < kN; ++k) rim.push_back(at(0, k));
+                    for (int k = 0; k < kN; ++k) rim.push_back(at(k, kN));
+                    for (int k = 0; k < kN; ++k) rim.push_back(at(kN, kN - k));
+                    for (int k = 0; k < kN; ++k) rim.push_back(at(kN - k, 0));
+                    const std::uint32_t center = at(kN / 2, kN / 2);
+                    std::vector<std::uint32_t> fan;
+                    fan.reserve(rim.size() * 3u);
+                    for (std::size_t k = 0; k < rim.size(); ++k) {
+                        fan.push_back(center);
+                        fan.push_back(rim[k]);
+                        fan.push_back(rim[(k + 1u) % rim.size()]);
+                    }
+                    for (std::uint32_t off : blk) skip_offset[off] = true;
+                    replace_fan.emplace(blk[0], std::move(fan));
+                }
+                if (skip_offset.empty()) continue;
+                far_buf.clear();
+                for (std::uint32_t i = begin; i + 2u < end; i += 3u) {
+                    if (auto rit = replace_fan.find(i); rit != replace_fan.end()) {
+                        far_buf.insert(far_buf.end(), rit->second.begin(), rit->second.end());
+                        i += 3u;
+                        continue;
+                    }
+                    if (skip_offset.count(i) != 0u) {
+                        i += 3u;
+                        continue;
+                    }
+                    far_buf.push_back(reordered[i]);
+                    far_buf.push_back(reordered[i + 1u]);
+                    far_buf.push_back(reordered[i + 2u]);
+                }
+                if (!far_buf.empty() && static_cast<double>(far_buf.size()) <= static_cast<double>(ch.index_count) * 0.90) {
+                    ch.far_first_index = static_cast<std::uint32_t>(reordered.size());
+                    ch.far_index_count = static_cast<std::uint32_t>(far_buf.size());
+                    reordered.insert(reordered.end(), far_buf.begin(), far_buf.end());
+                }
+            }
+        }
+    }
     sm.indices.swap(reordered);
+    sm.index_count = static_cast<std::uint32_t>(sm.indices.size());
 }
 
 MeshPack load_mesh_pack(
@@ -179,11 +329,11 @@ MeshPack load_mesh_pack(
     };
 
     const std::uint32_t version = read_u32(4);
-    if (version != 1 && version != 2 && version != 3) {
+    if (version != 1 && version != 2 && version != 3 && version != 4) {
         throw std::runtime_error("Unsupported mesh pack version: " + std::to_string(version));
     }
 
-    const std::size_t header_size = (version == 3) ? 140u : ((version == 2) ? 56u : 52u);
+    const std::size_t header_size = (version >= 4) ? 156u : ((version == 3) ? 140u : ((version == 2) ? 56u : 52u));
     if (bytes.size() < header_size) throw std::runtime_error("Mesh pack header truncated: " + path);
 
     MeshPack pack;
@@ -196,6 +346,7 @@ MeshPack load_mesh_pack(
     pack.tyre_radius = read_f32(48);
 
     const std::uint32_t lamp_count = (version >= 2) ? read_u32(52) : 0u;
+    std::uint32_t cover_offset = 0u;
     if (version >= 3) {
         pack.map_id = read_fixed_cstr(bytes.data() + 56, 32);
         pack.map_revision = read_fixed_cstr(bytes.data() + 88, 32);
@@ -211,6 +362,12 @@ MeshPack load_mesh_pack(
         if (c != pack.crc32) {
             throw std::runtime_error("Mesh pack CRC32 mismatch: " + path);
         }
+    }
+    if (version >= 4) {
+        pack.cover_origin_x = read_f32(140);
+        pack.cover_origin_z = read_f32(144);
+        pack.cover_size = read_u32(148);
+        cover_offset = read_u32(152);
     }
     if (is_cancelled(cancel_flag)) throw std::runtime_error("Map load cancelled");
 
@@ -272,6 +429,16 @@ MeshPack load_mesh_pack(
     for (std::uint32_t i = 0; i < lamp_count; ++i) {
         const std::size_t loff = table_end + static_cast<std::size_t>(i) * 12u;
         pack.lamp_sites.push_back({read_f32(loff), read_f32(loff + 4), read_f32(loff + 8)});
+    }
+
+    if (version >= 4 && pack.cover_size > 0u) {
+        const std::size_t cover_bytes = static_cast<std::size_t>(pack.cover_size) * static_cast<std::size_t>(pack.cover_size);
+        if (static_cast<std::size_t>(cover_offset) > bytes.size() ||
+            cover_bytes > bytes.size() - static_cast<std::size_t>(cover_offset)) {
+            throw std::runtime_error("Mesh pack groundCover out of bounds: " + path);
+        }
+        pack.cover_pixels.resize(cover_bytes);
+        std::memcpy(pack.cover_pixels.data(), bytes.data() + cover_offset, cover_bytes);
     }
 
     const auto t_dec1 = Clock::now();

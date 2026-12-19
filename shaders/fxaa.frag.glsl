@@ -34,7 +34,7 @@ void main() {
         return;
     }
 
-    vec2 direction = vec2(nw + sw - ne - se, nw + ne - sw - se);
+    vec2 direction = vec2(nw + sw - ne - se, sw + se - nw - ne);
     float softness = max(0.008, (nw + ne + sw + se) * 0.028);
     direction = clamp(direction / (min(abs(direction.x), abs(direction.y)) + softness), vec2(-6.0), vec2(6.0)) * texel;
 

@@ -1,3 +1,4 @@
+#include "core/json.hpp"
 #include "core/math.hpp"
 #include "platform/audio_engine.hpp"
 #include "platform/input_actions.hpp"
@@ -41,7 +42,7 @@ using namespace forzero;
 namespace {
 
 constexpr Vec3 kBendEntryPos = {44.01181980057087, 8.043, 155.92305033593516};
-constexpr double kBendEntryHeading = 0.56;
+constexpr double kBendEntryHeading = 0.6383393881110514;
 constexpr Vec3 kRidgeCanopySpawn = {-183.91276346157375, 0.041, -180.2608588223959};
 constexpr double kRidgeCanopyHeading = 1.6083649067782826;
 constexpr const char* kDefaultExternalGlb = "assets/external/dam-roadblock.glb";
@@ -1683,6 +1684,120 @@ int run_eight_maps_verify(
     return 0;
 }
 
+int run_visual_parity_verify(
+    const std::string& baseline_dir,
+    const SimParams& params,
+    MapWorldQuery& world,
+    GpuRenderer& renderer,
+    SDL_Window* window,
+    int init_w,
+    int init_h) {
+    if (world.campus() != "tai-tam-tuk") {
+        throw std::runtime_error("--verify-visual-parity requires tai-tam-tuk map");
+    }
+    const std::string inputs_path = (fs::path(baseline_dir) / "drive_inputs.jsonl").string();
+    const std::string manifest_path = (fs::path(baseline_dir) / "visuals" / "visual-manifest.json").string();
+    const auto inputs = load_drive_inputs_jsonl(inputs_path);
+    std::ifstream ifs(manifest_path);
+    if (!ifs) throw std::runtime_error("Cannot open visual manifest: " + manifest_path);
+    std::ostringstream oss;
+    oss << ifs.rdbuf();
+    const JsonValue manifest = parse_json(oss.str());
+    const JsonValue& stills_obj = manifest.at("stills");
+
+    SDL_SetWindowSize(window, init_w, init_h);
+    SDL_SyncWindow(window);
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {}
+
+    struct StillSpec { const char* name; int tick; };
+    const StillSpec specs[] = {
+        {"dam-start", 360},
+        {"bend-entry", 1625},
+        {"bend-apex", 1950},
+        {"bend-exit", 2355},
+    };
+    const char* weathers[] = {"day", "rain"};
+    const std::string out_dir = "build/visual-parity";
+    fs::create_directories(out_dir);
+
+    double max_pos_err = 0.0;
+    double max_eye_err = 0.0;
+    constexpr int kSettleFrames = 45;
+    constexpr double kCaptureTimeSec = 0.7333333492279053;
+
+    // capture-visuals.mjs captures both day and rain stills at the exact same day-trace poses
+    const WeatherParams& day_weather = params.weather_for("day");
+    Rider trace_rider = make_cyclist(params, world);
+    int snap_idx = 0;
+    Rider snaps[4]{};
+    for (int tick = 0; tick <= 2355; ++tick) {
+        if (tick < static_cast<int>(inputs.size())) {
+            const double clock_sec = static_cast<double>(tick) * params.clock.physics_step;
+            const double now_ms = static_cast<double>(tick) * params.clock.step_ms;
+            move_cyclist(trace_rider, inputs[static_cast<std::size_t>(tick)], params.clock.physics_step,
+                         false, clock_sec, now_ms, day_weather, RideMode::Standard, true, world, params);
+        }
+        if (snap_idx < 4 && tick == specs[snap_idx].tick) {
+            snaps[snap_idx] = trace_rider;
+            ++snap_idx;
+        }
+    }
+
+    for (const char* wname : weathers) {
+        const bool is_rain = (std::string(wname) == "rain");
+        const JsonValue& w_stills = stills_obj.at(wname);
+
+        for (int s = 0; s < 4; ++s) {
+            while (SDL_PollEvent(&ev)) {}
+            const JsonValue& entry = w_stills.at(specs[s].name);
+            const auto& exp_rpos = entry.at("rider").at("position").as_array();
+            const auto& exp_eye = entry.at("scene").at("eye").as_array();
+
+            const Rider& sr = snaps[s];
+            const double pos_err = std::hypot(
+                sr.position.x - exp_rpos[0].as_number(),
+                sr.position.y - exp_rpos[1].as_number(),
+                sr.position.z - exp_rpos[2].as_number());
+            max_pos_err = std::max(max_pos_err, pos_err);
+
+            int pix_w = init_w, pix_h = init_h;
+            SDL_GetWindowSizeInPixels(window, &pix_w, &pix_h);
+            const double aspect = (pix_h > 0) ? (static_cast<double>(pix_w) / static_cast<double>(pix_h)) : (16.0 / 9.0);
+
+            RideCamera cam;
+            cam.reset();
+            for (int f = 0; f < kSettleFrames; ++f) {
+                cam.update(sr, world, aspect, 1.0 / 60.0, CameraView::Third, false);
+            }
+            const CameraFrame& cf = cam.current();
+            const double eye_err = std::hypot(
+                cf.eye.x - exp_eye[0].as_number(),
+                cf.eye.y - exp_eye[1].as_number(),
+                cf.eye.z - exp_eye[2].as_number());
+            max_eye_err = std::max(max_eye_err, eye_err);
+
+            // Warm up 2 frames so far shadow cache & reflection settle cleanly before BMP readback
+            renderer.render_frame(cf, sr, is_rain, kCaptureTimeSec, nullptr, "", GpuProfileMode::Off);
+            const std::string bmp_path = (fs::path(out_dir) / (std::string(wname) + "-" + specs[s].name + ".bmp")).string();
+            renderer.render_frame(cf, sr, is_rain, kCaptureTimeSec, nullptr, bmp_path, GpuProfileMode::Off);
+
+            std::cout << "[PARITY] " << wname << "-" << specs[s].name
+                      << " tick=" << specs[s].tick
+                      << " drawable=" << renderer.last_width() << "x" << renderer.last_height()
+                      << " riderPosErr=" << std::scientific << std::setprecision(2) << pos_err
+                      << " eyeErr=" << std::fixed << std::setprecision(4) << eye_err << "m"
+                      << " saved=" << bmp_path << "\n";
+        }
+    }
+
+    const bool ok = (max_pos_err < 1e-4) && (max_eye_err < 0.05);
+    std::cout << "[VERIFY-VISUAL-PARITY] " << (ok ? "PASS" : "FAIL")
+              << " | maxRiderPosErr=" << std::scientific << std::setprecision(2) << max_pos_err
+              << " maxEyeErr=" << std::fixed << std::setprecision(4) << max_eye_err << "m\n";
+    return ok ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1701,6 +1816,7 @@ int main(int argc, char** argv) {
         std::string external_model_path;
         std::string present_mode_str = "vsync";
         std::string profile_gpu_str = "off";
+        std::string camera_name = "third";
         ExternalPlacement ext_place;
         std::vector<int> capture_ticks;
         bool start_fullscreen = false;
@@ -1710,6 +1826,7 @@ int main(int argc, char** argv) {
         bool verify_p4 = false;
         bool verify_p5_practice = false;
         bool verify_p5_trail = false;
+        bool verify_visual_parity = false;
         bool prefer_low_power = false;
         bool shadow_cache = true;
         bool enable_audio = true;
@@ -1740,6 +1857,7 @@ int main(int argc, char** argv) {
             else if (arg.rfind("--vehicle=", 0) == 0) { vehicle_name = arg.substr(10); cli_vehicle_set = true; }
             else if (arg.rfind("--present-mode=", 0) == 0) present_mode_str = arg.substr(15);
             else if (arg.rfind("--profile-gpu=", 0) == 0) profile_gpu_str = arg.substr(14);
+            else if (arg.rfind("--camera=", 0) == 0) camera_name = arg.substr(9);
             else if (arg.rfind("--warmup-frames=", 0) == 0) warmup_frames = std::max(0, std::stoi(arg.substr(16)));
             else if (arg.rfind("--ride-frames=", 0) == 0) ride_frames = std::max(20, std::stoi(arg.substr(14)));
             else if (arg.rfind("--external-model=", 0) == 0) external_model_path = arg.substr(17);
@@ -1757,6 +1875,7 @@ int main(int argc, char** argv) {
             else if (arg == "--verify-p4") verify_p4 = true;
             else if (arg == "--verify-p5-practice") verify_p5_practice = true;
             else if (arg == "--verify-p5-trail") verify_p5_trail = true;
+            else if (arg == "--verify-visual-parity") verify_visual_parity = true;
             else if (arg == "--low-power") prefer_low_power = true;
             else if (arg == "--no-audio") enable_audio = false;
             else if (arg == "--shadow-cache=on") shadow_cache = true;
@@ -1772,7 +1891,7 @@ int main(int argc, char** argv) {
         const auto catalog = build_map_catalog();
         const bool interactive_profile =
             script_inputs_path.empty() && !verify_collision && !verify_three_maps && !verify_eight_maps && !verify_p4 &&
-            !verify_p5_practice && !verify_p5_trail && exit_after_frames < 0 && exit_after_ticks < 0;
+            !verify_p5_practice && !verify_p5_trail && !verify_visual_parity && exit_after_frames < 0 && exit_after_ticks < 0;
         const std::string profile_path = (fs::path(save_dir) / "profile.json").string();
         PlayerProfile profile;
         const bool had_profile = interactive_profile && load_player_profile(profile_path, profile);
@@ -1895,6 +2014,20 @@ int main(int argc, char** argv) {
             SDL_Quit();
             return rc;
         }
+
+        if (verify_visual_parity) {
+            const int rc = run_visual_parity_verify(
+                baseline_dir, params, *world, renderer, window, init_w, init_h);
+            renderer.shutdown();
+            SDL_DestroyWindow(window);
+            SDL_Quit();
+            return rc;
+        }
+
+        CameraView active_camera_view = CameraView::Third;
+        if (camera_name == "first") active_camera_view = CameraView::First;
+        else if (camera_name == "second") active_camera_view = CameraView::Second;
+        else if (camera_name == "side") active_camera_view = CameraView::Side;
 
         const double fence_overhead_ms = (profile_mode != GpuProfileMode::Off) ? renderer.calibrate_fence_overhead_ms() : 0.0;
 
@@ -2589,6 +2722,14 @@ int main(int argc, char** argv) {
                         is_rain = !is_rain;
                         persist_profile();
                         consumed_by_ui = true;
+                    } else if (sc == SDL_SCANCODE_K) {
+                        active_camera_view = (active_camera_view == CameraView::Third) ? CameraView::First
+                                           : (active_camera_view == CameraView::First) ? CameraView::Second
+                                           : (active_camera_view == CameraView::Second) ? CameraView::Side
+                                           : CameraView::Third;
+                        camera.reset();
+                        show_toast(std::string("CAM: ") + camera_view_name(active_camera_view));
+                        consumed_by_ui = true;
                     } else if (sc == SDL_SCANCODE_M) {
                         ride_mode = (ride_mode == RideMode::Standard) ? RideMode::Advanced
                                   : (ride_mode == RideMode::Advanced) ? RideMode::Pro
@@ -2718,7 +2859,7 @@ int main(int argc, char** argv) {
             SDL_GetWindowSizeInPixels(window, &pix_w, &pix_h);
             const double aspect = (pix_h > 0) ? (static_cast<double>(pix_w) / static_cast<double>(pix_h)) : (16.0 / 9.0);
             const double cam_dt = !scripted_inputs.empty() ? (1.0 / 60.0) : frame_dt;
-            const CameraFrame& cam = camera.update_third_person(rider, *world, aspect, cam_dt);
+            const CameraFrame& cam = camera.update(rider, *world, aspect, cam_dt, active_camera_view, false);
 
             std::string capture_path;
             if (!capture_dir.empty()) {
@@ -2877,6 +3018,7 @@ int main(int argc, char** argv) {
                     gpu_sum.swapchain_wait_ms += st.swapchain_wait_ms;
                     gpu_sum.limbs_upload_ms   += st.limbs_upload_ms;
                     gpu_sum.shadow_ms         += st.shadow_ms;
+                    gpu_sum.reflect_ms        += st.reflect_ms;
                     gpu_sum.scene_pre_wet_ms  += st.scene_pre_wet_ms;
                     gpu_sum.wet_capture_ms    += st.wet_capture_ms;
                     gpu_sum.scene_post_wet_ms += st.scene_post_wet_ms;
@@ -2969,6 +3111,7 @@ int main(int argc, char** argv) {
                 std::cout << "[GPU-STAGES] fenceOverhead=" << std::fixed << std::setprecision(3) << fence_overhead_ms << "ms"
                           << " | limbs=" << (gpu_sum.limbs_upload_ms * inv)
                           << " shadow=" << (gpu_sum.shadow_ms * inv)
+                          << " reflect=" << (gpu_sum.reflect_ms * inv)
                           << " preWet=" << (gpu_sum.scene_pre_wet_ms * inv)
                           << " wetCap=" << (gpu_sum.wet_capture_ms * inv)
                           << " postWet=" << (gpu_sum.scene_post_wet_ms * inv)

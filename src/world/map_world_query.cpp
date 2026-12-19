@@ -987,6 +987,23 @@ bool MapWorldQuery::tree_blocks(double x, double z) const {
     return false;
 }
 
+bool MapWorldQuery::is_camera_blocked(double x, double z, double margin, double y) const {
+    return building_at(x, z, margin, y);
+}
+
+bool MapWorldQuery::is_tree_blocked(double x, double z, double margin) const {
+    const auto it = tree_grid_.find(street_cell(x, z));
+    if (it == tree_grid_.end()) return false;
+    const double r_sq = margin * margin;
+    for (std::size_t idx : it->second) {
+        const auto& t = trees_[idx];
+        const double dx = x - t.x;
+        const double dz = z - t.z;
+        if (dx * dx + dz * dz <= std::max(r_sq, t.r * t.r)) return true;
+    }
+    return false;
+}
+
 std::string MapWorldQuery::surface_kind_at(double x, double z, bool exploring, bool on_deck) {
     (void)exploring;
     if (on_deck) return "paved";

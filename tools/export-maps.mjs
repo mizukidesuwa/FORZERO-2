@@ -8,7 +8,7 @@ import { CITY_ASPHALT, ROAD_Y, clamp, lerpPoint, mix } from '../../FORZERO-6/src
 import { setActiveCampus } from '../../FORZERO-6/src/core/state.js';
 import { mapColliderMargin } from '../../FORZERO-6/src/data/map-authoring.js';
 import { campusGeometry } from '../../FORZERO-6/src/data/campus-survey.js';
-import { shundeSummitStyle } from '../../FORZERO-6/src/data/map-assets.js';
+import { shundeSummitStyle, groundCover as coverLayout } from '../../FORZERO-6/src/data/map-assets.js';
 import { shunde2Road } from '../../FORZERO-6/src/data/shunde2-road.js';
 import { flyoverClearance } from '../../FORZERO-6/src/data/traffic.js';
 import { rainPuddleSites } from '../../FORZERO-6/src/world/environment.js';
@@ -22,6 +22,9 @@ import { createMapPackageScene } from '../../FORZERO-6/src/world/map-package-sce
 import { validateMapPackage } from '../../FORZERO-6/src/world/map-package-format.js';
 import { campusLayout } from '../../FORZERO-6/src/world/maps/campuses/layout.js';
 import { ridgelines } from '../../FORZERO-6/src/render/ridgelines.js';
+import { sculptFoliageShape } from '../../FORZERO-6/src/render/foliage-sculpt.js';
+import { groundCoverPixels } from '../../FORZERO-6/src/render/ground-cover.js';
+import { readShapeGeometry } from '../../FORZERO-6/src/core/shape.js';
 import { FRONT, makeRider, REAR, TYRE_RADIUS } from '../../FORZERO-6/src/ride/models.js';
 import { mapDefinition } from '../../FORZERO-6/src/data/maps.js';
 
@@ -126,8 +129,8 @@ function auditWinding(name, vArr, vCount, iArr, iCount) {
   return { ccw, cw, deg, backCull };
 }
 
-function encodeFzmsV3({ mapId, mapRevision, bounds, entries, rig, lamps }) {
-  const HEADER_SIZE = 140;
+function encodeFzmsV4({ mapId, mapRevision, bounds, entries, rig, lamps, cover }) {
+  const HEADER_SIZE = 156;
   const ENTRY_SIZE = 64;
   const LAMP_TABLE_OFFSET = HEADER_SIZE + entries.length * ENTRY_SIZE;
   const LAMP_TABLE_BYTES = lamps.length * 12;
@@ -179,9 +182,16 @@ function encodeFzmsV3({ mapId, mapRevision, bounds, entries, rig, lamps }) {
     return { ...item, vCount, iCount, vOff, iOff, f32, u32, flags, winding };
   });
 
+  const coverSize = cover ? cover.size : 0;
+  const coverOffset = cover ? dataOffset : 0;
+  if (cover) {
+    assert.equal(cover.pixels.byteLength, coverSize * coverSize, 'groundCover byte length mismatch');
+    dataOffset += cover.pixels.byteLength;
+  }
+
   const buf = Buffer.alloc(dataOffset);
   buf.write('FZMS', 0, 'ascii');
-  buf.writeUInt32LE(3, 4);
+  buf.writeUInt32LE(4, 4);
   buf.writeUInt32LE(packed.length, 8);
   let hOff = 12;
   for (const v of [REAR[0], REAR[1], REAR[2], FRONT[0], FRONT[1], FRONT[2], rig.pivot[0], rig.pivot[1], rig.pivot[2], TYRE_RADIUS]) {
@@ -195,6 +205,10 @@ function encodeFzmsV3({ mapId, mapRevision, bounds, entries, rig, lamps }) {
   buf.writeFloatLE(bounds.maxX, 124);
   buf.writeFloatLE(bounds.minZ, 128);
   buf.writeFloatLE(bounds.maxZ, 132);
+  buf.writeFloatLE(cover ? cover.originX : 0, 140);
+  buf.writeFloatLE(cover ? cover.originZ : 0, 144);
+  buf.writeUInt32LE(coverSize, 148);
+  buf.writeUInt32LE(coverOffset, 152);
 
   packed.forEach((m, idx) => {
     const base = HEADER_SIZE + idx * ENTRY_SIZE;
@@ -215,6 +229,10 @@ function encodeFzmsV3({ mapId, mapRevision, bounds, entries, rig, lamps }) {
     buf.writeFloatLE(lamps[i][0], lOff);
     buf.writeFloatLE(lamps[i][1], lOff + 4);
     buf.writeFloatLE(lamps[i][2], lOff + 8);
+  }
+
+  if (cover) {
+    Buffer.from(cover.pixels.buffer, cover.pixels.byteOffset, cover.pixels.byteLength).copy(buf, coverOffset);
   }
 
   // CRC32 over header [0..135] + payload [140..EOF]
@@ -439,14 +457,16 @@ function encodeFzwqV1(w) {
 
 function collectSceneSubmeshes(mapId, rig) {
   const ridgeShape = ridgelines(mapId, true);
+  foliage.expand?.();
+  const sculptedFoliage = sculptFoliageShape(foliage, true, true);
   const candidates = [
     { name: 'terrain', materialId: 1, shape: terrain },
     { name: 'road', materialId: 2, shape: road },
-    { name: 'pavement', materialId: 2, shape: pavement },
+    { name: 'pavement', materialId: 10, shape: pavement },
     { name: 'masonry', materialId: 0, shape: masonry },
     { name: 'scenery', materialId: 0, shape: scenery },
     { name: 'urban', materialId: 0, shape: urban },
-    { name: 'foliage', materialId: 3, shape: foliage },
+    { name: 'foliage', materialId: 3, shape: sculptedFoliage },
     { name: 'water', materialId: 4, shape: water },
     ...(ridgeShape ? [{ name: 'ridgelines', materialId: 7, shape: ridgeShape }] : []),
     { name: 'bike_frame', materialId: 5, shape: rig.frame },
@@ -852,8 +872,8 @@ async function exportMap(mapId, rig) {
     const dx = (pack.bounds.maxX - pack.bounds.minX) / (pack.terrain.columns - 1);
     const dz = (pack.bounds.maxZ - pack.bounds.minZ) / (pack.terrain.rows - 1);
     const spawns = [
-      { id: 'dam', name: 'Tai Tam Dam', x: -65.02984157857293, z: 117.13185380584028, heading: 0.08976359699527147 },
-      { id: 'bend', name: 'Dam Exit Bend', x: 44.01181980057087, z: 155.92305033593516, heading: 0.56 },
+      { id: 'dam', name: 'Tai Tam Dam', x: -70.20842888112685, z: 116.66043727046285, heading: 0.09078166799256228 },
+      { id: 'bend', name: 'Dam Exit Bend', x: 44.01181980057087, z: 155.92305033593516, heading: 0.6383393881110514 },
       { id: 'ridge', name: 'Mt. Parker Ridge', x: -183.91276346157375, z: -180.2608588223959, heading: 1.6083649067782826 },
     ];
     for (const sp of spawns) assert.ok(prov.safeToRide(sp.x, sp.z, false, false), `HK spawn ${sp.id} unsafe`);
@@ -1338,14 +1358,34 @@ async function exportMap(mapId, rig) {
     throw new Error(`Unsupported map id: ${mapId}`);
   }
 
+  const coverMeta = prov?.groundCover;
+  let cover = null;
+  let coverStats = 'none';
+  if (coverMeta) {
+    const cSize = coverMeta.size ?? coverLayout.size;
+    const rawTrees = prov.groundCoverTrees?.() ?? treeSites;
+    const safeTrees = Array.from(rawTrees, t => (
+      t && Number.isFinite(t.r) ? t : { x: t.x, z: t.z, r: 1.2 }
+    ));
+    const pixels = groundCoverPixels(coverMeta, safeTrees, readShapeGeometry(road));
+    let below = 0, above = 0;
+    for (let i = 0; i < pixels.length; i++) {
+      if (pixels[i] < 128) below++;
+      else if (pixels[i] > 128) above++;
+    }
+    cover = { originX: coverMeta.x, originZ: coverMeta.z, size: cSize, pixels };
+    coverStats = `${cSize}x${cSize} (canopy=${below}, verge=${above})`;
+  }
+
   const entries = collectSceneSubmeshes(mapId, rig);
-  const fzms = encodeFzmsV3({
+  const fzms = encodeFzmsV4({
     mapId,
     mapRevision: worldData.mapRevision,
     bounds: worldData.bounds,
     entries,
     rig,
     lamps: lampSites,
+    cover,
   });
   const fzwq = encodeFzwqV1(worldData);
 
@@ -1357,7 +1397,7 @@ async function exportMap(mapId, rig) {
   const dt = performance.now() - t0;
   console.log(
     `[OK] ${mapId} (rev=${worldData.mapRevision}) ${dt.toFixed(0)}ms | ` +
-    `scene.fzmesh=${(fzms.buf.byteLength / 1048576).toFixed(2)} MiB (crc=0x${fzms.crc.toString(16).padStart(8, '0')}, ${fzms.packed.length} submeshes, ${lampSites.length} lamps) | ` +
+    `scene.fzmesh=${(fzms.buf.byteLength / 1048576).toFixed(2)} MiB (v4 crc=0x${fzms.crc.toString(16).padStart(8, '0')}, ${fzms.packed.length} submeshes, ${lampSites.length} lamps, cover=${coverStats}) | ` +
     `world.fzwq=${(fzwq.buf.byteLength / 1024).toFixed(1)} KiB (crc=0x${fzwq.crc.toString(16).padStart(8, '0')}, ${worldData.spawns.length} spawns, ${worldData.polyLots.length} polyLots, ${worldData.trees.length} trees)`
   );
   for (const m of fzms.packed) {
