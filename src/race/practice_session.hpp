@@ -60,6 +60,7 @@ struct PracticeStepResult {
 
 class PracticeSession {
 public:
+    void set_traffic(const TrafficSystem* traffic) { traffic_ = traffic; }
     static constexpr std::size_t kMaxHistoryTicks = 3600; // 30s @ 120 Hz
     static constexpr int kSnapshotIntervalTicks = 30;     // 0.25s @ 120 Hz
 
@@ -137,6 +138,7 @@ public:
     std::optional<double> practice_ghost_gap_m(const Rider& rider, MapWorldQuery& world) const;
 
 private:
+    const TrafficSystem* traffic_ = nullptr;
     PracticePhase phase_ = PracticePhase::Off;
     bool is_section_drill_ = false;
     std::string context_key_;

@@ -26,6 +26,7 @@ Rider make_vehicle_rider(VehicleId vehicle, const BikeTuning& tuning, const SimP
 }
 
 void relocate_rider(Rider& rider, const Vec3& position, double heading, const SimParams& params) {
+    rider.traffic = {};
     rider.position = position;
     rider.heading = heading;
     rider.has_terrain_contact = false;
@@ -143,8 +144,13 @@ Vec3 move_cyclist(
     RideMode ride_mode,
     bool collision,
     WorldQuery& query,
-    const SimParams& params) {
-    (void)collision;
+    const SimParams& params,
+    const TrafficSystem* traffic,
+    std::optional<double> traffic_clock) {
+    if (traffic && rider.traffic.generation != traffic->generation()) {
+        rider.traffic = {};
+        rider.traffic.generation = traffic->generation();
+    }
     const Vec3 p = rider.position;
     const TerrainContact* contact = rider.has_terrain_contact ? &rider.terrain_contact : nullptr;
     const double previous_speed = rider.speed;
@@ -482,8 +488,9 @@ Vec3 move_cyclist(
     const double cosine = std::cos(motion_heading);
     const double sine = std::sin(motion_heading);
     const double travel = rider.speed * dt;
-    const double step_x = cosine * travel - sine * rider.lateral_speed * dt;
-    const double step_z = sine * travel + cosine * rider.lateral_speed * dt;
+    double step_x = cosine * travel - sine * rider.lateral_speed * dt;
+    double step_z = sine * travel + cosine * rider.lateral_speed * dt;
+    if (traffic) advance_traffic_impact(rider, step_x, step_z, dt, grounded);
 
     const double target_x = p.x + step_x;
     const double target_z = p.z + step_z;
@@ -551,6 +558,7 @@ Vec3 move_cyclist(
     double wall_impulse = 0.0;
 
     if (movement == "blocked") {
+        rider.traffic.kick_x = rider.traffic.kick_z = 0;
         const double step_len = std::hypot(step_x, step_z);
         bool slid = false;
         double front_impact = 1.0;
@@ -638,6 +646,10 @@ Vec3 move_cyclist(
         z = p.z;
     }
 
+    if (traffic && collision && !rider.hazard) {
+        traffic->resolve(rider, x, z, traffic_clock.value_or(clock_sec), query, params,
+            [&](double px, double pz) { return movement_at(px, pz, support_at(px, pz)) == "clear"; });
+    }
     const SupportPoint next_support = (x == target_x && z == target_z) ? target_support : support_at(x, z);
     rider.surface_kind = query.surface_kind_at(x, z, exploring, next_support.use_deck);
     rider.paved = (rider.surface_kind == "paved");
@@ -696,6 +708,10 @@ Vec3 move_cyclist(
     rider.terrain_contact = std::move(next_contact);
     rider.has_terrain_contact = true;
     rider.position = rider.terrain_contact.position;
+    if (rider.traffic.landing && rider.terrain_contact.grounded_support) {
+        rider.speed *= 1 - .24 * rider.terrain_contact.landing;
+        rider.traffic.landing = false;
+    }
 
     if (!rider.hazard.has_value() && rider.terrain_contact.landing > 0.15) {
         const double landing_mitigation = 1.0 - stability;

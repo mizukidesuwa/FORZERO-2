@@ -2,6 +2,7 @@
 
 #include "race/time_trial.hpp"
 #include "render/camera.hpp"
+#include "render/traffic.hpp"
 #include "render/gltf_loader.hpp"
 #include "render/hud_overlay.hpp"
 #include "render/map_extras.hpp"
@@ -119,7 +120,8 @@ public:
         const MeshPack& pack,
         bool prefer_low_power = false,
         PresentModeChoice present_mode = PresentModeChoice::Vsync,
-        bool enable_shadow_cache = false);
+        bool enable_shadow_cache = false, const SignPack* signs = nullptr);
+    void load_traffic_pack(const MeshPack& pack);
     void shutdown();
 
     void set_external_model(const ExternalModel& model);
@@ -153,7 +155,7 @@ public:
         const float* bike_paint_rgb = nullptr,
         const TireEffectsState* tire_effects = nullptr,
         const WakePair* wake = nullptr,
-        double brake_pitch = 0.);
+        double brake_pitch = 0., const std::vector<TrafficDraw>* traffic = nullptr);
 
     std::string driver_name() const;
     std::string active_present_mode_name() const { return active_present_mode_; }
@@ -292,6 +294,7 @@ private:
     SDL_GPUSampler* shadow_cmp_sampler_ = nullptr;
     SDL_GPUSampler* nearest_sampler_ = nullptr;
     SDL_GPUSampler* linear_sampler_ = nullptr;
+    SDL_GPUSampler* label_sampler_ = nullptr;
     SDL_GPUSampler* linear_mip_sampler_ = nullptr;
     SDL_GPUSampler* repeat_linear_sampler_ = nullptr;
 
@@ -319,6 +322,7 @@ private:
     std::vector<GpuSignGroup> sign_groups_;
     std::unordered_map<std::string, GpuSubmesh> bike_meshes_;
     std::unordered_map<std::string, GpuSubmesh> trail_meshes_;
+    std::vector<GpuSubmesh> traffic_meshes_;
     std::vector<GpuSubmesh> external_meshes_;
     std::vector<Vec3> lamp_sites_;
 

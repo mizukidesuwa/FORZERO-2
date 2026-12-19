@@ -1,4 +1,5 @@
 param(
+    [string]$BuildDir = "build",
     [int]$Width = 1280,
     [int]$Height = 720,
     [switch]$Fullscreen
@@ -9,7 +10,7 @@ try {
     $tag = if ($Fullscreen) { 'fullscreen' } else { "$($Width)x$Height" }
     $dir = "build/verify-workshop-$tag"
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $app = '.\build\FORZERO 2.exe'
+    $app = Join-Path $BuildDir 'FORZERO 2.exe'
     $options = @('--no-audio', "--width=$Width", "--height=$Height")
     if ($Fullscreen) { $options += '--fullscreen' }
     & $app @options --verify-workshop "--capture-dir=$dir" *> "$dir/ride.log"

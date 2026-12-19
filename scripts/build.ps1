@@ -71,6 +71,8 @@ $sources = @(
     'src/sim/dynamics.cpp',
     'src/sim/rider.cpp',
     'src/world/map_world_query.cpp',
+    'src/world/traffic.cpp',
+    'src/world/traffic_contact.cpp',
     'src/tools/replay_main.cpp'
 )
 

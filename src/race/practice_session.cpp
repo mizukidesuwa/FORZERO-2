@@ -145,7 +145,9 @@ bool PracticeSession::reconstruct_at_index(
             ride_mode,
             true,
             world,
-            params);
+            params,
+            traffic_,
+            rt.clock_sec + params.clock.physics_step);
     }
     return true;
 }
@@ -332,7 +334,9 @@ PracticeStepResult PracticeSession::step_lead_in(
             ride_mode,
             true,
             world,
-            params);
+            params,
+            traffic_,
+            rt.clock_sec + params.clock.physics_step);
         ++replay_cursor_;
     }
     if (replay_cursor_ >= takeover_idx_) {

@@ -5,6 +5,7 @@
 #include "sim/rider.hpp"
 #include "world/map_world_query.hpp"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,6 +39,14 @@ struct CustomRoute {
     double length_m = 0;
     std::string route_code;
     std::vector<std::string> gate_names;
+    // Only the forward single-lap course is saved in the route library.
+    int laps = 1;
+    bool reversed = false;
+    bool official = false;
+    int current_lap(int next_gate) const {
+        const int stride = laps > 0 ? (int(gates.size())-1)/laps : 0;
+        return next_gate > 0 && stride > 0 ? std::min(laps,1+(next_gate-1)/stride) : 1;
+    }
     int first_timed_gate() const { return starts_before_gate ? 0 : 1; }
     int timed_gate_count() const { return gates.empty() ? 0 : static_cast<int>(gates.size()) - first_timed_gate(); }
 };
@@ -122,6 +131,8 @@ struct RouteLibraryEntry {
 class TimeTrialSession {
 public:
     void set_save_root(const std::string& root) { save_root_ = root; }
+    void set_traffic_density(int density) { traffic_density_=std::clamp(density,0,3); }
+    int traffic_density() const { return traffic_density_; }
     void set_vehicle(VehicleId v) { active_vehicle_ = v; }
     VehicleId active_vehicle() const { return active_vehicle_; }
     const std::string& save_root() const { return save_root_; }
@@ -175,6 +186,7 @@ public:
         const SimParams& params,
         BudgetClass budget_cls,
         const std::string& weather) const;
+    void refresh_best(RouteLibraryEntry& entry, BudgetClass budget, const std::string& weather) const;
     bool delete_custom_route(const std::string& campus, const std::string& route_id);
 
     std::string record_path_for(const CustomRoute& route, BudgetClass budget_cls, const std::string& weather) const;
@@ -182,6 +194,7 @@ public:
     std::string route_path_for(const CustomRoute& route) const;
 
 private:
+    int traffic_density_=0;
     std::string save_root_ = "saves";
     TrialPhase phase_ = TrialPhase::FreeRide;
 

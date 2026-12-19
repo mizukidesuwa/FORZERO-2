@@ -20,6 +20,12 @@ add_library(forzero_sim STATIC
     src/sim/rider.cpp
     src/sim/bike_build.cpp
     src/race/time_trial.cpp
+    src/race/official_courses.cpp
+    src/render/camera.cpp
+    src/render/traffic.cpp
+    src/world/traffic.cpp
+    src/world/traffic_contact.cpp
+    src/world/roadside.cpp
     src/race/workshop_network.cpp
     src/race/player_profile.cpp
     src/race/practice_session.cpp
@@ -42,6 +48,18 @@ else()
     target_compile_options(forzero_sim PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+function(add_content_check name asset)
+    add_executable(forzero_${name}_check src/tools/${name}_check.cpp)
+    target_link_libraries(forzero_${name}_check PRIVATE forzero_sim)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${asset}")
+        add_test(NAME ${name} COMMAND forzero_${name}_check ${ARGN})
+        set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
+endfunction()
+add_content_check(traffic build/traffic-reference assets/traffic build/traffic-reference)
+add_content_check(official assets/maps/bloomsbury/official.json)
+add_content_check(official_ride build/official-courses/ride.json)
+add_content_check(roadside assets/maps/bloomsbury/signs.fzsg assets/maps)
 add_executable(forzero_replay src/tools/replay_main.cpp)
 add_executable(forzero_garage_check src/tools/garage_check.cpp)
 target_link_libraries(forzero_garage_check PRIVATE forzero_sim)
@@ -50,13 +68,13 @@ add_executable(forzero_workshop_check src/tools/workshop_check.cpp)
 add_executable(forzero_workshop_ride_check src/tools/workshop_ride_check.cpp)
 target_link_libraries(forzero_workshop_ride_check PRIVATE forzero_sim)
 target_link_libraries(forzero_workshop_check PRIVATE forzero_sim)
-set(LONDON_NETWORK "${CMAKE_BINARY_DIR}/route-workshop/bloomsbury.json")
+set(LONDON_NETWORK "${CMAKE_CURRENT_SOURCE_DIR}/build/route-workshop/bloomsbury.json")
 if(EXISTS "${LONDON_NETWORK}")
     add_test(NAME workshop_routes COMMAND forzero_workshop_check "${LONDON_NETWORK}")
     add_test(NAME workshop_ride COMMAND forzero_workshop_ride_check)
     set_tests_properties(workshop_ride PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     set_tests_properties(workshop_routes PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-    if(EXISTS "${CMAKE_BINARY_DIR}/route-workshop/yuehai.json")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build/route-workshop/yuehai.json")
         add_test(NAME workshop_six_maps COMMAND forzero_workshop_check --all)
         set_tests_properties(workshop_six_maps PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     endif()
@@ -172,7 +190,6 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
     add_executable(forzero_app
         src/render/gltf_loader.cpp
         src/render/rider_limbs.cpp
-        src/render/camera.cpp
         src/render/gpu_renderer.cpp
         src/platform/input_actions.cpp
         src/platform/memory_stats.cpp

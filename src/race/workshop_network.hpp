@@ -29,7 +29,10 @@ struct WorkshopStart {
     double heading = 0;
 };
 
+struct WorkshopRamp { double x0, x1, z, half, ramp, clearance; };
+
 struct WorkshopRoute {
+    std::vector<WorkshopRamp> ramps;
     enum class Status { NeedPoints, Disconnected, TooManyEdges, OutOfRange, CodeTooLong, Ready };
     Status status = Status::NeedPoints;
     bool loop = false;
@@ -39,10 +42,10 @@ struct WorkshopRoute {
     std::vector<std::string> waypoints; // Selected junctions, not every node traversed.
     std::vector<std::string> edges; // Directed IDs in traversal order, each with R1 direction +1.
     std::vector<WorkshopSample> path;
-    std::vector<WorkshopGate> gates;
+    std::vector<WorkshopGate> gates, reverse_gates;
     WorkshopStart forward, reverse;
     std::string code;
-    CustomRoute make_trial(MapWorldQuery& world, std::string id, std::string name) const;
+    CustomRoute make_trial(MapWorldQuery& world, std::string id, std::string name, bool backward = false, int laps = 1) const;
 };
 
 // Owns the routing data independently of the offline snapshot's JSON lifetime.
@@ -70,6 +73,7 @@ private:
     std::vector<Path> paths_;
     std::vector<std::string> labels_;
     JsonValue gate_rules_;
+    std::vector<WorkshopRamp> ramps_;
     std::string code_prefix_;
     Index max_edges_, max_code_;
     double minimum_, maximum_, gate_inset_, roll_in_, straight_, loop_search_, end_search_;

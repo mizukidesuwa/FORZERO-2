@@ -129,6 +129,10 @@ void exercise(VehicleId v, PlayerProfile &p) {
 int main() try {
     PlayerProfile p;
     p.paint_id = "red";
+    p.reverse=true;
+    p.laps=3;
+    p.traffic=3;
+    p.traffic_hints=false;
     int count = 0;
     for (auto v : {VehicleId::Bike, VehicleId::Trail}) {
         BikeParts parts;
@@ -142,11 +146,12 @@ int main() try {
     check(save_player_profile(p, path.string()), "save profile");
     PlayerProfile loaded;
     check(load_player_profile(path.string(), loaded) && loaded.parts == p.parts &&
+              loaded.reverse && loaded.laps==3 && loaded.traffic==3 && !loaded.traffic_hints &&
               loaded.trail_parts == p.trail_parts && loaded.paint_id == p.paint_id && loaded.loadouts == p.loadouts,
           "reload profile");
     std::ofstream(path) << R"({"paintId":"white","parts":{"tyres":"race"}})";
     check(load_player_profile(path.string(), loaded) && loaded.parts.tyres == "race" &&
-              loaded.loadouts == default_loadouts(),
+              loaded.loadouts == default_loadouts() && !loaded.reverse && loaded.laps==1 && loaded.traffic==1 && loaded.traffic_hints,
           "legacy profile");
     fs::remove(path);
     std::cout << "[PASS] Garage: " << count << " budget checks, preview, PB, 8 slots, profile reload\n";

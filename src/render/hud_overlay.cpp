@@ -1,5 +1,7 @@
 #include "render/hud_overlay.hpp"
 #include "app/garage.hpp"
+#include "race/official_courses.hpp"
+#include "world/roadside.hpp"
 #include "app/route_editor.hpp"
 #include "core/touch_layout.hpp"
 #include "core/sound_slots.hpp"
@@ -220,6 +222,9 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
         if (free) {
             rows.push_back({Action::Mode, "驾驶模式", mode(s)});
             rows.push_back({Action::Weather, "天气", weather(s)});
+            constexpr const char* levels[]{"关闭","稀疏","标准","高峰","随时间变化"};
+            rows.push_back({Action::Traffic, "道路车流", levels[s.traffic]});
+            rows.push_back({Action::TrafficHints, "来车提示", s.traffic_hints ? "开启" : "关闭"});
         }
         rows.push_back({Action::Back, "返回", "Esc"});
         return rows;
@@ -402,6 +407,19 @@ void minimap(Canvas& c, const HudState& s, float x, float y, float size) {
     if (s.world)
         for (auto seg : s.world->nearby_roads(s.position.x, s.position.z, 110))
             segment(seg.x,seg.z,seg.end_x,seg.end_z,{.54f,.66f,.78f,1},3);
+    if (s.world) {
+        const auto sites=roadside_landmarks(s.world->campus(),s.world->map_revision());
+        for (const auto& site : sites) {
+            const auto u=px(site.x),v=py(site.z);
+            if (std::abs(u-cx)>r-4 || std::abs(v-cy)>r-4) continue;
+            c.box(u-4,v-4,8,8,ink,4);
+            c.box(u-3,v-3,6,6,{1,.81f,.35f,1},3);
+        }
+        if (const auto* site=nearest_roadside_landmark(sites,s.position.x,s.position.z)) {
+            c.box(x+5,y+size-26,size-10,22,ink,6);
+            c.text(cx,y+size-10,13,std::string(site->name),white,Face::Bold,.5f,size-16);
+        }
+    }
     if (s.route_preview) {
         const auto& points=s.route_preview->preview;
         for (size_t i=1;i<points.size();++i) {
@@ -564,6 +582,9 @@ void race_info(Canvas& c, const HudState& s) {
     string label = practice ? "区间练习（不计成绩）"
                             : route_title(s.route_name) + "  " +
                                   fmt("第 %d 门，共 %d 门", s.gate_index - s.first_timed_gate + 1, s.gate_total);
+    if (!practice && (s.laps>1 || s.reverse))
+        label = string(s.reverse ? "反向  " : "") + (s.laps>1 ? fmt("第 %d 圈，共 %d 圈  ",s.lap,s.laps) : "") +
+                fmt("第 %d 门",s.gate_index-s.first_timed_gate+1);
     if (finish)
         label = best ? "刷新个人最佳" : practice ? "练习完成" : "完赛";
     c.text(x + 17, y + 26, 15, label, ice, Face::Bold, 0, w - 145);

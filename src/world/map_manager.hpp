@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/mesh_pack.hpp"
+#include "render/map_extras.hpp"
 #include "world/map_world_query.hpp"
 
 #include <atomic>
@@ -22,6 +23,7 @@ struct LoadedMapBundle {
     MapDescriptor desc;
     std::unique_ptr<MapWorldQuery> world;
     MeshPack mesh;
+    SignPack signs;
     double read_ms = 0.0;
     double decode_ms = 0.0;
 };

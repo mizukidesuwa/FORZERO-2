@@ -14,6 +14,7 @@ namespace forzero {
 
 struct GarageState;
 struct RouteEditor;
+struct MedalTargets;
 
 struct HudVertex {
     float x = 0.0f;
@@ -64,6 +65,8 @@ enum class UiAction {
     Weather,
     Mode,
     Detail,
+    Traffic,
+    TrafficHints,
     TouchStyle,
     TouchSide,
     Bell,
@@ -83,6 +86,8 @@ enum class UiAction {
     EditorCommand,
     OpenEditor,
     RoutePick,
+    Direction,
+    Laps,
     RouteDelete,
     RouteRename,
     ResultPage,
@@ -165,6 +170,10 @@ struct HudState {
     bool draft_available = false;
     const RouteEditor* editor = nullptr;
     const CustomRoute* route_preview = nullptr;
+    const MedalTargets* medals = nullptr;
+    bool can_reverse = false, can_repeat = false;
+    int lap = 1, laps = 1;
+    bool reverse = false;
     const std::vector<MapWorldQuery::RoadLine>* course_roads = nullptr;
     bool confirm_delete = false, renaming_route = false;
     std::string route_input;
@@ -191,6 +200,8 @@ struct HudState {
     double last_finish_ms = 0.0;
     bool last_new_pb = false;
     bool ghost_enabled = true;
+    int traffic = 1;
+    bool traffic_hints = true;
     bool ghost_active = false;
     std::optional<double> ghost_gap_m;
 

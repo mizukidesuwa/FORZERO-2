@@ -36,6 +36,8 @@ std::string clean_loadout_name(std::string_view text);
 struct PlayerProfile {
     std::string last_map = "tai-tam-tuk";
     std::string last_route;
+    bool reverse = false;
+    int laps = 1;
     bool is_rain = false;
     RideMode ride_mode = RideMode::Standard;
     VehicleId vehicle = VehicleId::Bike;
@@ -46,6 +48,8 @@ struct PlayerProfile {
     GarageLibrary loadouts = default_loadouts();
     DrivingTuning tuning;
     bool ghost_enabled = true;
+    int traffic = 1;
+    bool traffic_hints = true;
     bool touch_joystick = false, touch_swapped = false;
     bool audio_muted = false;
     float audio_volume = 1.f;

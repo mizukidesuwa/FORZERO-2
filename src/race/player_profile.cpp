@@ -122,6 +122,8 @@ bool save_player_profile(const PlayerProfile& p, const std::string& path) {
         << "  \"schema\": \"forzero-profile-v1\",\n"
         << "  \"lastMap\": \"" << json_escape(p.last_map) << "\",\n"
         << "  \"lastRoute\": \"" << json_escape(p.last_route) << "\",\n"
+        << "  \"reverse\": " << (p.reverse ? "true" : "false") << ",\n"
+        << "  \"laps\": " << p.laps << ",\n"
         << "  \"isRain\": " << (p.is_rain ? "true" : "false") << ",\n"
         << "  \"rideMode\": \"" << ride_mode_name(p.ride_mode) << "\",\n"
         << "  \"vehicle\": \"" << vehicle_id_name(p.vehicle) << "\",\n"
@@ -142,6 +144,8 @@ bool save_player_profile(const PlayerProfile& p, const std::string& path) {
         << ",\"brakeBias\":" << clamp(p.tuning.brake_bias, -1.0, 1.0)
         << ",\"steerResponse\":" << clamp(p.tuning.steer_response, -1.0, 1.0)
         << ",\"gearTrim\":" << clamp(p.tuning.gear_trim, -1.0, 1.0) << "},\n"
+        << "  \"traffic\": " << p.traffic << ",\n"
+        << "  \"trafficHints\": " << (p.traffic_hints ? "true" : "false") << ",\n"
         << "  \"ghostEnabled\": " << (p.ghost_enabled ? "true" : "false") << ",\n"
         << "  \"touchJoystick\": " << (p.touch_joystick ? "true" : "false") << ",\n"
         << "  \"touchSwapped\": " << (p.touch_swapped ? "true" : "false") << ",\n"
@@ -168,6 +172,9 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
         PlayerProfile p;
         p.last_map = root.string_or("lastMap", "tai-tam-tuk");
         p.last_route = root.string_or("lastRoute", "");
+        p.reverse = root.bool_or("reverse",false);
+        const double laps = root.number_or("laps",1);
+        p.laps = laps==2 || laps==3 ? int(laps) : 1;
         p.is_rain = root.bool_or("isRain", false);
         p.ride_mode = parse_ride_mode(root.string_or("rideMode", "standard"));
         p.vehicle = parse_vehicle_id(root.string_or("vehicle", "bike"));
@@ -199,6 +206,8 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
             p.tuning.steer_response = clamp(tj.number_or("steerResponse", 0.0), -1.0, 1.0);
             p.tuning.gear_trim = clamp(tj.number_or("gearTrim", 0.0), -1.0, 1.0);
         }
+        p.traffic=int(std::clamp(root.number_or("traffic",1),0.,4.));
+        p.traffic_hints=root.bool_or("trafficHints",true);
         p.ghost_enabled = root.bool_or("ghostEnabled", true);
         p.touch_joystick = root.bool_or("touchJoystick", false);
         p.touch_swapped = root.bool_or("touchSwapped", false);

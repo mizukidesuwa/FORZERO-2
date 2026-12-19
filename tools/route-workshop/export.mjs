@@ -7,6 +7,9 @@ import '../../../FORZERO-6/src/world/bundled-maps.js';
 import { mapDefinition, mapDefinitions } from '../../../FORZERO-6/src/data/maps.js';
 import { routeRules, workshopGates } from '../../../FORZERO-6/src/data/routes.js';
 import { buildCustomNetworkRoute } from '../../../FORZERO-6/src/world/route-builder.js';
+import { campusLayout } from '../../../FORZERO-6/src/world/maps/campuses/layout.js';
+import { campusGeometry } from '../../../FORZERO-6/src/data/campus-survey.js';
+import { deriveCourseVariant } from '../../../FORZERO-6/src/race/course-variants.js';
 import { createWorldQuery } from '../../../FORZERO-6/src/world/query.js';
 import { resolveRouteRef } from '../../../FORZERO-6/src/world/route-resolver.js';
 import { makeNetworkCourse, networkForCampus } from '../../../FORZERO-6/src/world/seed-courses.js';
@@ -72,8 +75,14 @@ function snapshot(campus, network) {
     edges.push({ ...edge, pathIndex: indices.get(path), reverse: network.edgeById(id, -1).id,
       gateHalfWidth: network.gateHalfWidth(original), elevated: network.elevated?.(original) || undefined });
   }
+  // Preserve the continuous deck profile for timing stations between collision samples.
+  const plan = ['gdut','zzu','whut'].includes(campus) ? getCampusProvider(campus)?.getCampusPlan?.() : null;
+  const ramps = plan ? campusLayout(plan).lines.filter(line => line.kind === 'deck').map(line => {
+    const [a,b] = line.nodes.map(id => plan.nodes[id]);
+    return { x0:a[0], x1:b[0], z:a[1], half:line.half, ramp:campusGeometry.ramp, clearance:campusGeometry.clearance };
+  }) : [];
   return {
-    campus, mapRevision: mapDefinition(campus)?.mapRevision, revision, minimum, maximum, approach,
+    ramps, campus, mapRevision: mapDefinition(campus)?.mapRevision, revision, minimum, maximum, approach,
     routeRules, workshopGates, points, endpoints, roadNames: network.roadNames, paths, edges,
   };
 }
@@ -155,7 +164,10 @@ function examples(campus, network) {
     const ground = { spawn: world.courseGround(event, event.spawn)[1],
       gates: event.gates.map(gate => world.courseGround(event, gate.p, gate.rise, gate.f)[1]) };
     return { waypoints, loop, edges: draft.edges, code, layout, length: event.length,
-      polyline: draft.polyline, gates: event.gates, approach: event.networkApproach, ground };
+      polyline: draft.polyline, gates: event.gates, approach: event.networkApproach, ground,
+      reverseGates: deriveCourseVariant(event, { direction: 'reverse' }).gates,
+      laps: loop ? [2, 3].flatMap(laps => ['forward','reverse'].map(direction =>
+        ({laps,direction,gates:deriveCourseVariant(event,{laps,direction}).gates}))) : [] };
   });
 }
 

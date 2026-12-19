@@ -365,6 +365,14 @@ void main() {
     vec3 viewDir = viewVec / max(dist, 1e-4);
 
     int matId = int(uParams.w + 0.5);
+    // Traffic uses complementary coverage for the two meshes during LOD transitions.
+    if (matId == 13) {
+        float d = ign(gl_FragCoord.xy);
+        float coverage = uPaintTint.x;
+        float detail = uPaintTint.y;
+        if (d >= coverage || (detail < 0.0 ? d < coverage * (1.0 + detail) : d >= coverage * detail)) discard;
+        matId = 5;
+    }
     float wetness = uParams.y;
     float timeSec = uEye.w;
     bool isDaylight = uSun.w > 0.5;
@@ -396,7 +404,7 @@ void main() {
     }
     vec3 color = toLinear(baseColor);
 
-    if (matId == 5 && uPaintTint.w > 0.5) {
+    if (matId == 5 && uParams.w < 6.0 && uPaintTint.w > 0.5) {
         float dTeal = length(vColor - vec3(0.161, 0.455, 0.427));
         float paintMask = 1.0 - smoothstep(0.14, 0.32, dTeal);
         if (paintMask > 0.001) {

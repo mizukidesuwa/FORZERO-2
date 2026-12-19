@@ -149,6 +149,36 @@ void check_trial(const WorkshopRoute& route, MapWorldQuery& world, const JsonVal
         world.campus()=="gdut" ? "广工" : world.campus()=="zzu" ? "郑大" : world.campus()=="yuehai" ? "深大粤海" : "伦敦";
     const std::string name = campus + (number==3 ? "工大路下穿" : route.loop ? "环线" : "街区短程");
     auto trial = route.make_trial(world, "example-" + std::to_string(number), name);
+    auto check_variant = [&](bool backward, int laps, const JsonValue& data) {
+        const auto candidate = route.make_trial(world, trial.id, name, backward, laps);
+        const auto& expected = data.as_array();
+        if (candidate.gates.size()!=expected.size() || candidate.laps != laps || candidate.reversed != backward)
+            throw std::runtime_error("Wrong gate count in workshop variant");
+        for (size_t i=0; i<expected.size(); ++i) {
+            const auto& ref=expected[i];
+            const auto& g=candidate.gates[i];
+            Vec3 p=g.pos;
+            p.y-=world.ride_elevation(p.x,p.z);
+            if (vector_error(p,ref.at("p"))>1e-8 || vector_error(g.forward,ref.at("f"))>1e-8 ||
+                g.half_width!=ref.at("half").as_number() || candidate.gate_names[i]!=ref.at("name").as_string() ||
+                std::abs(g.rise-ref.at("rise").as_number())>1e-9) {
+                std::cerr<<"variant reverse="<<backward<<" laps="<<laps<<" gate "<<i<<" p "<<vector_error(p,ref.at("p"))
+                         <<" direction "<<vector_error(g.forward,ref.at("f"))<<" name "<<candidate.gate_names[i]
+                         <<" expected "<<ref.at("name").as_string()<<" rise "<<g.rise<<" vs "<<ref.at("rise").as_number()<<"\n";
+                throw std::runtime_error("Workshop variant mismatch");
+            }
+        }
+    };
+    check_variant(true,1,example.at("reverseGates"));
+    for (const auto& v : example.at("laps").as_array())
+        check_variant(v.at("direction").as_string()=="reverse", int(v.at("laps").as_number()), v.at("gates"));
+    TimeTrialSession separate;
+    const auto previous=separate.record_path_for(trial,BudgetClass::Open,"day");
+    separate.set_traffic_density(1);
+    const auto sparse=separate.record_path_for(trial,BudgetClass::Open,"day");
+    separate.set_traffic_density(3);
+    if (previous==sparse || sparse==separate.record_path_for(trial,BudgetClass::Open,"day"))
+        throw std::runtime_error("Traffic record groups overlap");
     if (const auto* ground = example.find("ground")) compare_terrain(trial, *ground);
     double lowest = 1e9;
     for (size_t i = 0; i < trial.gates.size(); ++i) {

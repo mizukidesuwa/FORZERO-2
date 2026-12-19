@@ -1,4 +1,5 @@
 #include "world/map_manager.hpp"
+#include <filesystem>
 
 #include <stdexcept>
 
@@ -73,6 +74,8 @@ void MapAsyncLoader::start(const MapDescriptor& desc, FlyoverClearance clearance
             bundle->desc = desc;
             bundle->world = std::move(world);
             bundle->mesh = std::move(mesh);
+            const auto file=std::filesystem::path(desc.mesh_path).parent_path()/"signs.fzsg";
+            if (std::filesystem::is_regular_file(file)) bundle->signs=load_sign_pack(file.string());
             bundle->read_ms = world_read_ms + mesh_read_ms;
             bundle->decode_ms = world_decode_ms + mesh_decode_ms;
 

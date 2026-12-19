@@ -426,7 +426,10 @@ std::string TimeTrialSession::record_path_for(
     const CustomRoute& route, BudgetClass budget_cls, const std::string& weather, VehicleId vehicle) const {
     const std::string vtag = (vehicle == VehicleId::Trail) ? "_trail_" : "_";
     const std::string fname =
-        route.campus + "_" + route.id + vtag + budget_class_name(budget_cls) + "_" + weather + ".json";
+        route.campus + "_" + route.id + (route.official ? "" :
+            std::string(route.reversed ? "_rev" : "") + (route.laps > 1 ? "_" + std::to_string(route.laps) + "lap" : "")) +
+            vtag + budget_class_name(budget_cls) + "_" + weather +
+            (traffic_density_ ? "_traffic"+std::to_string(traffic_density_) : "") + ".json";
     return (fs::path(save_root_) / "records" / fname).string();
 }
 
@@ -621,7 +624,16 @@ TrialStepEvent TimeTrialSession::step(
     elapsed_ms_ += step_ms;
 
     if (next_gate_ >= 0 && static_cast<std::size_t>(next_gate_) < route_.gates.size()) {
-        const auto cross = crosses_gate(route_.gates[static_cast<std::size_t>(next_gate_)], prev_pos, rider.position, 0.35);
+        const auto& gate = route_.gates[static_cast<std::size_t>(next_gate_)];
+        const bool deck = gate.rise > .4;
+        const double margin = route_.starts_before_gate ? (deck ? .6 : 1.6) : .35;
+        auto cross = crosses_gate(gate, prev_pos, rider.position, margin);
+        if (cross && route_.starts_before_gate) {
+            const auto hit = lerp3(prev_pos,rider.position,*cross);
+            const double gate_y = world.ride_elevation(hit.x,hit.z) + kRoadY + gate.rise;
+            if (std::hypot(rider.position.x-gate.pos.x,rider.position.z-gate.pos.z) > gate.half_width+margin+.35 ||
+                (deck && !world.flyover_at(hit.x,hit.z)) || std::abs(hit.y-gate_y) > .95) cross.reset();
+        }
         if (cross.has_value()) {
             const double hit_ms = prev_ms + step_ms * (*cross);
             ev.gate_crossed = true;
@@ -684,26 +696,29 @@ std::optional<double> TimeTrialSession::ghost_gap_meters(const Rider& rider, Map
     return rider.travel - ghost->travel;
 }
 
+void TimeTrialSession::refresh_best(RouteLibraryEntry& entry, BudgetClass budget, const std::string& weather) const {
+    entry.pb_ms.reset();
+    entry.best_parts.reset();
+    entry.pb_build_summary.clear();
+    if (const auto rec = load_record_json(record_path_for(entry.route,budget,weather))) {
+        entry.pb_ms = rec->time_ms;
+        const auto cost = summarize_budget(active_vehicle_, rec->parts, budget);
+        if (cost.valid && rec->vehicle == active_vehicle_) entry.best_parts = rec->parts;
+        entry.pb_build_summary = "Y"+std::to_string(cost.total_price);
+    }
+}
+
 std::vector<RouteLibraryEntry> TimeTrialSession::list_routes_for_map(
     MapWorldQuery& world,
     const SimParams& params,
     BudgetClass budget_cls,
     const std::string& weather) const {
     std::vector<RouteLibraryEntry> out;
-    auto summarize_pb = [&](const CustomRoute& r, RouteLibraryEntry& entry) {
-        if (const auto rec = load_record_json(record_path_for(r, budget_cls, weather))) {
-            entry.pb_ms = rec->time_ms;
-            const auto bud = summarize_budget(active_vehicle_, rec->parts, budget_cls);
-            if (bud.valid && rec->vehicle == active_vehicle_) entry.best_parts = rec->parts;
-            entry.pb_build_summary = "Y" + std::to_string(bud.total_price);
-        }
-    };
-
     const CustomRoute starter = make_starter_route(world, params);
     RouteLibraryEntry starter_entry;
     starter_entry.route = starter;
     starter_entry.builtin = true;
-    summarize_pb(starter, starter_entry);
+    refresh_best(starter_entry, budget_cls, weather);
     out.push_back(std::move(starter_entry));
 
     std::vector<RouteLibraryEntry> customs;
@@ -720,8 +735,8 @@ std::vector<RouteLibraryEntry> TimeTrialSession::list_routes_for_map(
                 if (loaded->map_revision != world.map_revision() || fname != prefix + loaded->id + ".json") continue;
                 for (auto& gate : loaded->gates) gate.sample_cross_slope(world);
                 RouteLibraryEntry item;
-                summarize_pb(*loaded, item);
                 item.route = std::move(*loaded);
+                refresh_best(item, budget_cls, weather);
                 item.builtin = false;
                 customs.push_back(std::move(item));
             }

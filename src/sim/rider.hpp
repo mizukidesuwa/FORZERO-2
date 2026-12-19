@@ -7,6 +7,7 @@
 #include "sim/params.hpp"
 #include "sim/terrain_contact.hpp"
 #include "sim/world_query.hpp"
+#include "world/traffic.hpp"
 
 #include <limits>
 #include <optional>
@@ -127,6 +128,7 @@ struct Rider {
     double previous_rise = 0.0;
     double contact_impulse = 0.0;
     double landing_impulse = 0.0;
+    TrafficContact traffic;
 };
 
 Rider make_cyclist(const SimParams& params, WorldQuery& query);
@@ -146,7 +148,9 @@ Vec3 move_cyclist(
     RideMode ride_mode,
     bool collision,
     WorldQuery& query,
-    const SimParams& params);
+    const SimParams& params,
+    const TrafficSystem* traffic = nullptr,
+    std::optional<double> traffic_clock = std::nullopt);
 
 JsonValue serialize_rider_step_json(int tick, double physics_step, const Rider& rider);
 

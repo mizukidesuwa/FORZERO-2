@@ -114,8 +114,8 @@ WorkshopStart launch(const Path& path, double d, int sign) {
 }
 
 // workshopStations: reward exits of merged bends, then optimise gate spacing
-// over the whole forward course. The first and final gaps have distinct limits.
-std::vector<double> stations(const Path& path, const JsonValue& rules) {
+// over the whole course. In reverse, solve one stage per forward sector.
+std::vector<double> stations(const Path& path, const JsonValue& rules, const std::vector<double>* opposite = nullptr) {
     auto rule = [&](const char* key) { return rules.at(key).as_number(); };
     const double step = rule("sample"), length = path.back().distance;
     require(step > 0 && length / step < std::numeric_limits<int>::max() - 1, "station sample");
@@ -126,7 +126,8 @@ std::vector<double> stations(const Path& path, const JsonValue& rules) {
     std::vector<double> deltas(size + 1), costs(size + 1), rewards(size + 1);
     Vec3 prev{};
     for (int i = 0; i <= size; ++i) {
-        const double at = std::min(length, i * step);
+        const double d = std::min(length, i * step);
+        const double at = opposite ? length - d : d;
         points[i] = along(path, at);
         const auto f = direction(path, at);
         if (i) deltas[i] = angle(prev, f);
@@ -171,9 +172,19 @@ std::vector<double> stations(const Path& path, const JsonValue& rules) {
     const double detour_cost = rule("detourCost"), long_cost = rule("longGapCost");
     const double bend_cost = rule("bendCost"), weight = rule("bendWeight"), apex = rule("apexWeight");
     std::vector<double> best(size + 1, std::numeric_limits<double>::infinity());
-    std::vector<int> previous(size + 1);
     best[0] = 0;
-    for (int i = 1; i <= size; ++i) {
+    struct Link { int start; std::vector<int> previous; };
+    std::vector<Link> links;
+    const int stages = opposite ? int(opposite->size()) - 1 : 1;
+    for (int k=1; k<=stages; ++k) {
+        const double target = opposite ? length - opposite->at(stages-k) : 0.;
+        const int start = !opposite ? 1 : k==stages ? size : std::max(1,int(std::floor((target-pitch)/step)));
+        const int stop = opposite && k!=stages ? std::min(size-1,int(std::ceil((target+pitch)/step))) : size;
+        links.push_back({start, std::vector<int>(stop-start+1)});
+        std::vector<double> buffer;
+        if (opposite) buffer.assign(size + 1, std::numeric_limits<double>::infinity());
+        auto& next = opposite ? buffer : best;
+        for (int i = start; i <= stop; ++i) {
         const bool end = i == size;
         const double d = end ? length : i * step;
         if (!end && (d < end_gap || length - d < end_gap)) continue;
@@ -189,14 +200,22 @@ std::vector<double> stations(const Path& path, const JsonValue& rules) {
             const double deviation = (gap - pitch) / tolerance;
             const double cost = best[j] + 1 + deviation * deviation + penalty
                 + (detour ? detour_cost : 0) + (gap > gap_limit ? long_cost : 0);
-            if (cost < best[i]) {
-                best[i] = cost;
-                previous[i] = j;
+            if (cost < next[i]) {
+                next[i] = cost;
+                links.back().previous[i-start] = j;
             }
         }
+        }
+        if (opposite) best.swap(buffer);
     }
     std::vector<double> distances{length};
-    for (int i = previous[size]; i > 0; i = previous[i]) distances.push_back(i * step);
+    int stage = stages-1;
+    for (int i=size; i>0;) {
+        const auto& link = links.at(stage);
+        i = link.previous.at(i-link.start);
+        if (i>0) distances.push_back(i * step);
+        if (opposite) --stage;
+    }
     distances.push_back(0);
     std::reverse(distances.begin(), distances.end());
     return distances;
@@ -207,6 +226,10 @@ WorkshopNetwork::WorkshopNetwork(const JsonValue& data) {
     const auto& rules = data.at("routeRules");
     const auto& gates = data.at("workshopGates");
     gate_rules_ = gates;
+    if (const auto* ramps = data.find("ramps"))
+        for (const auto& r : ramps->as_array())
+            ramps_.push_back({r.at("x0").as_number(), r.at("x1").as_number(), r.at("z").as_number(),
+                              r.at("half").as_number(), r.at("ramp").as_number(), r.at("clearance").as_number()});
     minimum_ = data.at("minimum").as_number();
     maximum_ = data.at("maximum").as_number();
     gate_inset_ = data.at("approach").at("gateInset").as_number();
@@ -305,6 +328,7 @@ std::vector<WorkshopNetwork::Index> WorkshopNetwork::shortest_leg(
 }
 
 void WorkshopNetwork::layout(std::vector<Index> sections, WorkshopRoute& route) const {
+    route.ramps=ramps_;
     const bool loop = route.loop;
     // Duplicate the seam's neighbours so joinTrack smooths the closing corner too.
     if (loop) {
@@ -369,13 +393,22 @@ void WorkshopNetwork::layout(std::vector<Index> sections, WorkshopRoute& route) 
         route.reverse = launch(route.path, roll_in_, -1);
     }
     const Index first = loop ? 1 : 0, last = sections.size() - first - 1;
-    for (double d : stations(route.path, gate_rules_)) {
-        const double pos = loop ? std::fmod(start + d, length) : start + d;
+    const auto forward_stations = stations(route.path, gate_rules_);
+    for (bool backward : {false, true}) {
+      const auto distances = backward ? stations(route.path, gate_rules_, &forward_stations) : forward_stations;
+      for (double d : distances) {
+        const double at = backward ? route.path.back().distance - d : d;
+        const double pos = loop ? std::fmod(start + at, length) : start + at;
         Index i = first;
         while (i < last && stitched[starts[i + 1]].distance - from <= pos) ++i;
         const auto& edge = edges_[sections[i]];
-        route.gates.push_back({along(route.path, d), direction(route.path, d), d, edge.half_width, edge.name});
+        auto f = direction(route.path, at);
+        if (backward) f = {-f.x,-f.y,-f.z};
+        (backward ? route.reverse_gates : route.gates).push_back({along(route.path, at), f, d, edge.half_width, edge.name});
+      }
     }
+    route.reverse_gates.front().name = "起点";
+    route.reverse_gates.back().name = "终点";
     route.gates.front().name = labels_[edges_[sections[first]].from];
     route.gates.back().name = labels_[edges_[sections[last]].to];
 }
@@ -443,7 +476,7 @@ WorkshopRoute WorkshopNetwork::build(const std::vector<std::string>& waypoints) 
     return result;
 }
 
-CustomRoute WorkshopRoute::make_trial(MapWorldQuery& world, std::string id, std::string name) const {
+CustomRoute WorkshopRoute::make_trial(MapWorldQuery& world, std::string id, std::string name, bool backward, int laps) const {
     require(status == Status::Ready && gates.size() >= 2, "incomplete route");
     CustomRoute trial;
     trial.id = std::move(id);
@@ -452,28 +485,58 @@ CustomRoute WorkshopRoute::make_trial(MapWorldQuery& world, std::string id, std:
     trial.map_revision = world.map_revision();
     trial.waypoints = waypoints;
     trial.route_code = code;
-    trial.length_m = path.back().distance;
+    require(laps>=1 && laps<=3 && (laps==1 || loop), "lap count");
+    trial.laps = laps;
+    trial.reversed = backward;
+    trial.length_m = path.back().distance * laps;
     for (std::size_t i = 0; i < path.size(); ++i) {
         if (i % 5 == 0 || i + 1 == path.size()) trial.preview.push_back(path[i].p);
     }
     // Source network points are road-relative. Saved native routes use world space.
     CourseParams course;
     course.flyover = flyover;
-    trial.start_pos = world.course_ground(course, forward.spawn);
-    trial.start_heading = forward.heading;
+    const auto& launch = backward ? reverse : forward;
+    if (backward) std::reverse(trial.preview.begin(),trial.preview.end());
+    trial.start_pos = world.course_ground(course, launch.spawn);
+    trial.start_heading = launch.heading;
     trial.starts_before_gate = true;
-    for (const auto& g : gates) {
+    const auto& selected = backward ? reverse_gates : gates;
+    // At a lap seam the tangent spans the previous finish and the new start.
+    Path repeated;
+    if (laps>1) {
+        for (int lap=0; lap<laps; ++lap)
+            for (size_t i=lap?1:0; i<path.size(); ++i)
+                append(repeated, path[backward ? path.size()-1-i : i].p);
+    }
+    for (int lap=0; lap<laps; ++lap) {
+      for (size_t i=lap?1:0; i<selected.size(); ++i) {
+        auto g=selected[i];
+        if (laps>1) {
+            const auto distance = (g.distance + path.back().distance*lap) * (repeated.back().distance/trial.length_m);
+            g.p = along(repeated, distance);
+            g.forward = direction(repeated, distance);
+            if (!i) g.name = "起点";
+            if (i+1==selected.size()) g.name = lap+1==laps ? "终点" : "第 "+std::to_string(lap+1)+" 圈";
+        }
         auto p = g.p;
         const double ground = world.ride_elevation(p.x, p.z);
         p.y += ground;
         double rise = 0;
         if (flyover) {
-            if (const auto deck = world.course_deck_at(p.x, p.z, g.forward))
+            if (auto deck = world.course_deck_at(p.x, p.z, g.forward)) {
+                for (const auto& r : ramps) {
+                    if (p.x<r.x0 || p.x>r.x1 || std::abs(p.z-r.z)>r.half) continue;
+                    const double t=clamp(std::min(p.x-r.x0,r.x1-p.x)/r.ramp,0.,1.);
+                    deck=kCityAsphalt+r.clearance*t*t*(3-2*t);
+                    break;
+                }
                 rise = std::max(0., *deck - (ground + kCityAsphalt));
+            }
         }
         trial.gates.push_back({p, g.forward, {-g.forward.z, 0, g.forward.x}, g.half_width, rise});
         trial.gate_names.push_back(g.name);
         trial.gates.back().sample_cross_slope(world);
+      }
     }
     return trial;
 }

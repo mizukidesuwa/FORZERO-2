@@ -50,6 +50,8 @@ struct WorkshopCheck : RideUiCheck {
             stick(SDL_EVENT_FINGER_DOWN, screen.x, screen.y);
             stick(SDL_EVENT_FINGER_UP, screen.x, screen.y);
         };
+        const size_t official_count = std::count_if(prep.courses.begin(),prep.courses.end(),
+            [](const auto& c){return !c.reverse && c.laps==1;});
         switch (step) {
         case 0:
             key(SDL_SCANCODE_L);
@@ -57,8 +59,8 @@ struct WorkshopCheck : RideUiCheck {
         case 1:
             check(routes_open && prep.available, "library");
             if (reopen) {
-                check(entries.size() == 2 && entries.back().route.name == name && entries.back().pb_ms.has_value() &&
-                          entries.back().best_parts == parts && budget == BudgetClass::Cap400 &&
+                check(entries.size() == 2u+official_count && entries.at(1).route.name == name && entries.at(1).pb_ms.has_value() &&
+                          entries.at(1).best_parts == parts && budget == BudgetClass::Cap400 &&
                           parts != BikeParts{} && garage.library->bike[0].name == build_name &&
                           garage.library->bike[0].parts == parts,
                       "restored profile and record");
@@ -104,7 +106,7 @@ struct WorkshopCheck : RideUiCheck {
             tap(A::EditorCommand, E::Save);
             break;
         case 8:
-            check(routes_open && !prep.editing && cursor == 1 && entries.size() == 2, "save and return");
+            check(routes_open && !prep.editing && cursor == 1 && entries.size() == 2u+official_count, "save and return");
             check(entries[1].route.waypoints == std::vector<std::string>{from, to} &&
                       !entries[1].route.preview.empty(),
                   "stored route");
@@ -189,6 +191,7 @@ struct WorkshopCheck : RideUiCheck {
         case 28:
             check(routes_open && entries.at(cursor).route.id == id, "selection survived garage");
             tap(A::Select, cursor);
+            save("06-start");
             break;
         case 29:
             check(trial.phase() == TrialPhase::Countdown && trial.active_route().id == id &&
@@ -284,7 +287,16 @@ struct WorkshopCheck : RideUiCheck {
             break;
         case 48:
             check(!prep.deleting && routes_open && entries.at(cursor).route.id == id, "deletion cancelled");
-            passed = true;
+            tap(A::Direction);
+            step=51;
+            break;
+        case 52:
+            check(entries.at(cursor).route.reversed && !entries.at(cursor).pb_ms, "reverse PB isolated");
+            tap(A::Direction);
+            break;
+        case 53:
+            check(!entries.at(cursor).route.reversed && entries.at(cursor).pb_ms, "forward PB recovered");
+            passed=true;
             break;
         case 50:
             check(cursor == 1 && entries.at(cursor).route.waypoints.size() == 2, "restored route");

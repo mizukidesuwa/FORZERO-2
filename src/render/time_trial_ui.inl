@@ -34,7 +34,10 @@ void course_diagram(Canvas &c, const HudState &s, const CustomRoute &route, floa
         hi.x = std::max(hi.x, p.x);
         hi.z = std::max(hi.z, p.z);
     }
-    const float caption = route.gate_names.size() > 1 && h > 120 ? 36.f : 0.f;
+    const bool loop=s.can_repeat;
+    const bool named=route.gate_names.size()>1 && route.gate_names.front()!="起点" &&
+                     route.gate_names.front()!=route.gate_names.back();
+    const float caption = (loop || named) && h>120 ? 36.f : 0.f;
     const double scale = std::min((w - 54) / std::max(1., hi.x - lo.x), (h - 42 - caption) / std::max(1., hi.z - lo.z));
     auto px = [&](Vec3 p) { return x + w * .5f + float((p.x - (lo.x + hi.x) * .5) * scale); };
     auto py = [&](Vec3 p) { return y + (h+caption) * .5f + float((p.z - (lo.z + hi.z) * .5) * scale); };
@@ -56,6 +59,22 @@ void course_diagram(Canvas &c, const HudState &s, const CustomRoute &route, floa
             prev = p;
         }
     }
+    // Direction matters most on loops, where both ends occupy one marker.
+    float remaining=35.f;
+    for (size_t i=1; i<count; ++i) {
+        const auto a=sample(i-1),b=sample(i);
+        const auto dx=px(b)-px(a),dy=py(b)-py(a);
+        const float len=std::hypot(dx,dy);
+        if (len<.001f) continue;
+        while (remaining<len) {
+            const auto u=dx/len,v=dy/len;
+            const float X=px(a)+remaining*u,Y=py(a)+remaining*v;
+            for (float sign:{-1.f,1.f})
+                c.line(X-6*u-sign*4*v,Y-6*v+sign*4*u,X+u,Y+v,2.6f,white);
+            remaining+=83.f;
+        }
+        remaining-=len;
+    }
     for (const auto &g : route.gates)
         c.box(px(g.pos) - 3, py(g.pos) - 3, 6, 6, white, 3);
     const auto a = route.gates.front().pos, b = route.gates.back().pos;
@@ -68,7 +87,8 @@ void course_diagram(Canvas &c, const HudState &s, const CustomRoute &route, floa
     }
     c.text(x + w - 15, y + 21, 12, "北", dim, Face::Bold, 1);
     if (caption > 0) {
-        const auto path = route.gate_names.front() + "  →  " + route.gate_names.back();
+        const auto path = loop ? fmt("每圈 %.2f km",route.length_m*.001/route.laps)
+                               : route.gate_names.front() + "  →  " + route.gate_names.back();
         float bw = std::min(w - 56, c.measure(path, 14, Face::Bold) + 24);
         c.box(x + 9, y + 8, bw, 30, ink);
         c.text(x + 21, y + 28, 14, path, white, Face::Bold, 0, bw - 24);
@@ -105,7 +125,10 @@ void route_library(Canvas &c, const HudState &s) {
             c.box(pad, y, list - pad * 2, pitch - 4, blue);
         else
             c.rect(pad, y + pitch - 4, list - 2 * pad, 1, hair);
-        c.text(pad + 13, y + pitch * .5f + 3, 14, fmt("%02d", i + 1), selected ? white : dim, Face::Bold);
+        const bool original=item.id.starts_with("designed-");
+        const bool official=item.id.starts_with("official-");
+        c.text(pad + 10, y + pitch * .5f + 3, 13, original ? "原创" : official ? "官方" : fmt("%02d",i+1),
+               selected ? white : original ? ice : dim,Face::Bold);
         c.text(pad + 47, y + pitch * .5f + 4, 17, item.builtin ? route_title(item.name) : item.name, white,
                Face::Bold, 0, list - 2 * pad - 152);
         c.text(list - pad - 12, y + pitch * .5f + 3, 14,
@@ -138,10 +161,22 @@ void route_library(Canvas &c, const HudState &s) {
     const float action_y = bottom - 54;
     const float tools = action_y - 57;
     const float info = tools - 80;
-    const float graph_y = y + 38, graph_h = info - graph_y - 12;
+    const float graph_y = y + 38, graph_h = info - graph_y - (s.can_reverse ? 63 : 12);
+    if (s.can_reverse) {
+        const float half = (w-8)*.5f;
+        race_button(c,Action::Direction,0,x,info-50,half,42,
+                    string(s.reverse ? "反向" : "正向") + (s.touch_ui ? "  ›" : "   ←"),false,ice);
+        if (s.can_repeat)
+            race_button(c,Action::Laps,0,x+half+8,info-50,half,42,
+                        fmt("%d 圈",s.laps) + string(s.touch_ui ? "  ›" : "   →"),false,ice);
+        else
+            c.text(x+half+8+half*.5f,info-23,15,"单程",dim,Face::Body,.5f);
+    }
     if (graph_h >= 65)
         course_diagram(c, s, route, x, graph_y, w, graph_h);
-    c.text(x, info + 16, 15, s.map_label + "    " + weather(s), dim, Face::Body, 0, w * .55f);
+    constexpr const char* road_conditions[]{"无车流","稀疏车流","标准车流","高峰车流"};
+    const auto conditions=(w>560 ? s.map_label+"    " : string{}) + weather(s)+"    "+road_conditions[s.traffic];
+    c.text(x, info + 16, 15, conditions, dim, Face::Body, 0, w * .55f);
     c.text(x + w, info + 16, 15, entry.pb_ms ? "最佳 " + format_race_time(*entry.pb_ms) : "暂无成绩", ice, Face::Bold,
            1);
     const string limit = budget.limit > 0                       ? fmt("预算 %d 元", budget.limit)
@@ -161,6 +196,20 @@ void route_library(Canvas &c, const HudState &s) {
         if (edit)
             race_button(c, Action::OpenEditor, 1, x + bw + 8, tools, bw, 46, "编辑副本");
         race_button(c, Action::RouteDelete, 0, x + w - bw, tools, bw, 46, "删除", false, warning);
+    } else if (s.medals) {
+        const auto& m=*s.medals;
+        if (m.eligible) {
+            const double times[]{m.author_ms,m.gold_ms,m.silver_ms,m.bronze_ms};
+            const Color colors[]{{.83f,.64f,1,1},{1,.82f,.38f,1},{.84f,.9f,1,1},{1,.66f,.46f,1}};
+            const auto earned=entry.pb_ms ? m.medal(*entry.pb_ms) : string{};
+            for (int i=0;i<4;++i) {
+                const auto label=m.medal(times[i]);
+                const float at=x+(i+.5f)*w/4;
+                if (!earned.empty() && earned==label) c.box(x+i*w/4+1,tools,w/4-2,47,{.11f,.2f,.35f,1},6);
+                c.text(at,tools+17,14,label,colors[i],Face::Bold,.5f);
+                c.text(at,tools+39,14,format_race_time(times[i]),white,Face::Bold,.5f,w/4-5);
+            }
+        } else c.text(x,tools+28,15,"仅记录个人最佳    参考用时 "+format_race_time(m.benchmark_ms),dim,Face::Body,0,w);
     } else
         c.text(x, tools + 29, 15,
                s.workshop_available ? "可在路线工坊绘制自己的路线" : "自由骑行时可以沿途放置检查门", dim);
@@ -196,8 +245,10 @@ void trial_result(Canvas &c, const HudState &s) {
     c.rect(0, 0, c.w, c.h, {0, .02f, .04f, .45f});
     c.box(x, y, w, height, ink, 12);
     c.rect(x + 24, y, 64, 4, ice);
-    c.text(x + 24, y + 42, 22, s.last_new_pb ? "刷新个人最佳" : "计时完成", ice, Face::Bold);
-    c.text(x + w - 24, y + 41, 16, route_title(s.route_name), dim, Face::Bold, 1, w - 210);
+    const auto medal=s.medals ? s.medals->medal(run.time_ms) : string{};
+    const auto heading=string(s.last_new_pb ? "刷新个人最佳" : "计时完成") + (medal.empty() ? "" : "  "+medal);
+    c.text(x + 24, y + 42, 22, heading, ice, Face::Bold,0,w*.55f);
+    c.text(x + w - 24, y + 41, 16, route_title(s.route_name), dim, Face::Bold, 1, w*.45f-52);
     c.text(x + 22, y + 106, 49, format_race_time(run.time_ms), white, Face::Sport, 0, w - 142);
     if (s.last_finish_delta_ms)
         c.text(x + w - 22, y + 101, 18, format_delta_time(*s.last_finish_delta_ms), s.last_new_pb ? ice : warning,
@@ -210,7 +261,10 @@ void trial_result(Canvas &c, const HudState &s) {
     c.text(x + w - 25, y + 192, 14, "累计用时", dim, Face::Body, 1);
     for (int i = first + page * 5; i < std::min(n, first + page * 5 + 5); ++i) {
         const float yy = y + 226 + 33 * ((i - first) % 5);
-        c.text(x + 25, yy, 16, i == n - 1 ? "终点" : fmt("第 %d 门", i - first + 1), white, Face::Bold);
+        const int stride=s.laps>1 ? (n-1)/s.laps : 0;
+        const bool lap_end=stride>0 && i>0 && i%stride==0;
+        c.text(x + 25, yy, 16, lap_end ? fmt("第 %d 圈",i/stride) :
+               i == n - 1 ? "终点" : fmt("第 %d 门", i - first + 1), white, Face::Bold);
         c.text(x + w * .55f, yy, 16, format_race_time(run.splits_ms[i] - (i ? run.splits_ms[i - 1] : 0.)), ice,
                Face::Bold, 1);
         c.text(x + w - 25, yy, 16, format_race_time(run.splits_ms[i]), white, Face::Body, 1);

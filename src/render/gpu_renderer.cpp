@@ -722,7 +722,8 @@ SDL_GPUTexture* GpuRenderer::upload_rgba8_texture(std::uint32_t w, std::uint32_t
 SDL_GPUTexture* GpuRenderer::upload_sign_array_texture(const SignGroupData& g) {
     const std::uint32_t bpp = g.is_mask ? 1u : 4u;
     const std::uint32_t layer_bytes = g.width * g.height * bpp;
-    const std::uint32_t total_bytes = layer_bytes * g.layer_count;
+    const std::uint32_t stride = (layer_bytes+3u)&~3u;
+    const std::uint32_t total_bytes = stride * g.layer_count;
 
     SDL_GPUTextureCreateInfo ti{};
     ti.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
@@ -744,7 +745,13 @@ SDL_GPUTexture* GpuRenderer::upload_sign_array_texture(const SignGroupData& g) {
         throw std::runtime_error(std::string("Failed to create sign transfer buffer: ") + SDL_GetError());
     }
     void* mapped = SDL_MapGPUTransferBuffer(device_, tb, false);
-    std::memcpy(mapped, g.pixels.data(), total_bytes);
+    if (!mapped) {
+        SDL_ReleaseGPUTransferBuffer(device_,tb);
+        SDL_ReleaseGPUTexture(device_,tex);
+        throw std::runtime_error("Cannot stage sign textures");
+    }
+    for (std::uint32_t i=0; i<g.layer_count; ++i)
+        std::memcpy(static_cast<std::uint8_t*>(mapped)+i*stride,g.pixels.data()+i*layer_bytes,layer_bytes);
     SDL_UnmapGPUTransferBuffer(device_, tb);
 
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
@@ -752,7 +759,7 @@ SDL_GPUTexture* GpuRenderer::upload_sign_array_texture(const SignGroupData& g) {
     for (std::uint32_t layer = 0; layer < g.layer_count; ++layer) {
         SDL_GPUTextureTransferInfo src{};
         src.transfer_buffer = tb;
-        src.offset = layer * layer_bytes;
+        src.offset = layer * stride;
         src.pixels_per_row = g.width;
         src.rows_per_layer = g.height;
         SDL_GPUTextureRegion dst{};
@@ -777,7 +784,7 @@ void GpuRenderer::init(
     const MeshPack& pack,
     bool prefer_low_power,
     PresentModeChoice present_mode,
-    bool enable_shadow_cache) {
+    bool enable_shadow_cache, const SignPack* signs) {
     window_ = window;
     shadow_cache_enabled_ = enable_shadow_cache;
 
@@ -1313,6 +1320,9 @@ void GpuRenderer::init(
         lms.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
         lms.max_lod = 16.0f;
         linear_mip_sampler_ = SDL_CreateGPUSampler(device_, &lms);
+        lms.enable_anisotropy = true;
+        lms.max_anisotropy = 8.f;
+        label_sampler_ = SDL_CreateGPUSampler(device_, &lms);
 
         SDL_GPUSamplerCreateInfo rs = ls;
         rs.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
@@ -1382,7 +1392,14 @@ void GpuRenderer::init(
         bike_meshes_[sm.name] = upload_mesh_buffers(
             sm.name, sm.material_id, sm.vertices, sm.indices, sm.chunks, back_cull, false);
     }
-    replace_map_meshes(pack, false, nullptr, nullptr);
+    replace_map_meshes(pack, false, nullptr, signs);
+}
+
+void GpuRenderer::load_traffic_pack(const MeshPack& pack) {
+    traffic_meshes_.reserve(pack.submeshes.size());
+    for (const auto& sm:pack.submeshes) {
+        traffic_meshes_.push_back(upload_mesh_buffers(sm.name,13,sm.vertices,sm.indices,{},false,false));
+    }
 }
 
 void GpuRenderer::load_vehicle_pack(VehicleId vehicle, const MeshPack& pack) {
@@ -1804,7 +1821,7 @@ FrameGpuStats GpuRenderer::render_frame(
     const float* bike_paint_rgb,
     const TireEffectsState* tire_effects,
     const WakePair* wake,
-    double brake_pitch) {
+    double brake_pitch, const std::vector<TrafficDraw>* traffic) {
     FrameGpuStats stats{};
     const bool per_stage = (profile_mode == GpuProfileMode::PerStage);
     const WeatherPalette wp = get_weather_palette(weather);
@@ -1988,6 +2005,7 @@ FrameGpuStats GpuRenderer::render_frame(
         std::vector<float> gv;
         std::vector<std::uint32_t> gi;
         const int count = static_cast<int>(gates->size());
+        std::vector<Vec3> drawn;
         for (int i = workshop_mode ? 0 : std::max(0, active_gate_index); i < count; ++i) {
             const auto& gate = (*gates)[i];
             const auto p = gate.pos;
@@ -1998,6 +2016,13 @@ FrameGpuStats GpuRenderer::render_frame(
             const double dy = std::max(std::abs(gate.left_dy), std::abs(gate.right_dy)) * 1.2;
             if (!aabb_intersects_frustum(cam_frustum, {p.x-r, p.y+gate.rise-dy-1, p.z-r},
                                          {p.x+r, p.y+gate.rise+dy+6, p.z+r})) continue;
+            // Later laps reuse the same physical arches. Keep the first visible occurrence.
+            if (!workshop_mode) {
+                if (std::any_of(drawn.begin(),drawn.end(),[&](Vec3 q){
+                    return std::abs(q.x-p.x)<.001 && std::abs(q.z-p.z)<.001 && std::abs(q.y-p.y-gate.rise)<.001;
+                })) continue;
+                drawn.push_back({p.x,p.y+gate.rise,p.z});
+            }
             append_gate_mesh(gate, i == 0 || i == count-1, i == active_gate_index, workshop_mode, gv, gi);
         }
         if (!gv.empty() && !gi.empty()) {
@@ -2547,6 +2572,11 @@ FrameGpuStats GpuRenderer::render_frame(
                 ++stats.draw_calls_shadow;
                 stats.tris_shadow += idx_count / 3;
             };
+            if (traffic) for (const auto& item:*traffic) {
+                if (item.mesh<2 || item.opacity<.5f || (item.detail<0 && item.detail>-.5f) || (item.detail>=0 && item.detail<.5f)) continue;
+                const auto& m=traffic_meshes_.at(item.mesh);
+                draw_one(m.vertex_buffer,m.index_buffer,m.index_count,item.model);
+            }
             if (rider_is_trail) {
                 if (auto it = trail_meshes_.find("trail_frame"); it != trail_meshes_.end()) draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, trail_chassis);
                 draw_one(trail_rider->vertex_buffer, trail_rider->index_buffer, trail_rider->index_count, body_world);
@@ -2831,7 +2861,7 @@ FrameGpuStats GpuRenderer::render_frame(
         SDL_GPUTextureSamplerBinding sbs[10];
         for (int i = 0; i < 9; ++i) sbs[i] = world_samplers[i];
         for (const auto& sg : sign_groups_) {
-            sbs[9] = {sg.texture, linear_mip_sampler_};
+            sbs[9] = {sg.texture, label_sampler_ ? label_sampler_ : linear_mip_sampler_};
             SDL_BindGPUFragmentSamplers(pass, 0, sbs, 10);
             SDL_GPUBufferBinding vbb{sg.vb, 0};
             SDL_GPUBufferBinding ibb{sg.ib, 0};
@@ -2899,6 +2929,11 @@ FrameGpuStats GpuRenderer::render_frame(
     };
 
     auto draw_dynamic_actors = [&](SDL_GPUCommandBuffer* c, SDL_GPURenderPass* pass, SDL_GPUGraphicsPipeline*& bound) {
+        if (traffic) for (const auto& item:*traffic) {
+            const auto& m=traffic_meshes_.at(item.mesh);
+            const float fade[3]{item.opacity,item.detail,0.f};
+            draw_dynamic_one(c,pass,bound,m.vertex_buffer,m.index_buffer,m.index_count,13,false,.5f,0,item.model,fade);
+        }
         if (rider_is_trail) {
             if (auto it = trail_meshes_.find("trail_frame"); it != trail_meshes_.end()) draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, trail_chassis);
             draw_dynamic_one(c, pass, bound, trail_rider->vertex_buffer, trail_rider->index_buffer,
@@ -3065,7 +3100,6 @@ FrameGpuStats GpuRenderer::render_frame(
                 draw_static_submesh(c, pass_a, bound, m, 0.0f);
             }
             draw_props(c, pass_a, bound);
-            draw_signs(c, pass_a, bound);
             SDL_EndGPURenderPass(pass_a);
             if (per_stage) stats.scene_pre_wet_ms = submit_and_wait_ms(c);
         }
@@ -3089,6 +3123,7 @@ FrameGpuStats GpuRenderer::render_frame(
                 draw_static_submesh(c, pass_b, bound, m, 1.0f);
             }
             draw_puddles(c, pass_b);
+            draw_signs(c, pass_b, bound);
             draw_dynamic_actors(c, pass_b, bound);
             draw_ghost_and_gates(c, pass_b);
             draw_tire_and_wake(c, pass_b);
@@ -3347,6 +3382,7 @@ void GpuRenderer::shutdown() {
         v.clear();
     };
     rel_sub(static_meshes_);
+    rel_sub(traffic_meshes_);
     rel_sub(puddle_meshes_);
     release_prop_protos(prop_protos_);
     release_sign_groups(sign_groups_);
@@ -3392,7 +3428,7 @@ void GpuRenderer::shutdown() {
     rel_tex(rad_bounce1_tex_); rel_tex(rad_volume_tex_);
 
     rel_smp(shadow_cmp_sampler_); rel_smp(nearest_sampler_); rel_smp(linear_sampler_);
-    rel_smp(linear_mip_sampler_); rel_smp(repeat_linear_sampler_);
+    rel_smp(label_sampler_); rel_smp(linear_mip_sampler_); rel_smp(repeat_linear_sampler_);
 
     rel_pip(cloud_bake_pipeline_); rel_pip(sky_pipeline_);
     rel_pip(world_cull_pipeline_); rel_pip(world_nocull_pipeline_);

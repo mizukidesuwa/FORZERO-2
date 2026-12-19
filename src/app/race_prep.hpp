@@ -1,6 +1,6 @@
 #pragma once
 #include "app/route_editor.hpp"
-#include "race/time_trial.hpp"
+#include "race/official_courses.hpp"
 #include "race/player_profile.hpp"
 #include <chrono>
 #include <filesystem>
@@ -37,12 +37,78 @@ struct RacePrep {
         return roads;
     }
 
-    void set_map(const MapWorldQuery &world) {
+    std::vector<OfficialCourse> courses;
+    bool reverse = false;
+    int laps = 1;
+    const OfficialCourse* official(const CustomRoute& route) const {
+        if (route.official)
+            for (const auto& c : courses) if (c.route.id == route.id) return &c;
+        return nullptr;
+    }
+    void select(const CustomRoute& route) {
+        selected_id=route.id;
+        reverse=route.reversed;
+        laps=route.laps;
+    }
+    bool can_reverse(const CustomRoute& r) const {
+        if (auto c=official(r)) return c->supports_reverse;
+        return available && !r.waypoints.empty() && !r.route_code.empty();
+    }
+    bool can_repeat(const CustomRoute& r) const {
+        if (auto c=official(r)) return c->loop;
+        if (!can_reverse(r) || r.gates.size()<2) return false;
+        const auto& a=r.gates.front().pos;
+        const auto& b=r.gates.back().pos;
+        return std::hypot(a.x-b.x,a.y-b.y,a.z-b.z)<=.6;
+    }
+    // Rebuild from canonical waypoints, never from the downsampled chart or a previous lap.
+    CustomRoute variant(MapWorldQuery& world, const CustomRoute& route, bool backwards, int count) {
+        if (auto c=official(route)) {
+            auto chosen=find_official_course(courses,c->base_id,backwards,count);
+            if (!chosen) throw std::runtime_error("Unsupported official variant");
+            return chosen->route;
+        }
+        if (!can_reverse(route)) throw std::runtime_error("No network route");
+        if (!editor) load_editor(world,route.start_pos);
+        const auto layout=editor->network.build(route.waypoints);
+        if (layout.status!=WorkshopRoute::Status::Ready || layout.code!=route.route_code)
+            throw std::runtime_error("Saved route no longer matches the network");
+        return layout.make_trial(world,route.id,route.name,backwards,count);
+    }
+    void append_courses(std::vector<RouteLibraryEntry>& entries, MapWorldQuery& world,
+                        const TimeTrialSession& trial, BudgetClass budget, const std::string& weather) {
+        if (reverse || laps>1) {
+            for (auto& e: entries) if (e.route.id==selected_id && can_reverse(e.route)) {
+                try {
+                    e.route=variant(world,e.route,reverse,laps);
+                    trial.refresh_best(e,budget,weather);
+                } catch (const std::exception&) {
+                    select(e.route);
+                }
+            }
+        }
+        const auto chosen=std::find_if(courses.begin(),courses.end(),[&](const auto& c){return c.route.id==selected_id;});
+        for (const auto& base:courses) {
+            if (base.reverse || base.laps!=1) continue;
+            auto& item=entries.emplace_back();
+            item.builtin=true;
+            item.route=chosen!=courses.end() && chosen->base_id==base.base_id ? chosen->route : base.route;
+            trial.refresh_best(item,budget,weather);
+        }
+    }
+    void set_map(MapWorldQuery &world) {
         *this = {};
         network_file = std::filesystem::path("assets/maps") / world.campus() / "workshop.json";
         available = std::filesystem::is_regular_file(network_file);
+        const auto file=network_file.parent_path()/"official.json";
+        if (std::filesystem::is_regular_file(file)) courses=load_official_courses(world,file.string());
+        const auto designed=file.parent_path()/"designed.json";
+        if (std::filesystem::is_regular_file(designed)) {
+            auto extra=load_designed_courses(world,designed.string());
+            courses.insert(courses.begin(),std::make_move_iterator(extra.begin()),std::make_move_iterator(extra.end()));
+        }
     }
-    void open_editor(const MapWorldQuery &world, Vec3 position, const CustomRoute *source, int w, int h) {
+    void load_editor(const MapWorldQuery &world, Vec3 position) {
         if (!editor) {
             auto data = parse_json_file(network_file.string());
             if (data.at("campus").as_string() != world.campus() ||
@@ -50,6 +116,9 @@ struct RacePrep {
                 throw std::runtime_error("Workshop revision mismatch");
             editor.emplace(data, position);
         }
+    }
+    void open_editor(const MapWorldQuery &world, Vec3 position, const CustomRoute *source, int w, int h) {
+        load_editor(world,position);
         editor->resume(position);
         if (source) {
             if (source->waypoints.empty() || !editor->restore(source->waypoints))
@@ -63,7 +132,7 @@ struct RacePrep {
         const auto &draft = editor->route;
         for (const auto &entry : library) {
             if (!draft.code.empty() && entry.route.route_code == draft.code) {
-                selected_id = entry.route.id;
+                select(entry.route);
                 editing = false;
                 return;
             }
@@ -82,7 +151,7 @@ struct RacePrep {
         const auto path = trial.route_path_for(route);
         if (std::filesystem::exists(path) || !save_route_json(route, path))
             throw std::runtime_error("Cannot create route");
-        selected_id = route.id;
+        select(route);
         editing = false;
     }
     void erase() {
@@ -98,11 +167,13 @@ struct RacePrep {
             input.pop_back();
         if (input.empty())
             return false;
-        auto updated = route;
-        updated.name = input;
         const auto path = trial.route_path_for(route);
         const auto temp = path + ".tmp";
-        if (!save_route_json(updated, temp))
+        // A rename must not replace the saved forward layout with an active race variant.
+        auto base = load_route_json(path);
+        if (!base) return false;
+        base->name=input;
+        if (!save_route_json(*base, temp))
             return false;
         std::error_code error;
         std::filesystem::rename(temp, path, error);
