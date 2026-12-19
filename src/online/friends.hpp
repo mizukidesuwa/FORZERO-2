@@ -24,6 +24,15 @@ public:
     std::optional<FriendsLaunch> take_launch();
     bool active() const;
     bool racing() const;
+    void set_skin(SkinPtr skin);
+    int seat() const;
+    int cap() const; // -1 outside tuning and racing or when uncapped.
+    bool collision() const;
+    bool chasing() const;
+    bool locked() const;
+    const std::vector<Vec3>& radar() const;
+    void send_contact(int seat,double dvx,double dvz);
+    std::vector<std::pair<int,Vec3>> take_contacts();
     bool changed();
     Vec3 traffic_spawn() const;
     std::optional<BikeParts> rival_parts() const;

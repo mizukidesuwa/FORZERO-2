@@ -23,8 +23,8 @@
 namespace forzero {
 
 struct RoadRider : GhostPose {
+    SkinPtr skin;
     float paint[3]{1.f,.35f,.09f};
-    double pitch = 0, lean = 0;
 };
 struct StreetActors {
     std::vector<RoadRider> riders;
@@ -61,6 +61,7 @@ struct FrameGpuStats {
     std::uint32_t tris_main = 0;
     bool reflect_executed = false;
     bool reflect_refreshed = false;
+    std::uint32_t reflected_sign_faces = 0;
     std::uint32_t prop_instances_drawn = 0;
 };
 
@@ -99,9 +100,7 @@ struct GpuPropProto {
 
 struct GpuSignGroup {
     SDL_GPUTexture* texture = nullptr;
-    SDL_GPUBuffer* vb = nullptr;
-    SDL_GPUBuffer* ib = nullptr;
-    std::uint32_t index_count = 0;
+    GpuSubmesh mesh;
     std::size_t gpu_bytes = 0;
 };
 
@@ -130,9 +129,10 @@ public:
         const MeshPack& pack,
         bool prefer_low_power = false,
         PresentModeChoice present_mode = PresentModeChoice::Vsync,
-        bool enable_shadow_cache = false, const SignPack* signs = nullptr);
+        bool enable_shadow_cache = false, const SignPack* signs = nullptr, const PropPack* roadside = nullptr);
     void load_traffic_pack(const MeshPack& pack);
     void set_rider_skin(SkinPtr skin) { rider_skin_ = std::move(skin); }
+    void set_first_person(bool enabled,BikeStyle style={}) { first_person_=enabled; grip_style_=style; }
     void shutdown();
 
     void set_external_model(const ExternalModel& model);
@@ -343,6 +343,9 @@ private:
     RiderLimbsBuilder limbs_builder_;
     SkinPtr rider_skin_;
     RiderLimbsMesh skin_mesh_;
+    RiderLimbsMesh grip_mesh_;
+    bool first_person_=false;
+    BikeStyle grip_style_{};
     RiderLimbsBuilder ghost_limbs_builder_;
     struct PeerBuffers {
         SDL_GPUBuffer *vb = nullptr, *ib = nullptr;

@@ -22,4 +22,5 @@ assets/city-map/
 assets/traffic/*.fzms
 assets/traffic/*.json
 assets/garage/
+assets/maps/*/props.fzpr
 saves/

@@ -18,6 +18,7 @@ void reject(const std::string& raw) {
 void pose_checks(const RiderSkin& skin) {
     for(bool trail:{false,true}){
         Rider r{};
+        r.vehicle=trail?VehicleId::Trail:VehicleId::Bike;
         RiderLimbsMesh mesh;
         std::vector<float> previous;
         for(int i=0;i<8;i++){
@@ -30,6 +31,17 @@ void pose_checks(const RiderSkin& skin) {
             if(skin.id=="sunset"){
                 check(mesh.vertices!=previous,"motion");
                 previous=mesh.vertices;
+            }
+            CameraFrame cam;
+            cam.back={-1,0,0};cam.up={0,1,0};cam.right={0,0,1};
+            cam.tan_half_fov_x=i%2?.32:1;
+            cam.tan_half_fov_y=.56;
+            r.brake=i*.1; r.throttle=1-r.brake; r.steering=.2*i-.7;
+            for(auto model:{&skin,static_cast<const RiderSkin*>(nullptr)}) {
+                auto root=build_grip_mesh(mesh,model,r,cam,{.43,1.052,.238},.08);
+                check(std::abs(root.m[12]-.67)<1e-6,"local handlebar depth");
+                for(auto k:mesh.indices)check(k<mesh.vertices.size()/11,"grip index");
+                for(auto f:mesh.vertices)check(std::isfinite(f),"grip vertex");
             }
         }
     }
@@ -74,6 +86,30 @@ int main(int argc,char** argv) try {
     ui.import_file("tools/skin/example.json");
     check(ui.preview()&&!ui.active(),"preview");
     auto original=ui.preview();
+    ui.select("freeze");
+    check(ui.frozen() && ui.angle()==0,"freeze pose");
+    for(int i=0;i<6;++i) {
+        check(ui.angle()==i,"view selection");
+        auto view=project_skin(*original,false,skin_angles[i],.7,i==5,200,180);
+        check(!view.empty(),"missing angle");
+        for(auto v:view)check(v.x>=-.001 && v.x<=200.001 && v.y>=-.001 && v.y<=180.001,"cropped view");
+        ui.select("angle");
+    }
+    check(ui.angle()==0 && ui.frozen(),"frozen turntable wraps");
+    ui.select("freeze");
+    for(int i=0;i<6;++i)ui.select("angle");
+    check(!ui.frozen() && ui.angle()==-1,"resume turntable");
+    for(bool trail:{false,true}){
+        auto image=render_skin_sheet(*original,trail);
+        for(int tile=0;tile<6;++tile) {
+            int pixels=0;
+            for(int y=0;y<skin_tile;y++)for(int x=0;x<skin_tile;x++) {
+                int p=4*((tile/3*skin_tile+y)*3*skin_tile+tile%3*skin_tile+x);
+                pixels+=image[p]!=image[0];
+            }
+            check(pixels>1000,"empty sheet tile");
+        }
+    }
     ui.select("pin");ui.select("locks");ui.select("lock:body");ui.select("locks");
     auto draft=parse_json_file("tools/skin/example.json");
     draft.set("palette",JsonValue::make_object({{"coat",JsonValue::make_string("#101010")}}));

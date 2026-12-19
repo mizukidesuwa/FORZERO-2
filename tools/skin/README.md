@@ -4,6 +4,10 @@
 
 模型可以是完整的一代 SkinSpec v1、自定义 QSS 2 模型、基础配方，或带有 confidence 和 spec 的提案。导入只接受声明式模型。模型限定车型时，在未列出的车上显示标准骑手。二代当前实骑支持自行车和摩托车。
 
+选择「切换角度」依次查看正面、左侧、右侧、背面、斜后方和脸部特写。「定格动作」使用一代的 0.7 秒姿态，定格时仍能切换角度。选「恢复动作」后可继续切换到自动旋转。「导出六视图」将六个角度排成三列两行，按当前预览车型在 `skins/exports` 写入 1536×1024 PNG，文件名带有模型编号、哈希和车型。
+
+自由骑行按 V 看第一人称。手部、腕饰和前臂来自当前骑手皮肤，摩托车右手跟随油门，刹车拉杆随刹压转动。没有手臂的模型只显示车辆控件。
+
 ## 制作和修订
 
 1. 在皮肤页选「导出创作模板」。当前存档目录下的 `skins/exports` 会生成示例 JSON 和四档中英文 QSS 2 提示词。可直接编辑配方，也可以把提示词和参考图交给创作工具。
@@ -19,10 +23,11 @@
 pwsh -File scripts/build.ps1 -LocalGcc
 ctest --test-dir build -R '^skin$' -V
 & '.\build\forzero_skin_check.exe' tools/skin/example.json
-& '.\build\FORZERO 2.exe' --verify-skin --capture-dir=build/skin-ui
+& '.\build\FORZERO 2.exe' --verify-skin --map=bloomsbury --capture-dir=build/skin-ui
+& '.\build\FORZERO 2.exe' --verify-skin --map=bloomsbury --vehicle=trail --capture-dir=build/skin-trail
 ```
 
-`forzero_skin_check` 对照 [一代样本](reference.json) 的规范哈希、三角面数和再次导入结果，检查两车多帧的索引与坐标、镜像、非法输入、存取和修订保护。游戏检查使用独立临时存档，通过 SDL 事件完成试穿、取消、拖入文件、应用、导出、实骑、恢复和二次确认删除。
+`forzero_skin_check` 对照 [一代样本](reference.json) 的规范哈希、三角面数和再次导入结果，检查两车多帧的索引与坐标、镜像、非法输入、存取和修订保护。另检查六个角度的边界、联图各格内容和横竖屏握把的近景深度。游戏检查使用独立临时存档，通过 SDL 事件完成试穿、定格、选角、导出六视图、取消、拖入文件、应用、模型导出、实骑、切换第一人称、恢复和二次确认删除。
 
 ## 数据来源
 

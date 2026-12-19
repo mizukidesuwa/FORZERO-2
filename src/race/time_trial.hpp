@@ -51,6 +51,13 @@ struct CustomRoute {
     int timed_gate_count() const { return gates.empty() ? 0 : static_cast<int>(gates.size()) - first_timed_gate(); }
 };
 
+struct GhostMotion {
+    double lean=0, pitch=0, stand=0, tuck=0, pedal=0, front=0, rear=0, foot=0;
+};
+
+GhostMotion ghost_motion(const Rider& rider);
+GhostMotion mix_motion(const GhostMotion& l,const GhostMotion& r,double f);
+
 struct GhostSample {
     double t_ms = 0.0;
     double x = 0.0;
@@ -60,6 +67,7 @@ struct GhostSample {
     double speed = 0.0;
     double travel = 0.0;
     double steering = 0.0;
+    GhostMotion motion{};
 };
 
 struct GhostPose {
@@ -69,6 +77,7 @@ struct GhostPose {
     double travel = 0.0;
     double steering = 0.0;
     VehicleId vehicle = VehicleId::Bike;
+    GhostMotion motion{};
 };
 
 // FORZERO-6 race/workshop-advice.js and data/race.js. Measure actual
@@ -210,7 +219,7 @@ public:
         const BikeParts& parts,
         int countdown_ticks = 180);
 
-    TrialStepEvent step(const Vec3& prev_pos, const Rider& rider, MapWorldQuery& world, double step_ms);
+    TrialStepEvent step(const Vec3& prev_pos, const Rider& rider, MapWorldQuery& world, double step_ms, bool chase=false);
     std::optional<GhostPose> current_ghost(MapWorldQuery& world) const;
     std::optional<double> ghost_gap_meters(const Rider& rider, MapWorldQuery& world) const;
 

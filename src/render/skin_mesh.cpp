@@ -256,4 +256,6 @@ void build_skin_mesh(RiderLimbsMesh& out,const RiderSkin& skin,const Rider& ride
         else emit.box(center,p.size,p.color,p.primitive=="bevel-box",yaw,roll);
     }
 }
+#include "skin_grips.inl"
+#include "skin_views.inl"
 } // namespace forzero

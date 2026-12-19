@@ -674,6 +674,7 @@ void race_info(Canvas& c, const HudState& s) {
                 fmt("第 %d 门",s.gate_index-s.first_timed_gate+1);
     if (s.team && s.laps==1)
         label=fmt("车队赛    第 %d 门，共 %d 门",s.gate_index-s.first_timed_gate+1,s.gate_total);
+    if (s.online_race && s.gate_total==0) label="多人捉人";
     if (finish)
         label = best ? "刷新个人最佳" : practice ? "练习完成" : "完赛";
     c.text(x + 17, y + 26, 15, label, ice, Face::Bold, 0, w - (s.team?166:145));
@@ -712,7 +713,13 @@ void race_info(Canvas& c, const HudState& s) {
                    s.practice_entry_offset_sec);
     else if (practice)
         note = fmt("原段 %.3f s   ", stats.orig_section_ms * .001) + note + "   按 F4 或 F2 调整";
-    if (s.online_race) note=s.room_status;
+    if (s.online_race) {
+        note=s.room_status;
+        if (s.burst>0) note=fmt("弹弓加速还剩 %.1f 秒",s.burst);
+        else if (s.wake>=1) note="向侧面切出即可加速";
+        else if (s.wake>0) note=fmt("正在跟车，已积累 %.0f%% 尾流",s.wake*100);
+        if (s.wake>0) c.rect(x+17,y+99,float((w-34)*s.wake),3,ice);
+    }
     c.text(x + 17, y + 92, 14, note, dim, Face::Body, 0, practice || s.online_race ? w-34 : 142.f);
     if (finish) {
         c.box(x + 15, y + 108, w - 30, 43, blue);

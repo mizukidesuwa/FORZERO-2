@@ -1,6 +1,7 @@
 #include "render/gpu_renderer.hpp"
 #include "render/gate_mesh.hpp"
 #include "render/ride_font.hpp"
+#include "render/ride_transform.hpp"
 #include "render/trail_pose.hpp"
 
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <span>
 #include <stdexcept>
 
 namespace forzero {
@@ -262,10 +264,10 @@ bool compute_water_scissor_rect(
     return true;
 }
 
-void compute_mesh_aabb(const std::vector<float>& vertices, Vec3& out_lo, Vec3& out_hi) {
+void compute_mesh_aabb(std::span<const float> vertices, Vec3& out_lo, Vec3& out_hi, std::size_t stride) {
     out_lo = {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
     out_hi = {-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
-    for (std::size_t i = 0; i + 2u < vertices.size(); i += 11u) {
+    for (std::size_t i = 0; i + 2u < vertices.size(); i += stride) {
         out_lo.x = std::min(out_lo.x, static_cast<double>(vertices[i]));
         out_lo.y = std::min(out_lo.y, static_cast<double>(vertices[i + 1u]));
         out_lo.z = std::min(out_lo.z, static_cast<double>(vertices[i + 2u]));
@@ -637,7 +639,7 @@ GpuSubmesh GpuRenderer::upload_mesh_buffers(
     out.roughness = roughness;
     out.metallic = metallic;
     out.back_cull = back_cull;
-    compute_mesh_aabb(vertices, out.aabb_min, out.aabb_max);
+    compute_mesh_aabb(vertices, out.aabb_min, out.aabb_max, material_id == 11u ? 15u : 11u);
     out.chunks = *chunk_ptr;
     return out;
 }
@@ -784,7 +786,7 @@ void GpuRenderer::init(
     const MeshPack& pack,
     bool prefer_low_power,
     PresentModeChoice present_mode,
-    bool enable_shadow_cache, const SignPack* signs) {
+    bool enable_shadow_cache, const SignPack* signs, const PropPack* roadside) {
     window_ = window;
     shadow_cache_enabled_ = enable_shadow_cache;
 
@@ -1392,7 +1394,7 @@ void GpuRenderer::init(
         bike_meshes_[sm.name] = upload_mesh_buffers(
             sm.name, sm.material_id, sm.vertices, sm.indices, sm.chunks, back_cull, false);
     }
-    replace_map_meshes(pack, false, nullptr, signs);
+    replace_map_meshes(pack, false, roadside, signs);
 }
 
 void GpuRenderer::set_bicycle_style(const MeshPack& pack,Vec3 grip) {
@@ -1473,8 +1475,8 @@ void GpuRenderer::release_sign_groups(std::vector<GpuSignGroup>& groups) {
     if (!device_) return;
     for (auto& g : groups) {
         if (g.texture) SDL_ReleaseGPUTexture(device_, g.texture);
-        if (g.vb) SDL_ReleaseGPUBuffer(device_, g.vb);
-        if (g.ib) SDL_ReleaseGPUBuffer(device_, g.ib);
+        if (g.mesh.vertex_buffer) SDL_ReleaseGPUBuffer(device_, g.mesh.vertex_buffer);
+        if (g.mesh.index_buffer) SDL_ReleaseGPUBuffer(device_, g.mesh.index_buffer);
     }
     groups.clear();
 }
@@ -1543,7 +1545,7 @@ double GpuRenderer::replace_map_meshes(
         if (props != nullptr) {
             staged_props.reserve(props->prototypes.size());
             for (const auto& proto : props->prototypes) {
-                GpuPropProto gp;
+                auto& gp = staged_props.emplace_back();
                 gp.name = proto.name;
                 gp.casts_shadow = (proto.flags & PropPrototypeData::kFlagCastsShadow) != 0u;
                 gp.is_foliage = (proto.flags & PropPrototypeData::kFlagIsFoliage) != 0u;
@@ -1564,31 +1566,27 @@ double GpuRenderer::replace_map_meshes(
                     gp.far_index_count = far_m.index_count;
                     gp.gpu_bytes += far_m.gpu_bytes;
                 }
-                staged_props.push_back(std::move(gp));
             }
         }
         if (signs != nullptr) {
             staged_signs.reserve(signs->groups.size());
             for (const auto& sg : signs->groups) {
-                GpuSignGroup gg;
-                gg.texture = upload_sign_array_texture(sg);
-                const std::uint32_t vb_bytes = static_cast<std::uint32_t>(sg.vertices.size() * sizeof(float));
-                const std::uint32_t ib_bytes = static_cast<std::uint32_t>(sg.indices.size() * sizeof(std::uint32_t));
-                SDL_GPUBufferCreateInfo vbi{SDL_GPU_BUFFERUSAGE_VERTEX, vb_bytes, 0};
-                SDL_GPUBufferCreateInfo ibi{SDL_GPU_BUFFERUSAGE_INDEX, ib_bytes, 0};
-                gg.vb = SDL_CreateGPUBuffer(device_, &vbi);
-                gg.ib = SDL_CreateGPUBuffer(device_, &ibi);
-                if (!gg.vb || !gg.ib) {
-                    if (gg.texture) SDL_ReleaseGPUTexture(device_, gg.texture);
-                    if (gg.vb) SDL_ReleaseGPUBuffer(device_, gg.vb);
-                    if (gg.ib) SDL_ReleaseGPUBuffer(device_, gg.ib);
-                    throw std::runtime_error("Failed to create sign GPU buffers");
+                // FZSG packs adjacent quads by texture, not by position. A single
+                // texture can serve signs on opposite sides of the city.
+                if (sg.vertices.size() % 60 != 0 || sg.indices.size() != sg.vertices.size() / 10) {
+                    throw std::runtime_error("Incomplete sign quads");
                 }
-                upload_raw_buffer(gg.vb, sg.vertices.data(), vb_bytes);
-                upload_raw_buffer(gg.ib, sg.indices.data(), ib_bytes);
-                gg.index_count = static_cast<std::uint32_t>(sg.indices.size());
-                gg.gpu_bytes = sg.pixels.size() + vb_bytes + ib_bytes;
-                staged_signs.push_back(gg);
+                auto& gg = staged_signs.emplace_back();
+                gg.texture = upload_sign_array_texture(sg);
+                gg.mesh = upload_mesh_buffers("labels", 11u, sg.vertices, sg.indices, {}, false, false);
+                gg.gpu_bytes = sg.pixels.size() + gg.mesh.gpu_bytes;
+                gg.mesh.chunks.resize(sg.indices.size() / 6);
+                for (std::size_t i = 0; i < gg.mesh.chunks.size(); ++i) {
+                    auto& face = gg.mesh.chunks[i];
+                    face.first_index = static_cast<std::uint32_t>(i * 6);
+                    face.index_count = 6;
+                    compute_mesh_aabb(std::span(sg.vertices).subspan(i * 60, 60), face.aabb_min, face.aabb_max, 15u);
+                }
             }
         }
     } catch (...) {
@@ -1879,13 +1877,7 @@ FrameGpuStats GpuRenderer::render_frame(
 
     // Bike/rider pose
     const bool rider_is_trail = (rider.vehicle == VehicleId::Trail && has_trail_pack_);
-    const double pitch = rider.has_terrain_contact ? rider.terrain_contact.pitch : 0.0;
-    const double lift = rider.front_lift - rider.rear_lift;
-    const double pedal = (!rider_is_trail && rider.speed > 3.0) ? (rider.stand * std::sin(rider.pedal_phase) * 0.048) : 0.0;
-    const double roll = rider.edge_roll + rider.chair_roll;
-    const double heave = std::abs(lift) * 0.53 + std::abs(roll) * 0.24;
-    const Vec3 rpos = {rider.position.x, rider.position.y + 0.004 + heave, rider.position.z};
-    const Mat4 root = mat4_placement(rpos, rider.lean + roll + pedal, -rider.heading - rider.air_yaw, pitch + lift + rider.air_pitch);
+    const Mat4 root = ride_transform(rider, rider_is_trail);
     Mat4 trail_chassis = root, trail_swing = root;
     Mat4 fork, steer, body_world = root;
     Vec3 front_hub{};
@@ -1944,14 +1936,26 @@ FrameGpuStats GpuRenderer::render_frame(
     const auto& limbs = custom ? skin_mesh_ : rider_is_trail ? limbs_builder_.build_trail(steer, support_pitch)
                                        : limbs_builder_.build(rider, steer, bike_grip_);
     if (!rider_is_trail) body_world = mat4_multiply(root, limbs.body_pose);
+    // Keep the full rider for the shadow pass. Only the road camera receives
+    // the camera-local controls appended to the same dynamic upload.
+    const bool grips=first_person_ && !(street && street->hide_player);
+    Mat4 grip_model;
+    if(grips) grip_model=build_grip_mesh(grip_mesh_,custom?rider_skin_.get():nullptr,rider,cam,
+                                        bike_grip_,brake_pitch,grip_style_,bike_paint_rgb);
     {
-        const std::uint32_t lv = static_cast<std::uint32_t>(limbs.vertices.size() * sizeof(float));
-        const std::uint32_t li = static_cast<std::uint32_t>(limbs.indices.size() * sizeof(std::uint32_t));
+        const std::uint32_t body_v=std::uint32_t(limbs.vertices.size()*sizeof(float));
+        const std::uint32_t body_i=std::uint32_t(limbs.indices.size()*sizeof(std::uint32_t));
+        const std::uint32_t lv=body_v+(grips?std::uint32_t(grip_mesh_.vertices.size()*sizeof(float)):0);
+        const std::uint32_t li=body_i+(grips?std::uint32_t(grip_mesh_.indices.size()*sizeof(std::uint32_t)):0);
         if (lv > 0 && li > 0) {
             ensure_dyn_mesh_buffers(limb_vb_, limb_ib_, limb_tb_, limb_vb_cap_, limb_ib_cap_, limb_tb_cap_, lv, li);
             void* mapped = SDL_MapGPUTransferBuffer(device_, limb_tb_, true);
-            std::memcpy(mapped, limbs.vertices.data(), lv);
-            std::memcpy(static_cast<char*>(mapped) + lv, limbs.indices.data(), li);
+            if(body_v)std::memcpy(mapped, limbs.vertices.data(), body_v);
+            if(body_i)std::memcpy(static_cast<char*>(mapped)+lv, limbs.indices.data(), body_i);
+            if(grips) {
+                std::memcpy(static_cast<char*>(mapped)+body_v,grip_mesh_.vertices.data(),lv-body_v);
+                std::memcpy(static_cast<char*>(mapped)+lv+body_i,grip_mesh_.indices.data(),li-body_i);
+            }
             SDL_UnmapGPUTransferBuffer(device_, limb_tb_);
             SDL_GPUCommandBuffer* c = per_stage ? SDL_AcquireGPUCommandBuffer(device_) : cmd;
             SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(c);
@@ -1966,27 +1970,42 @@ FrameGpuStats GpuRenderer::render_frame(
         }
     }
 
+    auto recorded_rider=[](const GhostPose& p) {
+        Rider r{};
+        r.position=p.position; r.heading=p.heading; r.speed=p.speed;
+        r.travel=p.travel; r.steering=p.steering; r.vehicle=p.vehicle;
+        const auto& m=p.motion;
+        r.lean=m.lean; r.air_pitch=m.pitch;
+        r.stand=m.stand; r.tuck=m.tuck; r.pedal_phase=m.pedal; r.foot_step=m.foot;
+        return r;
+    };
+    auto recorded_support=[](const GhostMotion& m) {
+        return clamp(.6*std::max(0.,std::min(m.front,m.rear)),0.,.165);
+    };
     #include "render/street_riders.inl"
 
     // Ghost rider upload
     const bool ghost_is_trail = (ghost != nullptr && ghost->vehicle == VehicleId::Trail && has_trail_pack_);
-    Mat4 ghost_root, ghost_fork, ghost_steer, ghost_body_world;
+    Mat4 ghost_root, ghost_fork, ghost_steer, ghost_body_world, ghost_chassis, ghost_swing;
+    int ghost_foot = 0;
+    double ghost_support = 0.;
     Vec3 ghost_front_hub{};
     double ghost_turn = 0.0, ghost_spin = 0.0;
     std::uint32_t ghost_limb_idx_count = 0;
     if (ghost != nullptr) {
-        const Vec3 gpos = {ghost->position.x, ghost->position.y + 0.004, ghost->position.z};
-        ghost_root = mat4_placement(gpos, 0.0, -ghost->heading, 0.0);
-        Rider gr{};
+        const auto& m=ghost->motion;
+        const auto gr=recorded_rider(*ghost);
+        ghost_root=ride_transform(gr,ghost_is_trail);
         if (ghost_is_trail) {
+            compute_trail_suspension(ghost_root,m.front,m.rear,ghost_chassis,ghost_swing);
+            ghost_support=recorded_support(m);
+            ghost_foot=static_cast<int>(std::ceil(clamp(m.foot,0.,1.)*5));
             ghost_turn = -0.25 * ghost->steering;
             ghost_spin = -ghost->travel / trail_tyre_radius_;
             ghost_fork = mat4_placement(trail_pivot_, 0.0, ghost_turn, 0.0);
             ghost_steer = mat4_multiply(ghost_fork, mat4_placement({-trail_pivot_.x, -trail_pivot_.y, -trail_pivot_.z}));
             ghost_front_hub = mat4_transform_point(ghost_steer, trail_front_);
         } else {
-            gr.position = ghost->position; gr.heading = ghost->heading; gr.speed = ghost->speed;
-            gr.travel = ghost->travel; gr.steering = ghost->steering;
             ghost_turn = -0.253 * ghost->steering;
             ghost_spin = -ghost->travel / bike_tyre_radius_;
             ghost_fork = mat4_placement(bike_pivot_, 0.0, ghost_turn, 0.0);
@@ -1994,10 +2013,9 @@ FrameGpuStats GpuRenderer::render_frame(
             ghost_front_hub = mat4_transform_point(ghost_steer, bike_front_);
         }
         {
-            // Recorded ghosts carry steering and travel but no suspension or footstep samples.
-            const auto& glimbs = ghost_is_trail ? ghost_limbs_builder_.build_trail(ghost_steer, 0.)
+            const auto& glimbs = ghost_is_trail ? ghost_limbs_builder_.build_trail(ghost_steer, ghost_support)
                                                 : ghost_limbs_builder_.build(gr, ghost_steer);
-            ghost_body_world = ghost_is_trail ? ghost_root : mat4_multiply(ghost_root, glimbs.body_pose);
+            ghost_body_world = ghost_is_trail ? mat4_multiply(ghost_chassis,trail_support_pitch(-ghost_support)) : mat4_multiply(ghost_root, glimbs.body_pose);
             const std::uint32_t gv = static_cast<std::uint32_t>(glimbs.vertices.size() * sizeof(float));
             const std::uint32_t gi = static_cast<std::uint32_t>(glimbs.indices.size() * sizeof(std::uint32_t));
             if (gv > 0 && gi > 0) {
@@ -2207,11 +2225,12 @@ FrameGpuStats GpuRenderer::render_frame(
     std::vector<PropDrawSpan> prop_far_sh_spans;
     std::vector<PropDrawSpan> prop_near_sh_spans;
     std::vector<PropDrawSpan> prop_field_spans;
+    // FORZERO-6 display-resolution.js standard, with full placement density.
+    constexpr float kPropFadeStart = 64.0f, kPropFadeEnd = 84.0f;
     if (!prop_protos_.empty()) {
-        constexpr double kPropFadeEnd = 96.0;
         constexpr double kStreetEnd = 434.0;
-        constexpr double kCanopyBeginSq = 322.0 * 322.0;
-        constexpr double kCanopyEndSq = 414.0 * 414.0;
+        constexpr double kCanopyBeginSq = 324.0 * 324.0;
+        constexpr double kCanopyEndSq = 412.0 * 412.0;
         for (std::size_t pi = 0; pi < prop_protos_.size(); ++pi) {
             const auto& proto = prop_protos_[pi];
             // Main pass (near)
@@ -2259,6 +2278,7 @@ FrameGpuStats GpuRenderer::render_frame(
                 first = static_cast<std::uint32_t>(prop_upload.size());
                 kept = 0;
                 for (const auto& inst : proto.instances) {
+                    if (inst.flag <= 1.0f) continue; // Only street furniture and city silhouettes cast far shadows.
                     if (!prop_intersects_frustum(far_light_frustum, inst, proto.radius, proto.bottom, proto.top)) continue;
                     prop_upload.push_back(inst);
                     ++kept;
@@ -2524,6 +2544,9 @@ FrameGpuStats GpuRenderer::render_frame(
         SDL_BindGPUVertexBuffers(pass, 0, &vbb, 1);
         SDL_BindGPUIndexBuffer(pass, &ibb, SDL_GPU_INDEXELEMENTSIZE_32BIT);
         if (m.chunks.empty()) {
+            if (max_dist_sq < 1e17 &&
+                (aabb_horiz_dist_sq(cam.eye, m.aabb_min, m.aabb_max) > max_dist_sq ||
+                 !aabb_intersects_frustum(frustum, m.aabb_min, m.aabb_max))) return;
             SDL_DrawGPUIndexedPrimitives(pass, m.index_count, 1, 0, 0, 0);
             ++draw_calls; tris += m.index_count / 3;
             return;
@@ -2716,8 +2739,8 @@ FrameGpuStats GpuRenderer::render_frame(
     std::memcpy(vubo.near_light_vp, near_light_vp.m.data(), sizeof(vubo.near_light_vp));
     vubo.vert_params[0] = static_cast<float>(time_sec);
     vubo.vert_params[1] = 0.0f;
-    vubo.vert_params[2] = 68.0f;
-    vubo.vert_params[3] = 96.0f;
+    vubo.vert_params[2] = kPropFadeStart;
+    vubo.vert_params[3] = kPropFadeEnd;
     vubo.grid[0] = static_cast<float>(rad_origin_x_);
     vubo.grid[1] = static_cast<float>(rad_origin_y_);
     vubo.grid[2] = static_cast<float>(rad_origin_z_);
@@ -2752,6 +2775,43 @@ FrameGpuStats GpuRenderer::render_frame(
         {active_canopy, linear_mip_sampler_},
         {active_irr, linear_sampler_},
         {active_floor, linear_sampler_},
+    };
+
+    // FORZERO-6 scene-upload.js and webgl-renderer.js use only shadow
+    // casters, labels within 275 m, and the unrestricted horizon in water.
+    constexpr double mirror_range_sq = 275.0 * 275.0;
+    auto draw_signs = [&](SDL_GPUCommandBuffer* c, SDL_GPURenderPass* pass,
+                          VertUBO& vert, FragUBO& surface, const FrustumPlanes* mirror) {
+        if (sign_groups_.empty()) return;
+        SDL_BindGPUGraphicsPipeline(pass, label_pipeline_);
+        SDL_BindGPUVertexSamplers(pass, 0, &vol_vert_bind, 1);
+        std::memcpy(vert.model, ident.m.data(), sizeof(vert.model));
+        vert.vert_params[1] = 0.0f;
+        surface.params[3] = 11.0f;
+        surface.mat_props[0] = 0.55f; surface.mat_props[1] = 0.0f;
+        surface.sun_scatter[3] = 0.0f;
+        std::fill_n(surface.paint_tint, 4, 0.0f);
+        SDL_PushGPUVertexUniformData(c, 0, &vert, sizeof(vert));
+        SDL_PushGPUFragmentUniformData(c, 0, &surface, sizeof(surface));
+        SDL_GPUTextureSamplerBinding sbs[10];
+        std::copy_n(mirror ? reflect_samplers : world_samplers, 9, sbs);
+        for (const auto& sg : sign_groups_) {
+            sbs[9] = {sg.texture, label_sampler_ ? label_sampler_ : linear_mip_sampler_};
+            SDL_BindGPUFragmentSamplers(pass, 0, sbs, 10);
+            if (mirror) {
+                std::uint32_t calls = 0, triangles = 0;
+                draw_chunked_indices(pass, sg.mesh, *mirror, false, mirror_range_sq, calls, triangles);
+                stats.reflected_sign_faces += triangles / 2;
+                continue;
+            }
+            SDL_GPUBufferBinding vbb{sg.mesh.vertex_buffer, 0};
+            SDL_GPUBufferBinding ibb{sg.mesh.index_buffer, 0};
+            SDL_BindGPUVertexBuffers(pass, 0, &vbb, 1);
+            SDL_BindGPUIndexBuffer(pass, &ibb, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+            SDL_DrawGPUIndexedPrimitives(pass, sg.mesh.index_count, 1, 0, 0, 0);
+            ++stats.draw_calls_main;
+            stats.tris_main += sg.mesh.index_count / 3;
+        }
     };
 
     // -------------------------------------------------------------------------
@@ -2796,12 +2856,15 @@ FrameGpuStats GpuRenderer::render_frame(
         rfrag.eye[1] = 2.0f * water_level_ - static_cast<float>(cam.eye.y);
         rfrag.params[2] = 5.0f;
         rfrag.sun_scatter[3] = 0.0f;
+        rfrag.light_meta[0] = 0.0f;
+        rfrag.screen_size[0] = static_cast<float>(reflect_w_);
+        rfrag.screen_size[1] = static_cast<float>(reflect_h_);
 
         SDL_BindGPUGraphicsPipeline(rpass, world_nocull_pipeline_);
         SDL_BindGPUVertexSamplers(rpass, 0, &vol_vert_bind, 1);
         SDL_BindGPUFragmentSamplers(rpass, 0, reflect_samplers, 9);
         for (const auto& m : static_meshes_) {
-            if (m.material_id == 4u) continue;
+            if (m.material_id != 0u && m.material_id != 3u && m.material_id != 7u) continue;
             rvubo.vert_params[1] = (m.material_id == 3u) ? 1.0f : 0.0f;
             rfrag.params[3] = static_cast<float>(m.material_id);
             rfrag.mat_props[0] = m.roughness; rfrag.mat_props[1] = m.metallic;
@@ -2809,8 +2872,9 @@ FrameGpuStats GpuRenderer::render_frame(
             SDL_PushGPUVertexUniformData(c, 0, &rvubo, sizeof(rvubo));
             SDL_PushGPUFragmentUniformData(c, 0, &rfrag, sizeof(rfrag));
             std::uint32_t ddc = 0, dtr = 0;
-            draw_chunked_indices(rpass, m, reflected_frustum, true, 75625.0, ddc, dtr);
+            draw_chunked_indices(rpass, m, reflected_frustum, true, m.material_id == 7u ? 1e18 : mirror_range_sq, ddc, dtr);
         }
+        draw_signs(c, rpass, rvubo, rfrag, &reflected_frustum);
         SDL_Rect full_rect{0, 0, static_cast<int>(reflect_w_), static_cast<int>(reflect_h_)};
         SDL_SetGPUScissor(rpass, &full_rect);
         SDL_EndGPURenderPass(rpass);
@@ -2872,34 +2936,6 @@ FrameGpuStats GpuRenderer::render_frame(
         }
     };
 
-    auto draw_signs = [&](SDL_GPUCommandBuffer* c, SDL_GPURenderPass* pass, SDL_GPUGraphicsPipeline*& bound) {
-        if (sign_groups_.empty()) return;
-        SDL_BindGPUGraphicsPipeline(pass, label_pipeline_);
-        SDL_BindGPUVertexSamplers(pass, 0, &vol_vert_bind, 1);
-        bound = label_pipeline_;
-        std::memcpy(vubo.model, ident.m.data(), sizeof(vubo.model));
-        vubo.vert_params[1] = 0.0f;
-        frag.params[3] = 11.0f;
-        frag.mat_props[0] = 0.55f; frag.mat_props[1] = 0.0f;
-        frag.sun_scatter[3] = 0.0f;
-        frag.paint_tint[0] = frag.paint_tint[1] = frag.paint_tint[2] = frag.paint_tint[3] = 0.0f;
-        SDL_PushGPUVertexUniformData(c, 0, &vubo, sizeof(vubo));
-        SDL_PushGPUFragmentUniformData(c, 0, &frag, sizeof(frag));
-        SDL_GPUTextureSamplerBinding sbs[10];
-        for (int i = 0; i < 9; ++i) sbs[i] = world_samplers[i];
-        for (const auto& sg : sign_groups_) {
-            sbs[9] = {sg.texture, label_sampler_ ? label_sampler_ : linear_mip_sampler_};
-            SDL_BindGPUFragmentSamplers(pass, 0, sbs, 10);
-            SDL_GPUBufferBinding vbb{sg.vb, 0};
-            SDL_GPUBufferBinding ibb{sg.ib, 0};
-            SDL_BindGPUVertexBuffers(pass, 0, &vbb, 1);
-            SDL_BindGPUIndexBuffer(pass, &ibb, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-            SDL_DrawGPUIndexedPrimitives(pass, sg.index_count, 1, 0, 0, 0);
-            ++stats.draw_calls_main;
-            stats.tris_main += sg.index_count / 3;
-        }
-    };
-
     auto draw_puddles = [&](SDL_GPUCommandBuffer* c, SDL_GPURenderPass* pass) {
         if (!wp.rain || puddle_meshes_.empty()) return;
         SDL_BindGPUGraphicsPipeline(pass, puddle_pipeline_);
@@ -2926,7 +2962,7 @@ FrameGpuStats GpuRenderer::render_frame(
     auto draw_dynamic_one = [&](SDL_GPUCommandBuffer* c, SDL_GPURenderPass* pass, SDL_GPUGraphicsPipeline*& bound,
                                 SDL_GPUBuffer* vb, SDL_GPUBuffer* ib, std::uint32_t idx_count,
                                 std::uint32_t mat_id, bool cull, float rough, float metal, const Mat4& model,
-                                const float* paint_rgb = nullptr) {
+                                const float* paint_rgb = nullptr, std::uint32_t first=0, int base=0) {
         SDL_GPUGraphicsPipeline* want = cull ? world_cull_pipeline_ : world_nocull_pipeline_;
         if (want != bound) {
             SDL_BindGPUGraphicsPipeline(pass, want);
@@ -2950,7 +2986,7 @@ FrameGpuStats GpuRenderer::render_frame(
         SDL_GPUBufferBinding ibb{ib, 0};
         SDL_BindGPUVertexBuffers(pass, 0, &vbb, 1);
         SDL_BindGPUIndexBuffer(pass, &ibb, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-        SDL_DrawGPUIndexedPrimitives(pass, idx_count, 1, 0, 0, 0);
+        SDL_DrawGPUIndexedPrimitives(pass, idx_count, 1, first, base, 0);
         ++stats.draw_calls_main;
         stats.tris_main += idx_count / 3;
     };
@@ -2963,8 +2999,8 @@ FrameGpuStats GpuRenderer::render_frame(
         }
         for (const auto& part:peer_parts)
             draw_dynamic_one(c,pass,bound,part.vb,part.ib,part.count,5,part.cull,.5f,0,part.model,part.paint);
-        if (street && street->hide_player) {
-            // Player and shadow have the same visibility.
+        if (grips || (street && street->hide_player)) {
+            // The first-person controls are drawn last.
         } else if (rider_is_trail) {
             if (auto it = trail_meshes_.find("trail_frame"); it != trail_meshes_.end()) draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, trail_chassis);
             if (!custom) draw_dynamic_one(c, pass, bound, trail_rider->vertex_buffer, trail_rider->index_buffer,
@@ -3017,14 +3053,14 @@ FrameGpuStats GpuRenderer::render_frame(
         if (gate_idx_count > 0 && gate_vb_ && gate_ib_) emit_one(gate_vb_, gate_ib_, gate_idx_count, 9.0f, ident);
         if (ghost != nullptr) {
             if (ghost_is_trail) {
-                if (auto it = trail_meshes_.find("trail_frame"); it != trail_meshes_.end()) emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, ghost_root);
-                const auto& body = trail_meshes_.at("trail_rider_0");
+                if (auto it = trail_meshes_.find("trail_frame"); it != trail_meshes_.end()) emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, ghost_chassis);
+                const auto& body = trail_meshes_.at("trail_rider_"+std::to_string(ghost_foot));
                 emit_one(body.vertex_buffer, body.index_buffer, body.index_count, 8.0f, ghost_body_world);
                 if (ghost_limb_idx_count && ghost_limb_vb_ && ghost_limb_ib_)
                     emit_one(ghost_limb_vb_, ghost_limb_ib_, ghost_limb_idx_count, 8.0f, ghost_body_world);
-                if (auto it = trail_meshes_.find("trail_steering"); it != trail_meshes_.end()) emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, ghost_fork));
+                if (auto it = trail_meshes_.find("trail_steering"); it != trail_meshes_.end()) emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_chassis, ghost_fork));
                 if (auto it = trail_meshes_.find("trail_fork_lower"); it != trail_meshes_.end()) emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, ghost_fork));
-                if (auto it = trail_meshes_.find("trail_swing"); it != trail_meshes_.end()) emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, ghost_root);
+                if (auto it = trail_meshes_.find("trail_swing"); it != trail_meshes_.end()) emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, ghost_swing);
                 if (auto it = trail_meshes_.find("trail_wheel"); it != trail_meshes_.end()) {
                     emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, mat4_placement(trail_rear_, 0.0, 0.0, ghost_spin)));
                     emit_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 8.0f, mat4_multiply(ghost_root, mat4_placement(ghost_front_hub, 0.0, ghost_turn, ghost_spin)));
@@ -3091,6 +3127,15 @@ FrameGpuStats GpuRenderer::render_frame(
     };
 
     auto draw_rain_or_motes = [&](SDL_GPUCommandBuffer* c, SDL_GPURenderPass* pass) {
+        if(grips) {
+            SDL_GPUViewport viewport{0,0,float(target_w_),float(target_h_),0,.1f};
+            SDL_SetGPUViewport(pass,&viewport);
+            SDL_GPUGraphicsPipeline* pipeline=nullptr;
+            draw_dynamic_one(c,pass,pipeline,limb_vb_,limb_ib_,std::uint32_t(grip_mesh_.indices.size()),
+                5,false,.55f,0,grip_model,nullptr,std::uint32_t(limbs.indices.size()),int(limbs.vertices.size()/11));
+            viewport.max_depth=1;
+            SDL_SetGPUViewport(pass,&viewport);
+        }
         if (wp.rain) {
             SDL_BindGPUGraphicsPipeline(pass, rain_pipeline_);
             RainUBO rubo{};
@@ -3154,7 +3199,8 @@ FrameGpuStats GpuRenderer::render_frame(
                 draw_static_submesh(c, pass_b, bound, m, 1.0f);
             }
             draw_puddles(c, pass_b);
-            draw_signs(c, pass_b, bound);
+            draw_signs(c, pass_b, vubo, frag, nullptr);
+            bound = nullptr; // Puddles or labels may have changed the current pipeline.
             draw_dynamic_actors(c, pass_b, bound);
             draw_ghost_and_gates(c, pass_b);
             draw_tire_and_wake(c, pass_b);
@@ -3182,7 +3228,8 @@ FrameGpuStats GpuRenderer::render_frame(
         SDL_GPUGraphicsPipeline* bound = nullptr;
         for (const auto& m : static_meshes_) draw_static_submesh(c, pass, bound, m, 0.0f);
         draw_props(c, pass, bound);
-        draw_signs(c, pass, bound);
+        draw_signs(c, pass, vubo, frag, nullptr);
+        if (!sign_groups_.empty()) bound = nullptr;
         draw_dynamic_actors(c, pass, bound);
         draw_ghost_and_gates(c, pass);
         draw_tire_and_wake(c, pass);

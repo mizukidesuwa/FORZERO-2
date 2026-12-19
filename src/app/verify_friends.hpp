@@ -12,8 +12,8 @@ namespace forzero {
 struct FriendsCheck : RideUiCheck {
     bool host=false;
     std::string clipboard;
-    int step=0;
-    bool saw_peer=false;
+    int step=-4, drawn_budget=0;
+    bool saw_peer=false,chase=false;
     void advance(const RideNavigation& nav,const Journey& j,const TimeTrialSession& trial,
                  int w,int h,const std::string& dir,double ms) {
         using A=UiAction;
@@ -27,7 +27,7 @@ struct FriendsCheck : RideUiCheck {
         };
         auto shot=[&](const std::string& file) { capture=(base/(role+"-"+file+".bmp")).string(); };
         auto pick=[&](const std::string& id) {
-            expect(j.screen==Journey::Room);
+            expect(j.screen==Journey::Room || j.screen==Journey::Skins || j.screen==Journey::PlaybackMenu);
             const auto& rows=j.view.page.rows;
             auto it=std::find_if(rows.begin(),rows.end(),[&](auto& row){return row.id==id;});
             if (it==rows.end() || !it->enabled) return false;
@@ -54,6 +54,24 @@ struct FriendsCheck : RideUiCheck {
         capture.clear();
         expect(!dir.empty() && ms<120000);
         switch (step) {
+        case -4: {
+            chase=read("scenario.txt")=="chase";
+            if (host) { step=0; return; }
+            SDL_Event event{};
+            event.type=SDL_EVENT_KEY_DOWN;
+            event.key.scancode=SDL_SCANCODE_K;
+            event.key.mod=SDL_KMOD_SHIFT;
+            push(event);
+            event.type=SDL_EVENT_KEY_UP;
+            push(event);
+            break;
+        }
+        case -3: if (!pick("example")) return; break;
+        case -2: if (!pick("apply")) return; break;
+        case -1:
+            expect(j.skins.active() && j.skins.active()->id=="sunset");
+            click(nav,A::JourneyClose,true,w,h);
+            break;
         case 0:
             key(SDL_SCANCODE_F4);
             shot("01-menu");
@@ -67,9 +85,17 @@ struct FriendsCheck : RideUiCheck {
             break;
         case 2:
             expect(room.active());
-            if (host && !pick("copy")) return;
+            if (host && chase && j.view.page.subtitle.find("多人捉人")==std::string::npos) {
+                pick("format");
+                return;
+            }
+            if (host && !chase && !pick("random")) return;
             break;
         case 3:
+            expect(room.active());
+            if (host && !pick("copy")) return;
+            break;
+        case 4:
             expect(room.active());
             if (host) {
                 expect(clipboard==room.invite() && clipboard.starts_with("FZ2-1 127.0.0.1:"));
@@ -78,26 +104,63 @@ struct FriendsCheck : RideUiCheck {
             if (!pick("ready")) return;
             shot("02-ready");
             break;
-        case 4:
+        case 5:
             expect(room.active());
             if (host && !pick("start")) return;
             break;
-        case 5:
+        case 6:
+            expect(room.active());
+            if (chase) break;
+            if (!j.view.page.title.starts_with("限时改车")) return;
+            drawn_budget=room.cap();
+            expect(drawn_budget>=300 && drawn_budget<=700 &&
+                   j.view.page.title.find("预算 ¥"+std::to_string(drawn_budget))!=std::string::npos);
+            if (!pick("garage")) return;
+            step=30;
+            return;
+        case 30:
+            expect(!j.open() && room.cap()==drawn_budget);
+            click(nav,A::GarageCommand,true,w,h,GarageState::part);
+            break;
+        case 31:
+            click(nav,A::GarageCommand,true,w,h,GarageState::option+1);
+            shot("02-room-garage");
+            break;
+        case 32:
+            key(SDL_SCANCODE_F4);
+            shot("02-tuning");
+            break;
+        case 33:
+            expect(j.screen==Journey::Room && room.cap()==drawn_budget &&
+                   j.view.page.title.starts_with("限时改车") &&
+                   j.view.page.body.find("已用 ¥0")!=std::string::npos);
+            if (!pick("ready")) return;
+            step=7;
+            return;
+        case 7:
             expect(room.active());
             if (!room.racing() || room.poses().empty()) return;
             expect(trial.phase()==TrialPhase::Countdown && trial.isolated() && !trial.team() &&
                    trial.active_route().route_code.starts_with("R1.bloomsbury.n."));
+            if (host) expect(room.poses().front().skin && room.poses().front().skin->id=="sunset");
+            else expect(!room.poses().front().skin);
             shot("03-countdown");
+            if (chase) {
+                expect(room.chasing() && room.locked()==host);
+                step=20;
+                return;
+            }
             key(SDL_SCANCODE_W,true);
             key(SDL_SCANCODE_LSHIFT,true);
             break;
-        case 6:
+        case 8:
             expect(room.active() && room.racing());
             if (trial.elapsed_ms()<1500 || room.poses().size()!=1 || room.poses().front().travel<1) return;
+            if (std::abs(room.poses().front().motion.pedal)<.001) return;
             saw_peer=true;
             shot("04-race");
             break;
-        case 7:
+        case 9:
             expect(room.active() && saw_peer);
             if (room.racing()) return;
             expect(j.screen==Journey::Room && j.view.page.title=="比赛结束" &&
@@ -107,23 +170,95 @@ struct FriendsCheck : RideUiCheck {
             shot("05-standings");
             std::cout<<"["<<role<<"] "<<j.view.page.body<<'\n';
             break;
-        case 8:
+        case 10:
             expect(room.rival_parts().has_value());
             key(SDL_SCANCODE_F4);
             break;
-        case 9:
+        case 11:
             key(SDL_SCANCODE_TAB);
             break;
-        case 10:
+        case 12:
             click(nav,A::GarageCommand,true,w,h,GarageState::opponent);
             shot("06-opponent");
             break;
-        case 11:
+        case 13:
+            if (host) {
+                if (read("guest-complete.txt")!=clipboard) return;
+                key(SDL_SCANCODE_F4);
+                break;
+            }
+            write("guest-complete.txt");
+            passed=true;
+            std::cout<<"[PASS] "<<role<<" joined, tuned on a shared random cap, checked remote skin, saw moving peer and finished in multiplayer standings\n";
+            break;
+        case 14:
+            if (!pick("leave")) return;
+            break;
+        case 15:
+            expect(!room.active());
+            key(SDL_SCANCODE_F4);
+            break;
+        case 16:
+            key(SDL_SCANCODE_F2);
+            break;
+        case 17:
+            if (!pick("timed")) return;
+            break;
+        case 18:
+            expect(j.playback.active() && j.playback.data().peers.size()==1);
+            click(nav,A::PlaybackSeek,true,w,h);
+            key(SDL_SCANCODE_TAB);
+            shot("07-opponent-replay");
+            break;
+        case 19:
+            expect(j.playback.switched() && j.playback.skin() && j.playback.skin()->id=="sunset"
+                && j.playback.opponents().size()==1 && std::abs(j.playback.rider().pedal_phase)>.001);
+            passed=true;
+            std::cout<<"[PASS] host tuned, raced, inspected opponent parts, left the room and replayed the remote rider with skin and pedal motion\n";
+            break;
+        case 20:
+            expect(room.chasing());
+            if (trial.elapsed_ms()<500) return;
+            expect(room.locked()==host);
+            shot("04-chase");
+            if (!host) key(SDL_SCANCODE_F4);
+            else key(SDL_SCANCODE_W,true);
+            break;
+        case 21:
+            expect(room.chasing());
+            if (host) {
+                if (trial.elapsed_ms()<1200) return;
+                expect(room.locked());
+                key(SDL_SCANCODE_W);
+            } else if (!pick("cloak")) return;
+            break;
+        case 22:
+            expect(room.chasing());
+            if (host) {
+                if (trial.elapsed_ms()<1600) return;
+                expect(!room.poses().empty() && room.poses().front().travel<.01);
+            } else {
+                if (room.hud().find("静默中")==std::string::npos) return;
+                expect(!room.poses().empty() && room.poses().front().travel<.01);
+            }
+            shot("05-cloak");
+            break;
+        case 23:
+            expect(room.active());
+            if (room.racing()) return;
+            expect(j.screen==Journey::Room && j.view.page.title=="本轮成绩" &&
+                   j.view.page.body.find("1 胜  3 分")!=std::string::npos &&
+                   j.view.page.body.find("全部抓获")!=std::string::npos &&
+                   j.view.page.body.find("被抓")!=std::string::npos);
+            shot("06-caught");
+            std::cout<<"["<<role<<"] "<<j.view.page.body<<'\n';
+            break;
+        case 24:
             if (host) {
                 if (read("guest-complete.txt")!=clipboard) return;
             } else write("guest-complete.txt");
             passed=true;
-            std::cout<<"[PASS] "<<role<<" joined, started, saw moving peer and finished in multiplayer standings\n";
+            std::cout<<"[PASS] "<<role<<" chase head start, cloak, near visibility and capture\n";
             break;
         }
         ++step;

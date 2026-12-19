@@ -155,6 +155,8 @@ struct Socket {
 };
 
 struct Link : Socket {
+    // A single compact, validated skin spec per seat before a race.
+    static constexpr size_t skin_line=131072+16, max_queue=4*skin_line+65536;
     int seat=-1;
     bool connecting=false;
     std::string rx,tx;
@@ -185,10 +187,10 @@ struct Link : Socket {
     }
     void queue(const std::string& line, bool pose=false) {
         if (pose && tx.size()>=4096) return;
-        if (tx.size()<65536) tx+=line+'\n';
+        if (tx.size()<max_queue) tx+=line+'\n';
     }
     bool flush() {
-        if (tx.size()>=65536) return false;
+        if (tx.size()>=max_queue) return false;
         if (connecting || tx.empty()) return true;
 #ifdef MSG_NOSIGNAL
         constexpr int flags=MSG_NOSIGNAL;
@@ -207,11 +209,11 @@ struct Link : Socket {
         int n=static_cast<int>(recv(fd,buffer,sizeof(buffer),0));
         if (n==0 || (n<0 && !pending())) return false;
         if (n>0) rx.append(buffer,n);
-        if (rx.size()>32768) return false;
+        if (rx.size()>skin_line+sizeof(buffer)) return false;
         for (int count=0;count<64;++count) {
             auto end=rx.find('\n');
             if (end==rx.npos) break;
-            if (end>16384 || !handle(rx.substr(0,end))) return false;
+            if (end>(rx.starts_with("SKIN ")?skin_line:16384) || !handle(rx.substr(0,end))) return false;
             rx.erase(0,end+1);
             last=now;
         }

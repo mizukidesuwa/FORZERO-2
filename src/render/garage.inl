@@ -295,6 +295,11 @@ void garage_parts(Canvas &c, const HudState &s) {
         c.h=canvas_h;
         return;
     }
+    if (!s.room_status.empty()) {
+        const float available=w-98-4*std::min(132.f,(w-98)/4);
+        if (available>130) c.text(x+101,y+37,16,s.room_status,ice,Face::Bold,0,available-8);
+        else if (s.toast_text.empty()) c.text(x+w/2,bottom+28,14,s.room_status,ice,Face::Bold,.5f,w-8);
+    }
     const char *tabs[] = {"装车", "驾驶调校", "声音", "骑手皮肤"};
     const float tab_w = std::min(132.f, (w - 98) / 4);
     for (int i = 0; i < 4; ++i) {
@@ -327,7 +332,7 @@ void garage_parts(Canvas &c, const HudState &s) {
     } else {
         c.text(x + 1.5f * cell + 6, top + 26, 14, "原厂配色", dim, Face::Body, .5f);
     }
-    button(c, 1, x + 2 * cell + 12, top, cell, 42, "预算 " + cap + "  ›", slate, Action::Budget);
+    button(c, 1, x + 2 * cell + 12, top, cell, 42, (s.room_status.empty()?"预算 ":"个人预算 ") + cap + "  ›", slate, Action::Budget);
     diagram(c, s, g, candidate, paint, x, top + 50, left_w, left_h - 100, full_build ? -1 : slot);
     const float tools = top + left_h - 42;
     const float tool_w=g.rival?(left_w-18)/4:cell;
@@ -345,12 +350,14 @@ void garage_parts(Canvas &c, const HudState &s) {
                                                          : slot_name(bike, slot);
     c.text(rx, ry + 23, 21, title, white, Face::Bold);
     c.text(rx + rw, ry + 22, 15,
+           s.room_cap>=0 ? fmt("预选 ¥%d    房间%s ¥%d",budget.total_price,
+               budget.total_price>s.room_cap?"超出":"余款",std::abs(s.room_cap-budget.total_price)) :
            fmt("当前 ¥%d    预选 ¥%d    %s", spent, budget.total_price,
                budget.limit < 0
                    ? fmt("差价 %+d 元", budget.total_price - spent).c_str()
                    : (budget.over ? fmt("超出 ¥%d", budget.over) : fmt("余款 ¥%d", budget.limit - budget.total_price))
                          .c_str()),
-           budget.valid ? ice : warning, Face::Bold, 1, rw - 98);
+           budget.valid && (s.room_cap<0 || budget.total_price<=s.room_cap) ? ice : warning, Face::Bold, 1, rw - 98);
     const float list_y = ry + 33;
     const float pitch = std::min(57.f, (right_h - 278) / 5);
     float chart_y = list_y;
@@ -443,7 +450,7 @@ void garage_parts(Canvas &c, const HudState &s) {
     button(c, G::cancel, rx, bottom - 46, rw * .3f, 46, "取消");
     button(c, code, rx + rw * .3f + 7, bottom - 46, rw * .7f - 7, 46, submit, enable ? blue : slate,
            enable ? Action::GarageCommand : Action::None);
-    if (s.toast_text.empty() && !s.touch_ui)
+    if (s.toast_text.empty() && !s.touch_ui && s.room_status.empty())
         c.text(x, bottom + 29, 14,
                g.in_library ? "↑ ↓ 选配装    Enter 应用    S 保存    F2 重命名"
                             : "↑ ↓ 选部位    ← → 预选    Enter 装上    A 换件装上    Q 或 E 预算    Backspace 配装库",

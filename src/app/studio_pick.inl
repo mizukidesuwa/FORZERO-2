@@ -1,5 +1,22 @@
 if (journey.screen==Journey::Skins) {
-    journey.skins.select(id);
+    if(id=="sheet" && journey.skins.preview()) {
+        const auto skin=journey.skins.preview();
+        const bool trail=skin->trail && (!skin->bike || rider.vehicle==VehicleId::Trail);
+        const auto file=journey.skins.sheet_path(trail);
+        std::error_code ec;
+        fs::create_directories(file.parent_path(),ec);
+        bool ok=false;
+        if(!ec && !file.empty()) {
+            auto image=render_skin_sheet(*skin,trail);
+            auto* sheet=SDL_CreateSurfaceFrom(3*skin_tile,2*skin_tile,SDL_PIXELFORMAT_RGBA32,image.data(),12*skin_tile);
+            if(sheet) {
+                const auto utf8=file.u8string();
+                ok=SDL_SavePNG(sheet,reinterpret_cast<const char*>(utf8.c_str()));
+                SDL_DestroySurface(sheet);
+            }
+        }
+        journey.skins.sheet_result(ok);
+    } else journey.skins.select(id);
     journey.refresh(budget_context(),rider);
     return;
 }

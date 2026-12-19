@@ -113,6 +113,19 @@ std::optional<double> crosses_gate(
     return std::nullopt;
 }
 
+GhostMotion ghost_motion(const Rider& rider) {
+    return {rider.lean,(rider.has_terrain_contact?rider.terrain_contact.pitch:0.)+rider.air_pitch,
+         rider.stand,rider.tuck,rider.pedal_phase,
+         rider.has_suspension?rider.suspension.front.travel:0.,
+         rider.has_suspension?rider.suspension.rear.travel:0.,rider.foot_step};
+}
+
+GhostMotion mix_motion(const GhostMotion& l,const GhostMotion& r,double f) {
+    const double turn=std::atan2(std::sin(r.pedal-l.pedal),std::cos(r.pedal-l.pedal));
+    return {mix(l.lean,r.lean,f),mix(l.pitch,r.pitch,f),mix(l.stand,r.stand,f),mix(l.tuck,r.tuck,f),
+                l.pedal+turn*f,mix(l.front,r.front,f),mix(l.rear,r.rear,f),mix(l.foot,r.foot,f)};
+}
+
 std::optional<GhostPose> sample_ghost_at(
     const RunRecord& record,
     double t_ms,
@@ -143,6 +156,7 @@ std::optional<GhostPose> sample_ghost_at(
     out.speed = mix(a.speed, b.speed, f);
     out.travel = mix(a.travel, b.travel, f);
     out.steering = mix(a.steering, b.steering, f);
+    out.motion=mix_motion(a.motion,b.motion,f);
     out.vehicle = record.vehicle;
     return out;
 }
@@ -372,7 +386,9 @@ bool save_record_json(const RunRecord& rec, const std::string& path) {
     for (std::size_t i = 0; i < rec.samples.size(); ++i) {
         const auto& s = rec.samples[i];
         ofs << "    [" << s.t_ms << "," << s.x << "," << s.y_rel << "," << s.z << ","
-            << s.heading << "," << s.speed << "," << s.travel << "," << s.steering << "]"
+            << s.heading << "," << s.speed << "," << s.travel << "," << s.steering
+            << "," << s.motion.lean << "," << s.motion.pitch << "," << s.motion.stand << "," << s.motion.tuck
+            << "," << s.motion.pedal << "," << s.motion.front << "," << s.motion.rear << "," << s.motion.foot << "]"
             << (i + 1 < rec.samples.size() ? "," : "") << "\n";
     }
     ofs << "  ]\n}\n";
@@ -408,6 +424,10 @@ std::optional<RunRecord> load_record_json(const std::string& path) {
                 arr[0].as_number(), arr[1].as_number(), arr[2].as_number(), arr[3].as_number(),
                 arr[4].as_number(), arr[5].as_number(), arr[6].as_number(), arr[7].as_number(),
             });
+            // Older personal bests have only position and steering.
+            if (arr.size()>=16) rec.samples.back().motion={
+                arr[8].as_number(),arr[9].as_number(),arr[10].as_number(),arr[11].as_number(),
+                arr[12].as_number(),arr[13].as_number(),arr[14].as_number(),arr[15].as_number()};
         }
         if (rec.time_ms <= 0.0 || rec.samples.size() < 2) return std::nullopt;
         return rec;
@@ -595,6 +615,7 @@ void TimeTrialSession::record_sample(double t_ms, const Rider& rider, MapWorldQu
         round_q(rider.speed, 1000.0),
         round_q(rider.travel, 1000.0),
         round_q(rider.steering, 1000.0),
+        ghost_motion(rider),
     });
 }
 
@@ -602,7 +623,7 @@ TrialStepEvent TimeTrialSession::step(
     const Vec3& prev_pos,
     const Rider& rider,
     MapWorldQuery& world,
-    double step_ms) {
+    double step_ms, bool chase) {
     TrialStepEvent ev;
     if (phase_ == TrialPhase::Countdown) {
         const int sec_left = (countdown_ticks_ + 119) / 120;
@@ -622,6 +643,7 @@ TrialStepEvent TimeTrialSession::step(
 
     if (phase_ != TrialPhase::Racing) return ev;
 
+    if (chase) { elapsed_ms_ += step_ms; return ev; }
     if (samples_.empty()) {
         record_sample(0.0, rider, world);
         next_sample_ms_ = kSampleIntervalMs;

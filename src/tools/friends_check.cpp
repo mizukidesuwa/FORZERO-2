@@ -1,8 +1,10 @@
 #include "online/friends.hpp"
+#include "online/friends_rules.hpp"
 #include "race/workshop_network.hpp"
 #include <array>
 #include <chrono>
 #include <iostream>
+#include <sstream>
 #include <thread>
 
 namespace {
@@ -35,7 +37,48 @@ struct Client {
     }
 };
 
+void rules() {
+    using namespace room_rules;
+    GhostMotion m{1};
+    std::istringstream legacy("");
+    check(read_motion(legacy,m) && m.lean==0 && m.pedal==0,"legacy pose defaults");
+    for (auto bad:{"0 0","0 0 0 0 0 0 0 0 0","0 0 2 0 0 0 0 0","0 0 0 0 999 0 0 0"}) {
+        std::istringstream invalid(bad);
+        check(!read_motion(invalid,m),"invalid motion");
+    }
+    ChaseLock lock;
+    check(!lock.step(1,1,0) && !lock.step(1,1,450) && lock.step(1,1,650),"continuous chase lock");
+    check(!lock.step(1,1,1101) && !lock.step(2,1,1280) && lock.step(2,.85,1281),"lock gap and instant catch");
+    State s;
+    s.phase=Tuning;
+    s.format=Chase;
+    s.random_budget=true;
+    s.cap=300;
+    for (auto& p:s.players) { p.here=true; p.ready=true; p.parts.tyres="race"; }
+    s.players[1].ready=false;
+    s.players[2].parts.gears="short";
+    s.players[3].parts.sprint="rocket";
+    check(!s.accepts(s.players[2].parts) && !s.accepts(s.players[3].parts),"reject over-budget and illegal");
+    s.begin_round();
+    check(s.hunter==0 && !s.players[0].stock && s.players[0].parts.tyres=="race","confirmed tuning");
+    for (int i=1;i<4;++i) check(s.players[i].stock && s.players[i].parts==BikeParts{},"deadline fallback");
+    s.players[1].result=59999;
+    s.players[2].result=60000;
+    check(!s.settle(119999) && s.settle(120000),"survival deadline");
+    check(s.players[0].points==4 && s.players[1].points==0 && s.players[2].points==1 &&
+          s.players[3].points==3 && s.players[3].wins==1 && s.score(0)>s.score(3),"chase points");
+    s.begin_round();
+    check(s.hunter==1,"rotate hunter");
+    s.players[1].result=-1;
+    check(s.settle(30000) && s.players[3].wins==2,"hunter retires");
+    s.begin_round();
+    s.players[0].result=s.players[1].result=11000;
+    s.players[3].result=-1;
+    check(s.hunter==2 && s.settle(11000) && s.phase==Done && s.players[2].points==9,"chase sweep bonus");
+}
+
 void run() {
+    rules();
     const std::string root="assets/maps/bloomsbury/";
     MapWorldQuery world(root+"world.fzwq");
     const auto courses=load_official_courses(world,root+"official.json");
@@ -46,6 +89,9 @@ void run() {
     owner.parts=bike_presets().at(1).parts;
     std::array<Client,5> c;
     auto& host=c[0].room;
+    auto skin=parse_skin(to_json_string(parse_json_file("tools/skin/example.json")));
+    host.set_skin(skin);
+    c[1].room.set_skin(skin);
     auto spin=[&](auto predicate,const std::string& why,int timeout=2500) {
         auto until=Clock::now()+std::chrono::milliseconds(timeout);
         do {
@@ -84,6 +130,7 @@ void run() {
     host.select("route",ctx);
     host.select("format",ctx);
     host.select("weather",ctx);
+    host.select("collision",ctx);
     host.select("traffic",ctx);
     host.select("mode",ctx);
     host.select("mode",ctx);
@@ -119,6 +166,15 @@ void run() {
                         s.budget==BudgetClass::Cap400 && s.vehicle==VehicleId::Bike,"launch mismatch");
                     client.rider.position=s.route.start_pos;
                     client.rider.speed=3+i;
+                    client.rider.lean=.1;
+                    client.rider.air_pitch=.2;
+                    client.rider.stand=.3;
+                    client.rider.tuck=.4;
+                    client.rider.pedal_phase=-.5-i;
+                    client.rider.has_suspension=true;
+                    client.rider.suspension.front.travel=.06;
+                    client.rider.suspension.rear.travel=-.07;
+                    client.rider.foot_step=.8;
                     client.trial.start_route(s.route,s.budget,"rain",s.parts,launch->countdown_ticks,false,true);
                 }
                 all=all && client.room.racing() && client.trial.phase()==TrialPhase::Countdown;
@@ -130,13 +186,32 @@ void run() {
                 auto& peers=c[i].room.poses();
                 if (peers.size()!=3) return false;
                 int total=i+3;
-                for (auto& r:peers) total+=int(r.speed);
+                for (auto& r:peers) {
+                    total+=int(r.speed);
+                    check(r.seat!=i && r.seat>=0 && r.pose_age_ms>=0,"peer identity");
+                    const auto& m=r.motion;
+                    check(m.lean==.1 && m.pitch==.2 && m.stand==.3 && m.tuck==.4 &&
+                          m.pedal==-.5-r.seat && m.front==.06 && m.rear==-.07 && m.foot==.8,"peer motion");
+                    check(r.seat<=1 ? r.skin && r.skin->hash==skin->hash : !r.skin,"peer skin");
+                }
                 if (total!=18) return false;
             }
             return true;
         },"pose relay");
         c[3].room.retire();
         spin([&]{return Clock::now()>=started+5050ms;},"countdown",6000);
+        check(c[1].room.collision(),"collision rule");
+        c[1].room.send_contact(2,7,0);
+        c[1].room.send_contact(2,0,0);
+        c[1].room.send_contact(2,3,-4);
+        spin([&]{
+            const auto contacts=c[2].room.take_contacts();
+            if (contacts.empty()) return false;
+            check(contacts.size()==1 && contacts.front().first==1 && contacts.front().second.x==3 &&
+                  contacts.front().second.z==-4,"impulse validation");
+            return true;
+        },"guest to guest impulse");
+        check(host.take_contacts().empty(),"impulses are private");
         for (int i=0;i<3;++i) c[i].finish(world,1000+std::min(i,1)*100);
         spin([&]{
             for (int i=0;i<4;++i) if (c[i].room.racing()) return false;
@@ -173,13 +248,88 @@ void run() {
     }
     host.leave();
     spin([&]{return !c[2].room.active() && !c[3].room.active();},"host closes");
+
+    owner.selected=ctx.selected;
+    owner.parts=ctx.parts;
+    auto& guest=c[1].room;
+    auto connect=[&](int format) {
+        host.select("host",ctx);
+        for (int i=0;i<format;++i) host.select("format",ctx);
+        guest.select("join",ctx,host.invite());
+        spin([&]{return c[1].enabled(ctx,"ready");},"special lobby");
+    };
+    auto prepare=[&] {
+        host.select("ready",ctx);
+        guest.select("ready",ctx);
+        spin([&]{return c[0].enabled(ctx,"start");},"special ready");
+        host.select("start",ctx);
+    };
+    auto launch_both=[&] {
+        spin([&]{return host.racing() && guest.racing();},"special start");
+        for (int i:{0,1}) {
+            auto next=c[i].room.take_launch();
+            check(next.has_value(),"special launch");
+            const auto& setup=next->setup;
+            c[i].rider.position=setup.route.start_pos;
+            c[i].rider.speed=0;
+            c[i].trial.start_route(setup.route,setup.budget,"day",setup.parts,next->countdown_ticks,false,true);
+        }
+        check(c[0].trial.active_route().route_code==c[1].trial.active_route().route_code,"shared route draw");
+    };
+    connect(room_rules::Blind);
+    host.select("random",ctx);
+    spin([&]{return guest.page(ctx).body.find("随机")!=std::string::npos;},"random budget");
+    for (int i=0;i<3;++i) {
+        prepare();
+        spin([&]{return guest.page(ctx).title.starts_with("限时改车");},"timed tuning");
+        check(host.cap()>=300 && host.cap()<=700 && guest.cap()==host.cap(),"same budget");
+        auto costly=ctx;
+        costly.parts={"race","long","power","aero","burst"};
+        check(!c[1].enabled(costly,"ready"),"budget gate");
+        guest.select("ready",ctx);
+        host.select("ready",ctx);
+        launch_both();
+        check(c[0].trial.active_route().official,"blind draws local official course");
+        host.retire(); guest.retire();
+        spin([&]{return !host.racing() && !guest.racing();},"blind settle");
+        check(guest.page(ctx).title==(i==2?"比赛结束":"本轮成绩"),"blind three rounds");
+    }
+    host.leave();
+    spin([&]{return !guest.active();},"close blind");
+    connect(room_rules::Chase);
+    prepare();
+    auto started=Clock::now();
+    launch_both();
+    check(host.chasing() && guest.chasing() && host.locked() && !guest.locked(),"hunter release");
+    const auto origin=c[0].rider.position;
+    c[1].rider.position.x+=110;
+    spin([&]{return host.poses().empty() && !host.radar().empty();},"far radar ping",5500);
+    spin([&]{return c[1].enabled(ctx,"cloak");},"cloak available",5500);
+    guest.select("cloak",ctx);
+    spin([&]{return guest.hud().find("静默中")!=std::string::npos && host.radar().empty();},"cloaked radar");
+    c[1].rider.position=origin;
+    c[1].rider.position.y+=2;
+    spin([&]{return !host.poses().empty() && !host.radar().empty();},"cloak does not hide nearby rider");
+    spin([&]{return Clock::now()>=started+11200ms;},"six second runner lead",7500);
+    check(!host.locked() && host.racing(),"height separation");
+    c[1].rider.position=origin;
+    spin([&]{return !host.racing() && !guest.racing();},"catch");
+    check(guest.page(ctx).body.find("1 胜  3 分")!=std::string::npos,"catch and sweep");
+    prepare();
+    launch_both();
+    check(!host.locked() && guest.locked(),"guest is next hunter");
+    guest.retire();
+    spin([&]{return !host.racing() && !guest.racing();},"hunter retirement");
+    check(host.page(ctx).body.find("2 胜  6 分")!=std::string::npos,"survival scoring");
+    host.leave();
+    spin([&]{return !guest.active();},"close chase");
 }
 } // namespace
 
 int main() {
     try {
         run();
-        std::cout<<"[PASS] four TCP riders, lobby, rules, reverse course, ready reset, builds, pose relay, tie, DNF, BO3, rematch, exit\n";
+        std::cout<<"[PASS] four TCP riders, reverse course, builds, skins, pose and impulse relay, tie, DNF, BO3, rematch, blind, tuning, chase, cloak, exit\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr<<"[FAIL] "<<e.what()<<'\n';

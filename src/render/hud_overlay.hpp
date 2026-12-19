@@ -15,6 +15,7 @@ namespace forzero {
 struct JourneyView;
 class Playback;
 struct RiderSkin;
+class SkinStudio;
 class VenueSession;
 struct GarageState;
 struct RouteEditor;
@@ -120,9 +121,11 @@ struct MenuEntry {
 struct HudState {
     JourneyView* journey = nullptr;
     const Playback* playback=nullptr;
+    const SkinStudio* skin_studio=nullptr;
     const RiderSkin* skin_preview=nullptr;
     bool skin_page=false, online_race=false;
     std::string room_status;
+    int room_cap=-1;
     const VenueSession* arcade = nullptr;
     std::string venue_prompt, story_hint, challenge_result;
     bool isolated = false, phone_available = false;

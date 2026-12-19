@@ -1,12 +1,13 @@
 #include "online/friends_transport.hpp"
 #include "online/friends.hpp"
+#include "online/friends_rules.hpp"
 
 #include <array>
 #include <deque>
 #include <iomanip>
+#include <limits>
 #include <random>
 #include <sstream>
-#include <tuple>
 
 namespace forzero {
 namespace {
@@ -14,12 +15,8 @@ using namespace lan;
 using namespace std::chrono_literals;
 using std::string;
 using std::to_string;
-constexpr int capacity=4;
+using namespace room_rules;
 constexpr double pose_period=1000./15;
-enum Phase { Lobby, Race, Between, Done };
-enum Format { Single, BestOfThree, League };
-constexpr int rounds[]={1,3,5};
-constexpr const char* formats[]={"单场决胜","三局两胜","五轮积分赛"};
 constexpr const char* densities[]={"关闭","稀疏","标准","高峰"};
 constexpr const char* modes[]={"自选","标准","进阶","专业"};
 constexpr const char* paints[]={"bay","red","shared","amethyst"};
@@ -40,62 +37,9 @@ bool end(std::istringstream& input) {
     return input && (input>>std::ws).eof();
 }
 
-struct Player {
-    bool here=false,ready=false;
-    int result=0,wins=0,points=0,finishes=0,total=0;
-    BikeParts parts{};
-};
-struct State {
-    int version=1,phase=Lobby,format=Single,round=0,traffic=0,mode=0;
-    bool rain=false;
-    BudgetClass budget=BudgetClass::Open;
-    VehicleId vehicle=VehicleId::Bike;
-    std::array<Player,capacity> players{};
-    int count() const {
-        return int(std::count_if(players.begin(),players.end(),[](auto& p){return p.here;}));
-    }
-    bool startable() const {
-        return (phase==Lobby || phase==Between) && count()>=2 &&
-            std::all_of(players.begin(),players.end(),[](auto& p) { return !p.here || p.ready; });
-    }
-    void reset_ready() {
-        ++version;
-        for (auto& p:players) p.ready=false;
-    }
-    auto score(int i) const {
-        auto& p=players[i];
-        return std::make_tuple(format==League?p.points:p.wins,format==League?p.wins:p.points,p.finishes,-p.total);
-    }
-
-    // FORZERO-6 server/room-rules.cjs tally and settle. Equal times share rank.
-    bool settle() {
-        if (phase!=Race) return false;
-        for (auto& p:players) if (p.here && !p.result) return false;
-        int roster=0;
-        for (auto& p:players) if (p.here || p.result) ++roster;
-        std::array<int,capacity> wins{};
-        for (int i=0;i<capacity;++i) {
-            auto& p=players[i];
-            if (p.result>0) {
-                int ahead=0;
-                for (auto& other:players) if (other.result>0 && other.result<p.result) ++ahead;
-                p.wins+=ahead==0;
-                p.points+=roster-ahead;
-                ++p.finishes;
-                p.total+=p.result;
-            }
-            wins[i]=p.wins;
-        }
-        std::sort(wins.begin(),wins.end(),std::greater<>());
-        int left=rounds[format]-round;
-        phase=(!left || count()<2 || (format==BestOfThree && wins[0]>wins[1]+left)) ? Done : Between;
-        reset_ready();
-        return true;
-    }
-};
 bool read_build(std::istringstream& in,const State& room,BikeParts& build) {
     for (int i=0;i<5;++i) if (!(in>>build.slot(i))) return false;
-    return sanitize_parts(room.vehicle,build)==build && summarize_budget(room.vehicle,build,room.budget).valid;
+    return room.accepts(build);
 }
 struct Track {
     struct Sample { Time at; RivalPose pose; };
@@ -140,6 +84,7 @@ struct Track {
         out.progress=mix(previous.progress,current.progress,t);
         out.travel=mix(previous.travel,current.travel,t);
         out.steering=mix(previous.steering,current.steering,t);
+        out.motion=mix_motion(previous.motion,current.motion,t);
         return out;
     }
 };
@@ -180,6 +125,28 @@ struct FriendsRoom::Impl {
     bool dirty=false, broadcast=false, reported=false;
     std::array<Track,capacity> tracks{};
     std::vector<RivalPose> poses;
+    std::vector<Vec3> radar;
+    SkinPtr skin;
+    std::array<SkinPtr,capacity> skins{};
+    std::array<std::array<string,capacity>,capacity> sent_skins{};
+    std::vector<std::pair<int,Vec3>> impulses;
+    std::array<std::optional<Vec3>,capacity> pings{};
+    int last_ping=-4000, clock_label=-1;
+    ChaseLock lock;
+    Time deadline{};
+    int elapsed(Time now) const { return int(ms(now,go)); }
+    bool chasing() const { return room.phase==Race && room.format==Chase; }
+    bool locked() const {
+        return chasing() && (reported || room.players[me].result ||
+            (room.hunter==me && elapsed(Clock::now())<head_start_ms));
+    }
+    void draw_route(const BudgetContext& ctx) {
+        std::vector<const OfficialCourse*> choices;
+        for (auto& c:ctx.courses) if (c.awards_medals() && c.route.official) choices.push_back(&c);
+        if (!choices.empty()) set_course(ctx,choices[std::uniform_int_distribution<size_t>(
+            0,choices.size()-1)(random)]->route.route_code);
+    }
+    std::mt19937 random{std::random_device{}()};
 
     bool host() const { return listener.fd!=invalid; }
     bool active() const { return host() || !links.empty(); }
@@ -189,6 +156,7 @@ struct FriendsRoom::Impl {
         links.clear();
         room={};
         poses.clear();
+        radar.clear(); impulses.clear(); skins={}; sent_skins={};
         tracks={};
         me=-1;
         accepted_version=0;
@@ -207,8 +175,7 @@ struct FriendsRoom::Impl {
         return true;
     }
     bool eligible(const BudgetContext& ctx) const {
-        return ctx.vehicle==room.vehicle && sanitize_parts(ctx.vehicle,ctx.parts)==ctx.parts &&
-            summarize_budget(ctx.vehicle,ctx.parts,room.budget).valid;
+        return ctx.vehicle==room.vehicle && room.accepts(ctx.parts);
     }
     void open(const BudgetContext& ctx) {
         if (!ctx.selected || !set_course(ctx,variant_code(*ctx.selected))) {
@@ -237,7 +204,7 @@ struct FriendsRoom::Impl {
             fail("连接失败，请检查地址和房间码");
             return;
         }
-        peer->queue("HELLO "+endpoint.code+" "+ctx.world.campus()+" "+ctx.world.map_revision());
+        peer->queue("HELLO2 "+endpoint.code+" "+ctx.world.campus()+" "+ctx.world.map_revision());
         links.push_back(std::move(peer));
     }
     void accept_one() {
@@ -254,18 +221,26 @@ struct FriendsRoom::Impl {
         std::ostringstream out;
         out<<" "<<room.version<<" "<<room.phase<<" "<<room.format<<" "<<room.round<<" "
            <<room.traffic<<" "<<room.rain<<" "<<int(room.budget)<<" "<<int(room.vehicle)<<" "<<room.mode
-           <<" "<<int(clamp(ms(go,now),0,5000))<<" "<<route.route_code;
+           <<" "<<room.collision<<" "<<room.illegal<<" "<<room.random_budget<<" "<<room.tuning<<" "<<room.cap<<" "<<room.hunter
+           <<" "<<int(room.phase==Tuning?clamp(ms(deadline,now),0,180000):clamp(ms(go,now),0,5000))<<" "<<route.route_code;
         for (auto& p:room.players) {
-            out<<" "<<p.here<<" "<<p.ready<<" "<<p.result<<" "<<p.wins<<" "<<p.points<<" "<<p.finishes<<" "<<p.total;
+            out<<" "<<p.here<<" "<<p.ready<<" "<<p.result<<" "<<p.wins<<" "<<p.points<<" "<<p.finishes<<" "<<p.total<<" "<<p.stock<<" "<<p.cloak_start;
             if (p.ready) for (int i=0;i<5;++i) out<<" "<<p.parts.slot(i);
         }
         const auto data=out.str();
-        for (auto& link:links) if (link->seat>=0) link->queue("STATE "+to_string(link->seat)+data);
+        for (auto& link:links) if (link->seat>=0) {
+            link->queue("STATE "+to_string(link->seat)+data);
+            // Warm peer caches during setup so large models do not delay countdown.
+            if (room.phase!=Race) send_skins(*link);
+        }
         broadcast=false;
     }
 
     void kickoff(const BudgetContext& ctx,int delay) {
         for (int i=0;i<capacity;++i) raced[i]=room.players[i].parts;
+        auto budget=room.illegal?BudgetClass::Party:room.random_budget?BudgetClass::Open:room.budget;
+        parts=raced[me];
+        radar.clear(); impulses.clear(); pings={}; lock={}; last_ping=-4000;
         // Keep the clock, gates and route identity identical. Stagger only the
         // start positions across the first gate if the road has enough space.
         auto grid=route;
@@ -279,7 +254,7 @@ struct FriendsRoom::Impl {
             grid.start_pos.x=x;
             grid.start_pos.z=z;
         }
-        launch=FriendsLaunch{{std::move(grid),room.vehicle,parts,room.rain,room.traffic,room.budget},
+        launch=FriendsLaunch{{std::move(grid),room.vehicle,parts,room.rain,room.traffic,budget},
             std::max(1,int(std::round(delay*.12))),room.mode?std::optional{RideMode(room.mode-1)}:std::nullopt};
         reported=false;
         tracks={};
@@ -291,28 +266,46 @@ struct FriendsRoom::Impl {
         int id,budget,vehicle,delay;
         string code;
         if (!(in>>id>>next.version>>next.phase>>next.format>>next.round>>next.traffic>>next.rain
-                >>budget>>vehicle>>next.mode>>delay>>code) || next.mode<0 || next.mode>3 ||
+                >>budget>>vehicle>>next.mode>>next.collision>>next.illegal>>next.random_budget>>next.tuning
+                >>next.cap>>next.hunter>>delay>>code) || next.mode<0 || next.mode>3 ||
             id<1 || id>=capacity || (me>=0 && me!=id) || next.version<room.version || next.version>1000000000 ||
-            next.phase<Lobby || next.phase>Done || next.format<Single || next.format>League ||
+            next.phase<Lobby || next.phase>Tuning || next.format<Single || next.format>Chase ||
+            next.hunter<-1 || next.hunter>=capacity || (next.format==Chase && next.phase==Race && next.hunter<0) ||
+            next.tuning<0 || next.tuning>180 || next.cap<0 || next.cap>700 ||
+            (next.random_budget && (next.phase==Tuning || next.phase==Race) && next.cap<300) ||
             next.round<0 || next.round>rounds[next.format] || next.traffic<0 || next.traffic>3 ||
-            budget<0 || budget>int(BudgetClass::Open) || vehicle<0 || vehicle>1 || delay<0 || delay>5000) return false;
+            budget<0 || budget>int(BudgetClass::Open) || vehicle<0 || vehicle>1 || delay<0 || delay>(next.phase==Tuning?180000:5000)) return false;
         next.budget=BudgetClass(budget);
         next.vehicle=VehicleId(vehicle);
         for (auto& p:next.players) {
-            if (!(in>>p.here>>p.ready>>p.result>>p.wins>>p.points>>p.finishes>>p.total) ||
+            if (!(in>>p.here>>p.ready>>p.result>>p.wins>>p.points>>p.finishes>>p.total>>p.stock>>p.cloak_start) ||
+                p.cloak_start< -1 || p.cloak_start>duration_ms ||
                 p.result<-1 || p.result>12120000 || p.wins<0 || p.points<0 || p.finishes<0 || p.total<0) return false;
             if (p.ready && (!p.here || !read_build(in,next,p.parts))) return false;
         }
         if (!end(in) || !next.players[id].here || !next.players[0].here) return false;
         if (me<0 && next.phase!=Lobby) return false;
         const bool starting=next.phase==Race && room.phase!=Race;
-        if (starting && (me<0 || accepted_version!=room.version || !room.players[id].ready ||
-            !room.startable() || next.version!=room.version+1 ||
-            next.round!=room.round+1 || next.vehicle!=room.vehicle || next.budget!=room.budget ||
-            next.traffic!=room.traffic || next.rain!=room.rain || next.format!=room.format || next.mode!=room.mode ||
-            code!=route.route_code || !eligible(ctx) || ctx.parts!=parts || next.players[id].parts!=parts)) return false;
+        const bool tuning=next.phase==Tuning && room.phase!=Tuning;
+        if (starting || tuning) {
+            if (me<0 || next.version!=room.version+1 || next.round!=room.round+int(starting) ||
+                next.vehicle!=room.vehicle || next.budget!=room.budget || next.traffic!=room.traffic ||
+                next.rain!=room.rain || next.format!=room.format || next.mode!=room.mode ||
+                next.collision!=room.collision || next.illegal!=room.illegal || next.tuning!=room.tuning ||
+                next.random_budget!=room.random_budget || code!=route.route_code || ctx.vehicle!=room.vehicle ||
+                tuning!=room.before_tuning()) return false;
+            if (room.phase!=Tuning && (!room.startable() || accepted_version!=room.version)) return false;
+            if (starting) {
+                const auto& racer=next.players[id];
+                if (!racer.ready || next.cap!=room.cap) return false;
+                if (racer.stock) {
+                    if (room.phase!=Tuning || racer.parts!=BikeParts{}) return false;
+                } else if (accepted_version!=room.version || !eligible(ctx) || ctx.parts!=parts || racer.parts!=parts) return false;
+            }
+            if (tuning) deadline=now+std::chrono::milliseconds(delay);
+        }
         if (me<0 || code!=route.route_code) {
-            if (next.phase!=Lobby || !set_course(ctx,code)) return false;
+            if ((next.phase!=Lobby && !(next.phase==Between && next.format==Blind)) || !set_course(ctx,code)) return false;
         }
         room=next;
         me=link.seat=id;
@@ -326,7 +319,11 @@ struct FriendsRoom::Impl {
     }
     void ready(const BudgetContext& ctx,bool enable) {
         accepted_version=enable?room.version:0;
-        if (enable) parts=ctx.parts;
+        if (enable) {
+            parts=ctx.parts;
+            skins[me]=skin;
+            if (!host()) send_skin(*links.front(),me);
+        }
         if (host()) {
             room.players[me].ready=enable;
             room.players[me].parts=parts;
@@ -338,17 +335,59 @@ struct FriendsRoom::Impl {
             links.front()->queue(out.str());
         }
     }
+    void send_skin(Link& link,int id) {
+        auto& cached=sent_skins[host()?link.seat:0][id];
+        const string hash=skins[id]?skins[id]->hash:"";
+        if (hash==cached) return;
+        cached=hash;
+        link.queue("SKIN "+to_string(id)+" "+(skins[id]?skins[id]->json:"-"));
+    }
+    void send_skins(Link& link) {
+        for (int i=0;i<capacity;++i)
+            if (room.players[i].here && i!=link.seat) send_skin(link,i);
+    }
+    void start(const BudgetContext& ctx, Time now) {
+        room.begin_round();
+        for (auto& peer:links) if (peer->seat>=0) send_skins(*peer);
+        go=now+5s;
+        kickoff(ctx,5000);
+        publish();
+    }
     void finish(int result) {
-        if (reported || room.phase!=Race) return;
+        if (reported || room.phase!=Race || room.players[me].result) return;
         reported=true;
         if (host()) { room.players[me].result=result; publish(); }
         else links.front()->queue("RESULT "+to_string(room.version)+" "+to_string(result));
     }
 
+    void cloak(int id,Time now) {
+        int t=elapsed(now);
+        auto& p=room.players[id];
+        if (!chasing() || id==room.hunter || p.result || t<0 || t>=duration_ms ||
+            (p.cloak_start>=0 && t-p.cloak_start<cooldown_ms)) return;
+        p.cloak_start=t;
+        publish();
+    }
+    // The TCP relay binds each impulse to its sender and to the current round.
+    // Timestamps use the shared start clock, independent of device wall time.
+    void contact(int from,int to,double at,double x,double z,Time now) {
+        if (from<0 || from>=capacity || to<0 || to>=capacity || from==to ||
+            !room.collision || room.phase!=Race || !room.players[from].here || !room.players[to].here ||
+            room.players[from].result || room.players[to].result || at<0 ||
+            !(std::abs(elapsed(now)-at)<=650 && std::hypot(x,z)<=6+8*std::numeric_limits<double>::epsilon()) ||
+            (!x && !z)) return;
+        if (to==me) {
+            if (impulses.size()<capacity) impulses.emplace_back(from,Vec3{x,0,z});
+        } else {
+            std::ostringstream out;
+            out<<std::setprecision(17)<<"HIT "<<room.version<<" "<<from<<" "<<to<<" "<<at<<" "<<x<<" "<<z;
+            for (auto& peer:links) if (peer->seat==to || !host()) peer->queue(out.str());
+        }
+    }
     bool command(Link& peer,std::istringstream& in,const string& op,Time now) {
         if (peer.seat<0) {
             string key,map,revision;
-            if (op!="HELLO" || !(in>>key>>map>>revision) || !end(in) || key!=endpoint.code) return false;
+            if (op!="HELLO2" || !(in>>key>>map>>revision) || !end(in) || key!=endpoint.code) return false;
             if (room.phase!=Lobby || room.count()==capacity || map!=route.campus || revision!=route.map_revision) {
                 peer.queue(room.phase!=Lobby ? "BUSY" : room.count()==capacity ? "FULL" : "MAP "+route.campus);
                 peer.flush();
@@ -366,7 +405,9 @@ struct FriendsRoom::Impl {
         if (!(in>>version)) return false;
         if (version!=room.version) return true;
         auto& p=room.players[peer.seat];
-        if (op=="READY" && (room.phase==Lobby || room.phase==Between)) {
+        if (op=="CLOAK" && end(in)) { cloak(peer.seat,now); return true; }
+        if (op=="READY" && (room.phase==Lobby || room.phase==Between || room.phase==Tuning)) {
+            if (room.phase==Tuning && now>=deadline) return true;
             bool enable;
             if (!(in>>enable)) return false;
             if (enable && !read_build(in,room,p.parts)) return false;
@@ -378,7 +419,7 @@ struct FriendsRoom::Impl {
             int duration;
             if (!(in>>duration) || !end(in)) return false;
             if (p.result) return true;
-            if (duration!=-1 && (duration<1 || duration>limit_ms(route)+120000 || now<go || ms(now,go)>=limit_ms(route))) return false;
+            if (duration!=-1 && (chasing() || duration<1 || duration>limit_ms(route)+120000 || now<go || ms(now,go)>=limit_ms(route))) return false;
             p.result=duration;
             publish();
             return true;
@@ -391,17 +432,39 @@ struct FriendsRoom::Impl {
         std::istringstream in(line);
         string op;
         if (!(in>>op)) return false;
+        if (op=="SKIN" && peer.seat>=0) {
+            int id;
+            if (!(in>>id) || id<0 || id>=capacity || id==me || (host() && id!=peer.seat) || in.get()!=' ') return false;
+            if (room.phase==Race) return true;
+            string json;
+            if (!std::getline(in,json)) return false;
+            try {
+                if (json=="-") skins[id].reset();
+                else if (!skins[id] || skins[id]->json!=json) skins[id]=parse_skin(json);
+            } catch (const std::exception&) { skins[id].reset(); }
+            return true;
+        }
+        if (op=="HIT" && peer.seat>=0) {
+            int version,from,to;
+            double at,x,z;
+            if (line.size()>200 || !(in>>version>>from>>to>>at>>x>>z) || !end(in) ||
+                (host()?from!=peer.seat:to!=me)) return false;
+            if (version==room.version) contact(from,to,at,x,z,now);
+            return true;
+        }
         if (op=="POSE" && peer.seat>=0) {
             int version,id;
             if (!(in>>version>>id) || id<0 || id>=capacity || id==me || (host() && id!=peer.seat)) return false;
             if (version!=room.version || room.phase!=Race || !room.players[id].here || room.players[id].result) return true;
             RivalPose p;
             auto& a=p.position;
-            if (!(in>>a.x>>a.y>>a.z>>p.heading>>p.speed>>p.travel>>p.steering>>p.progress) || !end(in) ||
+            if (!(in>>a.x>>a.y>>a.z>>p.heading>>p.speed>>p.travel>>p.steering>>p.progress) || !read_motion(in,p.motion) ||
                 !(std::abs(a.x)<100000 && std::abs(a.y)<100000 && std::abs(a.z)<100000 &&
                   std::abs(p.heading)<1e6 && std::abs(p.speed)<1000 && std::abs(p.travel)<1e7 &&
                   std::abs(p.steering)<100 && p.progress>=0 && p.progress<=route.gates.size())) return false;
             p.vehicle=room.vehicle;
+            p.seat=id;
+            p.skin=skins[id];
             p.name=name(id);
             p.paint=paints[id];
             p.side={-std::sin(p.heading),0,std::cos(p.heading)};
@@ -423,22 +486,81 @@ struct FriendsRoom::Impl {
     }
     void send_pose(const Rider& rider,int gate) {
         auto& p=rider.position;
+        const auto m=ghost_motion(rider);
         std::ostringstream wire;
         wire<<std::setprecision(10)<<"POSE "<<room.version<<" "<<me<<" "<<p.x<<" "<<p.y<<" "<<p.z<<" "
-            <<rider.heading<<" "<<rider.speed<<" "<<rider.travel<<" "<<rider.steering<<" "<<gate;
+            <<rider.heading<<" "<<rider.speed<<" "<<rider.travel<<" "<<rider.steering<<" "<<gate
+            <<" "<<m.lean<<" "<<m.pitch<<" "<<m.stand<<" "<<m.tuck<<" "<<m.pedal<<" "<<m.front<<" "<<m.rear<<" "<<m.foot;
         for (auto& other:links) if (other->seat>=0) other->queue(wire.str(),true);
     }
     void disconnect(int id) {
         if (id<0) return;
         auto& p=room.players[id];
+        skins[id].reset();
+        sent_skins[id]={};
         if (room.phase==Lobby) p={};
         else {
             p.here=p.ready=false;
             if (!p.result) p.result=-1;
-            if (room.phase==Between && room.count()<2) room.phase=Done;
+            if ((room.phase==Between || room.phase==Tuning) && room.count()<2) room.phase=Done;
         }
         notice=name(id)+" 已离开";
         publish();
+    }
+    void chase_step(MapWorldQuery& world,const Rider& rider,Time now) {
+        const int t=elapsed(now);
+        const int hunter=room.hunter;
+        auto position=[&](int id)->std::optional<Vec3> {
+            if (id==me) return rider.position;
+            const auto& samples=tracks[id].samples;
+            if (samples.empty() || ms(now,samples.back().at)>fresh_ms) return {};
+            return samples.back().pose.position;
+        };
+        const auto origin=position(hunter);
+        if (!origin || t<head_start_ms || t>=duration_ms || room.players[hunter].result) return;
+        int target=-1;
+        double nearest=std::numeric_limits<double>::infinity();
+        for (int i=0;i<capacity;++i) {
+            const auto& p=room.players[i];
+            if (i==hunter || !p.here || p.result) continue;
+            if (const auto runner=position(i)) {
+                double d=std::hypot(runner->x-origin->x,runner->z-origin->z);
+                if (d<nearest && clear_sight(world,*origin,*runner,d)) { nearest=d; target=i; }
+            }
+        }
+        if (lock.step(target,nearest,t)) {
+            room.players[target].result=t;
+            lock={};
+            publish();
+        }
+    }
+    void sample_peers(const Rider& rider,Time now) {
+        const int t=elapsed(now);
+        const bool ping=chasing() && t-last_ping>=4000;
+        if (ping) { pings={}; last_ping=t; }
+        for (int i=0;i<capacity;++i) {
+            auto& p=room.players[i];
+            if (i==me || !p.here || p.result || !tracks[i].visible(now)) continue;
+            auto pose=tracks[i].sample(now);
+            pose.pose_age_ms=ms(now,tracks[i].samples.back().at);
+            if (!chasing()) radar.push_back(pose.position);
+            else {
+                if (pose.pose_age_ms>fresh_ms) continue;
+                const bool hunter=me==room.hunter;
+                if (hunter || i==room.hunter) {
+                    const double d=std::hypot(pose.position.x-rider.position.x,pose.position.z-rider.position.z);
+                    const bool cloaked=p.cloak_start>=0 && t<p.cloak_start+cloak_ms;
+                    if (ping && !cloaked) pings[i]=pose.position;
+                    if (d<=(hunter?55:85)) radar.push_back(pose.position);
+                    else {
+                        if (!cloaked && pings[i]) radar.push_back(*pings[i]);
+                        if (hunter || !room.players[me].result) continue;
+                    }
+                    if (!hunter) pose.name="捉人者";
+                }
+            }
+            poses.push_back(std::move(pose));
+        }
     }
     void update(const BudgetContext& ctx,const Rider& rider,const TimeTrialSession& trial) {
         if (!active()) return;
@@ -466,24 +588,39 @@ struct FriendsRoom::Impl {
         }
         auto& local=room.players[me];
         poses.clear();
+        radar.clear();
         if (room.phase==Race) {
-            if (!launch && !reported) {
+            if (!launch && !reported && !local.result) {
                 if (!trial.isolated() || trial.active_route().route_code!=route.route_code ||
                     (trial.phase()!=TrialPhase::Countdown && trial.phase()!=TrialPhase::Racing &&
                      trial.phase()!=TrialPhase::Finished)) finish(-1);
-                else if (trial.phase()==TrialPhase::Finished && now>=go)
+                else if (!chasing() && trial.phase()==TrialPhase::Finished && now>=go)
                     finish(std::max(1,int(std::round(trial.last_finish_ms()))));
                 else if (ms(now,sent)>=pose_period) { sent=now; send_pose(rider,trial.next_gate()); }
             }
-            if (host() && ms(now,go)>=limit_ms(route))
-                for (auto& p:room.players) if (p.here && !p.result) p.result=-1;
-            if (host() && room.settle()) { launch.reset(); publish(); }
-            if (room.phase==Race) for (int i=0;i<capacity;++i) {
-                auto& p=room.players[i];
-                if (i!=me && p.here && !p.result && tracks[i].visible(now))
-                    poses.push_back(tracks[i].sample(now));
+            if (host()) {
+                if (chasing()) chase_step(ctx.world,rider,now);
+                else if (ms(now,go)>=limit_ms(route))
+                    for (auto& p:room.players) if (p.here && !p.result) p.result=-1;
+                if (room.settle(elapsed(now))) {
+                    if (room.phase==Between && room.format==Blind) draw_route(ctx);
+                    launch.reset();
+                    publish();
+                }
             }
-        } else if (local.ready && accepted_version==room.version && (!eligible(ctx) || parts!=ctx.parts)) ready(ctx,false);
+            if (room.phase==Race) sample_peers(rider,now);
+            if (chasing() && int(std::floor(ms(now,go)/1000))!=clock_label) {
+                clock_label=int(std::floor(ms(now,go)/1000));
+                dirty=true;
+            }
+        } else {
+            if (local.ready && accepted_version==room.version && (!eligible(ctx) || parts!=ctx.parts)) ready(ctx,false);
+            if (room.phase==Tuning) {
+                auto left=int(std::ceil(ms(deadline,now)/1000));
+                if (clock_label!=left) { clock_label=left; dirty=true; }
+                if (host() && (now>=deadline || room.startable())) start(ctx,now);
+            }
+        }
         if (host() && broadcast) snapshot(now);
         for (auto& link:links) link->flush();
     }
@@ -502,33 +639,53 @@ struct FriendsRoom::Impl {
         }
         if (id=="leave") { fail("已离开房间"); return; }
         if (me<0) return;
+        if (id=="cloak" && chasing()) {
+            if (host()) cloak(me,Clock::now());
+            else links.front()->queue("CLOAK "+to_string(room.version));
+            return;
+        }
         if (id=="retire") { finish(-1); return; }
         if (id=="copy") { notice="邀请已复制"; return; }
         if (room.phase==Race) return;
+        if (room.phase==Tuning && Clock::now()>=deadline) return;
         if (id=="ready" && room.phase!=Done && (room.players[me].ready || eligible(ctx))) {
             ready(ctx,!room.players[me].ready);
             return;
         }
         if (!host()) return;
-        if (id=="start" && room.startable() && eligible(ctx) && ctx.parts==parts) {
-            ++room.version;
-            ++room.round;
-            room.phase=Race;
-            for (auto& p:room.players) p.result=p.here?0:(p.result?-1:0);
-            go=Clock::now()+5s;
-            kickoff(ctx,5000);
+        if (id=="start" && room.phase!=Tuning && room.startable() && eligible(ctx) && ctx.parts==parts) {
+            if (room.before_tuning()) {
+                const int limit=budget_class_limit(room.budget);
+                room.cap=room.random_budget?std::uniform_int_distribution<int>(300,limit<0?700:limit)(random):0;
+                deadline=Clock::now()+std::chrono::seconds(room.seconds());
+                room.phase=Tuning;
+                room.reset_ready();
+            } else start(ctx,Clock::now());
         } else if (id=="again" && room.phase==Done) {
             room.phase=Lobby;
             room.round=0;
+            room.hunter=-1;
+            room.cap=0;
+            if (room.format==Blind) draw_route(ctx);
             for (auto& p:room.players) p={p.here};
             room.reset_ready();
         } else if (room.phase==Lobby) {
-            if (id=="format") room.format=(room.format+1)%3;
+            if (id=="format") {
+                room.format=(room.format+1)%(Chase+1);
+                if (room.format==Blind) draw_route(ctx);
+                else if (room.format==Chase && ctx.selected) set_course(ctx,variant_code(*ctx.selected));
+            }
+            else if (id=="collision") room.collision=!room.collision;
+            else if (id=="illegal") room.illegal=!room.illegal;
+            else if (id=="random") room.random_budget=!room.random_budget;
+            else if (id=="tuning") room.tuning=(room.seconds()+30)%210;
             else if (id=="mode") room.mode=(room.mode+1)%4;
             else if (id=="traffic") room.traffic=(room.traffic+1)%4;
             else if (id=="weather") room.rain=!room.rain;
-            else if (id=="budget") room.budget=BudgetClass((int(room.budget)+1)%3);
-            else if (id=="route") {
+            else if (id=="budget") room.budget=room.random_budget?
+                (room.budget==BudgetClass::Cap400?BudgetClass::Cap700:BudgetClass::Cap400):
+                BudgetClass((int(room.budget)+1)%3);
+            else if (id=="route" && room.format!=Blind) {
                 if (!ctx.selected || !set_course(ctx,variant_code(*ctx.selected))) {
                     notice="请先按 L 选择一条内置或工坊赛道";
                     return;
@@ -540,6 +697,10 @@ struct FriendsRoom::Impl {
         publish();
     }
 
+    string tuning_hud() const {
+        const int left=std::max(0,int(std::ceil(ms(deadline,Clock::now())/1000)));
+        return "限时改车  "+to_string(left)+" 秒  "+(room.random_budget?"预算 ¥"+to_string(room.cap):budget_class_label(room.budget));
+    }
     JourneyPage page(const BudgetContext& ctx) const {
         JourneyPage page{"好友联机","二至四人局域网竞速",notice};
         auto add=[&](string title,string detail,string id,bool enabled=true) {
@@ -558,13 +719,27 @@ struct FriendsRoom::Impl {
             return page;
         }
         auto& p=room.players[me];
-        page.title=room.phase==Done?"比赛结束":room.phase==Between?"本轮成绩":room.phase==Race?"比赛进行中":"好友房间";
+        page.title=room.phase==Tuning?tuning_hud():room.phase==Done?"比赛结束":room.phase==Between?"本轮成绩":room.phase==Race?"比赛进行中":"好友房间";
         page.subtitle=route.name+"  "+formats[room.format]+"  "+to_string(room.count())+" 人";
         if (!route.official) page.subtitle+=string(route.reversed?"  反向":"  正向")+"  "+to_string(route.laps)+" 圈";
         if (!page.body.empty()) page.body+="\n";
-        page.body+=string(room.vehicle==VehicleId::Bike?"自行车":"摩托车")+"  "+budget_class_label(room.budget)
+        const string cap=room.random_budget ?
+            (room.before_tuning()?string("随机 ¥300 至 ")+(room.budget==BudgetClass::Cap400?"400":"700"):"预算 ¥"+to_string(room.cap)) :
+            budget_class_label(room.budget);
+        page.body+=string(room.vehicle==VehicleId::Bike?"自行车":"摩托车")+"  "+cap
             +"  "+(room.rain?"雨天":"晴天")+"  车流"+densities[room.traffic]+"  驾驶"+modes[room.mode];
-        if (room.round) page.body+="  第 "+to_string(room.round)+" 轮";
+        if (room.collision) page.body+="  允许碰撞";
+        if (room.illegal) page.body+="  允许魔改";
+        if (room.before_tuning()) page.body+="  改车 "+to_string(room.seconds())+" 秒";
+        if (room.phase==Tuning) {
+            const int cost=summarize_budget(ctx.vehicle,ctx.parts,BudgetClass::Open).total_price;
+            page.body+="\n已用 ¥"+to_string(cost)+"  超时未准备将使用原厂车";
+        }
+        if (room.round && room.phase!=Tuning) page.body+="  第 "+to_string(room.round)+" 轮";
+        if (room.format==Chase && room.phase!=Done) {
+            const int next=chasing()?room.hunter:room.next_hunter();
+            page.body+=string(room.phase==Between?"\n下轮由":"\n由")+name(next)+" 捉人，其他人先走 6 秒，逃脱 120 秒获胜";
+        }
         std::vector<int> order;
         for (int i=0;i<capacity;++i) if (room.players[i].here || room.players[i].result) order.push_back(i);
         std::stable_sort(order.begin(),order.end(),[&](int a,int b){return room.score(a)>room.score(b);});
@@ -572,32 +747,48 @@ struct FriendsRoom::Impl {
             auto& player=room.players[id];
             page.body+="\n"+name(id)+(me==id?"（我）":"  ");
             if (!player.here) page.body+="已离开  ";
-            if (room.round) {
-                page.body+=player.result>0 ? seconds(player.result) : player.result<0?"退赛":"骑行中";
+            if (room.round && room.phase!=Tuning) {
+                if (player.result<0) page.body+="退赛";
+                else if (room.format!=Chase) page.body+=player.result>0 ? seconds(player.result) : "骑行中";
+                else if (room.hunter==id) page.body+=chasing()?"捉人中":player.result>0?"全部抓获":"未抓全";
+                else page.body+=player.result==duration_ms?"逃脱":player.result>0?seconds(player.result)+"被抓":"逃跑中";
                 page.body+="  "+to_string(player.wins)+" 胜  "+to_string(player.points)+" 分";
-                if (room.phase==Done && player.finishes && room.score(id)==room.score(order.front())) page.body+="  冠军";
+                if (room.phase==Done && (player.finishes || player.points) && room.score(id)==room.score(order.front())) page.body+="  冠军";
             }
-            if (player.here && (room.phase==Lobby || room.phase==Between)) page.body+=player.ready?"  已准备":"  未准备";
+            if (player.here && (room.phase==Lobby || room.phase==Between || room.phase==Tuning)) page.body+=player.ready?"  已准备":"  未准备";
         }
         if (room.phase==Race) {
-            if (!reported) add("退出本轮","等待其他骑手完赛","retire");
+            if (chasing() && room.hunter!=me && !reported && !p.result) {
+                const int t=elapsed(Clock::now());
+                const bool ready=t>=0 && (p.cloak_start<0 || t-p.cloak_start>=cooldown_ms);
+                add("静默滑行","隐藏远处雷达信号 4.5 秒，冷却 22 秒","cloak",ready);
+            }
+            if (!reported && !p.result) add("退出本轮","等待其他骑手完赛","retire");
         } else if (room.phase==Done) {
             if (host()) add("再来一场","保留房间和赛道，重新计分","again");
         } else {
             const bool ok=eligible(ctx);
             if (ctx.vehicle!=room.vehicle)
                 add(room.vehicle==VehicleId::Bike?"切换到自行车":"切换到摩托车","车型与房主一致后可以准备","vehicle");
-            add(p.ready?"取消准备":"准备",!ok?"请按房间要求调整车型或预算":p.ready?"已锁定配装":"使用当前配装参赛","ready",p.ready || ok);
-            if (host()) add(room.phase==Between?"开始下一轮":"开始比赛","至少两人，全员准备后五秒发车","start",room.startable());
+            add(p.ready?"取消准备":"准备",!ok?"请按房间要求调整车型或预算":room.before_tuning()?"同意进入限时改车，超时未准备使用原厂车":
+                p.ready?"已锁定配装":room.phase==Tuning?"全员准备后立即发车":"使用当前配装参赛","ready",p.ready || ok);
+            if (host() && room.phase!=Tuning) add(room.before_tuning()?"开始改车":room.phase==Between?"开始下一轮":"开始比赛",
+                room.before_tuning()?"至少两人，全员准备后开始倒计时":"至少两人，全员准备后五秒发车","start",room.startable());
             if (host() && room.phase==Lobby) add("复制邀请",endpoint.text(),"copy");
             add("前往车库","调整配装后按 F4 返回房间","garage",!p.ready);
             if (host() && room.phase==Lobby) {
-                add("赛制  "+string(formats[room.format]),"点击切换赛制","format");
+                add("赛制  "+string(formats[room.format]),room.format==Blind?"三轮积分，每轮从本图内置赛道抽签":
+                    room.format==Chase?"三轮捉人，靠近并保持视线即可抓获":"点击切换赛制","format");
                 add("驾驶模式  "+string(modes[room.mode]),"点击切换，比赛结束后恢复个人设置","mode");
-                add("预算  "+budget_class_label(room.budget),"所有人的配装都要符合预算","budget");
+                add("预算  "+cap,"点击切换预算上限","budget");
+                add(room.random_budget?"随机预算  开":"随机预算  关","每轮抽取额度，至少留 30 秒改车","random");
+                add("限时改车  "+(room.seconds()?to_string(room.seconds())+" 秒":string("关闭")),
+                    "点击切换时长，最长 180 秒","tuning");
+                add(room.illegal?"魔改件  允许":"魔改件  禁用","点击切换，预算限制仍然生效","illegal");
+                add(room.collision?"骑手碰撞  开":"骑手碰撞  关","点击切换骑手之间的碰撞","collision");
                 add(room.rain?"天气  雨天":"天气  晴天","点击切换天气","weather");
                 add("车流  "+string(densities[room.traffic]),"点击切换密度","traffic");
-                add("更换赛道","按 L 选线后返回此处确认","route",ctx.selected && !ctx.selected->route_code.empty());
+                if (room.format!=Blind) add("更换赛道","按 L 选线后返回此处确认","route",ctx.selected && !ctx.selected->route_code.empty());
             }
         }
         add(host()?"解散房间":"离开房间",host()?"本场联机将结束":"退出当前房间","leave");
@@ -616,6 +807,23 @@ bool FriendsRoom::active() const { return impl_->active(); }
 bool FriendsRoom::racing() const { return impl_->room.phase==Race; }
 bool FriendsRoom::changed() { return std::exchange(impl_->dirty,false); }
 Vec3 FriendsRoom::traffic_spawn() const { return impl_->route.start_pos; }
+void FriendsRoom::set_skin(SkinPtr skin) { impl_->skin=std::move(skin); }
+int FriendsRoom::seat() const { return impl_->me; }
+int FriendsRoom::cap() const {
+    auto& r=impl_->room;
+    if (r.phase!=Tuning && r.phase!=Race) return -1;
+    return r.random_budget?r.cap:budget_class_limit(r.budget);
+}
+bool FriendsRoom::collision() const { return impl_->room.collision; }
+bool FriendsRoom::chasing() const { return impl_->chasing(); }
+bool FriendsRoom::locked() const { return impl_->locked(); }
+const std::vector<Vec3>& FriendsRoom::radar() const { return impl_->radar; }
+void FriendsRoom::send_contact(int seat,double x,double z) {
+    if (!racing()) return;
+    auto now=Clock::now();
+    impl_->contact(impl_->me,seat,impl_->elapsed(now),x,z,now);
+}
+std::vector<std::pair<int,Vec3>> FriendsRoom::take_contacts() { return std::exchange(impl_->impulses,{}); }
 std::optional<BikeParts> FriendsRoom::rival_parts() const {
     const auto& s=*impl_;
     if (s.me<0 || s.local_vehicle!=s.room.vehicle) return {};
@@ -623,7 +831,7 @@ std::optional<BikeParts> FriendsRoom::rival_parts() const {
     for (int i=0;i<capacity;++i) {
         if (i==s.me) continue;
         const auto& p=s.room.players[i];
-        if (p.result>0 && (fastest<0 || p.result<s.room.players[fastest].result)) fastest=i;
+        if (s.room.format!=Chase && p.result>0 && (fastest<0 || p.result<s.room.players[fastest].result)) fastest=i;
         if (p.here && p.ready && p.result>=0 && ready<0) ready=i;
     }
     if (fastest>=0) return s.raced[fastest];
@@ -637,10 +845,22 @@ string FriendsRoom::hud() const {
     if (!active()) return {};
     auto& r=impl_->room;
     if (impl_->me<0) return "正在连接房主";
+    if (r.phase==Tuning) return impl_->tuning_hud()+"  F4 返回";
     if (!racing()) return "好友房间  "+to_string(r.count())+" 人  F4 返回";
     string label="第 "+to_string(r.round)+" 轮  "+name(impl_->me);
     int left=0;
     for (auto& p:r.players) left+=p.here && !p.result;
+    if (chasing()) {
+        const int t=std::max(0,impl_->elapsed(Clock::now()));
+        const auto& p=r.players[impl_->me];
+        if (p.result || impl_->reported) return p.result>0?"已被抓获，等待本轮结束":"已退赛，等待本轮结束";
+        const string clock=to_string(std::max(0,(duration_ms-t+999)/1000))+" 秒";
+        if (r.hunter==impl_->me) return t<head_start_ms?
+            "捉人者  再等 "+to_string((head_start_ms-t+999)/1000)+" 秒":"捉人者  还剩 "+to_string(left-1)+" 人  "+clock;
+        const int age=t-p.cloak_start;
+        return "逃跑者  "+clock+(p.cloak_start<0 || age>=cooldown_ms?"  F4 静默":age<cloak_ms?"  静默中":"  冷却 "+to_string((cooldown_ms-age+999)/1000)+" 秒");
+    }
+    if (r.players[impl_->me].stock) label+="  原厂车";
     if (impl_->reported) label+="  等待 "+to_string(left)+" 人完赛";
     else label+="  "+to_string(left)+" 人骑行中";
     return label;

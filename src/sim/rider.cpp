@@ -151,7 +151,7 @@ Vec3 move_cyclist(
     const SimParams& params,
     const TrafficSystem* traffic,
     std::optional<double> traffic_clock,
-    RivalRace* rivals) {
+    RivalRace* rivals, PeerRide* peers) {
     if (traffic && rider.traffic.generation != traffic->generation()) {
         rider.traffic = {};
         rider.traffic.generation = traffic->generation();
@@ -261,8 +261,8 @@ Vec3 move_cyclist(
     const double wet_grip = wet_steering ? wet_grip_scale(params, bike, weather.grip_scale) : 1.0;
     const double wet_brake = wet ? wet_brake_scale(bike, weather.brake_scale) : 1.0;
     const bool eligible = rear_loaded && paved && !input.brake && !rider.hazard;
-    const auto wake = rivals ? rivals->player_draft(rider, dt, eligible) : DraftEffect{};
-    if (!rivals) {
+    const auto wake = peers ? peers->player_draft(rider,dt,eligible) : rivals ? rivals->player_draft(rider, dt, eligible) : DraftEffect{};
+    if (!rivals && !peers) {
         rider.drafting = false;
         rider.draft_charge = rider.draft_burst = 0;
     }
@@ -666,12 +666,14 @@ Vec3 move_cyclist(
         z = p.z;
     }
 
-    if ((traffic || rivals) && collision && !rider.hazard) {
+    if ((traffic || rivals || peers) && collision && !rider.hazard) {
         const auto clear = [&](double px, double pz) { return movement_at(px, pz, support_at(px, pz)) == "clear"; };
         const double time = traffic_clock.value_or(clock_sec), before_x = x, before_z = z;
         const int impacts = rider.traffic.impacts;
         if (traffic) traffic->resolve(rider, x, z, time, query, params, clear);
-        if (rivals && before_x == x && before_z == z && impacts == rider.traffic.impacts)
+        if (peers && peers->collision && before_x==x && before_z==z && impacts==rider.traffic.impacts)
+            peers->resolve(rider,x,z,now_ms,clear);
+        else if (rivals && before_x == x && before_z == z && impacts == rider.traffic.impacts)
             rivals->resolve(rider, x, z, std::isfinite(time) ? time * 1000 : now_ms, clear);
     }
     const SupportPoint next_support = (x == target_x && z == target_z) ? target_support : support_at(x, z);

@@ -22,6 +22,7 @@ struct PlaybackFrame {
     double heading, speed, steering, travel, lean, pitch, stand, tuck, pedal;
     double front, rear, brake_pitch, yaw, slide;
     bool disconnected = false;
+    double foot=0;
 };
 
 struct PlaybackTrack {
@@ -30,6 +31,14 @@ struct PlaybackTrack {
     double duration() const { return frames.empty() ? 0 : frames.back().ms; }
     PlaybackFrame at(double ms) const;
     bool covers(double ms) const;
+};
+
+struct PlaybackPeer {
+    int seat=-1;
+    std::string name,paint;
+    SkinPtr skin;
+    VehicleId vehicle=VehicleId::Bike;
+    PlaybackTrack track;
 };
 
 struct PlaybackRecord {
@@ -42,17 +51,19 @@ struct PlaybackRecord {
     WeatherKind weather{};
     std::shared_ptr<const TrafficSystem> traffic;
     PlaybackTrack main, reference;
+    std::vector<PlaybackPeer> peers;
     double duration() const { return std::max(main.duration(),reference.duration()); }
 };
 
 class Playback {
 public:
     void bind(const std::string& root, const MapWorldQuery& world);
+    void import_file(const std::filesystem::path& path,MapWorldQuery& world);
     void record(double dt, const Rider& rider, double scene_sec, double traffic_sec,
                 const TimeTrialSession& trial, const ActivitySession& event, MapWorldQuery& world,
                 const std::string& paint="classic", WeatherKind weather={}, double brake_pitch=0,
                 const TrafficSystem* traffic=nullptr,SkinPtr skin={},const RivalPose* peer=nullptr,
-                BikeStyle look={},const BikeParts& parts={});
+                BikeStyle look={},const BikeParts& parts={},std::span<const RivalPose> peers={});
     void clear_clip();
     JourneyPage menu() const;
     bool open(const std::string& id);
@@ -63,22 +74,25 @@ public:
     void command(PlaybackCommand action);
     const Rider& rider() const { return rider_; }
     std::optional<GhostPose> ghost() const { return ghost_; }
+    const std::vector<RivalPose>& opponents() const { return opponents_; }
+    const PlaybackTrack& comparison() const;
+    const std::string& peer_name() const;
     bool roadside() const { return roadside_; }
     const Rider& anchor() const { return anchor_; }
     int side() const { return side_; }
     double scene_time() const { return scene_; }
     double traffic_time() const { return traffic_; }
     double brake_pitch() const { return brake_pitch_; }
-    const std::string& paint_id() const { return current_->paint; }
+    const std::string& paint_id() const { return selected_peer()?selected_peer()->paint:current_->paint; }
     WeatherKind weather() const { return current_->weather; }
     const TrafficSystem* traffic() const { return current_->traffic.get(); }
-    SkinPtr skin() const { return current_->skin; }
+    SkinPtr skin() const { return selected_peer()?selected_peer()->skin:current_->skin; }
     BikeStyle look() const { return current_->look; }
     const BikeParts& parts() const { return current_->parts; }
 
     bool playing() const { return playing_; }
-    bool comparing() const { return current_ && !current_->reference.frames.empty(); }
-    bool switched() const { return switched_ && ghost_.has_value(); }
+    bool comparing() const { return current_ && !comparison().frames.empty(); }
+    bool switched() const { return focus_!=0 && ghost_.has_value(); }
     bool map() const { return map_; }
     double rate() const;
     double time_ms() const { return ms_; }
@@ -91,12 +105,19 @@ private:
     std::deque<PlaybackFrame> ring_;
     double clip_clock_=0, due_=0;
     PlaybackRecord clip_, timed_, delivery_, attempt_;
+    std::vector<PlaybackRecord> imported_;
     Kind recording_=Kind::None;
     double last_ms_=0, interval_=112;
-    bool terminal_=false, missing_peer_=false;
-    std::optional<PlaybackFrame> last_peer_;
+    bool terminal_=false;
+    std::array<bool,3> missing_{};
+    std::array<std::optional<PlaybackFrame>,3> last_peer_{};
+    std::vector<RivalPose> opponents_;
+    std::size_t focus_=0;
+    const PlaybackPeer* selected_peer() const {
+        return switched() && !current_->peers.empty()?&current_->peers.at(focus_-1):nullptr;
+    }
     const PlaybackRecord* current_=nullptr;
-    bool playing_=false, roadside_=false, switched_=false, map_=false;
+    bool playing_=false, roadside_=false, map_=false;
     int rate_=0, side_=1;
     double ms_=0, scene_=0, traffic_=0, brake_pitch_=0;
     Rider rider_, anchor_;

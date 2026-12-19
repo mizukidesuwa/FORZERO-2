@@ -133,14 +133,28 @@ void run(MapWorldQuery& world,Playback& p,const std::string& root,double speed,b
     TrafficSystem traffic;
     RivalPose peer;
     peer.name="同行者";
+    peer.seat=1;
+    peer.motion={.12,.04,.18,.07,.23,.012,.016,.5};
     const auto skin=parse_skin(to_json_string(parse_json_file("tools/skin/example.json")));
+    auto second=peer,third=peer;
+    second.seat=2;second.skin=skin;second.paint="classic";
+    third.seat=3;third.vehicle=VehicleId::Trail;third.name="三号";
     for (int i=0;i<=130;++i) {
         auto prev=rider.position;
         rider.position.x=speed*.01*i;
         peer.position={rider.position.x*.5,0,1};
+        second.position={rider.position.x*.25,0,2};
+        third.position={rider.position.x*.75,0,3};
+        std::vector<RivalPose> peers;
+        if(team && i>=3) {
+            if(i<50 || i>=65)peers.push_back(peer);
+            peers.push_back(second);
+            peers.push_back(third);
+            if(i>20)std::reverse(peers.begin(),peers.end());
+        }
         trial.step(prev,rider,world,10);
         p.record(.01,rider,i*.01,i*.01,trial,event,world,"shared",WeatherKind(3),0,&traffic,skin,
-                 team && i>=3 && (i<50 || i>=65)?&peer:nullptr,{1,2,1,0,1},parts);
+                 team && i>=3 && (i<50 || i>=65)?&peer:nullptr,{1,2,1,0,1},parts,peers);
         if (trial.phase()==TrialPhase::Finished) break;
     }
     check(trial.last_record().has_value() && p.open("timed"),"timed finish");
@@ -154,8 +168,19 @@ void run(MapWorldQuery& world,Playback& p,const std::string& root,double speed,b
         p.seek(.5);
         check(p.ghost() && p.data().peer==peer.name && !p.gap_ms(),"team track without invented splits");
         near(p.ghost()->position.x,2,"opponent mid-run");
+        check(p.opponents().size()==3 && p.opponents()[2].vehicle==VehicleId::Trail,"all participants");
+        near(p.ghost()->motion.front,.012,"suspension");
+        near(p.ghost()->motion.foot,.5,"feet");
+        p.command(PlaybackCommand::Switch);
+        near(p.rider().foot_step,.5,"switched feet");
+        p.command(PlaybackCommand::Switch);
+        near(p.rider().position.x,1,"same-name stable seat");
+        check(p.skin()==skin && p.opponents().size()==3,"other viewpoint");
+        p.command(PlaybackCommand::Switch);
+        check(p.rider().vehicle==VehicleId::Trail,"motorcycle viewpoint");
+        p.command(PlaybackCommand::Switch);
         p.seek(.7);
-        check(!p.ghost(),"no interpolation through lost connection");
+        check(!p.ghost() && p.opponents().size()==2,"no interpolation through lost connection");
     }
     p.stop();
 }
@@ -193,6 +218,38 @@ void check_timed(MapWorldQuery& world,Playback& p,const std::string& root,const 
     p.command(C::Exit);
 }
 
+void check_archive(MapWorldQuery& world,Playback& player,const fs::path& dir) {
+    using J=JsonValue;
+    auto ghost=parse_json_file("tools/playback/friend.ghost.json");
+    const auto path=dir/"archive.json";
+    const auto raw=to_json_string(ghost);
+    player.import_file("tools/playback/friend.ghost.json",world);
+    check(player.open("friend:0") && player.look()[0]==2 && player.look()[4]==1,"ghost import");
+    near(player.duration_ms(),9000.4,"rounded final pose");
+    near(player.rider().position.y,std::floor((world.ride_elevation(-40,-194)+.041)*1000+.5)/1000,"ghost elevation");
+    player.seek(1);
+    near(player.rider().position.x,-63,"archive finish");
+    player.stop();
+    auto changed=ghost;
+    auto course=ghost.at("course");
+    course.set("layout",J::make_string("00000000"));
+    changed.set("course",course);
+    auto entry=[](std::string s){return J::make_object({{"replay",J::make_string(s)}});};
+    auto archive=J::make_object({{"format",J::make_string("forzero-6-save")},{"version",J::make_number(1)},
+                                {"friends",J::make_array({entry(to_json_string(changed)),entry(raw),entry("{")})}});
+    std::ofstream(path,std::ios::binary)<<to_json_string(archive);
+    player.import_file(path,world);
+    check(player.menu().body.find("跳过 2")!=std::string::npos && !player.open("friend:1"),"archive isolation");
+    auto run=ghost.at("run"),samples=run.at("samples");
+    samples.arr_val.at(1).arr_val.at(2)=J::make_number(41);
+    run.set("samples",samples);
+    ghost.set("run",run);
+    std::ofstream(path,std::ios::binary)<<to_json_string(ghost);
+    player.import_file(path,world);
+    check(player.menu().body.find("未找到")!=std::string::npos && player.open("friend:0"),"invalid height retains previous");
+    player.stop();
+}
+
 void delivery(MapWorldQuery& world,Playback& player) {
     ActivitySession event;
     TimeTrialSession trial;
@@ -228,6 +285,7 @@ int main() try {
     MapWorldQuery world("assets/maps/bloomsbury/world.fzwq");
     Playback p;
     p.bind(dir.string(),world);
+    check_archive(world,p,dir);
     check_clip(world,p,fixture);
     check_timed(world,p,dir.string(),fixture);
     delivery(world,p);
@@ -239,6 +297,12 @@ int main() try {
           p.skin()->id=="sunset","disk reload");
     p.stop();
     run(world,p,dir.string(),10,true);
+    p.bind(dir.string(),world);
+    check(p.open("timed"),"multiplayer archive");
+    p.seek(.5);
+    check(p.opponents().size()==3 && p.opponents()[1].skin && p.opponents()[1].skin->id=="sunset","reloaded opponents");
+    near(p.opponents()[0].motion.foot,.5,"reloaded foot");
+    p.stop();
     const auto file=dir/"playback"/"bloomsbury_timed.jsonl";
     std::ifstream in(file,std::ios::binary);
     std::string data((std::istreambuf_iterator<char>(in)),{});
@@ -248,12 +312,27 @@ int main() try {
     p.bind(dir.string(),world);
     check(!p.open("timed") && !p.menu().rows.front().enabled && p.menu().rows.front().title.find("0:00.800")!=std::string::npos,
           "map mismatch retains original times");
+    // The previous native format stored exactly 21 values and one opponent.
+    const std::string old=R"({"version":1,"campus":"bloomsbury","kind":"timed","revision":"bloomsbury-p6","title":"旧版","vehicle":"bike","paint":"classic","weather":0,"peer":"对手","parts":["stock","stock","stock","stock","stock"],"skin":""}
+[2,0,1000]
+[0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0]
+[1000,1,1,1,0,0,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0]
+[2]
+[0,0,0,0,0,2,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0]
+[1000,1,1,2,0,2,0,2,0,2,0,0,0,0,0,0,0,0,0,0,0]
+)";
+    std::ofstream(file,std::ios::binary)<<old;
+    p.bind(dir.string(),world);
+    check(p.open("timed") && p.opponents().size()==1 && p.ghost() && p.ghost()->motion.foot==0,"v1 native recording");
+    p.command(PlaybackCommand::Switch);
+    near(p.rider().speed,2,"v1 native viewpoint");
+    p.stop();
     std::ofstream(file,std::ios::binary)<<data.substr(0,data.size()/2);
     p.bind(dir.string(),world);
     check(!p.open("timed") && !p.menu().body.empty() && p.open("delivery"),"damaged file isolation");
     fs::remove_all(dir);
     std::cout<<"[PASS] 1440 ride ticks, max JS difference "<<worst
-             <<", roadside cameras, previous PB, opponent, delivery, restart and bad saves\n";
+             <<", roadside cameras, previous PB, 3 opponents, delivery, legacy archives, restart and bad saves\n";
     return 0;
 } catch(const std::exception& error) {
     std::cerr<<error.what()<<'\n';

@@ -1,7 +1,8 @@
 // @ts-check
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { encodeProps } from './roadside/props.mjs';
 
 import '../../FORZERO-6/src/world/bundled-maps.js';
 import { CITY_ASPHALT, ROAD_Y, clamp, lerpPoint, mix } from '../../FORZERO-6/src/core/math.js';
@@ -11,7 +12,7 @@ import { campusGeometry } from '../../FORZERO-6/src/data/campus-survey.js';
 import { shundeSummitStyle, groundCover as coverLayout } from '../../FORZERO-6/src/data/map-assets.js';
 import { shunde2Road } from '../../FORZERO-6/src/data/shunde2-road.js';
 import { flyoverClearance } from '../../FORZERO-6/src/data/traffic.js';
-import { rainPuddleSites } from '../../FORZERO-6/src/world/environment.js';
+import { rainPuddleShape, rainPuddleSites } from '../../FORZERO-6/src/world/environment.js';
 import { buildRidingScene } from '../../FORZERO-6/src/world/scene-builder.js';
 import {
   along, campusFixtures, campusFootprint, courseFrame, foliage, indexStreets, lampSites, masonry, pavement,
@@ -457,6 +458,16 @@ function encodeFzwqV1(w) {
 
 function collectSceneSubmeshes(mapId, rig) {
   const ridgeShape = ridgelines(mapId, true);
+  const puddles = rainPuddleShape(mapId);
+  if (mapId === 'tai-tam-tuk') {
+    // map-package-scene.js raises the lane above ROAD_Y. Preserve the
+    // original puddle clearance relative to that lane, including its rim.
+    const provider = getCampusProvider(mapId);
+    const v = puddles.vertices;
+    for (let i = 0; i < v.length; i += 11) {
+      v[i + 1] += provider.surfaceKindAt(v[i], v[i + 2]) === 'paved' ? .012 : .005;
+    }
+  }
   foliage.expand?.();
   const sculptedFoliage = sculptFoliageShape(foliage, true, true);
   const candidates = [
@@ -468,6 +479,7 @@ function collectSceneSubmeshes(mapId, rig) {
     { name: 'urban', materialId: 0, shape: urban },
     { name: 'foliage', materialId: 3, shape: sculptedFoliage },
     { name: 'water', materialId: 4, shape: water },
+    { name: 'rain_puddles', materialId: 12, shape: puddles },
     ...(ridgeShape ? [{ name: 'ridgelines', materialId: 7, shape: ridgeShape }] : []),
     { name: 'bike_frame', materialId: 5, shape: rig.frame },
     { name: 'bike_wheel', materialId: 5, shape: rig.wheels },
@@ -868,7 +880,17 @@ async function exportMap(mapId, rig) {
   const courses = prov.getCourses();
 
   const outDir = join(REPO_ROOT, 'assets/maps', mapId);
+  const propsPath = join(outDir, 'props.fzpr');
+  const props = encodeProps(mapId, treeSites);
+  if (process.argv.includes('--check-props')) {
+    assert.ok((await readFile(propsPath)).equals(props), 'Out of date: ' + propsPath);
+    return;
+  }
   await mkdir(outDir, { recursive: true });
+  if (process.argv.includes('--props-only')) {
+    await writeFile(propsPath, props);
+    return;
+  }
 
   let worldData;
   if (mapId === 'tai-tam-tuk') {
@@ -1418,6 +1440,14 @@ async function exportMap(mapId, rig) {
 
   const meshPath = join(outDir, 'scene.fzmesh');
   const worldPath = join(outDir, 'world.fzwq');
+  if (process.argv.includes('--scene-only')) {
+    const temp = meshPath + '.' + process.pid + '.tmp';
+    await writeFile(temp, fzms.buf);
+    await rename(temp, meshPath);
+    console.log('[OK]', mapId, 'scene only, puddles:', worldData.puddles.length);
+    return;
+  }
+  await writeFile(propsPath, props);
   await writeFile(meshPath, fzms.buf);
   await writeFile(worldPath, fzwq.buf);
 

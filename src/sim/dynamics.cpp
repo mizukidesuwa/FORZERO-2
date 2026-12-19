@@ -26,6 +26,9 @@ void release_grip(Rider& b, const SimParams& params) {
     b.front_slip = 0.0;
     b.rear_slip = 0.0;
     b.brake_lock = 0.0;
+    // FORZERO-6 clears the suspension object on impact. Playback also samples the
+    // axle travel on that tick, before update_suspension builds the next state.
+    b.suspension = {};
     b.has_suspension = false;
     end_flight(b);
     b.tip_timer = 0.0;

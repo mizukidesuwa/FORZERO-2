@@ -427,8 +427,9 @@ void main() {
 
     bool isFoliageMat = (matId == 3) || (vPropInfo.y > 0.5);
 
-    // Foliage canopy plane normal alignment (FORZERO-6 shaders.js:343-352)
-    if (isFoliageMat) {
+    // FORZERO-6 applies plane alignment only in FOLIAGE_PASS. Instanced
+    // plants share foliage lighting but keep their authored normals.
+    if (matId == 3) {
         vec3 plane = cross(dFdx(vWorld), dFdy(vWorld));
         plane *= inversesqrt(max(1e-12, dot(plane, plane)));
         n = normalize(n + plane * (dot(n, plane) < 0.0 ? -0.52 : 0.52));

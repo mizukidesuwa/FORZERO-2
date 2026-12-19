@@ -187,7 +187,11 @@ auto journey_pick = [&](int index) {
         }
         if (id=="join") invitation=verify_friends?friends_check.clipboard:read_clipboard();
         room.select(id,budget_context(),std::move(invitation));
-        journey_screen(Journey::Room);
+        if (id=="cloak") journey_screen(Journey::Closed);
+        else if (room.active() && id!="host" && id!="join") {
+            journey.refresh(budget_context(),rider);
+            journey.view.reveal=true;
+        } else journey_screen(Journey::Room);
     } else if (journey.screen==Journey::Workshop) {
         auto reply=story.choose(id);
         if (reply=="start") story_start();
@@ -240,6 +244,7 @@ auto journey_pick = [&](int index) {
 // Only an accepted launch owns the saved solo setup.
 {
     auto& room=journey.friends;
+    room.set_skin(journey.skins.active());
     room.update(budget_context(),rider,time_trial);
     if (auto launch=room.take_launch()) {
         if (!free_ride() || story.running() || journey.prior || launch->setup.vehicle!=active_vehicle) {

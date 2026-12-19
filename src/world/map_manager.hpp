@@ -24,6 +24,7 @@ struct LoadedMapBundle {
     std::unique_ptr<MapWorldQuery> world;
     MeshPack mesh;
     SignPack signs;
+    PropPack props;
     double read_ms = 0.0;
     double decode_ms = 0.0;
 };

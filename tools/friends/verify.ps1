@@ -1,18 +1,22 @@
 param(
     [int]$Width = 1024,
     [int]$Height = 640,
+    [string]$BuildDirectory = 'build',
+    [switch]$Chase,
     [switch]$IsolatedBinary
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$exe = Join-Path $root 'build/FORZERO 2.exe'
-$case = 'build/friends-' + [Guid]::NewGuid().ToString('N')
+$binary = Join-Path $root $BuildDirectory
+$exe = Join-Path $binary 'FORZERO 2.exe'
+$case = "$BuildDirectory/friends-" + [Guid]::NewGuid().ToString('N')
 $out = Join-Path $root $case
 New-Item -ItemType Directory -Path $out | Out-Null
+if ($Chase) { Set-Content -LiteralPath "$out/scenario.txt" -Value 'chase' -Encoding ascii }
 Write-Host "Captures and logs in $out"
 if ($IsolatedBinary) {
     Copy-Item -LiteralPath $exe -Destination "$out/friends.exe"
-    Get-ChildItem -LiteralPath (Join-Path $root 'build') -Filter '*.dll' | Copy-Item -Destination $out
+    Get-ChildItem -LiteralPath $binary -Filter '*.dll' | Copy-Item -Destination $out
     $exe = "$out/friends.exe"
 }
 

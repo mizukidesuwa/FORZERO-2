@@ -117,10 +117,21 @@ struct PlaybackCheck : RideUiCheck {
             shot("09-pause");
             break;
         case 25: click(nav,A::Playback,true,w,h); break;
-        case 26:
+        case 26: {
             check(j.screen==Journey::PlaybackMenu);
+            SDL_Event e{}; e.type=SDL_EVENT_DROP_FILE;
+            e.drop.data="tools/playback/friend.ghost.json";
+            push(e);break;
+        }
+        case 27: if(!pick("friend:0"))return; break;
+        case 28:
+            check(player.active() && !player.comparing() && player.duration_ms()==9000.4);
+            tap(P::Map);shot("10-archive");break;
+        case 29: check(player.map());tap(P::Exit);break;
+        case 30:
+            check(!player.active() && trial.phase()==TrialPhase::FreeRide);
             passed=true;
-            std::cout<<"[PASS] SDL roadside camera, pause, rate, touch and mouse seek, retry, split, map and rider switch\n";
+            std::cout<<"[PASS] SDL roadside camera, pause, rate, touch and mouse seek, retry, split, map, rider switch and legacy import\n";
             break;
         }
         ++step;

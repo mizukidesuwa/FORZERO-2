@@ -17,6 +17,7 @@
 namespace forzero {
 
 class RivalRace;
+struct PeerRide;
 
 struct Rider {
     VehicleId vehicle = VehicleId::Bike;
@@ -156,7 +157,7 @@ Vec3 move_cyclist(
     const SimParams& params,
     const TrafficSystem* traffic = nullptr,
     std::optional<double> traffic_clock = std::nullopt,
-    RivalRace* rivals = nullptr);
+    RivalRace* rivals = nullptr, PeerRide* peers = nullptr);
 
 JsonValue serialize_rider_step_json(int tick, double physics_step, const Rider& rider);
 

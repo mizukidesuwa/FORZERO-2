@@ -107,21 +107,27 @@ struct RideEvents {
         }
     }
     StreetActors actors(MapWorldQuery& world, const Rider& rider, WakePair& wake, double clock,
-                        const std::vector<RivalPose>& peers={}) const {
+                        const std::vector<RivalPose>& peers={}, bool playback=false) const {
         StreetActors result;
-        result.hide_player=bus.onboard();
+        result.hide_player=!playback && bus.onboard();
         auto add=[&](const RivalPose& pose, const BikePaint* paint) {
-            if (std::hypot(pose.position.x-rider.position.x,pose.position.z-rider.position.z)>65) return;
+            // The room also applies the shorter visibility radius for each role.
+            const double range=pose.seat>=0?85.:65.;
+            if (std::hypot(pose.position.x-rider.position.x,pose.position.z-rider.position.z)>range) return;
             auto& p=result.riders.emplace_back();
             static_cast<GhostPose&>(p)=pose;
+            p.skin=pose.skin;
             const double shake=pose.contact_shake*std::sin(clock*42)*(pose.vehicle==VehicleId::Bike?.16:.14);
-            p.lean=p.steering*clamp(std::abs(p.speed)*.026,0,.216)+shake;
-            p.pitch=std::atan(world.rider_grade(p.position,p.heading));
+            if (!playback && pose.seat<0) {
+                // AI opponents supply a path, not a measured body pose.
+                p.motion.lean=p.steering*clamp(std::abs(p.speed)*.026,0,.216)+shake;
+                p.motion.pitch=std::atan(world.rider_grade(p.position,p.heading));
+            }
             if (paint) {
                 p.paint[0]=paint->r; p.paint[1]=paint->g; p.paint[2]=paint->b;
             }
         };
-        for (auto& p:pack.poses()) if (!p.finished_ms) {
+        if (!playback) for (auto& p:pack.poses()) if (!p.finished_ms) {
             auto paint=find_bike_paint(p.paint);
             add(p,&paint);
         }
@@ -129,7 +135,7 @@ struct RideEvents {
             auto paint=find_bike_paint(p.paint);
             add(p,&paint);
         }
-        if (pack.draft().leader>=0) {
+        if (!playback && pack.draft().leader>=0) {
             const auto p=rider.position;
             wake={{p.x+.63*std::cos(rider.heading),p.y+.47,p.z+.63*std::sin(rider.heading)},pack.draft().rear,true};
         }

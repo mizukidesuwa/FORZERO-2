@@ -46,29 +46,36 @@ struct SkinCheck : RideUiCheck {
         switch(step){
         case 0: check(!skin); open(); break;
         case 1: if(!pick("example"))return; shot("01-try"); break;
-        case 2: check(!skin&&candidate&&candidate->id=="sunset"); if(!pick("cancel"))return; break;
-        case 3: {
+        case 2: check(!skin&&candidate&&candidate->id=="sunset"); if(!pick("freeze"))return;break;
+        case 3: check(j.skins.frozen()&&j.skins.angle()==0); if(!pick("angle"))return;shot("01-side");break;
+        case 4: check(j.skins.angle()==1); if(!pick("sheet"))return;break;
+        case 5:
+            check(j.view.page.body.find("六视图已保存")!=std::string::npos);
+            if(!pick("cancel"))return;
+            break;
+        case 6: {
             check(!skin&&!candidate);
             SDL_Event e{};
             e.type=SDL_EVENT_DROP_FILE;
             e.drop.data="tools/skin/example.json";
             push(e);shot("02-drop");break;
         }
-        case 4: check(!skin&&candidate&&candidate->hash=="fnv1a-0c149383"); if(!pick("apply"))return; break;
-        case 5: check(skin&&skin->id=="sunset"); if(!pick("export"))return; break;
-        case 6: check(j.view.page.body.find("已导出")!=std::string::npos); click(nav,A::JourneyClose,true,w,h);break;
-        case 7: check(!j.open()&&skin);key(SDL_SCANCODE_W,true);start=ms;shot("03-ride");break;
-        case 8: if(ms<start+900)return; shot("04-pedal");break;
-        case 9: key(SDL_SCANCODE_W);open();break;
-        case 10: if(!pick("default"))return;break;
-        case 11: check(!skin);if(!pick("wear:sunset"))return;break;
-        case 12: check(!skin&&candidate);if(!pick("apply"))return;break;
-        case 13: check(skin&&skin->id=="sunset");if(!pick("delete"))return;break;
-        case 14: check(skin&&skin->id=="sunset");if(!pick("delete"))return;break;
-        case 15: check(!skin&&!candidate);click(nav,A::JourneyClose,true,w,h);shot("05-default");break;
-        case 16:
+        case 7: check(!skin&&candidate&&candidate->hash=="fnv1a-0c149383"); if(!pick("apply"))return; break;
+        case 8: check(skin&&skin->id=="sunset"); if(!pick("export"))return; break;
+        case 9: check(j.view.page.body.find("已导出")!=std::string::npos); click(nav,A::JourneyClose,true,w,h);break;
+        case 10: check(!j.open()&&skin);key(SDL_SCANCODE_W,true);start=ms;shot("03-ride");break;
+        case 11: if(ms<start+900)return; shot("04-pedal");break;
+        case 12: key(SDL_SCANCODE_W);key(SDL_SCANCODE_V);shot("04-grips");break;
+        case 13: open();break;
+        case 14: if(!pick("default"))return;break;
+        case 15: check(!skin);if(!pick("wear:sunset"))return;break;
+        case 16: check(!skin&&candidate);if(!pick("apply"))return;break;
+        case 17: check(skin&&skin->id=="sunset");if(!pick("delete"))return;break;
+        case 18: check(skin&&skin->id=="sunset");if(!pick("delete"))return;break;
+        case 19: check(!skin&&!candidate);click(nav,A::JourneyClose,true,w,h);shot("05-default");break;
+        case 20:
             check(!j.open()&&!skin);
-            std::cout<<"[PASS] SDL QSS 2 preview, cancel, file drop, wear, export, ride, switch and confirmed removal\n";
+            std::cout<<"[PASS] SDL QSS 2 angles, freeze, sheet, cancel, file drop, wear, export, first-person ride, switch and confirmed removal\n";
             passed=true;break;
         }
         ++step;

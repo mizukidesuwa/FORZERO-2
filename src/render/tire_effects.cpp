@@ -1,4 +1,5 @@
 #include "render/tire_effects.hpp"
+#include "render/ride_transform.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -56,6 +57,11 @@ void TireEffectsState::step(double dt, const Rider& rider, WorldQuery& world, bo
         particle_count_ = 0;
     }
 
+    if (reduced_motion) {
+        particle_count_ = particle_write_ = sequence_ = 0;
+        fractions_[0] = fractions_[1] = 0.0;
+        last_alive_ = -1e9;
+    }
     const bool in_puddle = rider.in_puddle;
     if (in_puddle && !prev_puddle_) splash_pulse_ = 0.15;
     else splash_pulse_ = std::max(0.0, splash_pulse_ - step_dt);
@@ -123,8 +129,8 @@ void TireEffectsState::step(double dt, const Rider& rider, WorldQuery& world, bo
         const float hz = static_cast<float>(std::sin(heading));
         const float sx = hz;
         const float sz = -hx;
-        const float r_cos = static_cast<float>(std::cos(rider.heading));
-        const float r_sin = static_cast<float>(std::sin(rider.heading));
+        const Mat4 root = ride_transform(rider, is_trail);
+        bool emitted = false;
 
         for (int w = 0; w < 2; ++w) {
             const bool grounded = !rider.has_terrain_contact || ((w == 1) ? rider.terrain_contact.front : rider.terrain_contact.rear);
@@ -139,12 +145,11 @@ void TireEffectsState::step(double dt, const Rider& rider, WorldQuery& world, bo
             if (mark_strength <= 0.0) has_prev_[w] = false;
             if (mark_strength <= 0.0 && emit == 0) continue;
 
-            const double wx = rider.position.x + static_cast<double>(r_cos) * wheel_x[w];
-            const double wz = rider.position.z + static_cast<double>(r_sin) * wheel_x[w];
+            const auto [wx, wy, wz] = mat4_transform_point(root, {wheel_x[w], 0., 0.});
             const double ground = world.ride_elevation(wx, wz);
             const auto deck = world.flyover_at(wx, wz);
             const bool on_deck = deck.has_value() && *deck >= ground &&
-                                 std::abs(rider.position.y - *deck) < std::abs(rider.position.y - ground);
+                                 std::abs(wy - *deck) < std::abs(wy - ground);
             const std::string surf = world.surface_kind_at(wx, wz, false, on_deck);
             const double surface_y = on_deck ? *deck : (ground + (surf == "grass" ? 0.0 : kRoadY));
             const Vec3 pt{wx, surface_y + kMarkLift, wz};
@@ -200,7 +205,7 @@ void TireEffectsState::step(double dt, const Rider& rider, WorldQuery& world, bo
                     }
                     last_alive_ = clock_ + 0.9;
                 }
-                sequence_ = (sequence_ + 1) % 4096;
+                emitted = true;
             }
 
             if (mark_strength > 0.0) {
@@ -231,9 +236,14 @@ void TireEffectsState::step(double dt, const Rider& rider, WorldQuery& world, bo
                 has_prev_[w] = true;
             }
         }
+        // The original transform-feedback draw consumes both wheel queues
+        // together and advances its random sequence once per nonempty batch.
+        if (emitted) sequence_ = (sequence_ + 1) % 4096;
     } else if (step_dt > 0.0) {
         fractions_[0] = fractions_[1] = 0.0;
         has_prev_[0] = has_prev_[1] = false;
+        prev_puddle_ = false;
+        splash_pulse_ = 0.0;
     }
 
     active_particles_.clear();

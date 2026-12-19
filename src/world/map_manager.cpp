@@ -76,6 +76,7 @@ void MapAsyncLoader::start(const MapDescriptor& desc, FlyoverClearance clearance
             bundle->mesh = std::move(mesh);
             const auto file=std::filesystem::path(desc.mesh_path).parent_path()/"signs.fzsg";
             if (std::filesystem::is_regular_file(file)) bundle->signs=load_sign_pack(file.string());
+            bundle->props = load_prop_pack((file.parent_path() / "props.fzpr").string());
             bundle->read_ms = world_read_ms + mesh_read_ms;
             bundle->decode_ms = world_decode_ms + mesh_decode_ms;
 

@@ -1,4 +1,7 @@
 #include "render/map_extras.hpp"
+#include "render/mesh_pack.hpp"
+#include "render/tire_effects.hpp"
+#include "world/map_world_query.hpp"
 #include "world/roadside.hpp"
 
 #include <algorithm>
@@ -15,18 +18,18 @@ using namespace forzero;
 struct ExpectedMap {
     const char* id;
     const char* revision;
-    std::size_t sites, faces, layers;
+    std::size_t sites, faces, layers, instances, avenue_trees;
 };
 
 constexpr ExpectedMap maps[] = {
-    {"shunde", "2.6.6", 10, 18, 9},
-    {"shunde2", "2.6.6fork-b7", 10, 11, 8},
-    {"gdut", "gdut-1", 12, 13, 12},
-    {"zzu", "zzu-1", 14, 13, 12},
-    {"whut", "whut-1", 12, 97, 76},
-    {"yuehai", "yuehai-p6", 23, 148, 131},
-    {"bloomsbury", "bloomsbury-p6", 12, 1006, 42},
-    {"tai-tam-tuk", "5", 8, 0, 0},
+    {"shunde", "2.6.6", 10, 18, 9, 58, 0},
+    {"shunde2", "2.6.6fork-b7", 10, 11, 8, 1660, 0},
+    {"gdut", "gdut-1", 12, 13, 12, 7031, 0},
+    {"zzu", "zzu-1", 14, 13, 12, 9246, 0},
+    {"whut", "whut-1", 12, 97, 76, 17086, 4213},
+    {"yuehai", "yuehai-p6", 23, 148, 131, 15866, 0},
+    {"bloomsbury", "bloomsbury-p6", 12, 1006, 42, 732, 0},
+    {"tai-tam-tuk", "5", 8, 0, 0, 336, 0},
 };
 
 void require(bool condition, const char* message) {
@@ -64,7 +67,68 @@ void check_group(const SignGroupData& group) {
     }
 }
 
+void check_props(const PropPack& pack, const ExpectedMap& map) {
+    std::size_t instances = 0, trees = 0;
+    auto geometry = [](const auto& vertices, const auto& indices) {
+        require(!vertices.empty() && !indices.empty() && indices.size() % 3 == 0, "incomplete prop mesh");
+        require(std::all_of(vertices.begin(), vertices.end(), [](float f){ return std::isfinite(f); }),
+                "non-finite prop vertex");
+        require(*std::max_element(indices.begin(), indices.end()) < vertices.size() / 11, "invalid prop index");
+    };
+    for (const auto& p : pack.prototypes) {
+        geometry(p.vertices, p.indices);
+        const bool avenue = (p.flags & PropPrototypeData::kFlagIsAvenue) != 0;
+        if (avenue) {
+            geometry(p.far_vertices, p.far_indices);
+            require(p.far_indices.size() < p.indices.size(), "missing simplified canopy");
+            trees += p.instances.size();
+        }
+        for (const auto& inst : p.instances) {
+            require(std::isfinite(inst.x) && std::isfinite(inst.y) && std::isfinite(inst.z) &&
+                    std::isfinite(inst.yaw) && inst.scale > 0 && inst.tint > 0, "invalid prop transform");
+            require(!avenue || inst.flag == 5, "incorrect avenue culling");
+        }
+        instances += p.instances.size();
+    }
+    require(instances == map.instances && trees == map.avenue_trees, "wrong roadside instance counts");
+}
+
+void check_spray(MapWorldQuery& world) {
+    const auto& start = world.spawns().at(0);
+    Rider rider{};
+    rider.position = {start.x, world.ride_elevation(start.x, start.z), start.z};
+    rider.has_terrain_contact = true;
+    rider.terrain_contact.pitch = .4;
+    rider.speed = 12.;
+    TireEffectsState effects;
+    effects.step(.05, rider, world, true);
+    const auto& particles = effects.active_particles();
+    require(particles.size() == 6, "expected three particles per wheel");
+    for (std::size_t i = 0; i < particles.size(); ++i) {
+        const double x = start.x + (i < 3 ? -.62 : .65) * std::cos(.4);
+        require(std::abs(particles[i].pos[0] - x) < .0001, "spray detached from pitched wheel");
+        require(particles[i].style[0] == 2 || particles[i].style[0] == 4, "dry particle on wet road");
+    }
+    effects.step(.01, rider, world, true, true);
+    rider.terrain_contact.front = rider.terrain_contact.rear = false;
+    effects.step(.01, rider, world, true);
+    require(particles.empty(), "stale spray after reduced motion or airborne emission");
+}
+
 void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
+    check_props(load_prop_pack((root / map.id / "props.fzpr").string()), map);
+    MapWorldQuery world((root / map.id / "world.fzwq").string());
+    if (world.campus() == "whut") check_spray(world);
+    const auto scene = load_mesh_pack((root / map.id / "scene.fzmesh").string());
+    const auto* puddles = scene.find("rain_puddles");
+    // environment.js emits 12 sectors, each with one wet triangle and two rim triangles.
+    require(puddles && puddles->material_id == 12 && puddles->index_count == world.puddles().size() * 108,
+            "missing rain puddle surfaces");
+    for (std::size_t i = 0; i < world.puddles().size(); ++i) {
+        const auto& site = world.puddles()[i];
+        const auto* center = &puddles->vertices[puddles->indices[i * 108] * 11];
+        require(center[0] == float(site.x) && center[2] == float(site.z), "puddle detached from wet contact area");
+    }
     const auto sites = roadside_landmarks(map.id, map.revision);
     require(sites.size() == map.sites && roadside_landmarks(map.id).data() == sites.data(), "missing sites");
     require(roadside_landmarks(map.id, "unknown").empty(), "wrong map revision accepted");
@@ -94,7 +158,9 @@ void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
                 std::abs(v[2] - 86.746) < .0001 && v[5] < -.99, "junction sign moved");
         require(v[6] == 1 && std::abs(v[11] - 23.0 / 255) < 1e-6, "junction sign palette changed");
     }
-    std::cout << map.id << " sites=" << sites.size() << " faces=" << faces << " layers=" << layers << '\n';
+    std::cout << map.id << " sites=" << sites.size() << " faces=" << faces << " layers=" << layers
+              << " props=" << map.instances << " avenue=" << map.avenue_trees
+              << " puddles=" << world.puddles().size() << '\n';
 }
 
 } // namespace

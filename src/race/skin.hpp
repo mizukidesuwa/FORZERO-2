@@ -31,10 +31,15 @@ public:
     void select(std::string_view id);
     SkinPtr preview() const { return original_ ? pinned_ : trying_ ? candidate_ : active_; }
     SkinPtr active() const { return active_; }
+    bool frozen() const { return frozen_; }
+    int angle() const { return angle_; }
+    std::filesystem::path sheet_path(bool trail) const;
+    void sheet_result(bool ok);
     void cancel() {
         trying_ = original_ = locking_ = false;
         candidate_.reset(); pinned_.reset(); locked_.clear();
         confirm_ = {}; message_.clear();
+        frozen_=false; angle_=-1;
     }
 
 private:
@@ -43,6 +48,8 @@ private:
     SkinPtr active_, candidate_, pinned_;
     std::vector<std::string> locked_;
     bool trying_ = false, original_ = false, locking_ = false;
+    bool frozen_=false;
+    int angle_=-1;
     std::chrono::steady_clock::time_point confirm_{};
     std::string message_;
     void save(SkinPtr skin, bool remove = false);

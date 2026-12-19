@@ -20,7 +20,17 @@ double turn(double a,double b,double t) {
 Frame capture(double ms,const Rider& r,double scene,double traffic,double brake) {
     return {ms,scene,traffic,r.position,r.heading,r.speed,r.steering,r.travel,r.lean,
             r.has_terrain_contact?r.terrain_contact.pitch:0.,r.stand,r.tuck,r.pedal_phase,
-            r.suspension.front.travel,r.suspension.rear.travel,brake,r.yaw_rate,r.slide_angle};
+            r.suspension.front.travel,r.suspension.rear.travel,brake,r.yaw_rate,r.slide_angle,false,r.foot_step};
+}
+
+void apply_motion(Frame& f,const GhostMotion& m) {
+    f.lean=m.lean; f.pitch=m.pitch; f.stand=m.stand; f.tuck=m.tuck;
+    f.pedal=m.pedal; f.front=m.front; f.rear=m.rear; f.foot=m.foot;
+}
+
+GhostPose as_ghost(const Frame& g,VehicleId vehicle) {
+    return {g.position,g.heading,g.speed,g.travel,g.steering,vehicle,
+            {g.lean,g.pitch,g.stand,g.tuck,g.pedal,g.front,g.rear,g.foot}};
 }
 
 void pose(Rider& r,VehicleId vehicle,const Frame& f) {
@@ -36,6 +46,7 @@ void pose(Rider& r,VehicleId vehicle,const Frame& f) {
     r.stand=f.stand;
     r.tuck=f.tuck;
     r.pedal_phase=f.pedal;
+    r.foot_step=f.foot;
     r.has_suspension=true;
     r.suspension.front.travel=f.front;
     r.suspension.rear.travel=f.rear;
@@ -79,6 +90,7 @@ PlaybackTrack reference(const RunRecord& pb, const CustomRoute& route, MapWorldQ
         f.speed=s.speed;
         f.travel=s.travel;
         f.steering=s.steering;
+        apply_motion(f,s.motion);
         f.disconnected=!result.frames.empty() && jump(result.frames.back(),f);
         result.frames.push_back(f);
     }
@@ -106,7 +118,7 @@ PlaybackFrame PlaybackTrack::at(double ms) const {
             turn(a.heading,b.heading,t),lerp(a.speed,b.speed),lerp(a.steering,b.steering),lerp(a.travel,b.travel),
             lerp(a.lean,b.lean),lerp(a.pitch,b.pitch),lerp(a.stand,b.stand),lerp(a.tuck,b.tuck),
             turn(a.pedal,b.pedal,t),lerp(a.front,b.front),lerp(a.rear,b.rear),lerp(a.brake_pitch,b.brake_pitch),
-            lerp(a.yaw,b.yaw),lerp(a.slide,b.slide)};
+            lerp(a.yaw,b.yaw),lerp(a.slide,b.slide),false,lerp(a.foot,b.foot)};
 }
 
 void Playback::bind(const std::string& root,const MapWorldQuery& world) {
@@ -134,7 +146,7 @@ double Playback::clip_duration() const {
 void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
                       const TimeTrialSession& trial,const ActivitySession& event,MapWorldQuery& world,
                       const std::string& paint,WeatherKind weather,double brake,const TrafficSystem* traffic,
-                      SkinPtr skin,const RivalPose* peer,BikeStyle look,const BikeParts& parts) {
+                      SkinPtr skin,const RivalPose* peer,BikeStyle look,const BikeParts& parts,std::span<const RivalPose> peers) {
     if (active() || !(dt>0) || !std::isfinite(dt)) return;
     if (campus_!=world.campus() || revision_!=world.map_revision()) bind(trial.save_root(),world);
     auto init=[&](PlaybackRecord& out) {
@@ -187,8 +199,8 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
     if (kind!=recording_ || ms<last_ms_ || terminal_) {
         init(attempt_);
         recording_=kind;
-        missing_peer_=false;
-        last_peer_.reset();
+        missing_={};
+        last_peer_={};
         interval_=112;
         if (delivery) {
             attempt_.title=event.target() ? std::string(event.target()->name) : "定点闪送";
@@ -196,7 +208,7 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
         } else {
             attempt_.title=trial.active_route().name;
             attempt_.finish="已完赛";
-            if (const auto& old=trial.pb_record(); !peer && old && old->vehicle==r.vehicle && !trial.last_was_new_pb()) {
+            if (const auto& old=trial.pb_record(); !trial.team() && !peer && peers.empty() && old && old->vehicle==r.vehicle && !trial.last_was_new_pb()) {
                 attempt_.reference=reference(*old,trial.active_route(),world);
                 if (attempt_.reference.frames.empty())
                     warning_="旧成绩 "+elapsed(old->time_ms)+"，缺少匹配的地图或轨迹，未叠加影子。";
@@ -206,33 +218,53 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
     }
     last_ms_=ms;
     terminal_=finished;
-    // A network participant may first become visible after the start. Never
-    // bridge a missing interval, or stitch a different rider onto their track.
-    if (!delivery && peer && attempt_.peer.empty() && attempt_.reference.frames.empty())
-        attempt_.peer=peer->name.empty()?"对手":peer->name;
-    if (!attempt_.peer.empty() && (!peer || (!peer->name.empty() && peer->name!=attempt_.peer))) {
-        auto& ref=attempt_.reference.frames;
-        if (last_peer_ && !ref.empty() && ref.size()<max_frames && ref.back().ms<last_peer_->ms)
-            ref.push_back(*last_peer_);
-        missing_peer_=true;
-    } else if (peer && !attempt_.peer.empty()) {
-        auto& ref=attempt_.reference.frames;
-        Frame f{};
-        f.ms=ms;
-        f.position=peer->position;
-        f.heading=peer->heading;
-        f.speed=peer->speed;
-        f.steering=peer->steering;
-        f.travel=peer->travel;
-        last_peer_=f;
-        if (ref.empty() || (ms>ref.back().ms && (missing_peer_ || finished || ms-ref.back().ms>=interval_))) {
-            f.disconnected=!ref.empty() && (missing_peer_ || jump(ref.back(),f));
-            missing_peer_=false;
-            if (ref.size()>=max_frames) {
+    // Online seats are stable across packet loss and reordering. Offline
+    // rivals use their names instead. Do not bridge a missing interval.
+    if(peers.empty() && peer) peers={peer,1};
+    if(!delivery && attempt_.reference.frames.empty()) {
+        auto& people=attempt_.peers;
+        std::array<const RivalPose*,3> visible{};
+        for(const auto& p:peers) {
+            const std::string_view name=p.name.empty()?std::string_view("对手"):std::string_view(p.name);
+            auto it=std::find_if(people.begin(),people.end(),[&](const PlaybackPeer& person) {
+                return person.seat==p.seat && (p.seat>=0 || person.name==name);
+            });
+            size_t i=size_t(it-people.begin());
+            if(i>=visible.size())continue;
+            if(it==people.end()) {
+                people.push_back({p.seat,std::string(name),p.paint,p.skin,p.vehicle,{}});
+                if(i==0) attempt_.peer=name;
+            }
+            if(p.skin)people[i].skin=p.skin;
+            visible[i]=&p;
+        }
+        for(size_t i=0;i<people.size();++i) {
+            auto& ref=people[i].track.frames;
+            auto& last=last_peer_[i];
+            if(!visible[i]){
+                if(last && !ref.empty() && ref.size()<max_frames && ref.back().ms<last->ms)
+                    ref.push_back(*last);
+                missing_[i]=true;
+                continue;
+            }
+            const auto& p=*visible[i];
+            Frame f{};
+            f.ms=ms;
+            f.position=p.position;
+            f.heading=p.heading;
+            f.speed=p.speed;
+            f.steering=p.steering;
+            f.travel=p.travel;
+            apply_motion(f,p.motion);
+            last=f;
+            if(!ref.empty() && (ms<=ref.back().ms || (!missing_[i] && !finished && ms-ref.back().ms<interval_)))continue;
+            f.disconnected=!ref.empty() && (missing_[i] || jump(ref.back(),f));
+            missing_[i]=false;
+            if(ref.size()>=max_frames) {
                 size_t n=0;
-                for (size_t i=0;i<ref.size();i+=2) {
-                    if (i && ref[i-1].disconnected) ref[i].disconnected=true;
-                    ref[n++]=ref[i];
+                for(size_t j=0;j<ref.size();j+=2) {
+                    if(j && ref[j-1].disconnected)ref[j].disconnected=true;
+                    ref[n++]=ref[j];
                 }
                 ref.resize(n);
             }
@@ -270,7 +302,7 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
 
 JourneyPage Playback::menu() const {
     JourneyPage page{"骑行回放","当前地图的最近记录",warning_};
-    auto add=[&](const PlaybackRecord& rec,const char* name,const char* id) {
+    auto add=[&](const PlaybackRecord& rec,const char* name,const std::string& id) {
         if (rec.main.frames.empty()) return;
         const bool match=rec.revision==revision_;
         std::string details=elapsed(rec.main.duration());
@@ -280,15 +312,18 @@ JourneyPage Playback::menu() const {
             page.rows.push_back({std::string(name)+"  "+rec.title+"\n"+details,{},id,false});
         } else {
             details+=rec.vehicle==VehicleId::Trail?"  摩托车":"  自行车";
-            if (!rec.reference.frames.empty()) details+=rec.peer.empty()?"  可与原最佳对比":"  对手 "+rec.peer;
+            if (!rec.peers.empty()) details+="  "+std::to_string(rec.peers.size())+" 名对手";
+            else if (!rec.reference.frames.empty()) details+="  可与原最佳对比";
             page.rows.push_back({std::string(name)+"  "+rec.title,details,id});
         }
     };
     add(timed_,"计时","timed");
     add(delivery_,"闪送","delivery");
+    for (size_t i=0;i<imported_.size();++i) add(imported_[i],"友人","friend:"+std::to_string(i));
     const bool ready=clip_duration()>=minimum_ms;
     page.rows.push_back({"路边回看",ready ? "最近 "+elapsed(clip_duration()) : "骑行一秒后可用","clip",ready});
-    if (page.rows.size()==1) page.body+="完成计时或定点闪送后，可在这里查看走线。";
+    if (page.rows.size()==1 && page.body.empty()) page.body="完成计时或定点闪送后，可在这里查看走线。";
+    page.rows.push_back({"载入一代友人回放","拖入影子文件或含友人记录的存档备份","",false});
     return page;
 }
 
@@ -307,13 +342,16 @@ bool Playback::open(const std::string& id) {
         current_=&clip_;
     } else {
         const auto* rec=id=="timed"?&timed_:id=="delivery"?&delivery_:nullptr;
+        for(size_t i=0;i<imported_.size();++i)
+            if(id=="friend:"+std::to_string(i)) { rec=&imported_[i]; break; }
         if (!rec || rec->main.frames.empty() || rec->revision!=revision_) return false;
         current_=rec;
     }
     ms_=0;
     rate_=0;
     playing_=true;
-    switched_=map_=false;
+    focus_=0;
+    map_=false;
     roadside_=current_==&clip_;
     refresh();
     return true;
@@ -358,40 +396,58 @@ void Playback::command(PlaybackCommand action) {
         break;
     }
     case C::Rate: rate_=1-rate_; break;
-    case C::Switch: if (comparing()) switched_=!switched_; break;
+    case C::Switch: if (comparing()) focus_=(focus_+1)%(1+std::max(size_t(1),current_->peers.size())); break;
     case C::Map: map_=!map_; break;
     case C::Camera: roadside_=!roadside_; map_=false; break;
     }
     refresh();
 }
 
+const PlaybackTrack& Playback::comparison() const {
+    return current_->peers.empty()?current_->reference:current_->peers.at(focus_?focus_-1:0).track;
+}
+
+const std::string& Playback::peer_name() const {
+    return current_->peers.empty()?current_->peer:current_->peers.at(focus_?focus_-1:0).name;
+}
+
 void Playback::refresh() {
     const auto& a=current_->main;
-    const auto& b=current_->reference;
+    const auto& b=comparison();
     const auto local=a.at(ms_);
     const auto other=b.at(ms_);
     const bool both=comparing() && (current_->peer.empty() || b.covers(ms_));
-    pose(rider_,current_->vehicle,switched_ && both ? other : local);
+    const auto vehicle=current_->peers.empty()?current_->vehicle:current_->peers.at(focus_?focus_-1:0).vehicle;
+    pose(rider_,focus_ && both?vehicle:current_->vehicle,focus_ && both ? other : local);
     scene_=local.scene;
     traffic_=local.traffic;
-    brake_pitch_=switched_ && both?other.brake_pitch:local.brake_pitch;
-    if (both) {
-        const auto& g=switched_ ? local : other;
-        ghost_=GhostPose{g.position,g.heading,g.speed,g.travel,g.steering,current_->vehicle};
-    } else ghost_.reset();
+    brake_pitch_=focus_ && both?other.brake_pitch:local.brake_pitch;
+    if (both) ghost_=focus_?as_ghost(local,current_->vehicle):as_ghost(other,vehicle);
+    else ghost_.reset();
+    opponents_.clear();
+    auto append=[&](const GhostPose& g,const std::string& name,const std::string& paint,SkinPtr skin,int seat){
+        auto& p=opponents_.emplace_back();
+        static_cast<GhostPose&>(p)=g;
+        p.name=name;p.paint=paint;p.skin=skin;p.seat=seat;
+    };
+    if(switched() && !current_->peers.empty())
+        append(*ghost_,"本次",current_->paint,current_->skin,-1);
+    for(const auto& p:current_->peers)
+        if(&p!=selected_peer() && p.track.covers(ms_))
+            append(as_ghost(p.track.at(ms_),p.vehicle),p.name,p.paint,p.skin,p.seat);
     if (roadside_) {
         const int shots=std::max(1,int(std::round(duration_ms()/3800)));
         const double length=duration_ms()/shots;
         const int index=std::min(shots-1,int(ms_/length));
         side_=index%2 ? -1 : 1;
-        pose(anchor_,current_->vehicle,(switched() ? b : a).at((index+.55)*length));
+        pose(anchor_,rider_.vehicle,(switched() ? b : a).at((index+.55)*length));
     }
 }
 
 std::optional<double> Playback::gap_ms() const {
     if (!comparing()) return {};
     const auto& a=current_->main.splits;
-    const auto& b=current_->reference.splits;
+    const auto& b=comparison().splits;
     if (a.empty() || a.size()!=b.size()) return {};
     const auto i=size_t(std::lower_bound(a.begin(),a.end(),ms_)-a.begin());
     if (i>=a.size()) return a.back()-b.back();
@@ -421,7 +477,7 @@ void write_track(std::ostream& out,const PlaybackTrack& t) {
         out<<'['<<f.ms<<','<<f.scene<<','<<f.traffic<<','<<f.position.x<<','<<f.position.y<<','<<f.position.z
            <<','<<f.heading<<','<<f.speed<<','<<f.steering<<','<<f.travel<<','<<f.lean<<','<<f.pitch
            <<','<<f.stand<<','<<f.tuck<<','<<f.pedal<<','<<f.front<<','<<f.rear<<','<<f.brake_pitch
-           <<','<<f.yaw<<','<<f.slide<<','<<int(f.disconnected)<<"]\n";
+           <<','<<f.yaw<<','<<f.slide<<','<<int(f.disconnected)<<','<<f.foot<<"]\n";
     }
 }
 
@@ -431,7 +487,7 @@ J read_line(std::istream& in,size_t limit) {
     return parse_json(line);
 }
 
-PlaybackTrack read_track(std::istream& in) {
+PlaybackTrack read_track(std::istream& in,bool legacy) {
     const auto meta=read_line(in,262144);
     const auto& row=meta.as_array();
     require(!row.empty() && row.size()<16384);
@@ -443,14 +499,14 @@ PlaybackTrack read_track(std::istream& in) {
     for (int i=0;i<n;++i) {
         const auto data=read_line(in,2048);
         const auto& a=data.as_array();
-        require(a.size()==21);
+        require(a.size()==(legacy?21:22));
         auto d=[&](int k) {
             const double x=a[k].as_number();
             require(std::isfinite(x) && std::abs(x)<=1e9);
             return x;
         };
         Frame f{d(0),d(1),d(2),{d(3),d(4),d(5)},d(6),d(7),d(8),d(9),d(10),d(11),d(12),d(13),
-                d(14),d(15),d(16),d(17),d(18),d(19),d(20)!=0};
+                d(14),d(15),d(16),d(17),d(18),d(19),d(20)!=0,legacy?0:d(21)};
         require(f.ms>=0 && (!i || f.ms>track.duration()) && std::abs(f.position.x)<1e6 &&
                 std::abs(f.position.z)<1e6 && std::abs(f.position.y)<1e5 && std::abs(f.speed)<1000);
         track.frames.push_back(f);
@@ -459,6 +515,8 @@ PlaybackTrack read_track(std::istream& in) {
     return track;
 }
 } // namespace
+
+#include "playback_legacy.inl"
 
 void Playback::save(const PlaybackRecord& rec,const char* type) {
     if (root_.empty()) return;
@@ -474,7 +532,8 @@ void Playback::save(const PlaybackRecord& rec,const char* type) {
             parts.arr_val.push_back(J::make_string(rec.parts.slot(i)));
         }
         const auto header=J::make_object({
-            {"version",J::make_number(1)},{"campus",J::make_string(campus_)},{"kind",J::make_string(type)},
+            {"version",J::make_number(2)},{"campus",J::make_string(campus_)},{"kind",J::make_string(type)},
+            {"opponents",J::make_number(rec.peers.size())},
             {"revision",J::make_string(rec.revision)},{"title",J::make_string(rec.title)},
             {"vehicle",J::make_string(vehicle_id_name(rec.vehicle))},{"paint",J::make_string(rec.paint)},
             {"weather",J::make_number(int(rec.weather))},{"peer",J::make_string(rec.peer)},
@@ -483,6 +542,14 @@ void Playback::save(const PlaybackRecord& rec,const char* type) {
         out<<to_json_string(header)<<'\n'<<std::setprecision(17);
         write_track(out,rec.main);
         write_track(out,rec.reference);
+        for(const auto& p:rec.peers) {
+            out<<to_json_string(J::make_object({
+                {"name",J::make_string(p.name)},{"paint",J::make_string(p.paint)},
+                {"vehicle",J::make_string(vehicle_id_name(p.vehicle))},{"seat",J::make_number(p.seat)},
+                {"skin",J::make_string(p.skin?p.skin->json:"")}
+            }))<<'\n';
+            write_track(out,p.track);
+        }
         out.close();
         require(bool(out));
         fs::rename(temp,path);
@@ -498,7 +565,8 @@ void Playback::load(PlaybackRecord& result,const char* type) {
         require(fs::file_size(path)<16*1024*1024);
         std::ifstream in(path,std::ios::binary);
         const auto header=read_line(in,524288);
-        require(header.at("version").as_number()==1 && header.at("campus").as_string()==campus_ &&
+        const auto version=header.at("version").as_number();
+        require((version==1 || version==2) && header.at("campus").as_string()==campus_ &&
                 header.at("kind").as_string()==type);
         PlaybackRecord rec;
         rec.revision=header.at("revision").as_string();
@@ -520,8 +588,29 @@ void Playback::load(PlaybackRecord& result,const char* type) {
         }
         const auto& skin=header.at("skin").as_string();
         if (!skin.empty()) rec.skin=parse_skin(skin);
-        rec.main=read_track(in);
-        rec.reference=read_track(in);
+        rec.main=read_track(in,version==1);
+        rec.reference=read_track(in,version==1);
+        if(version==1 && !rec.peer.empty() && !rec.reference.frames.empty()) {
+            rec.peers.push_back({-1,rec.peer,"classic",{},rec.vehicle,std::move(rec.reference)});
+            rec.reference={};
+        } else if(version==2) {
+            const auto count=header.at("opponents").as_number();
+            require(count>=0 && count<=3 && count==std::floor(count) && (count>0)==!rec.peer.empty());
+            for(int i=0;i<count;++i) {
+                const auto data=read_line(in,524288);
+                auto& p=rec.peers.emplace_back();
+                p.name=data.at("name").as_string();
+                p.paint=data.at("paint").as_string();
+                p.seat=data.at("seat").as_int();
+                const auto& id=data.at("vehicle").as_string();
+                require((id=="bike" || id=="trail") && !p.name.empty() && p.name.size()<4096);
+                p.vehicle=parse_vehicle_id(id);
+                const auto& spec=data.at("skin").as_string();
+                if(!spec.empty())p.skin=parse_skin(spec);
+                p.track=read_track(in,false);
+                require(!p.track.frames.empty() && p.track.duration()<=rec.main.duration());
+            }
+        }
         require(rec.main.frames.size()>=2 && rec.main.frames.front().ms==0 && !rec.main.splits.empty());
         require(in.peek()==std::char_traits<char>::eof());
         if (rec.peer.empty() && !rec.reference.frames.empty())

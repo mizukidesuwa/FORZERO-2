@@ -435,7 +435,7 @@ int run_three_maps_verify(
         auto bundle = loader.take_ready();
         const double read_ms = bundle->read_ms;
         const double decode_ms = bundle->decode_ms;
-        const double upload_ms = renderer.replace_map_meshes(bundle->mesh, false, nullptr, &bundle->signs);
+        const double upload_ms = renderer.replace_map_meshes(bundle->mesh, false, &bundle->props, &bundle->signs);
         active_world = std::move(bundle->world);
         bundle.reset();
         spawn_rider_on_map(rider, camera, params, *active_world, "", stock_parts);
@@ -522,7 +522,7 @@ int run_three_maps_verify(
         const std::size_t before_gpu = renderer.gpu_static_mesh_bytes();
         bool caught = false;
         try {
-            renderer.replace_map_meshes(bundle->mesh, true, nullptr, &bundle->signs);
+            renderer.replace_map_meshes(bundle->mesh, true, &bundle->props, &bundle->signs);
         } catch (const std::exception& e) {
             caught = true;
             std::cout << "[PASS] Recovery #3a (upload-fail rollback): caught \"" << e.what() << "\"\n";
@@ -534,7 +534,7 @@ int run_three_maps_verify(
 
         const double read_ms = bundle->read_ms;
         const double decode_ms = bundle->decode_ms;
-        const double retry_upl = renderer.replace_map_meshes(bundle->mesh, false, nullptr, &bundle->signs);
+        const double retry_upl = renderer.replace_map_meshes(bundle->mesh, false, &bundle->props, &bundle->signs);
         active_world = std::move(bundle->world);
         bundle.reset();
         spawn_rider_on_map(rider, camera, params, *active_world, "", stock_parts);
@@ -1591,7 +1591,7 @@ int run_eight_maps_verify(
             auto bundle = loader.take_ready();
             read_ms = bundle->read_ms;
             decode_ms = bundle->decode_ms;
-            upload_ms = renderer.replace_map_meshes(bundle->mesh, false, nullptr, &bundle->signs);
+            upload_ms = renderer.replace_map_meshes(bundle->mesh, false, &bundle->props, &bundle->signs);
             active_world = std::move(bundle->world);
             bundle.reset();
         }
@@ -2101,7 +2101,8 @@ int main(int argc, char** argv) {
         {
             const auto file=fs::path("assets/maps")/world->campus()/"signs.fzsg";
             const auto signs=fs::is_regular_file(file) ? load_sign_pack(file.string()) : SignPack{};
-            renderer.init(window, shader_dir, meshes, prefer_low_power, present_mode, shadow_cache,&signs);
+            const auto props=load_prop_pack((file.parent_path()/"props.fzpr").string());
+            renderer.init(window, shader_dir, meshes, prefer_low_power, present_mode, shadow_cache,&signs,&props);
         }
         const bool traffic_pack=fs::is_regular_file("assets/traffic/vehicles.fzms");
         StreetMarkers markers;
@@ -2303,6 +2304,8 @@ int main(int argc, char** argv) {
         RideEvents events;
         Journey journey;
         auto& pb=journey.playback;
+        PeerRide online;
+        online.send=[&](int seat,double x,double z){ journey.friends.send_contact(seat,x,z); };
         if (interactive_profile) {
             journey.skins.load(save_dir);
             pb.bind(save_dir,*world);
@@ -2568,7 +2571,7 @@ int main(int argc, char** argv) {
                         auto next_traffic=load_traffic(*bundle->world);
                         BusRide next_bus;
                         next_bus.reset(*bundle->world);
-                        const double upload_ms = renderer.replace_map_meshes(bundle->mesh, false, nullptr, &bundle->signs);
+                        const double upload_ms = renderer.replace_map_meshes(bundle->mesh, false, &bundle->props, &bundle->signs);
                         if (journey.phone.active()) {
                             journey.phone.suspend();
                             if (journey.original_weather) is_rain=*journey.original_weather;
@@ -3000,7 +3003,18 @@ int main(int argc, char** argv) {
                 SDL_free(text);
                 return result;
             };
+            const bool was_online=journey.online_race;
             #include "app/journey_actions.inl"
+            auto& room=journey.friends;
+            const bool chasing=journey.online_race && room.chasing();
+            if (was_online!=journey.online_race) {
+                online.until={};
+                online.draft={};
+                online.leader_seat=-1;
+                rider.rival_drift={};
+                rider.drafting=false;
+                rider.draft_charge=rider.draft_burst=0;
+            }
             auto activate = [&](A action, int index = 0) {
                 auto close_for_action = [&] {
                     dismiss();
@@ -3666,6 +3680,11 @@ int main(int argc, char** argv) {
                         activate(A::PlaybackCommand,int(*command));
                     continue;
                 }
+                if (journey.screen==Journey::PlaybackMenu && ev.type==SDL_EVENT_DROP_FILE && ev.drop.data) {
+                    pb.import_file(fs::path(reinterpret_cast<const char8_t*>(ev.drop.data)),*world);
+                    journey.refresh(budget_context(),rider);
+                    continue;
+                }
                 if (journey.screen==Journey::Skins) {
                     if (ev.type==SDL_EVENT_DROP_FILE && ev.drop.data) {
                         journey.skins.import_file(fs::path(reinterpret_cast<const char8_t*>(ev.drop.data)));
@@ -4135,6 +4154,14 @@ int main(int argc, char** argv) {
                 events.city.clear_destination();
                 events.navigation.stop();
             }
+            if (journey.online_race) {
+                online.poses=room.poses();
+                online.chasing=chasing;
+                online.collision=room.collision();
+                for (auto [seat,impulse]:room.take_contacts())
+                    if (online.collision && time_trial.phase()==TrialPhase::Racing && !room.locked())
+                        online.impulse(rider,seat,impulse,sim_ticks*params.clock.step_ms);
+            } else online.poses={};
             const bool frozen = (!journey.online_race && (paused || modal())) || events.ended() || time_trial.phase()==TrialPhase::Finished;
             if (frozen || modal()) actions.release_all();
             else actions.check_pad_neutral(params);
@@ -4223,17 +4250,17 @@ int main(int argc, char** argv) {
                                      true, *world, params, &traffic, traffic_racing ?
                                      race_traffic_time()+params.clock.physics_step : clock_sec+params.clock.physics_step);
                         } else {
-                            if (time_trial.phase() != TrialPhase::Countdown) {
+                            if (time_trial.phase() != TrialPhase::Countdown && !(chasing && room.locked())) {
                                 const double clock_sec = static_cast<double>(sim_ticks) * params.clock.physics_step;
                                 const double now_ms = static_cast<double>(sim_ticks) * params.clock.step_ms;
                                 auto* pack=time_trial.team()?&events.pack:nullptr;
                                 if (pack) pack->step(rider,*world,params.clock.physics_step,time_trial.next_gate(),&traffic);
-                                else practice.record_pre_step(sim_ticks, clock_sec, now_ms, rider, in, practice_ctx);
+                                else if (!journey.online_race) practice.record_pre_step(sim_ticks, clock_sec, now_ms, rider, in, practice_ctx);
                                 move_cyclist(rider, in, params.clock.physics_step, false, clock_sec, now_ms, weather, ride_mode,
                                      true, *world, params, &traffic, traffic_racing ?
-                                     race_traffic_time()+params.clock.physics_step : clock_sec+params.clock.physics_step,pack);
+                                     race_traffic_time()+params.clock.physics_step : clock_sec+params.clock.physics_step,pack,journey.online_race?&online:nullptr);
                             }
-                            const TrialStepEvent tev = time_trial.step(prev_pos, rider, *world, params.clock.step_ms);
+                            const TrialStepEvent tev = time_trial.step(prev_pos, rider, *world, params.clock.step_ms,chasing);
                             handle_trial_event(tev);
                         }
                         if (free_ride() && events.city.destination) {
@@ -4264,13 +4291,13 @@ int main(int argc, char** argv) {
                                 store_day();
                             }
                         }
-                        if (interactive_profile && !events.bus.active() && story.task()!="courier") {
+                        if (interactive_profile && !chasing && !events.bus.active() && story.task()!="courier") {
                             const double tick_time=(sim_ticks+1)*params.clock.physics_step;
                             const auto& peers=journey.online_race?journey.friends.poses():events.pack.poses();
                             pb.record(params.clock.physics_step,rider,tick_time,traffic_racing?race_traffic_time():tick_time,
                                 time_trial,events.session,*world,paint_id,is_rain?WeatherKind::Rain:dry_weather,
                                 rider_brake_pitch,&traffic,journey.skins.active(),peers.empty()?nullptr:&peers.front(),
-                                profile.look,active_parts_ref());
+                                profile.look,active_parts_ref(),peers);
                         }
                         if (splash && rider.in_puddle) audio.play(SoundSlot::Splash);
                         accumulator -= params.clock.physics_step;
@@ -4300,7 +4327,7 @@ int main(int argc, char** argv) {
             const CameraFrame& cam = pb.active() && pb.roadside()
                 ? camera.roadside(pb.anchor(),shown,pb.side(),*world,aspect)
                 : camera.update(shown,*world,aspect,pb.active()?(pb.playing()?frame_dt:0.):cam_dt,
-                    events.bus.onboard() ? CameraView::Third : active_camera_view,false);
+                    (events.bus.onboard() || pb.active()) ? CameraView::Third : active_camera_view,false);
 
             std::string capture_path;
             if(verify_ride_ui) capture_path=ui_check.capture;
@@ -4338,11 +4365,12 @@ int main(int argc, char** argv) {
             } else if (!in_practice && ghost_enabled) {
                 ghost_opt = time_trial.current_ghost(*world);
             }
-            if (pb.active()) ghost_opt=pb.ghost();
+            if (pb.active()) ghost_opt=pb.data().peer.empty()?pb.ghost():std::nullopt;
             const auto& gs=garage_state;
             const bool library=garage_open && gs.in_library;
             const auto skin=pb.active()?pb.skin():journey.screen==Journey::Skins?journey.skins.preview():journey.skins.active();
             renderer.set_rider_skin(skin);
+            renderer.set_first_person(active_camera_view==CameraView::First && !events.bus.onboard() && !pb.active(),profile.look);
             const BikePaint cur_paint=find_bike_paint(pb.active()?pb.paint_id():gs.styling?gs.pending_paint:
                 library?gs.selection(active_vehicle).paint_id:paint_id);
             if (styles_ready && shown.vehicle==VehicleId::Bike && interactive_profile) {
@@ -4500,14 +4528,29 @@ int main(int argc, char** argv) {
                 hs.playback=pb.active()?&pb:nullptr;
                 hs.skin_page=journey.screen==Journey::Skins;
                 hs.skin_preview=skin.get();
+                hs.skin_studio=&journey.skins;
                 hs.online_race=journey.online_race;
                 hs.advice=time_trial.advice();
                 if (journey.online_race) {
                     hs.result=nullptr;
-                    for (const auto& peer:journey.friends.poses()) hs.peer_points.push_back(peer.position);
+                    hs.room_status=room.hud();
+                    hs.peer_points=room.radar();
+                    if (chasing) {
+                        hs.gates=nullptr;
+                        hs.route_preview=nullptr;
+                        hs.gate_total=0;
+                    } else {
+                        hs.wake=rider.draft_charge;
+                        hs.burst=rider.draft_burst;
+                    }
                 }
-                if (journey.online_race) hs.room_status=journey.friends.hud();
                 hs.toast_text=toast_text;
+                if (room.active() && !journey.open() && !journey.online_race) {
+                    if (garage_open) {
+                        hs.room_status=room.hud();
+                        hs.room_cap=room.cap();
+                    } else if (hs.toast_text.empty() && !modal()) hs.toast_text=room.hud();
+                }
                 hud_verts = build_game_hud(hs, pix_w, pix_h, &nav.buttons);
             } else {
                 nav.invalidate();
@@ -4530,7 +4573,12 @@ int main(int argc, char** argv) {
                 ? (static_cast<double>(sim_ticks) * params.clock.physics_step)
                 : (elapsed_ms * 0.001);
             WakePair wake;
-            const auto street=events.actors(*world,rider,wake,sim_ticks*params.clock.physics_step,journey.friends.poses());
+            const auto street=events.actors(*world,shown,wake,pb.active()?pb.scene_time():sim_ticks*params.clock.physics_step,
+                pb.active()?pb.opponents():journey.friends.poses(),pb.active());
+            if (journey.online_race && online.draft.leader>=0) {
+                const auto p=rider.position;
+                wake={{p.x+.63*std::cos(rider.heading),p.y+.47,p.z+.63*std::sin(rider.heading)},online.draft.rear,true};
+            }
             const auto shuttle=events.bus.vehicle();
             auto traffic_draws=prepare_traffic(pb.active() && pb.traffic()?*pb.traffic():traffic,
                 pb.active()?pb.traffic_time():traffic_racing?race_traffic_time():sim_ticks*params.clock.physics_step,
@@ -4554,12 +4602,12 @@ int main(int argc, char** argv) {
             const FrameGpuStats st = renderer.render_frame(
                 cam, shown, pb.active()?pb.weather():is_rain ? WeatherKind::Rain : dry_weather, pb.active()?pb.scene_time():time_sec, ext_inst.visible ? &ext_inst : nullptr, capture_path, profile_mode,
                 ghost_opt.has_value() ? &(*ghost_opt) : nullptr,
-                pb.active()?nullptr:gate_ptr,
+                pb.active() || chasing?nullptr:gate_ptr,
                 active_gate_idx,
                 ws_mode,
                 hud_verts.empty() ? nullptr : &hud_verts,
                 apply_paint ? cur_paint_rgb : nullptr, pb.active()?nullptr:&tire_effects, pb.active()?nullptr:&wake,
-                pb.active()?pb.brake_pitch():rider_brake_pitch, &traffic_draws,pb.active()?nullptr:&street);
+                pb.active()?pb.brake_pitch():rider_brake_pitch, &traffic_draws,&street);
 
             if (st.rendered) {
                 ++valid_frames;

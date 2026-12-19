@@ -4,10 +4,12 @@ void playback_chart(Canvas& c,const HudState& s,float top,float bottom) {
     const auto& data=player.data();
     c.rect(0,0,c.w,c.h,{.043f,.082f,.139f,1});
     auto lo=data.main.frames.front().position, hi=lo;
-    for (auto t:{&data.main,&data.reference}) for (const auto& f:t->frames) {
+    auto bounds=[&](const PlaybackTrack& track){for(const auto& f:track.frames) {
         lo.x=std::min(lo.x,f.position.x); hi.x=std::max(hi.x,f.position.x);
         lo.z=std::min(lo.z,f.position.z); hi.z=std::max(hi.z,f.position.z);
-    }
+    }};
+    bounds(data.main);bounds(data.reference);
+    for(auto& peer:data.peers)bounds(peer.track);
     const double x0=(lo.x+hi.x)/2,z0=(lo.z+hi.z)/2;
     const double scale=std::min((c.w-80)/std::max(20.,hi.x-lo.x),(bottom-top-66)/std::max(20.,hi.z-lo.z));
     if (scale<=0) return;
@@ -34,6 +36,8 @@ void playback_chart(Canvas& c,const HudState& s,float top,float bottom) {
         }
     };
     trace(data.reference,warning);
+    const Color pale{.89f,.75f,1,.75f};
+    for(const auto& peer:data.peers)trace(peer.track,&peer.track==&player.comparison()?warning:pale);
     trace(data.main,ice);
     for (double split:data.main.splits) {
         const auto p=data.main.at(split).position;
@@ -48,7 +52,9 @@ void playback_chart(Canvas& c,const HudState& s,float top,float bottom) {
         c.box(px-r,py-r,2*r,2*r,color,r);
         c.line(px,py,px+r*std::cos(f.heading),py+r*std::sin(f.heading),3,ink);
     };
-    if (player.ghost()) pin(data.reference,warning,player.switched());
+    for(const auto& peer:data.peers)
+        if(&peer.track!=&player.comparison() && peer.track.covers(player.time_ms())) pin(peer.track,pale,false);
+    if (player.ghost()) pin(player.comparison(),warning,player.switched());
     pin(data.main,ice,!player.switched());
     c.rect(0,0,c.w,top-10,{.043f,.082f,.139f,1});
     c.rect(0,bottom+10,c.w,c.h-bottom-10,{.043f,.082f,.139f,1});
@@ -70,8 +76,8 @@ void draw_playback(Canvas& c,const HudState& s) {
     c.hit(Action::PlaybackCommand,int(P::Exit),x+width-96,12,96,49);
     auto status=p.map()?"走线":p.roadside()?"路边":"跟车";
     if (p.comparing()) {
-        auto ref=rec.peer.empty()?"原最佳":rec.peer;
-        const double speed=rec.main.at(p.time_ms()).speed, other=rec.reference.at(p.time_ms()).speed;
+        auto ref=rec.peer.empty()?"原最佳":p.peer_name();
+        const double speed=rec.main.at(p.time_ms()).speed, other=p.comparison().at(p.time_ms()).speed;
         c.text(l,72,15,"本次",ice,Face::Bold);
         c.text(l+46,72,15,ref,warning,Face::Bold,0,narrow?66:140);
         const auto delta=(speed-other)*3.6;
@@ -88,7 +94,7 @@ void draw_playback(Canvas& c,const HudState& s) {
     c.text(l+inner,y+28,16,format_race_time(p.duration_ms()),dim,Face::Bold,1);
     const auto& marks=rec.main.splits;
     auto reached=std::upper_bound(marks.begin(),marks.end(),p.time_ms()+1e-6)-marks.begin();
-    std::string message=p.switched() ? (rec.peer.empty()?"原最佳":rec.peer) : "本次";
+    std::string message=p.switched() ? (rec.peer.empty()?"原最佳":p.peer_name()) : "本次";
     if (!marks.empty()) message+=p.time_ms()+1e-6>=rec.main.duration()?"  "+rec.finish:
         fmt("  第 %d 段",int(reached)+1-int(marks.front()==0));
     else message=p.playing()?"播放中":p.time_ms()>=p.duration_ms()?"播放结束":"已暂停";

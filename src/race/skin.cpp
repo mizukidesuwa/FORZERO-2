@@ -130,6 +130,15 @@ void SkinStudio::save(SkinPtr skin, bool remove) {
     message_ = remove ? "已删除皮肤" : "已应用并保存";
 }
 
+fs::path SkinStudio::sheet_path(bool trail) const {
+    const auto skin=preview();
+    if (!skin || dir_.empty()) return {};
+    return dir_/"exports"/("skin-"+skin->id+"-"+skin->hash+(trail?"-trail":"-bike")+"-views.png");
+}
+void SkinStudio::sheet_result(bool ok) {
+    message_=ok?"六视图已保存到皮肤库的 exports 文件夹":"无法写入六视图，请检查存档目录";
+}
+
 JourneyPage SkinStudio::page() const {
     auto skin = preview();
     JourneyPage p{"骑手皮肤", std::string(trying_ ? "试穿  " : "已穿戴  ") + (skin ? skin->label : "标准骑手"), message_};
@@ -144,6 +153,12 @@ JourneyPage SkinStudio::page() const {
         for(auto& part:pinned_->geometry->parts)
             p.rows.push_back({part.id,locked(locked_,part.id)?"已锁定":"可以修改","lock:"+part.id});
         return p;
+    }
+    if (skin) {
+        static constexpr const char* views[]{"正面","左侧","右侧","背面","斜后方","脸部特写"};
+        p.rows.push_back({"切换角度",angle_<0?"自动旋转":views[angle_],"angle"});
+        p.rows.push_back({frozen_?"恢复动作":"定格动作",frozen_?"已定格":"固定姿势，方便对照细节","freeze"});
+        p.rows.push_back({"导出六视图","五个全身角度和一张脸部特写","sheet"});
     }
     if(pinned_) {
         if(original_) p.subtitle="原稿  "+skin->label;
@@ -183,7 +198,11 @@ void SkinStudio::select(std::string_view id) {
     try {
         if (id != "delete") confirm_ = {};
         auto skin = preview();
-        if (id=="pin" && skin) {
+        if (id=="angle" && skin) angle_=angle_==5?(frozen_?0:-1):angle_+1;
+        else if (id=="freeze" && skin) {
+            frozen_=!frozen_;
+            if(frozen_ && angle_<0)angle_=0;
+        } else if (id=="pin" && skin) {
             pinned_=skin; locked_.clear(); message_="已保留原稿，可锁定部件后导入新版";
         } else if (id=="release") {
             pinned_.reset(); locked_.clear(); original_=locking_=false; message_.clear();

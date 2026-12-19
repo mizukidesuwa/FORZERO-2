@@ -1,6 +1,7 @@
 #pragma once
 
 #include "race/time_trial.hpp"
+#include "race/skin.hpp"
 
 #include <functional>
 #include <span>
@@ -11,6 +12,9 @@ struct RivalPose : GhostPose {
     std::string name, paint, skill;
     double progress = 0, finished_ms = 0, contact_shake = 0;
     Vec3 side, drift;
+    SkinPtr skin{};
+    int seat=-1;
+    double pose_age_ms=0;
 };
 
 struct RivalDraft {
@@ -25,6 +29,18 @@ struct DraftEffect {
 
 DraftEffect step_draft(RivalDraft& state, const GhostPose& rider, std::span<const RivalPose> peers,
                        double dt, bool eligible, int self = -1);
+// One instance per online round. Identities survive pose reordering and dropout.
+struct PeerRide {
+    RivalDraft draft;
+    int leader_seat=-1;
+    std::array<double,4> until{};
+    std::span<const RivalPose> poses;
+    bool collision=false, chasing=false;
+    std::function<void(int,double,double)> send;
+    DraftEffect player_draft(Rider&,double dt,bool eligible);
+    bool impulse(Rider&,int seat,Vec3 dv,double now_ms);
+    void resolve(Rider&,double& x,double& z,double now_ms,const std::function<bool(double,double)>& may_ride);
+};
 std::optional<RunRecord> rival_benchmark(const CustomRoute& route, VehicleId vehicle);
 std::optional<double> workshop_gold_ms(const CustomRoute&, MapWorldQuery&, VehicleId);
 
