@@ -53,9 +53,9 @@ inline RideAudioTargets ride_audio_targets(const Rider& rider) {
     const double grit = ((front == &gravel) + (rear == &gravel)) / 2.0;
 
     RideAudioTargets targets;
-    // Solo simulation has no draft.charge, which defaults to zero in updateRideAudio.
-    targets.wind_gain = std::pow(std::min(speed / 17.5, 1.15), 1.6) * .11;
-    targets.wind_frequency = 260 + std::min(speed, 20.0) * 68;
+    const double wake = rider.draft_charge;
+    targets.wind_gain = std::pow(std::min(speed / 17.5, 1.15), 1.6) * .11 * (1 + wake * .34);
+    targets.wind_frequency = (260 + std::min(speed, 20.0) * 68) * (1 - wake * .38);
     targets.surface_gain = wheel_noise * (1 + rider.roughness * .36) *
                            ((front ? front->gain : 0) + (rear ? rear->gain : 0)) / 2;
     targets.surface_frequency = (first.frequency + second.frequency +

@@ -213,12 +213,14 @@ void route_library(Canvas &c, const HudState &s) {
     } else
         c.text(x, tools + 29, 15,
                s.workshop_available ? "可在路线工坊绘制自己的路线" : "自由骑行时可以沿途放置检查门", dim);
-    race_button(c, Action::Garage, 0, x, action_y, w * .38f, 54, s.touch_ui ? "进车库" : "车库   Tab");
-    race_button(c, Action::Select, s.route_cursor, x + w * .38f + 9, action_y, w * .62f - 9, 54,
+    const float side = (w - 16) * .29f, start_x = x + 2 * (side + 8);
+    race_button(c, Action::Garage, 0, x, action_y, side, 54, s.touch_ui ? "进车库" : "车库   Tab");
+    race_button(c, Action::Activities, 0, x + side + 8, action_y, side, 54, s.touch_ui ? "更多玩法" : "更多玩法   J");
+    race_button(c, Action::Select, s.route_cursor, start_x, action_y, x + w - start_x, 54,
                 s.touch_ui ? "开始计时" : "开始计时   Enter", true);
     if (wide)
         c.text(pad, c.h - 22, 14,
-               s.touch_ui ? "轻触路线预览，准备好后开始计时" : "↑ ↓ 选择路线      F2 改名      Esc 返回", dim);
+               s.touch_ui ? "轻触配装栏进入车库" : "↑ ↓ 选择路线    Tab 车库    F2 改名    Esc 返回", dim);
     if (!s.confirm_delete && !s.renaming_route)
         return;
     if (c.buttons)
@@ -246,14 +248,14 @@ void trial_result(Canvas &c, const HudState &s) {
     c.box(x, y, w, height, ink, 12);
     c.rect(x + 24, y, 64, 4, ice);
     const auto medal=s.medals ? s.medals->medal(run.time_ms) : string{};
-    const auto heading=string(s.last_new_pb ? "刷新个人最佳" : "计时完成") + (medal.empty() ? "" : "  "+medal);
+    const auto heading=s.team ? fmt("车队赛第 %d 名",s.team_rank) : string(s.last_new_pb ? "刷新个人最佳" : "计时完成") + (medal.empty() ? "" : "  "+medal);
     c.text(x + 24, y + 42, 22, heading, ice, Face::Bold,0,w*.55f);
     c.text(x + w - 24, y + 41, 16, route_title(s.route_name), dim, Face::Bold, 1, w*.45f-52);
     c.text(x + 22, y + 106, 49, format_race_time(run.time_ms), white, Face::Sport, 0, w - 142);
     if (s.last_finish_delta_ms)
         c.text(x + w - 22, y + 101, 18, format_delta_time(*s.last_finish_delta_ms), s.last_new_pb ? ice : warning,
                Face::Bold, 1, 105);
-    c.text(x + 24, y + 142, 16, s.pb_ms ? "个人最佳  " + format_race_time(*s.pb_ms) : "首次完赛", dim);
+    c.text(x + 24, y + 142, 16, s.team_unranked ? "娱乐改装不计榜" : s.team ? fmt("本赛道同档胜场 %d",s.team_wins) : s.pb_ms ? "个人最佳  " + format_race_time(*s.pb_ms) : "首次完赛", dim);
     c.text(x + w - 24, y + 142, 15, fmt("%d 道门", n - first), dim, Face::Body, 1);
     c.rect(x + 24, y + 162, w - 48, 1, hair);
     c.text(x + 25, y + 192, 14, "检查门", dim);

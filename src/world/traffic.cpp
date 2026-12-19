@@ -8,48 +8,7 @@
 
 namespace forzero {
 
-struct TrafficPath {
-    struct Row {
-        double distance;
-        Vec3 point;
-    };
-    std::vector<Row> rows;
-    double length, width;
-
-    Vec3 along(double d) const {
-        d = clamp(d, 0, length);
-        const auto b = std::lower_bound(rows.begin() + 1, rows.end() - 1, d,
-                                        [](const Row& r, double value) { return r.distance < value; });
-        const auto& a = *(b - 1);
-        double t = (d - a.distance) / std::max(.0001, b->distance - a.distance);
-        return {mix(a.point.x, b->point.x, t), mix(a.point.y, b->point.y, t), mix(a.point.z, b->point.z, t)};
-    }
-    Vec3 forward(double d, bool loop = false) const {
-        auto a = along(d - .67 + (loop && d < .67 ? length : 0));
-        auto b = along(d + .67 - (loop && d + .67 > length ? length : 0));
-        double x = b.x - a.x, y = b.y - a.y, z = b.z - a.z;
-        double k = 1 / std::max(1e-8, std::hypot(x, y, z));
-        return {x * k, y * k, z * k};
-    }
-};
-
 static double wrap(double d, double period) { return std::fmod(std::fmod(d, period) + period, period); }
-
-struct TrafficSchedule {
-    struct Row {
-        double time, distance;
-    };
-    std::vector<Row> rows;
-    double period;
-    double duration() const { return rows.back().time; }
-    double distance(double time) const {
-        double t = wrap(time, period);
-        if (t > duration()) return INFINITY;
-        auto b = std::lower_bound(rows.begin() + 1, rows.end() - 1, t, [](Row r, double v) { return r.time < v; });
-        auto a = *(b - 1);
-        return mix(a.distance, b->distance, (t - a.time) / (b->time - a.time));
-    }
-};
 
 double traffic_distance(const TrafficActor& a, double time) {
     return a.schedule ? a.schedule->distance(a.start + a.direction * time)

@@ -9,6 +9,10 @@ import { buildRidingScene } from '../../../FORZERO-6/src/world/scene-builder.js'
 import { getCampusProvider } from '../../../FORZERO-6/src/world/registry.js';
 import { trafficSources } from '../../../FORZERO-6/src/world/geometry.js';
 import { makeTrafficFormation, trafficPosition, trafficSeedFor } from '../../../FORZERO-6/src/world/traffic.js';
+import { shuttleShape } from '../../../FORZERO-6/src/world/school-shuttle.js';
+import { makeCourierBeaconShape } from '../../../FORZERO-6/src/race/courier.js';
+import { makeVenueMarkerShape } from '../../../FORZERO-6/src/render/venue-markers.js';
+import { MAP_VENUE_RULES, VENUE_CATEGORY_META, mapVenuesFor } from '../../../FORZERO-6/src/data/map-venues.js';
 import { Shape, readShapeGeometry } from '../../../FORZERO-6/src/core/shape.js';
 import { emitTrafficChevron } from '../../../FORZERO-6/src/world/assets/index.js';
 import { commuteRules } from '../../../FORZERO-6/src/data/commute.js';
@@ -133,6 +137,13 @@ for (const id of maps) {
   await writeFile(join(baseline,id+'.json'),JSON.stringify(tests));
   console.log(id,sources.length,'sources,',scene.paths.length,'paths,',tests[0].actors.length,'sparse actors');
 }
+// Passenger transport is separate from the ambient formation. Do not rely on
+// the order of campus exports to identify the shuttle or the navigation markers.
+const markers = {shuttle:mesh(shuttleShape()),halfLength:commuteRules.shapes.shuttle.halfL,
+  beacon:mesh(makeCourierBeaconShape()),range:MAP_VENUE_RULES.visibleRange,venues:{}};
+for(const id of maps) markers.venues[id]=mapVenuesFor(id).map(({kind,entry})=>({
+  mesh:mesh(makeVenueMarkerShape(VENUE_CATEGORY_META[kind].color)),x:entry[0],z:entry[1]}));
+await writeFile(join(dest,'markers.json'),JSON.stringify(markers));
 await writeFile(join(dest,'vehicles.fzms'),pack());
 const impacts=[];
 for(const vehicle of ['bike','trail']) for(const kind of Object.keys(commuteRules.shapes).concat(['bus','cab','cone'])) {

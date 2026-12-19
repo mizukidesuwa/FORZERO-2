@@ -133,6 +133,9 @@ int main() try {
     p.laps=3;
     p.traffic=3;
     p.traffic_hints=false;
+    p.team_size=2;
+    p.team_difficulty=3;
+    p.team_wins["bloomsbury:test:r:2:bike:3"]=6;
     int count = 0;
     for (auto v : {VehicleId::Bike, VehicleId::Trail}) {
         BikeParts parts;
@@ -146,12 +149,14 @@ int main() try {
     check(save_player_profile(p, path.string()), "save profile");
     PlayerProfile loaded;
     check(load_player_profile(path.string(), loaded) && loaded.parts == p.parts &&
+              loaded.team_wins==p.team_wins && loaded.team_size==2 && loaded.team_difficulty==3 &&
               loaded.reverse && loaded.laps==3 && loaded.traffic==3 && !loaded.traffic_hints &&
               loaded.trail_parts == p.trail_parts && loaded.paint_id == p.paint_id && loaded.loadouts == p.loadouts,
           "reload profile");
     std::ofstream(path) << R"({"paintId":"white","parts":{"tyres":"race"}})";
     check(load_player_profile(path.string(), loaded) && loaded.parts.tyres == "race" &&
-              loaded.loadouts == default_loadouts() && !loaded.reverse && loaded.laps==1 && loaded.traffic==1 && loaded.traffic_hints,
+              loaded.loadouts == default_loadouts() && loaded.team_wins.empty() && loaded.team_size==3 && loaded.team_difficulty==0 &&
+              !loaded.reverse && loaded.laps==1 && loaded.traffic==1 && loaded.traffic_hints,
           "legacy profile");
     fs::remove(path);
     std::cout << "[PASS] Garage: " << count << " budget checks, preview, PB, 8 slots, profile reload\n";

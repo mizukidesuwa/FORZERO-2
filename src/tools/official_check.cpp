@@ -45,14 +45,18 @@ void check_medals(const MedalTargets& t, const CustomRoute& route) {
 
 // Supply synthetic poses immediately before and after each gate. This tests the
 // timer at the original fractional split times, without simulating a rider.
-void check_clock(const OfficialCourse& course, MapWorldQuery& world, VehicleId vehicle) {
+void check_clock(const OfficialCourse& course, MapWorldQuery& world, VehicleId vehicle, bool team=false) {
     const auto& route = course.route;
     const auto& targets = course.targets(vehicle);
     check_medals(targets, route);
     TimeTrialSession session;
     session.set_save_root("build/official-check");
     session.set_vehicle(vehicle);
-    session.start_route(route, BudgetClass::Open, "day", {}, 0);
+    session.start_route(route, BudgetClass::Open, "day", {}, 0,team);
+    if (team) {
+        session.retry(BudgetClass::Open,"day",{},0);
+        check(session.team() && !session.pb_record(), "team retry loaded solo PB");
+    }
     Rider rider;
     rider.vehicle = vehicle;
     for (std::size_t i = 0; i < route.gates.size(); ++i) {
@@ -72,6 +76,14 @@ void check_clock(const OfficialCourse& course, MapWorldQuery& world, VehicleId v
         rider.position = after;
         const auto event = session.step(before, rider, world, 10);
         check(event.gate_crossed && event.gate_index == static_cast<int>(i), label + " missed");
+    }
+    if (team) {
+        check(!session.pb_record() && !session.last_was_new_pb() && !session.last_finish_delta_ms(), "team changed solo record");
+        RunRecord jump;
+        jump.time_ms=2300;
+        jump.samples={{0,10,0,5},{2300,45,0,8}};
+        auto gap=sample_ghost_at(jump,1000,world), end=sample_ghost_at(jump,2300,world);
+        check(gap && gap->position.x==10 && end && end->position.x==45,"ghost interpolated across a rejoin");
     }
     const auto& run = session.last_record();
     check(run && run->splits_ms.size() == route.gates.size()
@@ -127,6 +139,8 @@ void check_map(const Sample& sample, std::set<std::string>& ids) {
             }
             check_clock(*c, world, VehicleId::Bike);
             check_clock(*c, world, VehicleId::Trail);
+            check_clock(*c, world, VehicleId::Bike, true);
+            check_clock(*c, world, VehicleId::Trail, true);
         }
     }
     check(bases == sample.base_count, sample.campus + " base count");

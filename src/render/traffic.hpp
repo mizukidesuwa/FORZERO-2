@@ -12,5 +12,5 @@ struct TrafficDraw {
     float detail;
 };
 std::vector<TrafficDraw> prepare_traffic(const TrafficSystem&, double time, MapWorldQuery&, const CameraFrame&,
-                                         const Rider&, bool hints = true);
+                                         const Rider&, bool hints = true, const Vec3* shuttle = nullptr, double bus_half_length = 0);
 } // namespace forzero

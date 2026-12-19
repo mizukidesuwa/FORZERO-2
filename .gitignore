@@ -16,6 +16,9 @@ assets/maps/*/workshop.json
 assets/maps/*/official.json
 assets/maps/*/designed.json
 assets/maps/*/signs.fzsg
+assets/maps/*/rivals.fzrv
+assets/maps/*/rejoin.fzsp
+assets/city-map/
 assets/traffic/*.fzms
 assets/traffic/*.json
 saves/

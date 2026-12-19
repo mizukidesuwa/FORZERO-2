@@ -50,6 +50,8 @@ struct PlayerProfile {
     bool ghost_enabled = true;
     int traffic = 1;
     bool traffic_hints = true;
+    int team_size = 3, team_difficulty = 0;
+    std::unordered_map<std::string, int> team_wins;
     bool touch_joystick = false, touch_swapped = false;
     bool audio_muted = false;
     float audio_volume = 1.f;

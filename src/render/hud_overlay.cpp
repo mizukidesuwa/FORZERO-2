@@ -2,6 +2,8 @@
 #include "app/garage.hpp"
 #include "race/official_courses.hpp"
 #include "world/roadside.hpp"
+#include "world/city_map.hpp"
+#include "race/activities.hpp"
 #include "app/route_editor.hpp"
 #include "core/touch_layout.hpp"
 #include "core/sound_slots.hpp"
@@ -54,6 +56,9 @@ string mode(const HudState& s) {
     return s.ride_mode == RideMode::Standard ? "标准" : s.ride_mode == RideMode::Advanced ? "进阶" : "专业";
 }
 string ride(const HudState& s) {
+    if (s.event) return s.event->chase()?"影子追捕":"闪送";
+    if (s.bus && s.bus->active()) return "乘车";
+    if (s.team) return "车队赛";
     if (s.practice_phase != PracticePhase::Off)
         return "区间练习";
     if (s.trial_phase == TrialPhase::Workshop)
@@ -143,6 +148,7 @@ void icon(Canvas& c, Action a, float x, float y, Color col) {
         l(7, 0, -5, 8);
         l(-5, 8, -5, -8);
         break;
+    case Action::CityMapOpen:
     case Action::Maps:
         for (int i = -9; i <= 3; i += 6) {
             float d = i == -3 ? -2.f : 2.f;
@@ -152,6 +158,7 @@ void icon(Canvas& c, Action a, float x, float y, Color col) {
         }
         l(9, -9, 9, 5);
         break;
+    case Action::Activities:
     case Action::Routes:
     case Action::Start:
         l(-7, 10, -7, -9);
@@ -207,7 +214,7 @@ void icon(Canvas& c, Action a, float x, float y, Color col) {
 } // namespace
 
 std::vector<MenuEntry> ride_menu(const HudState& s) {
-    const bool free = s.trial_phase == TrialPhase::FreeRide && s.practice_phase == PracticePhase::Off;
+    const bool free = !s.event && !(s.bus && s.bus->active()) && s.trial_phase == TrialPhase::FreeRide && s.practice_phase == PracticePhase::Off;
     if (s.options_open) {
         std::vector<MenuEntry> rows{{Action::Detail, "仪表信息",
                                      s.detail == 0   ? "自动"
@@ -237,8 +244,16 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
         rows.push_back({Action::Place, "在此放置检查门", "C"});
         rows.push_back({Action::Rewind, "倒回练习", "Z"});
         rows.push_back({Action::Section, "区间练习", "F3"});
+        rows.push_back({Action::Activities, "骑行活动", "J"});
+        rows.push_back({Action::CityMapOpen, "查看大地图", "Y"});
     } else {
-        if (s.trial_phase == TrialPhase::Workshop) {
+        if (s.bus && s.bus->active()) {
+            if (!s.bus->primary().empty()) rows.push_back({Action::BusCommand, s.bus->primary(), "E"});
+        } else if (s.event) {
+            rows.push_back({Action::Retry, "重新开始", "R"});
+            if (s.event->running()) rows.push_back({Action::CityMapOpen, "查看大地图", "Y"});
+            if (s.event->phase()==ActivityPhase::Chasing) rows.push_back({Action::EventRecover, "回到路上", "F"});
+        } else if (s.trial_phase == TrialPhase::Workshop) {
             rows.push_back({Action::Place, "放置检查门", "C"});
             rows.push_back({Action::Undo, "撤销上一道门", "Shift+C"});
             rows.push_back({Action::Start, "保存并挑战", "Enter"});
@@ -304,6 +319,8 @@ void menu(Canvas& c, const HudState& s) {
 #include "render/time_trial_ui.inl"
 #include "render/garage.inl"
 #include "render/route_editor.inl"
+#include "render/city_map_ui.inl"
+#include "render/activity_ui.inl"
 
 void drawer(Canvas& c, const HudState& s) {
     const float w = std::min(c.w, 490.f), edge = w - 30;
@@ -415,6 +432,7 @@ void minimap(Canvas& c, const HudState& s, float x, float y, float size) {
             c.box(u-4,v-4,8,8,ink,4);
             c.box(u-3,v-3,6,6,{1,.81f,.35f,1},3);
         }
+        draw_city_minimap(c,s,cx,cy,r,px,py);
         if (const auto* site=nearest_roadside_landmark(sites,s.position.x,s.position.z)) {
             c.box(x+5,y+size-26,size-10,22,ink,6);
             c.text(cx,y+size-10,13,std::string(site->name),white,Face::Bold,.5f,size-16);
@@ -436,6 +454,27 @@ void minimap(Canvas& c, const HudState& s, float x, float y, float size) {
             if (std::abs(px(p.x) - cx) < r && std::abs(py(p.z) - cy) < r)
                 c.box(px(p.x) - 4, py(p.z) - 4, 8, 8, int(i) == s.gate_index ? warning : ice, 3);
         }
+    if (s.guide_path)
+        for (size_t i=1; i<s.guide_path->size(); ++i) {
+            const auto& a=(*s.guide_path)[i-1];
+            const auto& b=(*s.guide_path)[i];
+            segment(a.x,a.z,b.x,b.z,ice,4);
+        }
+    const auto mark=[&](Vec3 p, float radius, Color col) {
+        const float u=px(p.x)-cx, v=py(p.z)-cy;
+        const float scale=std::max(1.f,std::max(std::abs(u),std::abs(v))/(r-radius));
+        c.box(cx+u/scale-radius,cy+v/scale-radius,2*radius,2*radius,col,radius);
+    };
+    for (auto p : s.peer_points) mark(p,4,warning);
+    if (s.marker) {
+        if (s.event && s.event->chase()) {
+            if (auto ping=s.event->ping()) {
+                const float age=float(ping->age_ms/4200.);
+                mark(*s.marker,8+age*13,{1,.596f,.322f,.5f*(1-age)});
+            }
+        }
+        mark(*s.marker,6,warning);
+    }
     auto tip = [&](float a, float b, Color col) {
         float dx = std::cos(s.heading), dy = std::sin(s.heading);
         return c.point(cx + dx * a - dy * b, cy + dy * a + dx * b, col);
@@ -445,7 +484,7 @@ void minimap(Canvas& c, const HudState& s, float x, float y, float size) {
         c.quad(tip(12 * k, 0, color), tip(-9 * k, 8 * k, color), tip(-5 * k, 0, color), tip(-9 * k, -8 * k, color));
     }
     c.text(x + 10, y + 21, 13, "N", ice, Face::Bold);
-    c.hit(Action::Maps, 0, x, y, size, size);
+    c.hit(Action::CityMapOpen, 0, x, y, size, size);
 }
 
 void touch_controls(Canvas& c, const HudState& s, bool moto) {
@@ -585,9 +624,11 @@ void race_info(Canvas& c, const HudState& s) {
     if (!practice && (s.laps>1 || s.reverse))
         label = string(s.reverse ? "反向  " : "") + (s.laps>1 ? fmt("第 %d 圈，共 %d 圈  ",s.lap,s.laps) : "") +
                 fmt("第 %d 门",s.gate_index-s.first_timed_gate+1);
+    if (s.team && s.laps==1)
+        label=fmt("车队赛    第 %d 门，共 %d 门",s.gate_index-s.first_timed_gate+1,s.gate_total);
     if (finish)
         label = best ? "刷新个人最佳" : practice ? "练习完成" : "完赛";
-    c.text(x + 17, y + 26, 15, label, ice, Face::Bold, 0, w - 145);
+    c.text(x + 17, y + 26, 15, label, ice, Face::Bold, 0, w - (s.team?166:145));
     const auto pb = practice ? stats.best_ms : s.pb_ms;
     if (pb)
         c.text(x + w - 16, y + 26, 14, "PB  " + format_race_time(*pb), dim, Face::Body, 1);
@@ -602,7 +643,12 @@ void race_info(Canvas& c, const HudState& s) {
     if (delta)
         c.text(x + w - 16, y + 61, 19, format_delta_time(*delta), *delta <= 0 ? ice : warning, Face::Bold, 1);
     string note = s.ghost_enabled ? (s.ghost_active ? "影子已启用" : "暂无影子") : "影子已关闭";
-    if (s.ghost_gap_m)
+    if (s.team) {
+        c.text(x+w-17,y+27,16,fmt("第 %d 名，共 %d 人",s.team_rank,s.team_size+1),white,Face::Bold,1);
+        note = s.burst>0 ? fmt("弹弓加速 %.1f 秒",s.burst)
+             : s.wake>=1 ? "侧切加速" : s.wake>0 ? fmt("尾流 %.0f%%",s.wake*100) : "跟车积累尾流";
+        if (s.wake>0) c.rect(x+17,y+99,float(124*s.wake),3,ice);
+    } else if (s.ghost_gap_m)
         note = std::abs(*s.ghost_gap_m)<.05 ? "与影子并排" : fmt("影子间距 %+.1f m", *s.ghost_gap_m);
     if (!practice && s.route_preview && size_t(s.gate_index)<s.route_preview->gate_names.size() &&
         size_t(s.gate_index)<s.route_preview->gates.size()) {
@@ -633,7 +679,11 @@ std::vector<HudVertex> build_game_hud(const HudState& s, int width, int height, 
     if (!s.visible || width <= 0 || height <= 0)
         return {};
     Canvas c(width, height, buttons);
-    if (s.editor)
+    if (s.city_map) draw_city_map(c,s);
+    else if (s.activities) draw_activity_panel(c,s);
+    else if (s.bus && (s.bus->choosing() || (s.bus->active() && !s.menu_open && !s.paused)))
+        draw_bus_ride(c,s);
+    else if (s.editor)
         draw_route_editor(c,s);
     else if (s.routes_open && s.route_preview)
         route_library(c,s);
@@ -646,8 +696,13 @@ std::vector<HudVertex> build_game_hud(const HudState& s, int width, int height, 
     else if (s.result && !s.paused)
         trial_result(c,s);
     else {
-        instruments(c, s);
-        race_info(c, s);
+        if (s.event && !s.event->running()) draw_event_result(c,s);
+        else {
+            instruments(c,s);
+            race_info(c,s);
+            if (s.event || s.navigation) draw_event_status(c,s);
+            if (s.bus && !s.bus->active() && s.bus->nearby(s.position)>=0) draw_bus_prompt(c,s);
+        }
         if (s.paused) {
             c.box(c.w / 2 - 107, c.h / 2 - 28, 214, 56, ink);
             c.text(c.w / 2, c.h / 2 + 7, 18, s.touch_ui ? "轻触继续骑行" : "按 P 继续骑行", white, Face::Bold, .5f);

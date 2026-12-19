@@ -131,7 +131,8 @@ std::optional<GhostPose> sample_ghost_at(
     }
     const auto& a = pts[lo];
     const auto& b = pts[hi];
-    const double f = clamp((clamped_t - a.t_ms) / std::max(1e-5, b.t_ms - a.t_ms), 0.0, 1.0);
+    const double fraction = clamp((clamped_t - a.t_ms) / std::max(1e-5, b.t_ms - a.t_ms), 0.0, 1.0);
+    const double f = pose_jump(a,b) ? (fraction < 1 ? 0. : 1.) : fraction;
     const double d_hdg = std::atan2(std::sin(b.heading - a.heading), std::cos(b.heading - a.heading));
     const double gx = mix(a.x, b.x, f);
     const double gz = mix(a.z, b.z, f);
@@ -434,6 +435,7 @@ std::string TimeTrialSession::record_path_for(
 }
 
 void TimeTrialSession::enter_free_ride() {
+    team_ = false;
     phase_ = TrialPhase::FreeRide;
     workshop_gates_.clear();
     countdown_ticks_ = 0;
@@ -532,12 +534,13 @@ void TimeTrialSession::start_route(
     BudgetClass budget_cls,
     const std::string& weather,
     const BikeParts& parts,
-    int countdown_ticks) {
+    int countdown_ticks, bool team) {
+    team_ = team;
     route_ = route;
     active_budget_ = budget_cls;
     active_weather_ = weather;
     active_parts_ = parts;
-    pb_record_ = load_record_json(record_path_for(route_, active_budget_, active_weather_));
+    pb_record_ = team_ ? std::nullopt : load_record_json(record_path_for(route_, active_budget_, active_weather_));
     begin_attempt(countdown_ticks);
 }
 
@@ -551,7 +554,7 @@ void TimeTrialSession::retry(
     if (budget_cls != active_budget_ || weather != active_weather_) {
         active_budget_ = budget_cls;
         active_weather_ = weather;
-        pb_record_ = load_record_json(record_path_for(route_, active_budget_, active_weather_));
+        pb_record_ = team_ ? std::nullopt : load_record_json(record_path_for(route_, active_budget_, active_weather_));
     }
     begin_attempt(countdown_ticks);
 }
@@ -666,7 +669,7 @@ TrialStepEvent TimeTrialSession::step(
                 if (pb_record_.has_value()) {
                     last_finish_delta_ms_ = hit_ms - pb_record_->time_ms;
                 }
-                if (!pb_record_.has_value() || hit_ms < pb_record_->time_ms) {
+                if (!team_ && (!pb_record_.has_value() || hit_ms < pb_record_->time_ms)) {
                     last_new_pb_ = true;
                     pb_record_ = run;
                     save_record_json(run, record_path_for(route_, active_budget_, active_weather_));

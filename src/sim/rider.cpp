@@ -1,5 +1,6 @@
 #include "sim/rider.hpp"
 
+#include "race/rivals.hpp"
 #include "sim/control_state.hpp"
 #include "sim/wheel_contact.hpp"
 
@@ -29,6 +30,9 @@ void relocate_rider(Rider& rider, const Vec3& position, double heading, const Si
     rider.traffic = {};
     rider.position = position;
     rider.heading = heading;
+    rider.drafting = false;
+    rider.draft_charge = rider.draft_burst = 0;
+    rider.rival_drift = {};
     rider.has_terrain_contact = false;
     rider.has_wheel_materials = false;
     rider.wheel_materials.clear();
@@ -146,7 +150,8 @@ Vec3 move_cyclist(
     WorldQuery& query,
     const SimParams& params,
     const TrafficSystem* traffic,
-    std::optional<double> traffic_clock) {
+    std::optional<double> traffic_clock,
+    RivalRace* rivals) {
     if (traffic && rider.traffic.generation != traffic->generation()) {
         rider.traffic = {};
         rider.traffic.generation = traffic->generation();
@@ -255,7 +260,12 @@ Vec3 move_cyclist(
     const bool wet_steering = (turn_surface == "paved" || (turn_surface == "gravel" && !cycling)) && weather.wetness > 0.0;
     const double wet_grip = wet_steering ? wet_grip_scale(params, bike, weather.grip_scale) : 1.0;
     const double wet_brake = wet ? wet_brake_scale(bike, weather.brake_scale) : 1.0;
-    rider.drafting = false;
+    const bool eligible = rear_loaded && paved && !input.brake && !rider.hazard;
+    const auto wake = rivals ? rivals->player_draft(rider, dt, eligible) : DraftEffect{};
+    if (!rivals) {
+        rider.drafting = false;
+        rider.draft_charge = rider.draft_burst = 0;
+    }
 
     const double hill_acceleration = grade * 9.81;
     if (paved || gravel) {
@@ -289,7 +299,7 @@ Vec3 move_cyclist(
                                     (((paved || gravel) && cycling) ? clamp(-grade * (paved ? 0.92 : 0.55), 0.0, paved ? 0.12 : 0.07) : 0.0);
     rider.downwind_descent = false;
     const double limit = (flat_limit + (rider.vehicle == VehicleId::Trail ? rider.boost_bonus : 0.0)) *
-                         (top_speed_effect + tuck * clamp(-grade * 0.27, 0.0, 0.032)) * rider.skill_limit;
+                         (top_speed_effect + tuck * clamp(-grade * 0.27, 0.0, 0.032)) * wake.limit * rider.skill_limit;
 
     const double steer = steering_axis(input);
     const bool manual = (ride_mode != RideMode::Standard);
@@ -298,7 +308,7 @@ Vec3 move_cyclist(
     const double grass_drag = mix(bike.rolling, bike.grass_rolling, grass_factor);
     const double rolling_drag = (0.48 + std::abs(rider.speed) * 0.047) *
                                 (paved ? bike.rolling : (gravel ? gravel_drag : grass_drag)) *
-                                (1.0 - tuck * 0.36) + rider.regen_drag;
+                                wake.drag * (1.0 - tuck * 0.36) + rider.regen_drag;
     const double engine_drag = (rider.vehicle == VehicleId::Trail && !input.gas && !input.brake)
         ? tr.engine_brake * clamp(rider.speed / 6.0, 0.0, 1.0)
         : 0.0;
@@ -349,7 +359,8 @@ Vec3 move_cyclist(
         const double base_force = rider.sprinting
             ? sprint.force * bike.sprint_force * stand_mul * (gravel ? sp.gravel_sprint_force_scale : 1.0)
             : ground_force;
-        const double force = (rear_loaded ? rider.throttle : 0.0) * base_force * gearing * transmission_force * rider.skill_force * pedal_pulse;
+        const double force = (rear_loaded ? rider.throttle : 0.0) * base_force * gearing * transmission_force *
+                             rider.skill_force * pedal_pulse + rider.throttle * wake.thrust;
         const double gravel_slowdown = cycling
             ? mix(sp.gravel_slowdown_min, sp.gravel_slowdown_max,
                   clamp((bike.grass_slowdown - sp.gravel_grass_slowdown_min) / sp.gravel_grass_slowdown_range, 0.0, 1.0))
@@ -490,6 +501,15 @@ Vec3 move_cyclist(
     const double travel = rider.speed * dt;
     double step_x = cosine * travel - sine * rider.lateral_speed * dt;
     double step_z = sine * travel + cosine * rider.lateral_speed * dt;
+    if (rider.rival_drift.x || rider.rival_drift.z) {
+        auto& drift = rider.rival_drift;
+        step_x += drift.x * dt;
+        step_z += drift.z * dt;
+        const double decay = std::exp(-5 * dt);
+        drift.x *= decay;
+        drift.z *= decay;
+        if (std::hypot(drift.x, drift.z) < .04) drift = {};
+    }
     if (traffic) advance_traffic_impact(rider, step_x, step_z, dt, grounded);
 
     const double target_x = p.x + step_x;
@@ -646,9 +666,13 @@ Vec3 move_cyclist(
         z = p.z;
     }
 
-    if (traffic && collision && !rider.hazard) {
-        traffic->resolve(rider, x, z, traffic_clock.value_or(clock_sec), query, params,
-            [&](double px, double pz) { return movement_at(px, pz, support_at(px, pz)) == "clear"; });
+    if ((traffic || rivals) && collision && !rider.hazard) {
+        const auto clear = [&](double px, double pz) { return movement_at(px, pz, support_at(px, pz)) == "clear"; };
+        const double time = traffic_clock.value_or(clock_sec), before_x = x, before_z = z;
+        const int impacts = rider.traffic.impacts;
+        if (traffic) traffic->resolve(rider, x, z, time, query, params, clear);
+        if (rivals && before_x == x && before_z == z && impacts == rider.traffic.impacts)
+            rivals->resolve(rider, x, z, std::isfinite(time) ? time * 1000 : now_ms, clear);
     }
     const SupportPoint next_support = (x == target_x && z == target_z) ? target_support : support_at(x, z);
     rider.surface_kind = query.surface_kind_at(x, z, exploring, next_support.use_deck);

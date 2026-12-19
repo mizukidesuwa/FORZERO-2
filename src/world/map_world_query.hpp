@@ -61,6 +61,7 @@ public:
     std::size_t file_bytes() const { return file_bytes_; }
     std::uint32_t crc32() const { return crc32_; }
 
+    bool rival_paved(double x, double z, double margin) const { return is_paved(x,z,-margin); }
 private:
     struct Box2D {
         double min_x = 0.0;

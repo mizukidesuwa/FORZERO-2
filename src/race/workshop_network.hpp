@@ -56,6 +56,8 @@ public:
     WorkshopRoute build(const std::vector<std::string>& waypoints) const;
 
 private:
+    friend class ActivitySession;
+    bool matches(const MapWorldQuery& world) const;
     using Index = std::size_t;
     using Path = std::vector<WorkshopSample>;
     struct Edge {
@@ -65,21 +67,23 @@ private:
         Vec3 entry, exit;
         double half_width;
         std::string name;
-        bool elevated;
+        bool elevated, workshop_only;
     };
     std::unordered_map<std::string, Index> nodes_;
+    std::vector<Vec3> points_;
     std::vector<std::vector<Index>> outgoing_;
     std::vector<Edge> edges_;
     std::vector<Path> paths_;
     std::vector<std::string> labels_;
     JsonValue gate_rules_;
     std::vector<WorkshopRamp> ramps_;
-    std::string code_prefix_;
+    std::string code_prefix_, campus_, map_revision_;
     Index max_edges_, max_code_;
     double minimum_, maximum_, gate_inset_, roll_in_, straight_, loop_search_, end_search_;
 
     std::vector<Index> shortest_leg(Index from, Index to, Index previous, Index closing,
-                                    const std::vector<bool>& used) const;
+                                    const std::vector<bool>& used, bool streets_only = false) const;
+    Vec3 edge_point(Index edge, double distance) const;
     void layout(std::vector<Index> sections, WorkshopRoute& route) const;
 };
 

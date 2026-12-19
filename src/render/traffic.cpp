@@ -62,7 +62,7 @@ void cue(std::vector<TrafficDraw>& result, const CameraFrame& camera, const Ride
 } // namespace
 
 std::vector<TrafficDraw> prepare_traffic(const TrafficSystem& traffic, double time, MapWorldQuery& world,
-                                         const CameraFrame& camera, const Rider& rider, bool hints) {
+                                         const CameraFrame& camera, const Rider& rider, bool hints, const Vec3* shuttle, double bus_half_length) {
     std::vector<TrafficDraw> result;
     for (auto& a : traffic.actors()) {
         Range range = a.pedal >= 0 ? cycle : a.schedule ? motor : city;
@@ -72,6 +72,7 @@ std::vector<TrafficDraw> prepare_traffic(const TrafficSystem& traffic, double ti
         double d = std::hypot(p.x - camera.eye.x, p.z - camera.eye.z);
         if (d >= range.draw) continue;
         p.y += traffic_elevation(world, *pose);
+        if (shuttle && std::abs(p.y-shuttle->y)<3 && std::hypot(p.x-shuttle->x,p.z-shuttle->z)<a.half_l+bus_half_length) continue;
         if (!visible(camera, p, a)) continue;
         double heading = std::atan2(pose->forward.z * a.direction, pose->forward.x * a.direction);
         double pitch = traffic.pitch() ? std::atan(world.rider_grade(p, heading)) : 0;

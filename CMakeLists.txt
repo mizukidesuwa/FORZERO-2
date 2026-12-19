@@ -21,6 +21,10 @@ add_library(forzero_sim STATIC
     src/sim/bike_build.cpp
     src/race/time_trial.cpp
     src/race/official_courses.cpp
+    src/race/rivals.cpp
+    src/race/activities.cpp
+    src/world/city_map.cpp
+    src/world/bus_ride.cpp
     src/render/camera.cpp
     src/render/traffic.cpp
     src/world/traffic.cpp
@@ -56,6 +60,9 @@ function(add_content_check name asset)
         set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
 endfunction()
+add_content_check(rivals assets/maps/bloomsbury/rivals.fzrv)
+add_content_check(activities assets/maps/bloomsbury/rejoin.fzsp)
+add_content_check(city_map build/city-map/whut.json)
 add_content_check(traffic build/traffic-reference assets/traffic build/traffic-reference)
 add_content_check(official assets/maps/bloomsbury/official.json)
 add_content_check(official_ride build/official-courses/ride.json)

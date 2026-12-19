@@ -56,6 +56,13 @@ int main(int argc, char** argv) {
         const std::filesystem::path dir(argv[1]);
         std::filesystem::create_directories(dir);
         Rider rider{};
+        rider.speed=12;
+        const auto solo=ride_audio_targets(rider);
+        rider.draft_charge=1;
+        const auto wake=ride_audio_targets(rider);
+        require(std::abs(wake.wind_gain-solo.wind_gain*1.34)<1e-14 &&
+                std::abs(wake.wind_frequency-solo.wind_frequency*.62)<1e-10, "Draft response");
+        rider={};
         AudioEngine audio;
         audio.init(false, dir.string());
         audio.set_use_custom_wavs(false);

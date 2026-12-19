@@ -15,6 +15,10 @@ namespace forzero {
 struct GarageState;
 struct RouteEditor;
 struct MedalTargets;
+struct CityMap;
+class BusRide;
+class ActivitySession;
+struct ActivityProgress;
 
 struct HudVertex {
     float x = 0.0f;
@@ -57,6 +61,8 @@ enum class UiAction {
     Garage,
     Maps,
     Options,
+    Activities, EventTab, EventChoice, EventOption, EventStart, EventRecover,
+    CityMapOpen, CityMapCommand, BusCommand,
     Retry,
     Leave,
     Quit,
@@ -106,6 +112,20 @@ struct MenuEntry {
 };
 
 struct HudState {
+    const CityMap* city_map = nullptr;
+    const BusRide* bus = nullptr;
+    const ActivitySession* event = nullptr;
+    const ActivitySession* navigation = nullptr;
+    std::string destination_name;
+    const ActivityProgress* progress = nullptr;
+    const std::vector<Vec3>* guide_path = nullptr;
+    std::optional<Vec3> marker;
+    std::vector<Vec3> peer_points;
+    bool can_navigate = false, team_unranked = false;
+    bool activities = false, team = false, strong = false;
+    int event_tab = 0, team_size = 3, difficulty = 0, team_rank = 0, team_wins = 0;
+    std::string event_title, event_note;
+    double wake = 0, burst = 0;
     bool menu_open = false;
     bool options_open = false;
     int focus = 0;

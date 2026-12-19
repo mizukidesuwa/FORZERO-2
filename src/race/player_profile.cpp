@@ -152,7 +152,16 @@ bool save_player_profile(const PlayerProfile& p, const std::string& path) {
         << "  \"audioMuted\": " << (p.audio_muted ? "true" : "false") << ",\n"
         << "  \"audioVolume\": " << std::clamp(p.audio_volume, 0.0f, 1.0f) << ",\n"
         << "  \"audioUseCustom\": " << (p.audio_use_custom ? "true" : "false") << ",\n"
-        << "  \"mapPoses\": {\n";
+        << "  \"teamSize\": " << p.team_size << ",\n"
+        << "  \"teamDifficulty\": " << p.team_difficulty << ",\n"
+        << "  \"teamWins\": {";
+    bool first = true;
+    for (const auto& [course, wins] : p.team_wins) {
+        if (!first) ofs << ",";
+        ofs << "\"" << json_escape(course) << "\":" << wins;
+        first = false;
+    }
+    ofs << "},\n  \"mapPoses\": {\n";
     std::size_t idx = 0;
     for (const auto& [campus, pose] : p.map_poses) {
         ofs << "    \"" << json_escape(campus) << "\": {\"pos\": ["
@@ -208,6 +217,11 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
         }
         p.traffic=int(std::clamp(root.number_or("traffic",1),0.,4.));
         p.traffic_hints=root.bool_or("trafficHints",true);
+        p.team_size = int(std::clamp(root.number_or("teamSize",3),1.,3.));
+        p.team_difficulty = int(std::clamp(root.number_or("teamDifficulty",0),0.,3.));
+        if (root.has("teamWins") && root.at("teamWins").is_object())
+            for (auto& [id,n] : root.at("teamWins").as_object())
+                if (n.is_number() && n.as_number()>0 && n.as_number()<1e9) p.team_wins[id] = int(n.as_number());
         p.ghost_enabled = root.bool_or("ghostEnabled", true);
         p.touch_joystick = root.bool_or("touchJoystick", false);
         p.touch_swapped = root.bool_or("touchSwapped", false);

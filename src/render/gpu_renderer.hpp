@@ -21,6 +21,15 @@
 
 namespace forzero {
 
+struct RoadRider : GhostPose {
+    float paint[3]{1.f,.35f,.09f};
+    double pitch = 0, lean = 0;
+};
+struct StreetActors {
+    std::vector<RoadRider> riders;
+    bool hide_player = false;
+};
+
 enum class GpuProfileMode { Off, SingleFence, PerStage };
 enum class PresentModeChoice { Vsync, Immediate, Mailbox };
 enum class WeatherKind { Day, Sunset, Night, Rain };
@@ -155,7 +164,8 @@ public:
         const float* bike_paint_rgb = nullptr,
         const TireEffectsState* tire_effects = nullptr,
         const WakePair* wake = nullptr,
-        double brake_pitch = 0., const std::vector<TrafficDraw>* traffic = nullptr);
+        double brake_pitch = 0., const std::vector<TrafficDraw>* traffic = nullptr,
+        const StreetActors* street = nullptr);
 
     std::string driver_name() const;
     std::string active_present_mode_name() const { return active_present_mode_; }
@@ -328,6 +338,12 @@ private:
 
     RiderLimbsBuilder limbs_builder_;
     RiderLimbsBuilder ghost_limbs_builder_;
+    struct PeerBuffers {
+        SDL_GPUBuffer *vb = nullptr, *ib = nullptr;
+        SDL_GPUTransferBuffer* tb = nullptr;
+        std::uint32_t vc = 0, ic = 0, tc = 0;
+    };
+    PeerBuffers peers_[3]{};
     SDL_GPUBuffer* limb_vb_ = nullptr;
     SDL_GPUBuffer* limb_ib_ = nullptr;
     SDL_GPUTransferBuffer* limb_tb_ = nullptr;

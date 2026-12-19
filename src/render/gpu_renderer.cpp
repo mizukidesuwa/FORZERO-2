@@ -1821,7 +1821,7 @@ FrameGpuStats GpuRenderer::render_frame(
     const float* bike_paint_rgb,
     const TireEffectsState* tire_effects,
     const WakePair* wake,
-    double brake_pitch, const std::vector<TrafficDraw>* traffic) {
+    double brake_pitch, const std::vector<TrafficDraw>* traffic, const StreetActors* street) {
     FrameGpuStats stats{};
     const bool per_stage = (profile_mode == GpuProfileMode::PerStage);
     const WeatherPalette wp = get_weather_palette(weather);
@@ -1943,6 +1943,8 @@ FrameGpuStats GpuRenderer::render_frame(
             if (per_stage) stats.limbs_upload_ms = submit_and_wait_ms(c);
         }
     }
+
+    #include "render/street_riders.inl"
 
     // Ghost rider upload
     const bool ghost_is_trail = (ghost != nullptr && ghost->vehicle == VehicleId::Trail && has_trail_pack_);
@@ -2577,7 +2579,10 @@ FrameGpuStats GpuRenderer::render_frame(
                 const auto& m=traffic_meshes_.at(item.mesh);
                 draw_one(m.vertex_buffer,m.index_buffer,m.index_count,item.model);
             }
-            if (rider_is_trail) {
+            for (const auto& part:peer_parts) draw_one(part.vb,part.ib,part.count,part.model);
+            if (street && street->hide_player) {
+                // The camera follows the passenger.
+            } else if (rider_is_trail) {
                 if (auto it = trail_meshes_.find("trail_frame"); it != trail_meshes_.end()) draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, trail_chassis);
                 draw_one(trail_rider->vertex_buffer, trail_rider->index_buffer, trail_rider->index_count, body_world);
                 if (limb_vb_ && limb_ib_ && !limbs.indices.empty())
@@ -2934,7 +2939,11 @@ FrameGpuStats GpuRenderer::render_frame(
             const float fade[3]{item.opacity,item.detail,0.f};
             draw_dynamic_one(c,pass,bound,m.vertex_buffer,m.index_buffer,m.index_count,13,false,.5f,0,item.model,fade);
         }
-        if (rider_is_trail) {
+        for (const auto& part:peer_parts)
+            draw_dynamic_one(c,pass,bound,part.vb,part.ib,part.count,5,part.cull,.5f,0,part.model,part.paint);
+        if (street && street->hide_player) {
+            // Player and shadow have the same visibility.
+        } else if (rider_is_trail) {
             if (auto it = trail_meshes_.find("trail_frame"); it != trail_meshes_.end()) draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, trail_chassis);
             draw_dynamic_one(c, pass, bound, trail_rider->vertex_buffer, trail_rider->index_buffer,
                              trail_rider->index_count, 5, trail_rider->back_cull, 0.55f, 0.0f, body_world);
@@ -3406,6 +3415,7 @@ void GpuRenderer::shutdown() {
     auto rel_pip = [&](SDL_GPUGraphicsPipeline*& p) { if (p) { SDL_ReleaseGPUGraphicsPipeline(device_, p); p = nullptr; } };
 
     rel_buf(limb_vb_); rel_buf(limb_ib_); rel_tb(limb_tb_);
+    for (auto& b:peers_) { rel_buf(b.vb); rel_buf(b.ib); rel_tb(b.tb); b={}; }
     rel_buf(ghost_limb_vb_); rel_buf(ghost_limb_ib_); rel_tb(ghost_limb_tb_);
     rel_buf(gate_vb_); rel_buf(gate_ib_); rel_tb(gate_tb_);
     rel_buf(hud_vb_); rel_tb(hud_tb_);

@@ -16,6 +16,8 @@
 
 namespace forzero {
 
+class RivalRace;
+
 struct Rider {
     VehicleId vehicle = VehicleId::Bike;
     BikeTuning bike;
@@ -72,6 +74,9 @@ struct Rider {
     std::string last_road_surface = "paved";
     std::optional<std::string> hazard;
     bool drafting = false;
+    double draft_charge = 0, draft_burst = 0;
+    Vec3 rival_drift;
+    int rival_impacts = 0;
     double offroad_time = 0.0;
     double offroad_dist = 0.0;
     double paved_stable_time = 0.0;
@@ -150,7 +155,8 @@ Vec3 move_cyclist(
     WorldQuery& query,
     const SimParams& params,
     const TrafficSystem* traffic = nullptr,
-    std::optional<double> traffic_clock = std::nullopt);
+    std::optional<double> traffic_clock = std::nullopt,
+    RivalRace* rivals = nullptr);
 
 JsonValue serialize_rider_step_json(int tick, double physics_step, const Rider& rider);
 

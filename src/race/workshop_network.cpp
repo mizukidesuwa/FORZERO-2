@@ -242,10 +242,13 @@ WorkshopNetwork::WorkshopNetwork(const JsonValue& data) {
     require(minimum_ > 0 && maximum_ >= minimum_ && maximum_ <= rules.at("maxWorkshopLength").as_number()
             && gate_inset_ >= 0 && max_edges_ > 0 && max_code_ > 0, "limits");
     require(rules.at("schemaVersion").as_number() == 1 && rules.at("codePrefix").as_string() == "R", "R1");
-    code_prefix_ = "R1." + data.at("campus").as_string() + ".n."
+    campus_ = data.at("campus").as_string();
+    map_revision_ = data.string_or("mapRevision", "");
+    code_prefix_ = "R1." + campus_ + ".n."
         + token(data.at("revision").as_string(), count_field(rules, "maxNetworkRevisionLength")) + ".forward.1.";
     for (const auto& [id, location] : data.at("points").as_object()) {
         require(!id.empty() && location.as_array().size() == 2 && nodes_.emplace(id, nodes_.size()).second, id);
+        points_.push_back({location.as_array()[0].as_number(), kRoadY, location.as_array()[1].as_number()});
         labels_.push_back(id);
     }
     for (const auto* key : {"roadNames", "endpoints"}) {
@@ -275,7 +278,7 @@ WorkshopNetwork::WorkshopNetwork(const JsonValue& data) {
                   count_field(item, "pathIndex"), base_index, item.at("start").as_number(),
                   item.at("end").as_number(), item.at("span").as_number(),
                   point(item.at("entry")), point(item.at("exit")), item.at("gateHalfWidth").as_number(),
-                  item.at("name").as_string(), item.bool_or("elevated", false)};
+                  item.at("name").as_string(), item.bool_or("elevated", false), item.bool_or("workshopOnly", false)};
         token(id, max_id);
         require(edge.path < paths_.size() && std::min(edge.start, edge.end) >= 0
                 && std::max(edge.start, edge.end) <= paths_[edge.path].back().distance
@@ -286,10 +289,18 @@ WorkshopNetwork::WorkshopNetwork(const JsonValue& data) {
     require(!edges_.empty(), "empty graph");
 }
 
+Vec3 WorkshopNetwork::edge_point(Index edge, double distance) const {
+    return along(paths_[edges_[edge].path], distance);
+}
+
+bool WorkshopNetwork::matches(const MapWorldQuery& world) const {
+    return campus_ == world.campus() && map_revision_ == world.map_revision();
+}
+
 // world/route-builder.js shortestNetworkLeg. Each incoming directed edge identifies
 // its end node too. The insertion counter reproduces the JS queue's stable ties.
 std::vector<WorkshopNetwork::Index> WorkshopNetwork::shortest_leg(
-    Index from, Index to, Index previous, Index closing, const std::vector<bool>& used) const {
+    Index from, Index to, Index previous, Index closing, const std::vector<bool>& used, bool streets_only) const {
     const Index none = edges_.size();
     using State = std::tuple<double, Index, Index>;
     std::priority_queue<State, std::vector<State>, std::greater<>> queue;
@@ -309,11 +320,16 @@ std::vector<WorkshopNetwork::Index> WorkshopNetwork::shortest_leg(
             std::reverse(leg.begin(), leg.end());
             return leg;
         }
-        for (Index i : outgoing_[node]) {
+        const auto& exits = outgoing_[node];
+        const bool multiple = streets_only
+            ? std::count_if(exits.begin(), exits.end(), [&](Index i) { return !edges_[i].workshop_only; }) > 1
+            : exits.size() > 1;
+        for (Index i : exits) {
             const auto& edge = edges_[i];
+            if (streets_only && edge.workshop_only) continue;
             if (closing != none && edge.to == to && dot(edge.exit, edges_[closing].entry) <= -.92) continue;
             const bool backtrack = prev != none && edge.to == edges_[prev].from;
-            if (backtrack && outgoing_[node].size() > 1) continue;
+            if (backtrack && multiple) continue;
             const double turn = prev == none ? 1 : dot(edges_[prev].exit, edge.entry);
             if (!backtrack && turn <= -.92) continue;
             const double penalty = (used[edge.base] ? 1.35 : 1) + (turn < .2 ? .08 : 0);
