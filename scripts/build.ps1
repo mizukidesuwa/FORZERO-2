@@ -1,6 +1,7 @@
 param(
     [ValidateSet('Release', 'Debug')]
     [string]$Config = 'Release',
+    [switch]$LocalGcc,
     [switch]$Clean
 )
 
@@ -18,6 +19,27 @@ $cmake = Get-Command cmake -ErrorAction SilentlyContinue
 if ($cmake) {
     $ninja = Get-Command ninja -ErrorAction SilentlyContinue
     $genArgs = if ($ninja) { @('-G', 'Ninja') } else { @() }
+    # Some Windows hosts exclude PATH from the DLL search for GCC subprocesses.
+    if ($LocalGcc) {
+        $bin = Split-Path -Parent (Get-Command g++ -CommandType Application -ErrorAction Stop).Source
+        $cc = & (Join-Path $bin 'g++.exe') '-print-prog-name=cc1plus'
+        $local = Join-Path $buildDir 'local-gcc'
+        New-Item -ItemType Directory -Force -Path $local | Out-Null
+        $runtime = 'libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll','libiconv-2.dll','SDL3.dll'
+        foreach ($file in $runtime) {
+            Copy-Item -LiteralPath (Join-Path $bin $file) -Destination $buildDir
+        }
+        foreach ($file in 'cc1plus.exe','collect2.exe','liblto_plugin.dll') {
+            Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $cc) $file) -Destination $local
+        }
+        foreach ($file in 'as.exe','ld.exe','libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll',
+                           'libiconv-2.dll','libgmp-10.dll','libisl-23.dll','libmpc-3.dll','libmpfr-6.dll',
+                           'libintl-8.dll','libzstd.dll','zlib1.dll') {
+            Copy-Item -LiteralPath (Join-Path $bin $file) -Destination $local
+        }
+        $prefix = $local.Replace('\','/')
+        $genArgs += "-DCMAKE_CXX_FLAGS=-B$prefix/"
+    }
     Write-Host "[build] Using CMake ($($cmake.Source))$(if ($ninja) { ' + Ninja' }) [$Config]"
     & $cmake.Source -S $root -B $buildDir @genArgs "-DCMAKE_BUILD_TYPE=$Config" '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
