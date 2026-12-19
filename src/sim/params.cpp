@@ -463,7 +463,7 @@ double grass_slowdown_scale(const SimParams& p, double speed, double distance) {
     return s.shoulder_slowdown_scale * (1.0 + progress * extra);
 }
 
-double wet_grip_scale(const SimParams& p, const BikeTuning& bike, double weather_grip) {
+double wet_grip_scale(const SimParams& p, const TyreGrip& bike, double weather_grip) {
     return mix(weather_grip, 1.0, bike.magic_grip ? p.traction.glue_wet : bike.wet_mitigate);
 }
 
@@ -472,7 +472,7 @@ double wet_brake_scale(const BikeTuning& bike, double weather_brake) {
 }
 
 double bicycle_gravel_speed(const BikeTuning& bike) {
-    if (bike.magic_grip) return bike.road_speed;
+    if (bike.rear_grip_profile().magic_grip) return bike.road_speed;
     const double nominal_road = bike.road_speed / (bike.tyre_road_scale > 0.0 ? bike.tyre_road_scale : 1.0);
     return std::min(bike.road_speed, nominal_road * bike.gravel_ratio);
 }

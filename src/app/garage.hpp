@@ -3,6 +3,8 @@
 #include "app/garage_models.hpp"
 #include "app/garage_style.hpp"
 #include "race/player_profile.hpp"
+#include "race/tuning_io.hpp"
+#include "sim/bike_bench.hpp"
 
 #include <optional>
 
@@ -12,6 +14,7 @@ struct GarageResult {
     std::optional<BikeParts> install;
     std::string toast;
     bool save = false;
+    std::optional<DrivingTuning> tuning{};
 };
 
 // A preview never changes the equipped build. Only a validated GarageResult is
@@ -30,6 +33,9 @@ struct GarageState {
         save,
         rename,
         restore,
+        duplicate, remove, previous_page, next_page,
+        rear_prev, rear_next, front_less, front_more, gear_less, gear_more, reset_setup,
+        test_section, spin_left, spin_right, undo_setup, redo_setup, details,
         part = 100,
         option = 110,
         loadout = 120
@@ -48,12 +54,52 @@ struct GarageState {
     std::optional<BikeParts> best, rival;
     bool in_library = false, naming = false;
     int selected = 0;
+    std::optional<DrivingTuning> draft, best_tuning;
+    std::optional<BikeParts> assembly;
+    std::optional<BikeBenchResult> baseline, tested, original;
+    bool can_test=false, repeat=false, detail=false;
+    std::vector<GarageLoadout> undo, redo;
+    DrivingTuning candidate_tuning(VehicleId v,const DrivingTuning& active) const {
+        if (in_library) return selection(v).tuning;
+        if (pending==personal_best) return best_tuning.value_or(DrivingTuning{});
+        if (pending==stock || pending==opponent) return {};
+        return draft.value_or(active);
+    }
+    static bool mechanics(int code) { return code>=rear_prev && code<=reset_setup; }
+    static void adjust(DrivingTuning& t,const BikeParts& parts,int code,BudgetClass budget) {
+        const int dir=(code==rear_prev || code==front_less || code==gear_less)?-1:1;
+        if (code==rear_prev || code==rear_next) {
+            auto keys=slot_option_keys(0);
+            if (!budget_allows_illegal(budget))
+                std::erase_if(keys,[](const auto& key){return part_is_illegal(key);});
+            keys.insert(keys.begin(),"");
+            auto i=std::find(keys.begin(),keys.end(),t.rear_tyre);
+            const int n=int(keys.size());
+            t.rear_tyre=keys[(int(i-keys.begin())+n+dir)%n];
+        } else if (code==front_less || code==front_more) {
+            const int pct=t.front_brake_share==0 ? (dir>0?60:50) : int(std::lround(t.front_brake_share*100))+dir*5;
+            t.front_brake_share=pct<30 || pct>90 ? 0. : pct/100.;
+        } else if (code==gear_less || code==gear_more) {
+            const double ratio=t.drive_ratio>0?t.drive_ratio:fitted_drive_ratio(parts);
+            t.drive_ratio=std::clamp(std::round((ratio+dir*.04)*100)/100,1.8832,2.3968);
+        } else if (code==reset_setup) {
+            t.rear_tyre.clear(); t.front_brake_share=t.drive_ratio=0;
+        }
+    }
+    int page_first() const { return selected/4*4; }
+    void clear_history() { undo.clear(); redo.clear(); }
+    static void remember(std::vector<GarageLoadout>& history,const GarageLoadout& item) {
+        if (history.size()==40) history.erase(history.begin());
+        history.push_back(item);
+    }
     int pending = -1;
     int preview_slot = -1;
     std::string preview_key, name;
 
     void reset() {
         styling=false;
+        draft.reset();
+        assembly.reset();
         angle=0;
         in_library = naming = false;
         pending = preview_slot = -1;
@@ -114,7 +160,7 @@ struct GarageState {
         if (pending==opponent && rival) return *rival;
         if (pending == personal_best && best)
             return *best;
-        BikeParts result = equipped;
+        BikeParts result = assembly.value_or(equipped);
         if (slot >= 0 && slot < 5 && preview_slot == slot)
             result.slot(slot) = preview_key;
         return result;
@@ -124,14 +170,39 @@ struct GarageState {
                          std::string &paint_id, PlayerProfile &profile) {
         library = &profile.loadouts;
         auto &slots = profile.loadouts.slots(vehicle);
+        if (selected<0 || selected>=int(slots.size())) selected=0;
         auto &chosen = slots[selected];
+        const auto& current=vehicle==VehicleId::Bike?profile.tuning:profile.trail_tuning;
+        auto snapshot=[&](){ return GarageLoadout{"",equipped,paint_id,profile.look,current}; };
+        if (code==spin_left || code==spin_right) {
+            angle=std::remainder(angle+(code==spin_left?-.392699f:.392699f),6.2831853f);
+            return {};
+        }
+        if (code==details) { detail=!detail; return {}; }
+        if (mechanics(code) && vehicle==VehicleId::Bike && !in_library && pending<0) {
+            auto t=draft.value_or(current);
+            adjust(t,preview(vehicle,equipped,row-1),code,budget);
+            draft=t;
+            return {};
+        }
+        if (code==undo_setup || code==redo_setup) {
+            auto& from=code==undo_setup?undo:redo;
+            auto& to=code==undo_setup?redo:undo;
+            if(from.empty()) return {};
+            auto item=from.back();
+            if(!build_cost(vehicle,item.parts,budget,item.tuning).valid) return {{},"请先切换到合适的预算"};
+            from.pop_back(); remember(to,snapshot());
+            if(vehicle==VehicleId::Bike){ paint_id=item.paint_id; profile.look=item.look; }
+            reset();
+            return {item.parts,code==undo_setup?"已撤销改装":"已重做改装",true,item.tuning};
+        }
         if (naming) {
             if (code == cancel) {
                 naming = false;
             } else if (code == confirm) {
                 while (!name.empty() && name.back() == ' ')
                     name.pop_back();
-                chosen.name = name.empty() ? default_loadouts().slots(vehicle)[selected].name : name;
+                if (!name.empty()) chosen.name=name;
                 naming = false;
                 return {{}, "已更新配装名称", true};
             }
@@ -144,14 +215,21 @@ struct GarageState {
             return {};
         }
         if (code >= part && code < part + 5) {
-            reset();
+            if (vehicle!=VehicleId::Bike || in_library || pending>=0) reset();
+            // Party-only items can be inspected but cannot stick to a legal draft.
+            if (assembly && !budget_allows_illegal(budget)) {
+                for (int i=0;i<5;++i)
+                    if (part_is_illegal(assembly->slot(i))) assembly->slot(i)=equipped.slot(i);
+                preview_slot=-1;
+                preview_key.clear();
+            }
             row = code - part + 1;
             return {};
         }
         if (code >= loadout && code < loadout + 4) {
             reset();
             in_library = true;
-            selected = code - loadout;
+            selected = std::min(int(slots.size())-1,page_first()+code-loadout);
             return {};
         }
         if (code==opponent && !rival) return {};
@@ -165,10 +243,32 @@ struct GarageState {
         const int slot = row >= 1 && row <= 5 ? row - 1 : 0;
         if (in_library) {
             if (code == prev || code == next) {
-                selected = (selected + (code == next ? 1 : 3)) % 4;
+                const int n=int(slots.size());
+                selected = (selected + (code == next ? 1 : n-1)) % n;
                 pending = -1;
                 return {};
             }
+            if (code==previous_page || code==next_page) {
+                selected=std::clamp(page_first()+(code==next_page?4:-4),0,int(slots.size())-1);
+                pending=-1;
+                return {};
+            }
+            if (code==duplicate && vehicle==VehicleId::Bike) {
+                auto copy=snapshot();
+                copy.name="我的自行车 "+std::to_string(slots.size()-3);
+                slots.push_back(copy);
+                selected=int(slots.size())-1;
+                pending=-1;
+                return {{},"已将当前整车另存为新方案",true};
+            }
+            if (code==remove && selected>=4) { pending=remove; return {}; }
+            if (code==confirm && pending==remove && selected>=4) {
+                slots.erase(slots.begin()+selected);
+                selected=std::min(selected,int(slots.size())-1);
+                pending=-1;
+                return {{},"已移除收藏",true};
+            }
+            if (code==restore && selected>=4) return {};
             if (code == save || code == restore || code == rename) {
                 pending = code == rename ? -1 : code;
                 if (code == rename) {
@@ -181,6 +281,7 @@ struct GarageState {
                 const bool overwrite = pending == save;
                 if (overwrite) {
                     chosen.parts = equipped;
+                    chosen.tuning = current;
                     if (vehicle == VehicleId::Bike) {
                         chosen.paint_id = paint_id;
                         chosen.look = profile.look;
@@ -201,7 +302,11 @@ struct GarageState {
                 key = keys[code - option];
             } else
                 return {};
-            reset();
+            if (vehicle==VehicleId::Bike) {
+                if (!assembly) assembly=equipped;
+                assembly->slot(slot)=key;
+                pending=-1;
+            } else reset();
             row = slot + 1;
             preview_key = key;
             preview_slot = slot;
@@ -210,23 +315,25 @@ struct GarageState {
         if (code != confirm && code != rebalance)
             return {};
         auto candidate = preview(vehicle, equipped, slot);
-        const auto summary = summarize_budget(vehicle, candidate, budget);
+        const auto setup=candidate_tuning(vehicle,current);
+        const auto summary = build_cost(vehicle,candidate,budget,setup);
         if (!summary.valid) {
             if (summary.illegal)
                 return {{}, "该配装仅限派对组"};
             if (code != rebalance)
                 return {{}, "超出预算 " + std::to_string(summary.over) + " 元"};
-            const auto revised = budget_swap(vehicle, candidate, in_library ? -1 : slot, budget);
-            if (!revised)
+            const auto revised = budget_swap(vehicle, candidate, in_library || pending>=0 ? -1 : slot, budget,setup);
+            if (!revised || !build_cost(vehicle,*revised,budget,setup).valid)
                 return {{}, "没有符合预算的换件方案"};
             candidate = *revised;
         }
+        if (vehicle==VehicleId::Bike) { remember(undo,snapshot()); redo.clear(); }
         if (in_library && vehicle == VehicleId::Bike) {
             if (awards.allowed(chosen.paint_id)) paint_id = chosen.paint_id;
             profile.look = chosen.look;
         }
         reset();
-        return {candidate, "已装上并保存", true};
+        return {candidate, "已装上并保存", true, setup};
     }
 };
 } // namespace forzero

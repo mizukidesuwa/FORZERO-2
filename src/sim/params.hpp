@@ -3,6 +3,7 @@
 #include "core/math.hpp"
 
 #include <array>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -64,7 +65,24 @@ struct SkillTuning {
     double slip_scale = 1.0;
 };
 
-struct BikeTuning {
+// v8 uses the same tyre for both contacts unless a separate rear is fitted.
+struct TyreGrip {
+    double road_grip = 0.0;
+    double high_road_grip_scale = 1.0;
+    double grass_grip = 0.0;
+    double gravel_grip = 0.0;
+    double wet_mitigate = 0.0;
+    double rain_grip = 0.0;
+    double puddle_mitigate = 0.0;
+    bool magic_grip = false;
+};
+
+inline constexpr double kWheelTeethRatio = 2.14;
+inline double gear_ratio_scale(const std::string& gears) {
+    return gears == "short" ? 0.88 : (gears == "long" ? 1.12 : 1.0);
+}
+
+struct BikeTuning : TyreGrip {
     std::string tyres;
     std::string gears;
     std::string brakes;
@@ -80,10 +98,6 @@ struct BikeTuning {
     double gravel_speed = 0.0;
     double force = 0.0;
     double high_force = 0.0;
-    double road_grip = 0.0;
-    double high_road_grip_scale = 1.0;
-    double grass_grip = 0.0;
-    double gravel_grip = 0.0;
     double corner_pace = 0.0;
     double rolling = 0.0;
     double grass_rolling = 0.0;
@@ -99,20 +113,24 @@ struct BikeTuning {
     double sprint_force = 0.0;
     double sprint_drain = 0.0;
     double sprint_recover = 0.0;
-    double wet_mitigate = 0.0;
     double wet_brake_mitigate = 0.0;
-    double rain_grip = 0.0;
     double gravel_ratio = 0.0;
-    double puddle_mitigate = 0.0;
     double landing_stability = 0.0;
     double offroad_recovery_scale = 0.0;
     SkillTuning skill_tuning;
     bool illegal = false;
-    bool magic_grip = false;
     bool rocket_boost = false;
     bool magic_gravity = false;
     bool magic_energy = false;
     bool side_wind = false;
+    std::optional<TyreGrip> rear_tyre;
+    double front_brake_share = 0.0;
+    double drive_ratio = 0.0;
+
+    const TyreGrip& rear_grip_profile() const {
+        if (rear_tyre) return *rear_tyre;
+        return *this;
+    }
 };
 
 struct VehicleHandling {
@@ -478,7 +496,7 @@ struct SimParams {
 
     // Static constants from FORZERO-6/src/data/vehicles.js & traffic.js
     double tyre_radius = 0.347;
-    double wheel_teeth_ratio = 2.14;
+    double wheel_teeth_ratio = kWheelTeethRatio;
     FlyoverClearance flyover_clearance;
     double powered_default_grass_rolling = 2.15;
     double powered_default_grass_slowdown = 3.25;
@@ -525,7 +543,7 @@ SimParams load_sim_params(const std::string& params_json_path);
 
 double uphill_speed_scale(const SimParams& p, double grade, double loss_scale = 1.0);
 double grass_slowdown_scale(const SimParams& p, double speed, double distance);
-double wet_grip_scale(const SimParams& p, const BikeTuning& bike, double weather_grip);
+double wet_grip_scale(const SimParams& p, const TyreGrip& bike, double weather_grip);
 double wet_brake_scale(const BikeTuning& bike, double weather_brake);
 double bicycle_gravel_speed(const BikeTuning& bike);
 

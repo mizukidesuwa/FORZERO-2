@@ -1,6 +1,7 @@
 #include "race/player_profile.hpp"
 
 #include "core/json.hpp"
+#include "race/tuning_io.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -14,14 +15,14 @@ namespace forzero {
 // Same four templates per vehicle as FORZERO-6 src/data/parts.js.
 const GarageLibrary& default_loadouts() {
     static const GarageLibrary library{
-        {{{"深南气动公路", {"race", "long", "stock", "aero", "burst"}, "bay",{1,2,0,3,0}},
+        {{"深南气动公路", {"race", "long", "stock", "aero", "burst"}, "bay",{1,2,0,3,0}},
           {"杜鹃轻量爬坡", {"stock", "short", "power", "agile", "burst"}, "red",{2,1,0,1,0}},
           {"全地形越野瓜车", {"traction", "short", "control", "stock", "endurance"}, "white",{3,1,1,1,1}},
-          {"经典荔园校园", {}, "shared",{0,1,1,2,1}}}},
-        {{{"公路压弯竞技", {"road", "speed", "stiff", "frontDisc", "quickEngage"}},
+          {"经典荔园校园", {}, "shared",{0,1,1,2,1}}},
+        {{"公路压弯竞技", {"road", "speed", "stiff", "frontDisc", "quickEngage"}},
           {"山地攀爬扭矩", {"stock", "climb", "stock", "stock", "longDrive"}},
           {"碎石泥地越野", {"mud", "climb", "soft", "linked", "longDrive"}},
-          {"原厂均衡林道", {}}}}};
+          {"原厂均衡林道", {}}}};
     return library;
 }
 
@@ -80,7 +81,7 @@ void write_library(std::ostream& out, const GarageLibrary& library) {
             out << ",\"parts\":[";
             for (int j = 0; j < 5; ++j)
                 out << (j ? "," : "") << "\"" << json_escape(slot.parts.slot(j)) << "\"";
-            out << "]}";
+            out << "],\"tuning\":" << to_json_string(write_tuning(slot.tuning)) << "}";
         }
         out << "]";
     }
@@ -92,10 +93,13 @@ void read_library(const JsonValue& data, GarageLibrary& library) {
         const auto* list = data.find(vehicle_id_name(vehicle));
         if (!list || !list->is_array()) continue;
         auto& slots = library.slots(vehicle);
-        for (size_t i = 0; i < std::min(slots.size(), list->as_array().size()); ++i) {
+        for (size_t i = 0; i < list->as_array().size(); ++i) {
             const auto& entry = list->as_array()[i];
             if (!entry.is_object()) continue;
-            auto& slot = slots[i];
+            if (i>=4 && vehicle!=VehicleId::Bike) break;
+            if (i>=4) slots.emplace_back();
+            auto& slot = i<4?slots[i]:slots.back();
+            slot.tuning=read_tuning(entry,vehicle);
             auto name = clean_loadout_name(entry.string_or("name", ""));
             if (!name.empty()) slot.name = name;
             if (vehicle == VehicleId::Bike)
@@ -143,10 +147,8 @@ bool save_player_profile(const PlayerProfile& p, const std::string& path) {
         << "\",\"suspension\":\"" << json_escape(p.trail_parts.slot(2))
         << "\",\"brakes\":\"" << json_escape(p.trail_parts.slot(3))
         << "\",\"traction\":\"" << json_escape(p.trail_parts.slot(4)) << "\"},\n"
-        << "  \"tuning\": {\"tyrePressure\":" << clamp(p.tuning.tyre_pressure, -1.0, 1.0)
-        << ",\"brakeBias\":" << clamp(p.tuning.brake_bias, -1.0, 1.0)
-        << ",\"steerResponse\":" << clamp(p.tuning.steer_response, -1.0, 1.0)
-        << ",\"gearTrim\":" << clamp(p.tuning.gear_trim, -1.0, 1.0) << "},\n"
+        << "  \"tuning\": " << to_json_string(write_tuning(p.tuning)) << ",\n"
+        << "  \"trailTuning\": " << to_json_string(write_tuning(p.trail_tuning)) << ",\n"
         << "  \"traffic\": " << p.traffic << ",\n"
         << "  \"trafficHints\": " << (p.traffic_hints ? "true" : "false") << ",\n"
         << "  \"ghostEnabled\": " << (p.ghost_enabled ? "true" : "false") << ",\n"
@@ -212,13 +214,8 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
             p.trail_parts.slot(4) = tj.string_or("traction", "stock");
             p.trail_parts = sanitize_parts(VehicleId::Trail, p.trail_parts);
         }
-        if (root.has("tuning") && root.at("tuning").is_object()) {
-            const auto& tj = root.at("tuning");
-            p.tuning.tyre_pressure = clamp(tj.number_or("tyrePressure", 0.0), -1.0, 1.0);
-            p.tuning.brake_bias = clamp(tj.number_or("brakeBias", 0.0), -1.0, 1.0);
-            p.tuning.steer_response = clamp(tj.number_or("steerResponse", 0.0), -1.0, 1.0);
-            p.tuning.gear_trim = clamp(tj.number_or("gearTrim", 0.0), -1.0, 1.0);
-        }
+        p.tuning=read_tuning(root,VehicleId::Bike);
+        p.trail_tuning=read_tuning(root,VehicleId::Trail,"trailTuning",read_tuning(root,VehicleId::Trail));
         p.traffic=int(std::clamp(root.number_or("traffic",1),0.,4.));
         p.traffic_hints=root.bool_or("trafficHints",true);
         p.team_size = int(std::clamp(root.number_or("teamSize",3),1.,3.));

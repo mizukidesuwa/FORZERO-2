@@ -188,10 +188,13 @@ double axle_braking(
     const double balance = (front_loaded && rear_loaded && mode != RideMode::Standard)
         ? 1.0 - ramp_range(rider.brake, ar.balance_limit, 1.0)
         : 0.0;
-    const double bias = mix(params.suspension_for(rider.vehicle).brake_bias, load, balance);
+    // A rider-selected split fixes the requested torque, not the available
+    // grip. Apply both axle limits even in standard mode, keeping low-speed aid.
+    const bool custom = rider.bike.front_brake_share > 0.0;
+    const double bias = custom ? rider.bike.front_brake_share : mix(params.suspension_for(rider.vehicle).brake_bias, load, balance);
     const double front = brake_at_axle(state.front, demand * bias, front_loaded ? load : 0.0, front_grip, lateral, assist.brake_lock, ar);
     const double rear = brake_at_axle(state.rear, demand * (1.0 - bias), rear_loaded ? (1.0 - load) : 0.0, rear_grip, lateral, assist.brake_lock, ar);
-    return mix(demand, front + rear, assist.grip_blend * clamp(rider.speed / 2.0, 0.0, 1.0));
+    return mix(demand, front + rear, (custom ? 1.0 : assist.grip_blend) * clamp(rider.speed / 2.0, 0.0, 1.0));
 }
 
 void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& params) {
@@ -255,13 +258,14 @@ void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& param
     const double front_use = b.has_suspension ? b.suspension.front.brake_use : 0.0;
     const double rear_use = b.has_suspension ? b.suspension.rear.brake_use : 0.0;
     const double speed_blend = assist.grip_blend * clamp(v / 2.0, 0.0, 1.0);
+    const double brake_blend = b.bike.front_brake_share > 0.0 && s.brake ? clamp(v / 2.0, 0.0, 1.0) : speed_blend;
     const double assisted_lock = clamp((brake_demand * 9.4 / std::max(1.0, s.front) - 0.86) * 1.6, 0.0, 1.0);
-    const double lock = mix(assisted_lock, clamp((std::max(front_use, rear_use) - ar.lock_threshold) * 2.0, 0.0, 1.0), speed_blend);
+    const double lock = mix(assisted_lock, clamp((std::max(front_use, rear_use) - ar.lock_threshold) * 2.0, 0.0, 1.0), brake_blend);
     b.brake_lock = mix(b.brake_lock, lock * assist.brake_lock, blend_rate(21.0, dt));
 
-    const double front_demand = mix(brake_demand * (0.55 + angle * 0.45) + b.brake_lock * 0.16, front_use, speed_blend);
+    const double front_demand = mix(brake_demand * (0.55 + angle * 0.45) + b.brake_lock * 0.16, front_use, brake_blend);
     const double drive_slip = trail_power(b, s.loose, rear_power);
-    const double rear_demand = mix(brake_demand * (0.43 + b.front_load * 0.29), rear_use, speed_blend) + rear_power * 0.62 +
+    const double rear_demand = mix(brake_demand * (0.43 + b.front_load * 0.29), rear_use, brake_blend) + rear_power * 0.62 +
                                b.power_slip + (s.boosting ? 0.19 * std::abs(b.steering) : 0.0);
     const double airborne_grip = s.gravity ? (1.0 - rules.gravity_lift) : 1.0;
     auto capacity = [](double longitudinal) {

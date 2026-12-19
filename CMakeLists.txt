@@ -19,6 +19,7 @@ add_library(forzero_sim STATIC
     src/sim/dynamics.cpp
     src/sim/rider.cpp
     src/sim/bike_build.cpp
+    src/sim/bike_bench.cpp
     src/race/time_trial.cpp
     src/online/friends.cpp
     src/race/playback.cpp
@@ -77,6 +78,8 @@ set(LONDON_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets/maps/bloomsbury")
 if(EXISTS "${LONDON_ASSETS}/world.fzwq" AND EXISTS "${LONDON_ASSETS}/workshop.json")
     add_content_check(friends assets/maps/bloomsbury/official.json)
 endif()
+add_content_check(bike_mechanics baselines/hk-dam-r5/params.json)
+add_content_check(bike_bench baselines/hk-dam-r5/params.json)
 add_content_check(playback assets/maps/bloomsbury/world.fzwq)
 add_content_check(skin tools/skin/example.json)
 if(EXISTS "${LONDON_ASSETS}/official.json")

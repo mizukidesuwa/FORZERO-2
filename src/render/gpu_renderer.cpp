@@ -2667,7 +2667,9 @@ FrameGpuStats GpuRenderer::render_frame(
                 if (auto it = local_bike.find("bike_steering"); it != local_bike.end()) draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, mat4_multiply(root, fork));
                 if (auto it = local_bike.find("bike_fork_lower"); it != local_bike.end()) draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, mat4_multiply(root, fork));
                 if (auto it = local_bike.find("bike_wheel"); it != local_bike.end()) {
-                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)));
+                    const auto rear=local_bike.find("bike_rear_wheel");
+                    const auto& wheel=rear==local_bike.end()?it->second:rear->second;
+                    draw_one(wheel.vertex_buffer, wheel.index_buffer, wheel.index_count, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)));
                     draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)));
                 }
                 if (limb_vb_ && limb_ib_ && !limbs.indices.empty()) draw_one(limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), root);
@@ -3043,7 +3045,9 @@ FrameGpuStats GpuRenderer::render_frame(
             if (auto it = local_bike.find("bike_steering"); it != local_bike.end()) draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(root, fork), player_bike_.empty()?bike_paint_rgb:nullptr);
             if (auto it = local_bike.find("bike_fork_lower"); it != local_bike.end()) draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(root, fork), player_bike_.empty()?bike_paint_rgb:nullptr);
             if (auto it = local_bike.find("bike_wheel"); it != local_bike.end()) {
-                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)));
+                const auto rear=local_bike.find("bike_rear_wheel");
+                const auto& wheel=rear==local_bike.end()?it->second:rear->second;
+                draw_dynamic_one(c, pass, bound, wheel.vertex_buffer, wheel.index_buffer, wheel.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)));
                 draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)));
             }
             if (limb_vb_ && limb_ib_ && !limbs.indices.empty()) draw_dynamic_one(c, pass, bound, limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), 5, false, 0.55f, 0.0f, root);

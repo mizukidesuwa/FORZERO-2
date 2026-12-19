@@ -183,10 +183,38 @@ int main() try {
         fs::temp_directory_path() /
         ("forzero-garage-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
     p.look={2,1,1,2,1};
+    p.tuning={-.25,.25,0,.75,"race",.45,2.3968};
+    p.trail_tuning={.25,-.50,.75,-.75};
+    GarageState lab;
+    int lab_row=1;
+    auto command=[&](int code) {
+        return lab.command(code,VehicleId::Bike,lab_row,p.parts,BudgetClass::Open,p.paint_id,p);
+    };
+    using G=GarageState;
+    command(G::library_page);
+    for(int i=0;i<6;i++) {
+        p.tuning.front_brake_share=.35+i*.05;
+        command(G::duplicate);
+        check(lab.selected==i+4 && lab.selection(VehicleId::Bike).tuning==p.tuning, "save new bike");
+    }
+    command(G::previous_page);
+    command(G::loadout+1);
+    check(lab.selected==5,"select another page");
+    command(G::remove);
+    check(command(G::confirm).save && p.loadouts.bike.size()==9,"confirmed collection removal");
+    command(G::cancel);
+    command(G::part);
+    command(G::option+2);
+    command(G::part+1);
+    command(G::option+1);
+    const auto staged=lab.preview(VehicleId::Bike,p.parts,1);
+    check(staged.tyres=="traction" && staged.gears=="short" && p.parts!=staged,"preview multiple parts");
+    command(G::cancel);
+    check(lab.preview(VehicleId::Bike,p.parts,1)==p.parts,"cancel staged build");
     check(save_player_profile(p, path.string()), "save profile");
     PlayerProfile loaded;
     check(load_player_profile(path.string(), loaded) && loaded.parts == p.parts && loaded.look==p.look &&
-              loaded.team_wins==p.team_wins && loaded.team_size==2 && loaded.team_difficulty==3 &&
+              loaded.tuning==p.tuning && loaded.trail_tuning==p.trail_tuning && loaded.team_wins==p.team_wins && loaded.team_size==2 && loaded.team_difficulty==3 &&
               loaded.reverse && loaded.laps==3 && loaded.traffic==3 && !loaded.traffic_hints &&
               loaded.trail_parts == p.trail_parts && loaded.paint_id == p.paint_id && loaded.loadouts == p.loadouts,
           "reload profile");
@@ -195,6 +223,22 @@ int main() try {
               loaded.look==BikeStyle{} && loaded.loadouts == default_loadouts() && loaded.team_wins.empty() && loaded.team_size==3 && loaded.team_difficulty==0 &&
               !loaded.reverse && loaded.laps==1 && loaded.traffic==1 && loaded.traffic_hints,
           "legacy profile");
+    std::ofstream(path) << R"({"tuning":{"gearTrim":0.25}})";
+    check(load_player_profile(path.string(),loaded) && loaded.tuning.gear_trim==.25 &&
+          loaded.trail_tuning==loaded.tuning,"legacy shared tuning");
+    RunRecord rec;
+    rec.parts=staged;
+    rec.tuning=p.tuning;
+    rec.campus="test";
+    rec.route_id="test";
+    rec.budget_class="open";
+    rec.weather="day";
+    rec.time_ms=5200;
+    rec.samples={{0,0,0,0,0,0,0,0},{5200,5,0,0,0,0,0,0}};
+    rec.splits_ms={5200};
+    check(save_record_json(rec,path.string()),"write PB with setup");
+    auto saved=load_record_json(path.string());
+    check(saved && saved->tuning==rec.tuning && saved->parts==rec.parts,"PB setup");
     fs::remove(path);
     std::cout << "[PASS] Garage: " << count << " budget checks, preview, PB, 8 slots, profile reload\n";
     return 0;

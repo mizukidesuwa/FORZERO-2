@@ -56,6 +56,9 @@ struct DrivingTuning {
     double brake_bias = 0.0;     // [-1, +1]
     double steer_response = 0.0; // [-1, +1]
     double gear_trim = 0.0;      // [-1, +1]
+    std::string rear_tyre = ""; // Empty follows BikeParts::tyres.
+    double front_brake_share = 0.0; // Zero keeps v8, otherwise [0.3, 0.9].
+    double drive_ratio = 0.0; // Zero uses the fitted gear set.
 
     double& param(int index);
     double param(int index) const;
@@ -85,7 +88,9 @@ BikeParts sanitize_bike_parts(const BikeParts& parts);
 BikeParts sanitize_parts(VehicleId vehicle, const BikeParts& parts);
 BudgetSummary summarize_budget(const BikeParts& parts, BudgetClass cls);
 BudgetSummary summarize_budget(VehicleId vehicle, const BikeParts& parts, BudgetClass cls);
-std::optional<BikeParts> budget_swap(VehicleId vehicle, const BikeParts& parts, int keep, BudgetClass cls);
+BudgetSummary summarize_build(const BikeParts& parts, BudgetClass cls, const DrivingTuning& tuning);
+double fitted_drive_ratio(const BikeParts& parts);
+std::optional<BikeParts> budget_swap(VehicleId vehicle, const BikeParts& parts, int keep, BudgetClass cls,const DrivingTuning& tuning = {});
 BikeTuning build_bike(const BikeParts& parts, double landing_stability_cap = 0.3);
 BikeTuning build_vehicle_tuning(VehicleId vehicle, const BikeParts& parts, double landing_stability_cap = 0.3);
 BikeTuning apply_driving_tuning(const BikeTuning& base, const DrivingTuning& tuning);

@@ -1,4 +1,5 @@
 #include "race/playback.hpp"
+#include "race/tuning_io.hpp"
 #include "race/career.hpp"
 #include "online/friends_rules.hpp"
 
@@ -155,7 +156,7 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
                       const TimeTrialSession& trial,const ActivitySession& event,MapWorldQuery& world,
                       const std::string& paint,WeatherKind weather,double brake,const TrafficSystem* traffic,
                       SkinPtr skin,const RivalPose* peer,BikeStyle look,const BikeParts& parts,std::span<const RivalPose> peers,
-                      bool chasing) {
+                      bool chasing,const DrivingTuning& tuning) {
     if (active() || !(dt>0) || !std::isfinite(dt)) return;
     if (campus_!=world.campus() || revision_!=world.map_revision()) bind(trial.save_root(),world);
     auto init=[&](PlaybackRecord& out) {
@@ -166,12 +167,13 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
         out.weather=weather;
         out.skin=skin;
         out.parts=parts;
+        out.tuning=tuning;
         out.look=look;
         if (traffic) out.traffic=std::make_shared<TrafficSystem>(*traffic);
     };
     // ride-clip.js counts motion only. Keep the first upright sample after a crash.
     if (!ring_.empty() && (clip_.vehicle!=r.vehicle || clip_.paint!=paint || clip_.weather!=weather ||
-        clip_.look!=look || clip_.skin!=skin || clip_.parts!=parts ||
+        clip_.look!=look || clip_.skin!=skin || clip_.parts!=parts || clip_.tuning!=tuning ||
         (traffic && clip_.traffic && traffic->generation()!=clip_.traffic->generation() &&
          trial.phase()!=TrialPhase::Finished))) clear_clip();
     if (std::abs(r.speed)>=.12 || r.crash_time>0 ||
@@ -591,7 +593,7 @@ void Playback::save(const PlaybackRecord& rec,const char* type) {
             {"revision",J::make_string(rec.revision)},{"title",J::make_string(rec.title)},
             {"vehicle",J::make_string(vehicle_id_name(rec.vehicle))},{"paint",J::make_string(rec.paint)},
             {"weather",J::make_number(int(rec.weather))},{"peer",J::make_string(rec.peer)},
-            {"look",write_style(rec.look)},{"parts",parts},{"skin",J::make_string(rec.skin ? rec.skin->json:"")}
+            {"tuning",write_tuning(rec.tuning)},{"look",write_style(rec.look)},{"parts",parts},{"skin",J::make_string(rec.skin ? rec.skin->json:"")}
         });
         out<<to_json_string(header)<<'\n'<<std::setprecision(17);
         write_track(out,rec.main);
@@ -635,6 +637,7 @@ void Playback::load(PlaybackRecord& result,const char* type) {
         require(weather>=0 && weather<=3 && weather==std::floor(weather));
         rec.weather=WeatherKind(int(weather));
         rec.look=read_style(header);
+        rec.tuning=read_tuning(header,rec.vehicle);
         const auto& parts=header.at("parts").as_array();
         require(parts.size()==5);
         for (int i=0;i<5;++i) {

@@ -14,8 +14,7 @@ std::vector<SkinViewPoint> project_skin(const RiderSkin& skin,bool trail,double 
     RiderLimbsMesh mesh;
     build_skin_mesh(mesh,skin,pose,steer,trail,0,grip);
     if(vehicle && !face) {
-        // The steering assembly is pivot-relative. Both wheels share one
-        // hub-relative mesh, just as in the real riding pass.
+        // The steering assembly is pivot-relative. Tyre meshes are hub-relative.
         auto append=[&](const char* suffix,const Mat4& placement) {
             const auto* sub=vehicle->find(std::string(trail?"trail_":"bike_")+suffix);
             if(!sub)return;
@@ -29,7 +28,7 @@ std::vector<SkinViewPoint> project_skin(const RiderSkin& skin,bool trail,double 
         append("steering",fork);
         append("fork_lower",fork);
         const double spin=-pose.travel/vehicle->tyre_radius;
-        append("wheel",mat4_placement(vec(vehicle->rear),0,0,spin));
+        append(!trail && vehicle->find("bike_rear_wheel")?"rear_wheel":"wheel",mat4_placement(vec(vehicle->rear),0,0,spin));
         append("wheel",mat4_placement(mat4_transform_point(steer,vec(vehicle->front)),0,turn,spin));
     }
     const float co=float(std::cos(angle)),si=float(std::sin(angle));

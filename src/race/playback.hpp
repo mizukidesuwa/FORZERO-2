@@ -47,6 +47,7 @@ struct PlaybackRecord {
     SkinPtr skin;
     BikeStyle look{};
     BikeParts parts;
+    DrivingTuning tuning{};
     VehicleId vehicle = VehicleId::Bike;
     WeatherKind weather{};
     std::shared_ptr<const TrafficSystem> traffic;
@@ -63,7 +64,7 @@ public:
                 const TimeTrialSession& trial, const ActivitySession& event, MapWorldQuery& world,
                 const std::string& paint="classic", WeatherKind weather={}, double brake_pitch=0,
                 const TrafficSystem* traffic=nullptr,SkinPtr skin={},const RivalPose* peer=nullptr,
-                BikeStyle look={},const BikeParts& parts={},std::span<const RivalPose> peers={},bool chasing=false);
+                BikeStyle look={},const BikeParts& parts={},std::span<const RivalPose> peers={},bool chasing=false,const DrivingTuning& tuning={});
     void finish_chase(int round,int hunter,int me,const std::array<int,4>& results,const std::string& caption={});
     void clear_clip();
     JourneyPage menu() const;
@@ -89,6 +90,7 @@ public:
     const TrafficSystem* traffic() const { return current_->traffic.get(); }
     SkinPtr skin() const { return selected_peer()?selected_peer()->skin:current_->skin; }
     BikeStyle look() const { return current_->look; }
+    const DrivingTuning& tuning() const { return current_->tuning; }
     const BikeParts& parts() const { return current_->parts; }
 
     bool playing() const { return playing_; }

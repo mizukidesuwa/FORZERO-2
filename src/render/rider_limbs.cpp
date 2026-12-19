@@ -14,7 +14,7 @@ constexpr Vec3 kCrank = {-0.062, 0.374, 0.0};
 constexpr double kCrankRadius = 0.158;
 constexpr Vec3 kPedalSize = {0.108, 0.028, 0.106};
 constexpr double kTyreRadius = 0.347;
-constexpr double kWheelTeethRatio = 2.6;
+constexpr double kLegacyVisualRatio = 2.6;
 
 // trailKit sRGB palette from FORZERO-6/src/data/rider-skin-trail.js
 constexpr float kColJersey[3]    = {0x27 / 255.0f, 0x6e / 255.0f, 0xac / 255.0f};
@@ -441,7 +441,7 @@ const RiderLimbsMesh& RiderLimbsBuilder::build(const Rider& rider, const Mat4& s
 
     const double spin = (rider.pedal_phase != 0.0)
         ? rider.pedal_phase
-        : (-rider.travel / kTyreRadius / kWheelTeethRatio);
+        : (-rider.travel / kTyreRadius / kLegacyVisualRatio);
     const bool reversing = (rider.airtime == 0.0) && (rider.speed < -0.05);
     const double reverse_k = (rider.airtime > 0.0) ? 0.0 : clamp(-rider.speed / 0.4, 0.0, 1.0);
     const double foot = std::max(reverse_k, rider.foot_step);

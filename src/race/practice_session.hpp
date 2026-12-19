@@ -72,6 +72,12 @@ public:
     double entry_section_sec() const;
     const std::vector<RouteGate>& practice_gates() const { return practice_gates_; }
     const std::string& context_key() const { return context_key_; }
+    bool has_ride_segment() const {
+        if(ticks_.size()<220) return false;
+        const auto& end=ticks_.back();
+        const auto& start=ticks_[ticks_.size()>721?ticks_.size()-721:96];
+        return std::abs(end.travel-start.travel)>1.;
+    }
     std::size_t history_ticks() const { return ticks_.size(); }
     int takeover_sim_tick() const;
     const RecordedTick* recorded_tick_at_cursor() const;

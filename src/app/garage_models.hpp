@@ -68,7 +68,7 @@ struct GarageModels {
                 model.push_back(t);
             }
         };
-        add("wheel", pack.rear);
+        add(pack.find(prefix+"rear_wheel")?"rear_wheel":"wheel", pack.rear);
         add("wheel", pack.front);
         add("frame", origin);
         add("swing", origin);

@@ -157,7 +157,7 @@ void route_library(Canvas &c, const HudState &s) {
     c.text(x + w, y + 20, 15,
            route.length_m > 0 ? fmt("%.2f km", route.length_m * .001) : fmt("%d 道门", entry.gates), ice, Face::Bold,
            1);
-    const auto budget = summarize_budget(s.vehicle, s.parts, s.budget_class);
+    const auto budget = build_cost(s.vehicle, s.parts, s.budget_class,s.tuning);
     const float action_y = bottom - 54;
     const float tools = action_y - 57;
     const float info = tools - 80;
@@ -282,7 +282,7 @@ void trial_result(Canvas &c, const HudState &s) {
         const auto& tip=*s.advice;
         auto candidate=run.parts;
         candidate.slot(tip.slot)=tip.part;
-        const auto cost=summarize_budget(run.vehicle,candidate,parse_budget_class(run.budget_class));
+        const auto cost=build_cost(run.vehicle,candidate,parse_budget_class(run.budget_class),run.tuning);
         const auto label=fmt("%s占时 %d%%，试试",tip.slot?"爬坡":"碎石路",tip.percent)
             +part_labels::part_name(run.vehicle,tip.slot,tip.part)
             +(cost.over?fmt("，超出预算 ¥%d",cost.over):fmt("，整车 ¥%d",cost.total_price));

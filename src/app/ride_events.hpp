@@ -1,4 +1,5 @@
 #pragma once
+#include "race/tuning_io.hpp"
 #include "app/race_prep.hpp"
 #include "race/activities.hpp"
 #include "race/rivals.hpp"
@@ -91,7 +92,7 @@ struct RideEvents {
             s.team_rank=pack.rank(player,trial.next_gate(),trial.phase()==TrialPhase::Finished,trial.elapsed_ms());
             s.wake=player.draft_charge;
             s.burst=player.draft_burst;
-            s.team_unranked=summarize_budget(trial.active_vehicle(),trial.active_parts(),trial.active_budget()).illegal;
+            s.team_unranked=build_cost(trial.active_vehicle(),trial.active_parts(),trial.active_budget(),trial.active_tuning()).illegal;
             wins(trial.active_route(),pack_difficulty);
             for (auto& peer:pack.poses()) if (!peer.finished_ms) s.peer_points.push_back(peer.position);
         }

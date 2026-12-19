@@ -42,7 +42,7 @@ void diagram(Canvas &c, const HudState &s, const G &g, const BikeParts &preview,
         for (auto p:{rear,front})
             c.box(px(p.x-42+7*j),py(p.y-7+j*1.5f),(84-14*j)*k,(15-3*j)*k,shade,4*k);
     }
-    if (!g.styling && h - 306 * k > 106) {
+    if (!bike && !g.styling && h - 306 * k > 106) {
         const float span = (w - 20) / 5;
         for (int i = 0; i < 5; ++i) {
             const float cx = x + 10 + span * (i + .5f);
@@ -81,7 +81,7 @@ void diagram(Canvas &c, const HudState &s, const G &g, const BikeParts &preview,
                                       {-.07f, .35f, .08f, 310, 273}}};
     for (int i = 0; i < 5; ++i) {
         const auto &a = targets[bike][i];
-        const auto p = GarageModels::side(a.x, a.y, a.z);
+        const auto p = GarageModels::side(a.x, a.y, a.z,g.angle);
         const float u = px(a.u), v = py(a.v), ax = px(p.x), ay = py(p.y);
         const bool active = slot == i;
         const Color accent = active ? ice : white;
@@ -206,6 +206,7 @@ void metrics(Canvas &c, const std::vector<Metric> &rows, float x, float y, float
     }
     c.text(x, y + 17, 12, "极速单位 km/h，抓地、推力等以原厂为 100%", dim, Face::Body, 0, w);
 }
+#include "render/bike_workbench.inl"
 } // namespace garage_ui
 
 void garage_parts(Canvas &c, const HudState &s) {
@@ -222,6 +223,11 @@ void garage_parts(Canvas &c, const HudState &s) {
     const auto &g = s.garage_state ? *s.garage_state : empty;
     const auto v = s.vehicle;
     const bool bike = v == VehicleId::Bike;
+    if(bike && !g.styling) {
+        c.w=canvas_w;
+        c.h=canvas_h;
+        return bike_workspace(c,s,g);
+    }
     const bool wide = c.w >= 859;
     const bool full_build = g.in_library || g.pending == G::stock || g.pending == G::personal_best || g.pending==G::opponent;
     const int slot = s.garage_slot >= 1 && s.garage_slot <= 5 ? s.garage_slot - 1 : 0;

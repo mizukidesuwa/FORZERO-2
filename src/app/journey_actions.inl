@@ -28,6 +28,7 @@ auto end_challenge = [&] {
     journey.budget.cancel();
     active_vehicle=saved.vehicle;
     active_parts_ref()=saved.parts;
+    driving_tuning=saved.tuning;
     budget_class=saved.budget;
     is_rain=saved.rain;
     time_trial.enter_free_ride();
@@ -40,7 +41,12 @@ auto end_challenge = [&] {
 auto challenge_start = [&](const BudgetLaunch& launch,int countdown=360) {
     if (launch.vehicle!=active_vehicle) { journey.budget.cancel(); show_toast("请先换到挑战指定的车型"); return; }
     suspend_day();
-    journey.prior=Journey::Setup{active_vehicle,active_parts_ref(),budget_class,is_rain,time_trial.traffic_density()};
+    journey.prior=Journey::Setup{active_vehicle,active_parts_ref(),budget_class,is_rain,time_trial.traffic_density(),driving_tuning};
+    // Legacy room and challenge codes carry five parts and price tyres as a pair.
+    // Keep their declared setup for that attempt, restore solo mechanics afterwards.
+    driving_tuning.rear_tyre.clear();
+    driving_tuning.front_brake_share=driving_tuning.drive_ratio=0;
+    time_trial.set_tuning(driving_tuning);
     journey.result.clear();
     active_parts_ref()=launch.parts;
     budget_class=launch.budget;

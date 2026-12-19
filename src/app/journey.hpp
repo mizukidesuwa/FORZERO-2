@@ -32,7 +32,7 @@ struct Journey {
     bool writable=false, returning=false, pending_story=false, pending_dialog=false;
     double save_clock=0, free_minute=0;
     std::optional<bool> original_weather;
-    struct Setup { VehicleId vehicle; BikeParts parts; BudgetClass budget; bool rain; int density; };
+    struct Setup { VehicleId vehicle; BikeParts parts; BudgetClass budget; bool rain; int density; DrivingTuning tuning; };
     std::optional<Setup> prior;
 
     bool load(const std::string& dir) {

@@ -277,6 +277,8 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
             rows.push_back({Action::Undo, "撤销上一道门", "Shift+C"});
             rows.push_back({Action::Start, "保存并挑战", "Enter"});
         } else if (s.practice_phase == PracticePhase::Off || s.practice_is_section) {
+            if (s.practice_is_section && s.vehicle==VehicleId::Bike)
+                rows.push_back({Action::Garage, "改车再试", "Tab"});
             rows.push_back({Action::Retry, "重新开始", "R"});
         }
         rows.push_back({Action::Leave, "退出到自由骑行", ""});
@@ -400,7 +402,7 @@ void drawer(Canvas& c, const HudState& s) {
     c.text(30, y + 138, 15, tune ? "调校不占用改装预算" : fmt("已载入 %d 个自定义音效", s.custom_wav_count),ice);
     c.text(edge, y + 138, 15, "恢复默认", white, Face::Bold, 1);
     c.hit(Action::Reset, 0, edge - 90, y + 107, 96, 45);
-    const char* tuning[] = {"预设", "胎压", "制动分配", "转向响应", "传动微调"};
+    const char* tuning[] = {"预设", "胎压", "制动力度", "转向响应", "传动微调"};
     const char* sound[] = {"音量", "静音", "音源", "试听", "重新扫描"};
     const float pitch = std::min(62.f, (c.h - y - 279) / 5);
     for (int i = 0; i < 5; ++i) {
@@ -773,7 +775,7 @@ std::vector<HudVertex> build_game_hud(const HudState& s, int width, int height, 
         float tw = std::min(c.w - 32, c.measure(message, 16, Face::Bold) + 42);
         const bool drawer_open = s.garage_open || s.maps_open || s.routes_open || s.menu_open;
         const bool free_ride = s.trial_phase == TrialPhase::FreeRide && s.practice_phase == PracticePhase::Off;
-        const float y = s.routes_open && c.w<810 ? c.h*.5f-22 : drawer_open ? c.h - 47 : s.touch_ui && c.w < tw + 645 ? (free_ride ? 272 : c.h - 285)
+        const float y = s.garage_open && s.garage_tab==0 && s.vehicle==VehicleId::Bike && !s.loading_map ? c.h*.35f-22 : s.routes_open && c.w<810 ? c.h*.5f-22 : drawer_open ? c.h - 47 : s.touch_ui && c.w < tw + 645 ? (free_ride ? 272 : c.h - 285)
                                                    : s.touch_ui || c.w < 650 ? c.h - 69 : c.h - 201;
         c.box((c.w - tw) / 2, y, tw, 44, ink);
         c.text(c.w / 2, y + 28, 16, message, white, Face::Bold, .5f, tw - 24);

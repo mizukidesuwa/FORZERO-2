@@ -131,8 +131,8 @@ void update_bicycle_posture(Rider& rider, const DriveInput& input, double grade,
     rider.posture = stand ? "stand" : (tuck ? "tuck" : "seated");
     rider.tuck = mix(rider.tuck, tuck ? 1.0 : 0.0, blend);
     rider.stand = mix(rider.stand, stand ? 1.0 : 0.0, blend);
-    const double gear_mul = (rider.bike.gears == "short") ? 0.88 : (rider.bike.gears == "long" ? 1.12 : 1.0);
-    const double ratio = params.wheel_teeth_ratio * gear_mul;
+    const double ratio = rider.bike.drive_ratio > 0.0 ? rider.bike.drive_ratio :
+                         params.wheel_teeth_ratio * gear_ratio_scale(rider.bike.gears);
     const double cadence = (input.gas && !braking) ? (60.0 * std::max(0.0, speed) / (kTau * params.tyre_radius * ratio)) : 0.0;
     rider.cadence = mix(rider.cadence, cadence, blend);
     rider.pedal_phase = std::fmod(rider.pedal_phase - rider.cadence * (kTau / 60.0) * dt, kTau);
@@ -183,6 +183,7 @@ Vec3 move_cyclist(
     const bool cycling = (rider.vehicle == VehicleId::Bike);
     const bool had_puddle = rider.in_puddle;
     const BikeTuning& bike = rider.bike;
+    const auto& rear_tyre = bike.rear_grip_profile();
 
     const auto on_deck = query.flyover_at(p.x, p.z);
     const double ground_before = query.ride_elevation(p.x, p.z);
@@ -223,7 +224,7 @@ Vec3 move_cyclist(
     }
 
     if (!input.sprint) rider.sprint_locked = false;
-    rider.sprinting = rear_loaded && cycling && (paved || gravel || bike.magic_grip) && !input.brake && input.sprint &&
+    rider.sprinting = rear_loaded && cycling && (paved || gravel || rear_tyre.magic_grip) && !input.brake && input.sprint &&
                       !rider.sprint_locked && rider.speed > sprint.min_speed && rider.energy > sprint.min_energy;
 
     const double raw_grade = !grounded
@@ -314,7 +315,9 @@ Vec3 move_cyclist(
         ? tr.engine_brake * clamp(rider.speed / 6.0, 0.0, 1.0)
         : 0.0;
     const double overspeed_term = std::max(0.0, rider.speed - 12.0);
-    const double drag = rolling_drag * (bike.magic_grip ? tr.glue_rolling : 1.0) * rider.contact_rolling +
+    const double glue_drag = bike.magic_grip == rear_tyre.magic_grip ? (bike.magic_grip ? tr.glue_rolling : 1.0)
+                                                                    : (tr.glue_rolling + 1.0) * 0.5;
+    const double drag = rolling_drag * glue_drag * rider.contact_rolling +
                         tr.road_drag * overspeed_term * overspeed_term + engine_drag;
     const double grass_slowdown = (!paved && !gravel && rider.speed > limit)
         ? bike.grass_slowdown * grass_factor * grass_slowdown_scale(params, rider.speed, rider.offroad_dist)
@@ -323,23 +326,27 @@ Vec3 move_cyclist(
     if (!grounded) {
         rider.speed *= std::exp(-tcr.air_drag * dt);
     } else if (input.brake) {
-        const double assisted_lock = rider.brake_lock * (1.0 - params.assist_for(ride_mode).grip_blend);
+        const bool custom_split = bike.front_brake_share > 0.0;
+        const double assisted_lock = custom_split ? 0.0 : rider.brake_lock * (1.0 - params.assist_for(ride_mode).grip_blend);
+        const double material = custom_split
+            ? rider.front_material_grip * bike.front_brake_share + rider.rear_material_grip * (1.0 - bike.front_brake_share)
+            : rider.front_material_grip * 0.69 + rider.rear_material_grip * 0.31;
         const double demand = wheel_grip * (1.0 - 0.12 * assisted_lock) * rider.brake * (manual ? ar.manual_brake_ratio : 1.0) *
-                              (rider.front_material_grip * 0.69 + rider.rear_material_grip * 0.31) * handling.brake_base *
+                              material * handling.brake_base *
                               bike.brake_power * wet_brake * (powered_on_gravel ? bike.gravel_brake : 1.0);
-        auto tyre_grip = [&](const std::string& surface) {
-            if (surface == "paved") return bike.road_grip * wet_grip_scale(params, bike, weather.grip_scale);
+        auto tyre_grip = [&](const std::string& surface, const TyreGrip& tyre) {
+            if (surface == "paved") return tyre.road_grip * wet_grip_scale(params, tyre, weather.grip_scale);
             if (surface == "gravel") {
-                return cycling ? mix(bike.grass_grip, bike.road_grip, sp.gravel_grip_blend)
-                               : (bike.gravel_grip * wet_grip_scale(params, bike, weather.grip_scale));
+                return cycling ? mix(tyre.grass_grip, tyre.road_grip, sp.gravel_grip_blend)
+                               : (tyre.gravel_grip * wet_grip_scale(params, tyre, weather.grip_scale));
             }
-            return bike.grass_grip;
+            return tyre.grass_grip;
         };
-        const double stopping = (ride_mode == RideMode::Standard)
+        const double stopping = (ride_mode == RideMode::Standard && !custom_split)
             ? demand
             : axle_braking(rider, susp, ride_mode, demand,
-                           tyre_grip(turn_surface) * rider.front_material_grip,
-                           tyre_grip(drive_surface) * rider.rear_material_grip,
+                           tyre_grip(turn_surface, bike) * rider.front_material_grip,
+                           tyre_grip(drive_surface, rear_tyre) * rider.rear_material_grip,
                            front_loaded, rear_loaded, params);
         const double deceleration = stopping + drag + hill_acceleration;
         const double grass_brake = grass_slowdown > 0.0 ? std::min(grass_slowdown, (rider.speed - limit) / dt) : 0.0;
@@ -395,8 +402,6 @@ Vec3 move_cyclist(
 
     const double low = mix(0.55, 1.0, clamp(velocity / 2.1, 0.0, 1.0));
     const double wanted = rider.steering * low * mix(handling.yaw_low, handling.yaw_high, speed_factor) * rider.skill_yaw;
-    const double gravel_grip = cycling ? mix(bike.grass_grip, bike.road_grip, sp.gravel_grip_blend) : (bike.gravel_grip * wet_grip);
-    const double road_grip = bike.road_grip * wet_grip * mix(1.0, bike.high_road_grip_scale, speed_factor);
     const double lean_ratio = clamp(std::abs(rider.lean) / cp.trail_lean_fade, 0.0, 1.0);
     double trail_span = 0.0;
     if (rider.brake > cp.trail_brake_min && rider.brake <= cp.trail_brake_max) {
@@ -415,12 +420,15 @@ Vec3 move_cyclist(
         ? (1.0 - 0.14 * (1.0 - stability) * (rider.landing_recovery / tcr.landing_recovery_time))
         : 1.0;
 
-    auto grip_at = [&](const std::string& surface) {
-        const double base = (surface == "paved") ? road_grip : (surface == "gravel" ? gravel_grip : bike.grass_grip);
-        return bike.magic_grip ? std::min(base, tr.glue_grip * (surface == "paved" ? 11.0 : 8.0)) : base;
+    auto grip_at = [&](const std::string& surface, const TyreGrip& tyre, double wet_scale) {
+        double base = tyre.grass_grip;
+        if (surface == "paved") base = tyre.road_grip * wet_scale * mix(1.0, tyre.high_road_grip_scale, speed_factor);
+        if (surface == "gravel") base = cycling ? mix(tyre.grass_grip, tyre.road_grip, sp.gravel_grip_blend)
+                                                : tyre.gravel_grip * wet_scale;
+        return tyre.magic_grip ? std::min(base, tr.glue_grip * (surface == "paved" ? 11.0 : 8.0)) : base;
     };
 
-    const double base_grip = grip_at(turn_surface) * rider.front_material_grip * trail_grip_boost *
+    const double base_grip = grip_at(turn_surface, bike, wet_grip) * rider.front_material_grip * trail_grip_boost *
                              (1.0 - brake_turn_loss * rider.brake) * effective_puddle_grip *
                              (weather.rain ? bike.rain_grip : 1.0) * landing_dip;
     const double turn_speed = std::max(2.75, velocity);
@@ -467,7 +475,12 @@ Vec3 move_cyclist(
     wstep.ride_mode = ride_mode;
     wstep.grass = (manual && !paved && !gravel) ? grass_factor : 0.0;
     wstep.front = turn_grip;
-    wstep.rear = grip_at(drive_surface) * rider.rear_material_grip * effective_puddle_grip * landing_dip;
+    // v8 shares steering wetness across both wheels, even at a road edge.
+    // Only a distinct rear tyre samples the drive surface independently.
+    const double rear_wet = bike.rear_tyre ? (wet ? wet_grip_scale(params, rear_tyre, weather.grip_scale) : 1.0) : wet_grip;
+    const double rear_mitigate = rear_tyre.magic_grip ? tr.glue_wet : rear_tyre.puddle_mitigate;
+    const double rear_puddle = mix(1.0, mix(sp.puddle_grip_scale, 1.0, rear_mitigate), rider.puddle_depth);
+    wstep.rear = grip_at(drive_surface, rear_tyre, rear_wet) * rider.rear_material_grip * rear_puddle * landing_dip;
     wstep.gravity = bike.magic_gravity;
     wstep.wheel_load = wheel_grip;
     wstep.boosting = (rider.skill == "rocket") || rider.sprinting;

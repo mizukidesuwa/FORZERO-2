@@ -6,6 +6,7 @@
 #include "sim/params.hpp"
 
 #include <array>
+#include <vector>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -22,10 +23,11 @@ struct GarageLoadout {
     BikeParts parts;
     std::string paint_id = "classic";
     BikeStyle look{};
+    DrivingTuning tuning{};
     bool operator==(const GarageLoadout&) const = default;
 };
 
-using GarageSlots = std::array<GarageLoadout, 4>;
+using GarageSlots = std::vector<GarageLoadout>;
 struct GarageLibrary {
     GarageSlots bike, trail;
     GarageSlots& slots(VehicleId v) { return v == VehicleId::Bike ? bike : trail; }
@@ -49,7 +51,7 @@ struct PlayerProfile {
     std::string paint_id = "classic";
     BikeStyle look{};
     GarageLibrary loadouts = default_loadouts();
-    DrivingTuning tuning;
+    DrivingTuning tuning, trail_tuning;
     bool ghost_enabled = true;
     int traffic = 1;
     bool traffic_hints = true;

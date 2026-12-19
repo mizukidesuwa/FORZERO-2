@@ -1,4 +1,5 @@
 #include "race/time_trial.hpp"
+#include "race/tuning_io.hpp"
 
 #include "core/json.hpp"
 
@@ -372,6 +373,7 @@ bool save_record_json(const RunRecord& rec, const std::string& path) {
         << "  \"budgetClass\": \"" << json_escape(rec.budget_class) << "\",\n"
         << "  \"weather\": \"" << json_escape(rec.weather) << "\",\n"
         << "  \"vehicle\": \"" << vehicle_id_name(rec.vehicle) << "\",\n"
+        << "  \"tuning\": " << to_json_string(write_tuning(rec.tuning)) << ",\n"
         << "  \"parts\": {\"tyres\":\"" << json_escape(rec.parts.tyres)
         << "\",\"gears\":\"" << json_escape(rec.parts.gears)
         << "\",\"brakes\":\"" << json_escape(rec.parts.brakes)
@@ -407,6 +409,7 @@ std::optional<RunRecord> load_record_json(const std::string& path) {
         rec.budget_class = root.at("budgetClass").as_string();
         rec.weather = root.at("weather").as_string();
         rec.vehicle = parse_vehicle_id(root.string_or("vehicle", "bike"));
+        rec.tuning=read_tuning(root,rec.vehicle);
         const auto& pj = root.at("parts");
         rec.parts.tyres = pj.at("tyres").as_string();
         rec.parts.gears = pj.at("gears").as_string();
@@ -689,6 +692,7 @@ TrialStepEvent TimeTrialSession::step(
                 run.weather = active_weather_;
                 run.vehicle = active_vehicle_;
                 run.parts = active_parts_;
+                run.tuning = active_tuning_;
                 run.time_ms = hit_ms;
                 run.splits_ms = splits_ms_;
                 run.samples = samples_;
@@ -730,11 +734,12 @@ std::optional<double> TimeTrialSession::ghost_gap_meters(const Rider& rider, Map
 void TimeTrialSession::refresh_best(RouteLibraryEntry& entry, BudgetClass budget, const std::string& weather) const {
     entry.pb_ms.reset();
     entry.best_parts.reset();
+    entry.best_tuning.reset();
     entry.pb_build_summary.clear();
     if (const auto rec = load_record_json(record_path_for(entry.route,budget,weather))) {
         entry.pb_ms = rec->time_ms;
-        const auto cost = summarize_budget(active_vehicle_, rec->parts, budget);
-        if (cost.valid && rec->vehicle == active_vehicle_) entry.best_parts = rec->parts;
+        const auto cost = build_cost(active_vehicle_, rec->parts, budget,rec->tuning);
+        if (cost.valid && rec->vehicle == active_vehicle_) { entry.best_parts = rec->parts; entry.best_tuning=rec->tuning; }
         entry.pb_build_summary = "Y"+std::to_string(cost.total_price);
     }
 }

@@ -202,6 +202,10 @@ const T& find_def(const T (&table)[N], const std::string& key) {
     return table[0];
 }
 
+bool separate_rear(const std::string& front, const std::string& rear) {
+    return !rear.empty() && rear != front && rear == find_def(kTyres, rear).key;
+}
+
 } // namespace
 
 const std::string& BikeParts::slot(int index) const {
@@ -395,14 +399,20 @@ BudgetSummary summarize_budget(const BikeParts& parts, BudgetClass cls) {
     return summarize_budget(VehicleId::Bike, parts, cls);
 }
 
-BudgetSummary summarize_budget(VehicleId vehicle, const BikeParts& parts, BudgetClass cls) {
+static BudgetSummary price_build(VehicleId vehicle, const BikeParts& parts, BudgetClass cls, const std::string& rear) {
     const BikeParts clean = sanitize_parts(vehicle, parts);
     BudgetSummary out;
     out.total_price = 0;
     out.illegal = false;
     for (int i = 0; i < 5; ++i) {
         const auto& k = clean.slot(i);
-        out.total_price += part_price(vehicle, i, k);
+        int price = part_price(vehicle, i, k);
+        if (i == 0 && separate_rear(k, rear)) {
+            const auto& tyre = find_def(kTyres, rear);
+            price = (price + tyre.price + 1) / 2;
+            if (part_is_illegal(tyre.key)) out.illegal = true;
+        }
+        out.total_price += price;
         if (part_is_illegal(k)) out.illegal = true;
     }
     out.limit = budget_class_limit(cls);
@@ -418,10 +428,23 @@ BudgetSummary summarize_budget(VehicleId vehicle, const BikeParts& parts, Budget
     return out;
 }
 
+BudgetSummary summarize_budget(VehicleId vehicle, const BikeParts& parts, BudgetClass cls) {
+    return price_build(vehicle, parts, cls, {});
+}
+
+BudgetSummary summarize_build(const BikeParts& parts, BudgetClass cls, const DrivingTuning& tuning) {
+    return price_build(VehicleId::Bike, parts, cls, tuning.rear_tyre);
+}
+
+double fitted_drive_ratio(const BikeParts& parts) {
+    // Store the four-decimal ratio exactly as shown, including the endpoints.
+    return std::round(kWheelTeethRatio * gear_ratio_scale(parts.gears) * 10000.0) / 10000.0;
+}
+
 // FORZERO-6 src/ride/budget.js. Preserve the preview, then minimize replacements,
 // then minimize the cost sacrificed. Slot order breaks any remaining tie.
-std::optional<BikeParts> budget_swap(VehicleId vehicle, const BikeParts& parts, int keep, BudgetClass cls) {
-    const auto summary = summarize_budget(vehicle, parts, cls);
+std::optional<BikeParts> budget_swap(VehicleId vehicle, const BikeParts& parts, int keep, BudgetClass cls,const DrivingTuning& tuning) {
+    const auto summary = vehicle==VehicleId::Bike?summarize_build(parts,cls,tuning):summarize_budget(vehicle,parts,cls);
     if (summary.illegal || !summary.over) return std::nullopt;
     std::optional<BikeParts> best;
     int fewest = 6, highest = -1;
@@ -432,6 +455,11 @@ std::optional<BikeParts> budget_swap(VehicleId vehicle, const BikeParts& parts, 
         int total = summary.total_price;
         for (int i = 0; i < 5; ++i)
             if (mask & (1u << i)) total -= part_price(vehicle, i, parts.slot(i));
+        if (vehicle==VehicleId::Bike && (mask&1u) && !tuning.rear_tyre.empty()) {
+            auto reverted=parts;
+            reverted.tyres="stock";
+            total+=part_price(0,parts.tyres)+summarize_build(reverted,cls,tuning).total_price-summary.total_price;
+        }
         if (total > summary.limit || (count == fewest && total <= highest)) continue;
         fewest = count;
         highest = total;
@@ -706,7 +734,8 @@ bool DrivingTuning::is_neutral() const {
     return std::abs(tyre_pressure) < 1e-12 &&
            std::abs(brake_bias) < 1e-12 &&
            std::abs(steer_response) < 1e-12 &&
-           std::abs(gear_trim) < 1e-12;
+           std::abs(gear_trim) < 1e-12 &&
+           rear_tyre.empty() && front_brake_share == 0.0 && drive_ratio == 0.0;
 }
 
 const char* tuning_param_label(int index) {
@@ -728,6 +757,7 @@ std::vector<TuningPreset> tuning_presets() {
 }
 
 std::string detect_tuning_preset_label(const DrivingTuning& tuning) {
+    if (!tuning.rear_tyre.empty() || tuning.front_brake_share != 0.0 || tuning.drive_ratio != 0.0) return "CUSTOM";
     for (const auto& tp : tuning_presets()) {
         if (std::abs(tp.tuning.tyre_pressure - tuning.tyre_pressure) < 1e-3 &&
             std::abs(tp.tuning.brake_bias - tuning.brake_bias) < 1e-3 &&
@@ -769,10 +799,45 @@ BikeTuning apply_driving_tuning(const BikeTuning& base, const DrivingTuning& tun
 }
 
 BikeTuning build_tuned_bike(const BikeParts& parts, const DrivingTuning& tuning, double landing_stability_cap) {
-    return apply_driving_tuning(build_bike(parts, landing_stability_cap), tuning);
+    auto bike = apply_driving_tuning(build_bike(parts, landing_stability_cap), tuning);
+    if (separate_rear(bike.tyres, tuning.rear_tyre)) {
+        BikeParts rear_parts = parts;
+        rear_parts.tyres = tuning.rear_tyre;
+        const auto rear = apply_driving_tuning(build_bike(rear_parts, landing_stability_cap), tuning);
+        // Steering uses the front contact. Drive limits follow the driven wheel.
+        // Both tyres contribute to rolling resistance and landing recovery.
+        bike.rear_tyre = rear;
+        bike.tyre_road_scale = rear.tyre_road_scale;
+        bike.road_speed = rear.road_speed;
+        bike.sprint_speed = rear.sprint_speed;
+        bike.grass_speed = rear.grass_speed;
+        bike.gravel_ratio = rear.gravel_ratio;
+        bike.rolling = (bike.rolling + rear.rolling) * 0.5;
+        bike.grass_rolling = (bike.grass_rolling + rear.grass_rolling) * 0.5;
+        bike.grass_slowdown = (bike.grass_slowdown + rear.grass_slowdown) * 0.5;
+        bike.landing_stability = (bike.landing_stability + rear.landing_stability) * 0.5;
+        bike.offroad_recovery_scale = (bike.offroad_recovery_scale + rear.offroad_recovery_scale) * 0.5;
+        bike.illegal = bike.illegal || rear.illegal;
+    }
+    if (std::isfinite(tuning.front_brake_share) && tuning.front_brake_share > 0.0)
+        bike.front_brake_share = std::clamp(tuning.front_brake_share, 0.3, 0.9);
+    if (std::isfinite(tuning.drive_ratio) && tuning.drive_ratio > 0.0) {
+        const double fitted = fitted_drive_ratio(parts);
+        const double selected = std::clamp(tuning.drive_ratio, fitted_drive_ratio({.gears = "short"}),
+                                           fitted_drive_ratio({.gears = "long"}));
+        // Leaving an explicitly selected stock ratio on the v8 path keeps
+        // the original floating-point order in the cadence calculation.
+        if (selected == fitted) return bike;
+        bike.drive_ratio = selected;
+        const double leverage = fitted / selected;
+        bike.force *= leverage;
+        bike.high_force *= leverage;
+    }
+    return bike;
 }
 
 BikeTuning build_tuned_vehicle(VehicleId vehicle, const BikeParts& parts, const DrivingTuning& tuning, double landing_stability_cap) {
+    if (vehicle == VehicleId::Bike) return build_tuned_bike(parts, tuning, landing_stability_cap);
     return apply_driving_tuning(build_vehicle_tuning(vehicle, parts, landing_stability_cap), tuning);
 }
 

@@ -117,6 +117,7 @@ struct RunRecord {
     std::vector<GhostSample> samples;
     // Legacy saves omit this. Keep their times but don't assert a map match in playback.
     std::string map_revision;
+    DrivingTuning tuning{};
 };
 
 enum class TrialPhase {
@@ -162,6 +163,7 @@ struct RouteLibraryEntry {
     std::optional<double> pb_ms;
     std::string pb_build_summary;
     std::optional<BikeParts> best_parts;
+    std::optional<DrivingTuning> best_tuning{};
 };
 
 class TimeTrialSession {
@@ -169,6 +171,7 @@ public:
     void set_save_root(const std::string& root) { save_root_ = root; }
     void set_traffic_density(int density) { traffic_density_=std::clamp(density,0,3); }
     int traffic_density() const { return traffic_density_; }
+    void set_tuning(const DrivingTuning& t) { active_tuning_=t; }
     void set_vehicle(VehicleId v) { active_vehicle_ = v; }
     VehicleId active_vehicle() const { return active_vehicle_; }
     const std::string& save_root() const { return save_root_; }
@@ -192,6 +195,7 @@ public:
     std::optional<double> last_finish_delta_ms() const { return last_finish_delta_ms_; }
     BudgetClass active_budget() const { return active_budget_; }
     const std::string& active_weather() const { return active_weather_; }
+    const DrivingTuning& active_tuning() const { return active_tuning_; }
     const BikeParts& active_parts() const { return active_parts_; }
 
     void enter_free_ride();
@@ -252,6 +256,7 @@ private:
     bool team_ = false, isolated_ = false;
     std::string active_weather_ = "day";
     BikeParts active_parts_;
+    DrivingTuning active_tuning_;
 
     int countdown_ticks_ = 0;
     int last_countdown_sec_ = -1;

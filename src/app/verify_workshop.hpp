@@ -2,12 +2,13 @@
 #include "app/verify_ride_ui.hpp"
 #include "app/garage.hpp"
 #include "app/race_prep.hpp"
+#include "tools/workshop_driver.hpp"
 #include <iostream>
 
 namespace forzero {
 
-// All changes to the game's state come through SDL. Use a real straight section
-// of Bedford Place so a held throttle can finish without a test steering model.
+// All changes to the game's state come through SDL. Keep London's held
+// throttle test and steer the other five courses with the stock test driver.
 struct WorkshopCheck : RideUiCheck {
     int step = 0;
     BikeParts installed;
@@ -15,7 +16,36 @@ struct WorkshopCheck : RideUiCheck {
     bool reopen = false;
     static constexpr auto from = "560.1,361.3", to = "669.2,512.6";
     static constexpr auto name = "贝德福德短程";
-    static constexpr auto build_name = "伦敦计时";
+    struct Sample {
+        const char *start, *end, *title, *build;
+    };
+    Sample sample{from, to, name, "伦敦计时"};
+    std::optional<WorkshopDriver> driver;
+    DriveInput held{};
+    bool zoomed_finish = false, midway = false;
+    void choose(const std::string &map) {
+        if (map == "gdut") sample = {"north", "southArts", "知行大道短程", "广工计时"};
+        else if (map == "zzu") sample = {"liu", "boEast", "郑大短程", "郑大计时"};
+        else if (map == "whut") sample = {"xWest", "xGate", "武理短程", "武理计时"};
+        else if (map == "shunde2") sample = {"bridgeNorth", "eastReturn", "栖霭湖短程", "湖畔计时"};
+        else if (map == "yuehai") sample = {"p276", "p291", "粤海短程", "粤海计时"};
+        else if (map != "bloomsbury") throw std::runtime_error("No workshop sample for " + map);
+    }
+    void drive(const Rider &rider) {
+        const auto next = driver->controls(rider, 10.8);
+        auto change = [](SDL_Scancode sc, bool old, bool down) {
+            if (old == down) return;
+            SDL_Event e{};
+            e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+            e.key.scancode = sc;
+            push(e);
+        };
+        change(SDL_SCANCODE_A, held.left, next.left);
+        change(SDL_SCANCODE_D, held.right, next.right);
+        change(SDL_SCANCODE_W, held.gas, next.gas);
+        change(SDL_SCANCODE_S, held.brake, next.brake);
+        held = next;
+    }
     static void type(const char *text) {
         SDL_Event e{};
         e.type = SDL_EVENT_TEXT_INPUT;
@@ -52,16 +82,29 @@ struct WorkshopCheck : RideUiCheck {
         };
         const size_t official_count = std::count_if(prep.courses.begin(),prep.courses.end(),
             [](const auto& c){return !c.reverse && c.laps==1;});
+        auto zoom_to = [&](const char *node) {
+            const auto &e = *prep.editor;
+            auto point = e.view(w, h).project(e.node(node).p);
+            SDL_Event ev{};
+            ev.type = SDL_EVENT_MOUSE_WHEEL;
+            ev.wheel.y = 7.5f;
+            ev.wheel.mouse_x = point.x * w;
+            ev.wheel.mouse_y = point.y * h;
+            push(ev);
+        };
+        if (driver && (step == 30 || step == 31) && trial.phase() == TrialPhase::Racing)
+            drive(rider);
         switch (step) {
         case 0:
+            choose(prep.network_file.parent_path().filename().string());
             key(SDL_SCANCODE_L);
             break;
         case 1:
             check(routes_open && prep.available, "library");
             if (reopen) {
-                check(entries.size() == 2u+official_count && entries.at(1).route.name == name && entries.at(1).pb_ms.has_value() &&
+                check(entries.size() == 2u+official_count && entries.at(1).route.name == sample.title && entries.at(1).pb_ms.has_value() &&
                           entries.at(1).best_parts == parts && budget == BudgetClass::Cap400 &&
-                          parts != BikeParts{} && garage.library->bike[0].name == build_name &&
+                          parts != BikeParts{} && garage.library->bike[0].name == sample.build &&
                           garage.library->bike[0].parts == parts,
                       "restored profile and record");
                 check(cursor==1, "last selected course restored");
@@ -71,24 +114,23 @@ struct WorkshopCheck : RideUiCheck {
                 tap(A::OpenEditor);
             save("01-editor");
             break;
-        case 2: {
+        case 2:
             check(prep.editing, "editor open");
-            const auto &e = *prep.editor;
-            auto point = e.view(w, h).project({614.65f, 436.95f});
-            SDL_Event ev{};
-            ev.type = SDL_EVENT_MOUSE_WHEEL;
-            ev.wheel.y = 7.5f;
-            ev.wheel.mouse_x = point.x * w;
-            ev.wheel.mouse_y = point.y * h;
-            push(ev);
+            zoom_to(sample.start);
             break;
-        }
         case 3:
-            select_node(from);
+            select_node(sample.start);
+            key(SDL_SCANCODE_HOME);
             break;
         case 4:
             check(prep.editor->waypoints.size() == 1, "first junction");
-            select_node(to);
+            if (!zoomed_finish) {
+                zoom_to(sample.end);
+                zoomed_finish = true;
+                return;
+            }
+            select_node(sample.end);
+            key(SDL_SCANCODE_F);
             break;
         case 5:
             check(prep.editor->ready(), "open course");
@@ -107,19 +149,19 @@ struct WorkshopCheck : RideUiCheck {
             break;
         case 8:
             check(routes_open && !prep.editing && cursor == 1 && entries.size() == 2u+official_count, "save and return");
-            check(entries[1].route.waypoints == std::vector<std::string>{from, to} &&
+            check(entries[1].route.waypoints == std::vector<std::string>{sample.start, sample.end} &&
                       !entries[1].route.preview.empty(),
                   "stored route");
             id = entries[1].route.id;
             tap(A::RouteRename);
             break;
         case 9:
-            type(name);
+            type(sample.title);
             key(SDL_SCANCODE_RETURN);
             save("03-preview");
             break;
         case 10:
-            check(entries.at(cursor).route.name == name, "rename");
+            check(entries.at(cursor).route.name == sample.title, "rename");
             tap(A::OpenEditor, 1);
             break;
         case 11:
@@ -161,12 +203,12 @@ struct WorkshopCheck : RideUiCheck {
             tap(A::GarageCommand, G::rename);
             break;
         case 21:
-            type(build_name);
+            type(sample.build);
             key(SDL_SCANCODE_RETURN);
             save("05-loadouts");
             break;
         case 22:
-            check(garage.library->bike[0].name == build_name && garage.library->bike[0].parts == installed,
+            check(garage.library->bike[0].name == sample.build && garage.library->bike[0].parts == installed,
                   "saved loadout");
             tap(A::GarageCommand, G::library_page);
             break;
@@ -201,6 +243,11 @@ struct WorkshopCheck : RideUiCheck {
             key(SDL_SCANCODE_F5);
             key(SDL_SCANCODE_F9);
             key(SDL_SCANCODE_W, true);
+            held.gas = true;
+            check(prep.editor && prep.editor->ready() &&
+                      prep.editor->route.code == trial.active_route().route_code, "loaded course for steering");
+            if (prep.editor->campus != "bloomsbury")
+                driver.emplace(prep.editor->route);
             break;
         case 30:
             check(trial.active_vehicle() == VehicleId::Bike && parts == installed && budget == BudgetClass::Cap400,
@@ -210,8 +257,14 @@ struct WorkshopCheck : RideUiCheck {
             save("07-ride");
             break;
         case 31:
+            if (!midway && trial.phase() == TrialPhase::Racing &&
+                trial.elapsed_ms() >= trial.active_route().length_m / 10.8 * 500) {
+                midway = true;
+                save("07-midway");
+            }
             if (trial.phase() != TrialPhase::Finished)
                 return;
+            driver.reset();
             check(trial.last_record() && trial.last_was_new_pb() &&
                       trial.last_record()->splits_ms.size() == trial.active_route().gates.size() &&
                       trial.last_record()->splits_ms.front() > 0 && trial.last_record()->parts == installed,
@@ -299,11 +352,21 @@ struct WorkshopCheck : RideUiCheck {
             passed=true;
             break;
         case 50:
-            check(cursor == 1 && entries.at(cursor).route.waypoints.size() == 2, "restored route");
+            check(cursor == 1 && entries.at(cursor).route.waypoints == std::vector<std::string>{sample.start, sample.end},
+                  "restored route");
             tap(A::Select, cursor);
             break;
         case 51:
-            check(trial.phase() == TrialPhase::Countdown && trial.pb_record() && trial.pb_record()->parts == parts,
+            check(trial.phase() == TrialPhase::Countdown && trial.pb_record() && trial.pb_record()->parts == parts &&
+                      trial.pb_record()->route_id == trial.active_route().id &&
+                      trial.pb_record()->campus == trial.active_route().campus &&
+                      trial.pb_record()->samples.size() > 2 &&
+                      trial.pb_record()->samples.front().t_ms == 0 &&
+                      // Ghost times are stored in microseconds, split times in tenths of a microsecond.
+                      std::abs(trial.pb_record()->samples.back().t_ms - trial.pb_record()->time_ms) <= .00055 &&
+                      !trial.pb_record()->splits_ms.empty() &&
+                      trial.pb_record()->splits_ms.size() == trial.active_route().gates.size() &&
+                      trial.pb_record()->splits_ms.back() == trial.pb_record()->time_ms,
                   "PB reloaded");
             std::cout << "[PASS] Restored route, budget, loadout, PB and ghost in a fresh process\n";
             passed = true;
