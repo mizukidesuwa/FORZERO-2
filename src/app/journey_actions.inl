@@ -1,0 +1,232 @@
+// Capture the live map by reference. Never retain a route pointer across a refresh.
+auto budget_context = [&] {
+    const CustomRoute* selected = route_cursor>=0 && route_cursor<int(route_entries.size())
+        ? &route_entries[route_cursor].route : nullptr;
+    return BudgetContext{*world,prep.courses,selected,active_vehicle,active_parts_ref(),is_rain,time_trial.traffic_density()};
+};
+auto journey_screen = [&](Journey::Screen screen) {
+    journey.show(screen);
+    journey.refresh(budget_context(),rider);
+    actions.release_all();
+    nav.close();
+    toast_text.clear();
+};
+auto store_day = [&] {
+    if (!journey.save()) show_toast("无法保存剧情，原有进度已保留");
+};
+auto suspend_day = [&] {
+    if (!journey.phone.active()) return;
+    journey.phone.suspend();
+    if (journey.original_weather) is_rain=*journey.original_weather;
+    journey.original_weather.reset();
+    store_day();
+};
+auto end_challenge = [&] {
+    if (!journey.prior) return;
+    auto saved=*journey.prior;
+    journey.prior.reset();
+    journey.budget.cancel();
+    active_vehicle=saved.vehicle;
+    active_parts_ref()=saved.parts;
+    budget_class=saved.budget;
+    is_rain=saved.rain;
+    time_trial.enter_free_ride();
+    time_trial.set_vehicle(active_vehicle);
+    time_trial.set_traffic_density(saved.density);
+    rider.bike=build_tuned_vehicle(active_vehicle,active_parts_ref(),driving_tuning,params.cornering.landing_stability_cap);
+    practice.clear_history();
+    reset_traffic=true;
+};
+auto challenge_start = [&](const BudgetLaunch& launch) {
+    if (launch.vehicle!=active_vehicle) { journey.budget.cancel(); show_toast("请先换到挑战指定的车型"); return; }
+    suspend_day();
+    journey.prior=Journey::Setup{active_vehicle,active_parts_ref(),budget_class,is_rain,time_trial.traffic_density()};
+    journey.result.clear();
+    active_parts_ref()=launch.parts;
+    budget_class=launch.budget;
+    is_rain=launch.rain;
+    time_trial.set_vehicle(active_vehicle);
+    time_trial.set_traffic_density(launch.traffic);
+    time_trial.start_route(launch.route,budget_class,is_rain?"rain":"day",active_parts_ref(),360,false,true);
+    place_rider_at_route_start(rider,camera,params,*world,launch.route,active_parts_ref(),driving_tuning,active_vehicle);
+    reset_traffic=true;
+    journey_screen(Journey::Closed);
+    paused=false;
+    show_toast("挑战开始，成绩单独记录");
+};
+auto handle_venue = [&](VenueAction reply) {
+    if (journey.phone.active()) {
+        const bool dialog=journey.phone.venue(reply);
+        store_day();
+        if (dialog) { journey_screen(Journey::Handset); return; }
+    }
+    if (reply!=VenueAction::Stay) journey_screen(Journey::Closed);
+    else journey.refresh(budget_context(),rider);
+};
+auto phone_action = [&](const std::string& command) {
+    auto& phone=journey.phone;
+    if (command=="map") {
+        journey_screen(Journey::Closed);
+        events.city.open(*world,rider.position);
+        if (auto point=phone.preview()) {
+            auto& city=events.city;
+            double best=1e10;
+            for (int i=0;i<int(city.labels.size());++i) {
+                auto& label=city.labels[i];
+                const double d=std::hypot(label.x-point->x,label.z-point->z);
+                if (label.radius>0 && d<best) { best=d; city.selected=i; }
+            }
+            city.center={float(point->x),float(point->z)};
+            city.zoom=3;
+        }
+        events.map_open=true;
+        journey.returning=true;
+    } else if (command=="venues") journey_screen(Journey::Places);
+    else if (command=="whut") {
+        journey_screen(Journey::Closed);
+        journey.pending_story=true;
+        request_map_switch("whut");
+    } else if (command=="board") {
+        journey_screen(Journey::Closed);
+        if (!events.bus.command(BusRide::Action,rider.position)) show_toast("请先骑到车站附近");
+    } else if (command=="arcade" || command=="replay") {
+        journey.venues.play_arcade(command=="replay");
+        journey_screen(Journey::Shop);
+    } else if (command=="exit" || command=="close" || command=="start") {
+        journey_screen(Journey::Closed);
+        if (command=="start") {
+            if (!journey.original_weather) journey.original_weather=is_rain;
+            is_rain=phone.rain();
+            events.city.clear_destination();
+            events.navigation.stop();
+            auto p=phone.position();
+            p.y=world->ride_elevation(p.x,p.z)+params.course.spawn.y;
+            relocate_rider(rider,p,phone.heading(),params);
+            if (phone.resume_bus(events.bus)) passenger_pose();
+            rider.speed=0;
+            camera.reset();
+            practice.clear_history();
+            reset_traffic=true;
+            paused=false;
+        } else if (command=="exit" && journey.original_weather) {
+            is_rain=*journey.original_weather;
+            journey.original_weather.reset();
+        }
+    } else journey_screen(Journey::Handset);
+    if (phone.active() || command=="exit") store_day();
+};
+auto& story=journey.story;
+auto show_story = [&] {
+    journey_screen(Journey::Workshop);
+    paused=false;
+};
+auto story_result = [&](const std::string& status,double ms=0.) {
+    if (story.task()=="time-trial") end_challenge();
+    if (story.task()=="courier") events.leave();
+    if (story.settle(status,ms)) show_story();
+};
+auto story_start = [&] {
+    const auto& args=story.parameters();
+    const bool here=story.map()==world->campus() && args.at("mapRevision").as_string()==world->map_revision();
+    story.start();
+    if (story.task()=="travel") {
+        if (here) story_result("completed");
+        else {
+            journey_screen(Journey::Closed);
+            request_map_switch(story.map());
+        }
+    } else if (!here) {
+        story_result("failed");
+    } else if (story.task()=="time-trial") {
+        const auto budget=args.number_or("budget",0);
+        auto limit=budget==400?BudgetClass::Cap400:budget==700?BudgetClass::Cap700:applied_budget;
+        auto route=resolve_career_route(args.at("routeCode").as_string(),*world,prep.courses);
+        const auto parts=summarize_budget(active_vehicle,active_parts_ref(),limit);
+        if (!route || !parts.valid || (budget && parts.illegal)) {
+            story_result("failed");
+            show_toast(route?"配装不符合剧情预算":"这条路线不可用");
+            return;
+        }
+        challenge_start({*route,active_vehicle,active_parts_ref(),is_rain,time_trial.traffic_density(),limit});
+    } else if (story.task()=="courier") {
+        if (prep.available) prep.load_editor(*world,rider.position);
+        if (!events.session.start_courier(*world,rider,journey.story_progress,events.network(prep),
+                                          args.at("landmarkId").as_string())) {
+            story_result("failed"); return;
+        }
+        journey_screen(Journey::Closed);
+    } else if (story.task()=="visit") {
+        if (prep.available) prep.load_editor(*world,rider.position);
+        events.city.clear_destination();
+        events.navigation.stop();
+        journey_screen(Journey::Closed);
+    }
+};
+auto journey_pick = [&](int index) {
+    const auto& rows=journey.view.page.rows;
+    if (index<0 || index>=int(rows.size()) || !rows[index].enabled ||
+        index>=int(journey.view.sheets.size()) || journey.view.sheets[index]!=journey.view.sheet) return;
+    const std::string id=rows[index].id;
+    nav.invalidate();
+    if (journey.screen==Journey::Workshop) {
+        auto reply=story.choose(id);
+        if (reply=="start") story_start();
+        else if (reply=="close") journey_screen(Journey::Closed);
+        else show_story();
+    } else if (journey.screen==Journey::Handset && id=="workshop") {
+        if (!story.playing()) story.browse(time_trial.save_root());
+        else story.resume();
+        show_story();
+    } else if (journey.screen==Journey::Handset && id=="continue") {
+        story.resume();
+        show_story();
+    } else if (journey.screen==Journey::Challenge) {
+        if (id=="garage") { journey_screen(Journey::Closed); ui_toggle_garage(); return; }
+        if (auto launch=journey.budget.select(id,budget_context())) challenge_start(*launch);
+        else journey_screen(Journey::Challenge);
+    } else if (journey.screen==Journey::Places) {
+        auto& city=events.city;
+        city.open(*world,rider.position);
+        for (int i=0;i<int(city.labels.size());++i) {
+            if (city.labels[i].kind!=CityLabel::Venue || city.labels[i].id!=id) continue;
+            city.selected=i;
+            city.command(CityMap::Navigate);
+            events.navigation.stop();
+            if (city.destination) {
+                if (prep.available) prep.load_editor(*world,rider.position);
+                events.navigation.guide_to(rider,*world,events.network(prep),*city.destination);
+                audio.play(SoundSlot::Ping);
+            }
+            journey_screen(Journey::Closed);
+            return;
+        }
+        show_toast("当前地图找不到这个地点");
+    } else if (journey.screen==Journey::Shop) {
+        const auto before=journey.venues.count(world->campus(),journey.phone.ledger());
+        handle_venue(journey.venues.choose(id,journey.minute(),journey.phone.ledger()));
+        if (before!=journey.venues.count(world->campus(),journey.phone.ledger())) audio.play(SoundSlot::Ping);
+    } else {
+        if ((id=="start" || id=="trial" || id=="whut") && story.playing()) story.pause();
+        phone_action(journey.phone.select(id));
+    }
+};
+if (story.task()=="travel" && lstate!=AsyncLoadState::Loading) {
+    const bool arrived=story.map()==world->campus() && story.parameters().at("mapRevision").as_string()==world->map_revision();
+    story_result(arrived?"completed":lstate==AsyncLoadState::Cancelled?"cancelled":"failed");
+}
+if (story.task()=="time-trial" && time_trial.phase()==TrialPhase::Finished && time_trial.last_record())
+    story_result("completed",time_trial.last_record()->time_ms);
+if (story.task()=="courier" && events.ended())
+    story_result(events.session.phase()==ActivityPhase::Delivered?"completed":"failed",events.session.elapsed_ms());
+if (journey.pending_story && lstate!=AsyncLoadState::Loading && world->campus()!="whut")
+    journey.pending_story=false;
+if (journey.pending_story && world->campus()=="whut") {
+    journey.pending_story=false;
+    journey.phone.open(true);
+    journey_screen(Journey::Handset);
+}
+if (journey.screen==Journey::Shop && journey.venues.id()=="dila-dx") {
+    auto reply=journey.venues.tick(frame_dt,journey.minute(),journey.phone.ledger());
+    if (reply!=VenueAction::Stay) handle_venue(reply);
+    else journey.refresh(budget_context(),rider);
+}

@@ -248,14 +248,14 @@ void trial_result(Canvas &c, const HudState &s) {
     c.box(x, y, w, height, ink, 12);
     c.rect(x + 24, y, 64, 4, ice);
     const auto medal=s.medals ? s.medals->medal(run.time_ms) : string{};
-    const auto heading=s.team ? fmt("车队赛第 %d 名",s.team_rank) : string(s.last_new_pb ? "刷新个人最佳" : "计时完成") + (medal.empty() ? "" : "  "+medal);
+    const auto heading=s.isolated ? string("挑战完成") : s.team ? fmt("车队赛第 %d 名",s.team_rank) : string(s.last_new_pb ? "刷新个人最佳" : "计时完成") + (medal.empty() ? "" : "  "+medal);
     c.text(x + 24, y + 42, 22, heading, ice, Face::Bold,0,w*.55f);
     c.text(x + w - 24, y + 41, 16, route_title(s.route_name), dim, Face::Bold, 1, w*.45f-52);
     c.text(x + 22, y + 106, 49, format_race_time(run.time_ms), white, Face::Sport, 0, w - 142);
     if (s.last_finish_delta_ms)
         c.text(x + w - 22, y + 101, 18, format_delta_time(*s.last_finish_delta_ms), s.last_new_pb ? ice : warning,
                Face::Bold, 1, 105);
-    c.text(x + 24, y + 142, 16, s.team_unranked ? "娱乐改装不计榜" : s.team ? fmt("本赛道同档胜场 %d",s.team_wins) : s.pb_ms ? "个人最佳  " + format_race_time(*s.pb_ms) : "首次完赛", dim);
+    c.text(x + 24, y + 142, 16, s.isolated ? s.challenge_result : s.team_unranked ? "娱乐改装不计榜" : s.team ? fmt("本赛道同档胜场 %d",s.team_wins) : s.pb_ms ? "个人最佳  " + format_race_time(*s.pb_ms) : "首次完赛", dim, Face::Body, 0, w-134);
     c.text(x + w - 24, y + 142, 15, fmt("%d 道门", n - first), dim, Face::Body, 1);
     c.rect(x + 24, y + 162, w - 48, 1, hair);
     c.text(x + 25, y + 192, 14, "检查门", dim);
@@ -280,6 +280,6 @@ void trial_result(Canvas &c, const HudState &s) {
     }
     race_button(c, Action::Retry, 0, x + 20, y + height - 124, w - 40, 50, s.touch_ui ? "立即重试" : "立即重试   R",
                 true);
-    race_button(c, Action::Routes, 0, x + 20, y + height - 66, w * .5f - 24, 46, "赛前准备");
+    race_button(c, s.isolated ? Action::Challenges : Action::Routes, 0, x + 20, y + height - 66, w * .5f - 24, 46, s.isolated ? "返回挑战" : "赛前准备");
     race_button(c, Action::Leave, 0, x + w * .5f + 4, y + height - 66, w * .5f - 24, 46, "自由骑行");
 }

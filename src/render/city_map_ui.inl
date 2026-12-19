@@ -35,6 +35,7 @@ void draw_city_map(Canvas& c, const HudState& s) {
     using M = CityMap;
     using P = M::Point;
     const auto& map = *s.city_map;
+    map.captions.clear();
     const auto v = map.canvas_view(c.w, c.h);
     const bool compact = c.w < 710;
     const float edge = compact ? 14 : 24;
@@ -59,7 +60,7 @@ void draw_city_map(Canvas& c, const HudState& s) {
     auto at = [&](double x, double z) { return v.pixel({float(x),float(z)}); };
     float thickness = std::clamp(1.7f+v.scale*1.8f,2.f,8.f);
     for (const auto& r : map.roads) segment(at(r.x,r.z),at(r.end_x,r.end_z),thickness,road);
-    if (s.guide_path) {
+    if (s.guide_path && !(s.can_navigate && map.pin)) {
         const auto& line = *s.guide_path;
         for (size_t i=1; i<line.size(); ++i)
             segment(at(line[i-1].x,line[i-1].z),at(line[i].x,line[i].z),4,ice);
@@ -74,7 +75,8 @@ void draw_city_map(Canvas& c, const HudState& s) {
                                 {c.w-edge-24,v.bottom-22,31,18}};
     const auto rider = v.pixel(map.rider);
     occupied.push_back({rider.x,rider.y,16,16});
-    const auto marker = s.marker ? s.marker : s.can_navigate ? map.destination : std::nullopt;
+    auto marker = s.marker ? s.marker : s.can_navigate ? map.destination : std::nullopt;
+    if (s.can_navigate && map.pin) marker=Vec3{map.pin->x,0,map.pin->y};
     if (marker) {
         auto p = at(marker->x,marker->z);
         c.box(p.x-13,p.y-13,26,26,ink,13);
@@ -129,6 +131,7 @@ void draw_city_map(Canvas& c, const HudState& s) {
             })) continue;
             c.box(x-half+2,y-10,half*2-4,20,panel,4);
             c.text(x,y+font*.34f,font,l.name,chosen ? ice : colors[l.kind],face,.5f,width);
+            map.captions.push_back({i,x,y,half-2});
             occupied.push_back({x,y,half,11});
             drawn.push_back(l.name);
             break;
@@ -170,14 +173,19 @@ void draw_city_map(Canvas& c, const HudState& s) {
             fmt("    距你 %.0f 米",std::hypot(s.position.x-l.x,s.position.z-l.z));
         c.text(edge,v.bottom+61,15,msg,colors[l.kind],Face::Bold,0,room);
         c.hit(command,M::Focus,edge,v.bottom+4,room,compact ? 64 : 78);
+    } else if (s.can_navigate && (map.pin || map.destination)) {
+        auto point=map.pin ? *map.pin : P{float(map.destination->x),float(map.destination->z)};
+        c.text(edge,v.bottom+35,21,map.pin ? "地图标记" : map.destination_name,white,Face::Bold,0,room);
+        auto msg=fmt("距你 %.0f 米    坐标 %.0f，%.0f",std::hypot(s.position.x-point.x,s.position.z-point.y),point.x,point.y);
+        c.text(edge,v.bottom+61,15,msg,ice,Face::Bold,0,room);
     } else {
-        c.text(edge,v.bottom+34,17,"选择地点查看距离",white,Face::Bold,0,room);
-        c.text(edge,v.bottom+59,14,s.touch_ui ? "拖动平移，双指缩放" : compact ? "滚轮缩放，R 定位" :
+        c.text(edge,v.bottom+34,17,s.can_navigate ? "轻点导航，长按查看详情" : "选择地点查看距离",white,Face::Bold,0,room);
+        c.text(edge,v.bottom+59,14,s.touch_ui ? "拖动平移，双指或双击缩放" : compact ? "滚轮缩放，R 定位" :
             "滚轮缩放    方向键平移    R 定位    Tab 切换类别    翻页键选地点",dim,Face::Body,0,room);
     }
     const float controls=v.bottom+(compact ? 73 : 22);
     if (nav) {
-        const bool cancel=map.destination && (!map.can_route() || map.selected==map.destination_index);
+        const bool cancel=map.cancel_selected();
         const auto label=string(cancel ? "取消导航" : "导航到此")+(s.touch_ui ? "" : "  N");
         city_button(c,compact ? edge : c.w-edge-239,controls,117,label,command,M::Navigate,!cancel);
     }

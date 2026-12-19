@@ -38,14 +38,16 @@ std::span<const CityLabel> city_labels(const MapWorldQuery& world) {
 
 void CityMap::open(const MapWorldQuery& world, Vec3 position) {
     const auto items = city_labels(world);
-    const int resume = items.data() == labels.data() && destination ? destination_index : -1;
-    *this = CityMap{};
+    CityMap fresh;
+    if (items.data() == labels.data() && destination) {
+        fresh.destination = destination;
+        fresh.destination_name = destination_name;
+        fresh.destination_radius = destination_radius;
+        fresh.selected = fresh.destination_index = destination_index;
+    }
+    *this = std::move(fresh);
     rider = {float(position.x), float(position.z)};
     labels = items;
-    if (resume >= 0) {
-        selected = resume;
-        command(Navigate);
-    }
     const auto* data = dataset(world);
     if (!data) return;
     const auto b = data->bounds;
@@ -65,10 +67,13 @@ CityMap::View CityMap::canvas_view(float w, float h) const {
 bool CityMap::arrived(Vec3 position, double speed) const {
     return destination && std::abs(speed) <= venue_stop_speed &&
         std::hypot(position.x-destination->x, position.z-destination->z) <= destination_radius &&
-        (labels[destination_index].kind != CityLabel::Landmark || std::abs(position.y-destination->y)<3);
+        (destination_index < 0 || labels[destination_index].kind != CityLabel::Landmark ||
+         std::abs(position.y-destination->y)<3);
 }
 
 void CityMap::clear_destination() {
+    pin.reset();
+    last_tap_ns = 0;
     destination.reset();
     destination_name.clear();
     destination_radius = 0;
@@ -80,18 +85,30 @@ bool CityMap::visible(const CityLabel& l) const {
     return zoom >= 2.2f || (l.kind != CityLabel::Road && l.category != "建筑");
 }
 
-void CityMap::command(int index) {
+bool CityMap::ready_to_navigate(std::uint64_t now) {
+    if ((!pin && !(route_selection && selected>=0 && !cancel_selected())) || !fingers.empty() || !last_tap_ns || now < last_tap_ns || now-last_tap_ns < double_tap_ns)
+        return false;
     last_tap_ns = 0;
+    return true;
+}
+
+void CityMap::command(int index, MapWorldQuery* world) {
+    last_tap_ns = 0;
+    captions.clear();
+    if (index != Navigate && index != Focus) pin.reset();
     auto reset = [&] { center = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2}; };
     switch (index) {
     case Navigate:
-        if (destination && (!can_route() || selected == destination_index)) clear_destination();
+        if (cancel_selected()) clear_destination();
         else if (can_route()) {
-            const auto& l = labels[selected];
-            destination = Vec3{l.x,l.y,l.z};
-            destination_name = l.name;
-            destination_radius = l.radius;
+            const auto* l = selected >= 0 ? &labels[selected] : nullptr;
+            const double x = l ? l->x : pin->x, z = l ? l->z : pin->y;
+            const double y = l && l->radius > 0 ? l->y : (world ? world->ride_elevation(x,z) : 0) + kRoadY;
+            destination = Vec3{x,y,z};
+            destination_name = l ? l->name : "地图标记";
+            destination_radius = l && l->radius > 0 ? l->radius : 7.8;
             destination_index = selected;
+            pin.reset();
         }
         break;
     case ZoomIn: zoom = std::min(12.f, zoom * 1.65f); break;
@@ -114,8 +131,8 @@ void CityMap::command(int index) {
         while (filter && std::none_of(labels.begin(), labels.end(), [this](const auto& l) { return visible(l); }));
         break;
     case Focus:
-        if (selected >= 0) {
-            center = at(labels[selected]);
+        if (selected >= 0 || pin) {
+            center = pin ? *pin : at(labels[selected]);
             zoom = std::max(4.f, zoom);
             break;
         }
@@ -138,6 +155,8 @@ void CityMap::command(int index) {
 
 void CityMap::move_view(const View& v, Point from, Point to, float factor) {
     last_tap_ns = 0;
+    pin.reset();
+    captions.clear();
     const float next = std::clamp(zoom * factor, 1.f, 12.f);
     const float scale = v.scale * next / zoom;
     auto axis = [&](float a, float b, float origin, float mid, float low, float high) {
@@ -150,9 +169,25 @@ void CityMap::move_view(const View& v, Point from, Point to, float factor) {
 }
 
 void CityMap::tap(const View& v, Point p, float radius, std::uint64_t time) {
+    if (!v.contains(p) || v.scale <= 0) return;
+    if (last_tap_ns && time >= last_tap_ns && time-last_tap_ns < double_tap_ns &&
+        std::hypot(last_tap.x-p.x,last_tap.y-p.y)<24) {
+        move_view(v,p,p,2);
+        return;
+    }
+    route_selection = false;
+    last_tap_ns = time;
+    last_tap = p;
+    pin.reset();
+    for (const auto& c : captions) {
+        if (std::abs(c.x-p.x) <= c.half_width && std::abs(c.y-p.y) <= 10) {
+            selected = c.label;
+            return;
+        }
+    }
     int hit = -1;
     for (int i = 0; i < int(labels.size()); ++i) {
-        if (!visible(labels[i])) continue;
+        if (i != selected && (!visible(labels[i]) || labels[i].kind > CityLabel::Landmark)) continue;
         auto a = v.pixel(at(labels[i]));
         float d = std::hypot(p.x - a.x, p.y - a.y);
         // map-controls.js uses a 16 px pick radius around venue entrances.
@@ -164,12 +199,9 @@ void CityMap::tap(const View& v, Point p, float radius, std::uint64_t time) {
         if (hit>=0 && labels[hit].kind==CityLabel::Venue) continue;
         if (d < radius && v.contains(a)) { hit = i; radius = d; }
     }
-    if (last_tap_ns && time - last_tap_ns < 310000000 && std::hypot(last_tap.x-p.x,last_tap.y-p.y)<24) {
-        move_view(v, p, p, 2);
-    } else {
-        last_tap_ns = time;
-        last_tap = p;
-        selected = hit;
-    }
+    selected = hit;
+    if (hit >= 0) return;
+    const auto point = v.unproject(p);
+    if (point.x >= lo.x && point.x <= hi.x && point.y >= lo.y && point.y <= hi.y) pin = point;
 }
 } // namespace forzero

@@ -1,5 +1,7 @@
 #include "render/hud_overlay.hpp"
+#include "race/venues.hpp"
 #include "app/garage.hpp"
+#include "sim/part_labels.hpp"
 #include "race/official_courses.hpp"
 #include "world/roadside.hpp"
 #include "world/city_map.hpp"
@@ -158,6 +160,13 @@ void icon(Canvas& c, Action a, float x, float y, Color col) {
         }
         l(9, -9, 9, 5);
         break;
+    case Action::Phone:
+        l(-6,-9,6,-9); l(6,-9,6,9); l(-6,9,6,9); l(-6,-9,-6,9); l(-2,6,2,6);
+        break;
+    case Action::Story:
+        l(-9,-7,0,-5); l(0,-5,9,-7); l(-9,-7,-9,6); l(9,-7,9,6); l(-9,6,0,8); l(0,8,9,6); l(0,-5,0,8);
+        break;
+    case Action::Challenges:
     case Action::Activities:
     case Action::Routes:
     case Action::Start:
@@ -246,6 +255,9 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
         rows.push_back({Action::Section, "区间练习", "F3"});
         rows.push_back({Action::Activities, "骑行活动", "J"});
         rows.push_back({Action::CityMapOpen, "查看大地图", "Y"});
+        rows.push_back({Action::Phone, "手机", "I"});
+        rows.push_back({Action::Story, "剧情与生涯", "Shift+I"});
+        rows.push_back({Action::Challenges, "好友预算挑战", "Q"});
     } else {
         if (s.bus && s.bus->active()) {
             if (!s.bus->primary().empty()) rows.push_back({Action::BusCommand, s.bus->primary(), "E"});
@@ -321,6 +333,8 @@ void menu(Canvas& c, const HudState& s) {
 #include "render/route_editor.inl"
 #include "render/city_map_ui.inl"
 #include "render/activity_ui.inl"
+#include "render/venue_ui.inl"
+#include "render/journey_ui.inl"
 
 void drawer(Canvas& c, const HudState& s) {
     const float w = std::min(c.w, 490.f), edge = w - 30;
@@ -458,8 +472,16 @@ void minimap(Canvas& c, const HudState& s, float x, float y, float size) {
         for (size_t i=1; i<s.guide_path->size(); ++i) {
             const auto& a=(*s.guide_path)[i-1];
             const auto& b=(*s.guide_path)[i];
+            segment(a.x,a.z,b.x,b.z,ink,7);
             segment(a.x,a.z,b.x,b.z,ice,4);
         }
+    if (s.navigation && s.marker && (!s.guide_path || s.guide_path->empty())) {
+        // A dotted bearing is distinct from a navigable road route.
+        const float dx=px(s.marker->x)-cx, dy=py(s.marker->z)-cy;
+        const float len=std::hypot(dx,dy);
+        for (float d=14;d<std::min(len,r-4);d+=8)
+            c.box(cx+dx*d/len-2,cy+dy*d/len-2,4,4,ice,2);
+    }
     const auto mark=[&](Vec3 p, float radius, Color col) {
         const float u=px(p.x)-cx, v=py(p.z)-cy;
         const float scale=std::max(1.f,std::max(std::abs(u),std::abs(v))/(r-radius));
@@ -473,7 +495,11 @@ void minimap(Canvas& c, const HudState& s, float x, float y, float size) {
                 mark(*s.marker,8+age*13,{1,.596f,.322f,.5f*(1-age)});
             }
         }
-        mark(*s.marker,6,warning);
+        if (s.navigation) {
+            mark(*s.marker,8,ink);
+            mark(*s.marker,6,ice);
+            mark(*s.marker,3,blue);
+        } else mark(*s.marker,6,warning);
     }
     auto tip = [&](float a, float b, Color col) {
         float dx = std::cos(s.heading), dy = std::sin(s.heading);
@@ -679,7 +705,8 @@ std::vector<HudVertex> build_game_hud(const HudState& s, int width, int height, 
     if (!s.visible || width <= 0 || height <= 0)
         return {};
     Canvas c(width, height, buttons);
-    if (s.city_map) draw_city_map(c,s);
+    if (s.journey) draw_journey(c,s);
+    else if (s.city_map) draw_city_map(c,s);
     else if (s.activities) draw_activity_panel(c,s);
     else if (s.bus && (s.bus->choosing() || (s.bus->active() && !s.menu_open && !s.paused)))
         draw_bus_ride(c,s);
@@ -701,6 +728,7 @@ std::vector<HudVertex> build_game_hud(const HudState& s, int width, int height, 
             instruments(c,s);
             race_info(c,s);
             if (s.event || s.navigation) draw_event_status(c,s);
+            if (s.phone_available) journey_prompt(c,s);
             if (s.bus && !s.bus->active() && s.bus->nearby(s.position)>=0) draw_bus_prompt(c,s);
         }
         if (s.paused) {

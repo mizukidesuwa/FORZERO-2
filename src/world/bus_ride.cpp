@@ -119,6 +119,11 @@ int BusRide::nearby(Vec3 p) const {
 
 const char* BusRide::service() const { return network_ && network_->wait ? "荔园小巴" : "武理校车"; }
 
+double BusRide::seconds_left() const {
+    if (!onboard()) return 0;
+    return std::max(0., network_->trips[origin_][destination_].duration - elapsed_);
+}
+
 std::string BusRide::detail(int destination) const {
     if (!choosing() || destination < 0 || destination >= int(stops_.size()) || destination == origin_) return {};
     const auto& t = network_->trips[origin_][destination];

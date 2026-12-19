@@ -170,7 +170,8 @@ public:
         BudgetClass budget_cls,
         const std::string& weather,
         const BikeParts& parts,
-        int countdown_ticks = 180, bool team = false);
+        int countdown_ticks = 180, bool team = false, bool isolated = false);
+    bool isolated() const { return isolated_; }
     bool team() const { return team_; }
     void retry(
         BudgetClass budget_cls,
@@ -208,7 +209,7 @@ private:
 
     VehicleId active_vehicle_ = VehicleId::Bike;
     BudgetClass active_budget_ = BudgetClass::Open;
-    bool team_ = false;
+    bool team_ = false, isolated_ = false;
     std::string active_weather_ = "day";
     BikeParts active_parts_;
 

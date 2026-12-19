@@ -1,0 +1,181 @@
+#include "race/career.hpp"
+#include "race/workshop_network.hpp"
+
+#include <chrono>
+#include <fstream>
+#include <iostream>
+
+namespace {
+using namespace forzero;
+namespace fs=std::filesystem;
+using J=JsonValue;
+void check(bool ok,const std::string& message) {
+    if (!ok) throw std::runtime_error(message);
+}
+void put(const fs::path& path,const J& value) {
+    std::ofstream output(path,std::ios::binary);
+    output << to_json_string(value);
+    check(bool(output),"cannot stage input");
+}
+RunRecord result(const BudgetLaunch& start) {
+    RunRecord run;
+    run.campus=start.route.campus;
+    run.route_id=start.route.id;
+    run.parts=start.parts;
+    run.vehicle=start.vehicle;
+    run.budget_class=budget_class_name(start.budget);
+    run.weather=start.rain?"rain":"day";
+    for (size_t i=0;i<start.route.gates.size();++i) run.splits_ms.push_back(500.25+i*4231.125);
+    run.time_ms=run.splits_ms.back();
+    return run;
+}
+void exercise(const fs::path& root) {
+    const std::string london="assets/maps/bloomsbury/";
+    MapWorldQuery world(london+"world.fzwq");
+    auto courses=load_official_courses(world,london+"official.json");
+    auto designed=load_designed_courses(world,london+"designed.json");
+    courses.insert(courses.end(),designed.begin(),designed.end());
+    int count=0;
+    for (const auto& c:courses) {
+        ++count;
+        const auto& code=c.route.route_code;
+        check(career_route_available(code,world.campus(),world.map_revision()) &&
+              resolve_career_route(code,world,courses).has_value(),"missing "+code);
+    }
+    for (const auto& campus:{"whut","yuehai","gdut","shunde","shunde2","tai-tam-tuk","zzu"}) {
+        auto path=std::string("assets/maps/")+campus+"/";
+        MapWorldQuery map(path+"world.fzwq");
+        auto catalog=load_official_courses(map,path+"official.json");
+        if (fs::exists(path+"designed.json")) {
+            auto local=load_designed_courses(map,path+"designed.json");
+            catalog.insert(catalog.end(),local.begin(),local.end());
+        }
+        for (const auto& c:catalog) {
+            const auto& code=c.route.route_code;
+            check(career_route_available(code,campus,map.map_revision()) &&
+                  resolve_career_route(code,map,catalog).has_value(),"missing "+code);
+            ++count;
+        }
+    }
+    check(count==178,"challenge catalog variant count");
+    check(!career_route_available(courses.front().route.route_code,"whut",world.map_revision()),"wrong map");
+    BudgetContext ctx{world,courses,&courses.front().route,VehicleId::Bike,{},true,2};
+    BudgetChallenges session;
+    auto dir=root/"challenges";
+    const auto archive=dir/"archive.json";
+    session.load(root.string());
+    session.select("issue",ctx);
+    check(fs::exists(archive),session.page(ctx).body);
+    session.select("export",ctx);
+    auto issued=parse_json_file((dir/"outbox/FORZERO-BudgetChallenge.json").string());
+    check(!issued.at("challengeId").as_string().empty(),"missing challenge id");
+    ctx.rain=false; ctx.traffic=0;
+    ctx.parts.tyres="glue";
+    check(!session.select("begin",ctx),"illegal equipment");
+    ctx.parts.tyres="race"; ctx.parts.frame="agile";
+    check(!session.select("begin",ctx),"over budget");
+    ctx.parts={}; ctx.parts.gears="long";
+    const auto launch=session.select("begin",ctx);
+    check(launch && launch->rain && launch->traffic==2 && launch->budget==BudgetClass::Cap400,session.page(ctx).body);
+    auto run=result(*launch);
+    run.splits_ms.pop_back();
+    session.finish(run);
+    check(!parse_json_file(archive.string()).has("lastResult"),"incomplete splits");
+    check(session.activate_retry(),"retry");
+    run=result(*launch);
+    session.finish(run);
+    check(!session.active() && parse_json_file(archive.string()).has("lastResult"),session.page(ctx).body);
+    const auto saved=to_json_string(parse_json_file(archive.string()));
+    session.finish(run);
+    check(to_json_string(parse_json_file(archive.string()))==saved,"double finish");
+    session.select("result",ctx);
+    auto record=parse_json_file((dir/"outbox/FORZERO-ChallengeResult.json").string());
+    session.cancel();
+    check(!session.activate_retry(),"late retry");
+    auto friend_root=root/"friend";
+    auto inbox=friend_root/"challenges/inbox";
+    auto peer_file=friend_root/"challenges/archive.json";
+    BudgetChallenges peer;
+    peer.load(friend_root.string());
+    put(inbox/"result.json",record);
+    peer.select("import",ctx);
+    check(!fs::exists(peer_file),"orphan result");
+    put(inbox/"challenge.json",issued);
+    peer.select("import",ctx);
+    check(fs::exists(peer_file),peer.page(ctx).body);
+    peer.select("import",ctx);
+    auto rows=[&]{return parse_json_file(peer_file.string()).at("entries").arr_val.at(0).at("results").arr_val.size();};
+    check(rows()==1,"duplicate");
+    auto rejection=[&](J candidate) {
+        put(inbox/"result.json",candidate);
+        peer.select("import",ctx);
+        check(rows()==1 && peer.page(ctx).body.find("已核对")==std::string::npos,"accepted malformed result");
+    };
+    auto copy=record;
+    auto splits=copy.at("splitsMs");
+    splits.arr_val[0]=splits.arr_val[1];
+    copy.set("splitsMs",splits);
+    rejection(copy);
+    copy=record;
+    auto snap=copy.at("snapshot");
+    snap.set("attemptId",J::make_string("friend"));
+    auto parts=snap.at("parts");
+    parts.set("invalid",J::make_string("stock"));
+    snap.set("parts",parts);
+    copy.set("snapshot",snap);
+    rejection(copy);
+    copy=record;
+    snap=copy.at("snapshot");
+    snap.set("gameVersion",J::make_string("conflict"));
+    copy.set("snapshot",snap);
+    rejection(copy);
+    snap.set("attemptId",J::make_string("friend"));
+    copy.set("snapshot",snap);
+    put(inbox/"result.json",copy);
+    peer.select("import",ctx);
+    check(rows()==2,"different attempt");
+    auto board=peer.page(ctx);
+    check(std::count_if(board.rows.begin(),board.rows.end(),[](const auto& r){return r.title.starts_with("第 1 名");})==2,"shared place");
+    auto invalid=issued;
+    invalid.set("layout",J::make_string("12345678"));
+    put(inbox/"challenge.json",invalid);
+    peer.select("import",ctx);
+    check(peer.page(ctx).body.find("布局")!=std::string::npos,"wrong layout");
+    session.load(root.string());
+    check(session.select("begin",ctx).has_value(),"resume");
+    session.cancel();
+    session.select("limit",ctx);
+    ctx.vehicle=VehicleId::Trail;
+    ctx.parts={}; ctx.parts.brakes="soft"; ctx.parts.sprint="longDrive";
+    auto graph=WorkshopNetwork(parse_json_file(london+"workshop.json"));
+    auto layout=graph.build({"560.1,361.3","669.2,512.6"});
+    auto route=layout.make_trial(world,"team-bedford","贝德福德短程");
+    check(career_route_available(route.route_code,world.campus(),world.map_revision()),"network");
+    auto reverse=layout.make_trial(world,"team-bedford","贝德福德反向",true);
+    for (const auto* selected : {&route,&reverse,&designed.front().route}) {
+        ctx.selected=selected;
+        session.select("issue",ctx);
+        auto race=session.select("begin",ctx);
+        check(race && race->budget==BudgetClass::Cap700 && race->route.reversed==selected->reversed && race->route.route_code==selected->route_code,session.page(ctx).body);
+        session.finish(result(*race));
+        session.cancel();
+    }
+    auto all=parse_json_file(archive.string());
+    check(all.at("entries").arr_val.size()==4,"missing challenges");
+    for (const auto& entry:all.at("entries").arr_val)
+        check(entry.at("results").arr_val.size()==1,"missing results");
+    std::cout<<"Verified 178 course variants, challenge admission, frozen launch, file exchange, retries and tied ranks\n"
+             <<"node tools/career/export.mjs --verify "<<archive.generic_string()<<"\n";
+}
+} // namespace
+
+int main() {
+    try {
+        auto stamp=std::chrono::steady_clock::now().time_since_epoch().count();
+        exercise(std::filesystem::path("build/career-check")/std::to_string(stamp));
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "Budget challenge check failed: " << e.what() << '\n';
+        return 1;
+    }
+}

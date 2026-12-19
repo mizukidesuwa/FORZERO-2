@@ -12,6 +12,8 @@
 
 namespace forzero {
 
+struct JourneyView;
+class VenueSession;
 struct GarageState;
 struct RouteEditor;
 struct MedalTargets;
@@ -61,6 +63,7 @@ enum class UiAction {
     Garage,
     Maps,
     Options,
+    Phone, Story, Challenges, Venue, JourneyPick, JourneyTurn, JourneyClose,
     Activities, EventTab, EventChoice, EventOption, EventStart, EventRecover,
     CityMapOpen, CityMapCommand, BusCommand,
     Retry,
@@ -112,6 +115,11 @@ struct MenuEntry {
 };
 
 struct HudState {
+    JourneyView* journey = nullptr;
+    const VenueSession* arcade = nullptr;
+    std::string venue_prompt, story_hint, challenge_result;
+    bool isolated = false, phone_available = false;
+    int unread = 0;
     const CityMap* city_map = nullptr;
     const BusRide* bus = nullptr;
     const ActivitySession* event = nullptr;

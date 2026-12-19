@@ -1,6 +1,9 @@
 #include "core/json.hpp"
 #include "render/hud_overlay.hpp"
 #include "world/city_map.hpp"
+#if __has_include(<SDL3/SDL.h>)
+#include "world/city_map_input.hpp"
+#endif
 
 #include <cmath>
 #include <iostream>
@@ -95,6 +98,109 @@ void test_bus(MapWorldQuery& world, BusRide& b) {
     }
 }
 
+void test_pin(MapWorldQuery& world,int w,int h) {
+    CityMap map;
+    map.open(world,{});
+    const auto scale=hud_scale(w,h);
+    auto view=map.canvas_view(w/scale,h/scale);
+    HudState state;
+    state.world=&world;
+    state.city_map=&map;
+    state.can_navigate=true;
+    state.touch_ui=w<900;
+    build_game_hud(state,w,h);
+    // Only captions which survived the renderer's overlap checks are clickable.
+    if (!map.captions.empty()) {
+        auto box=map.captions.back();
+        map.tap(view,{box.x,box.y},12,10);
+        check(map.selected==box.label && map.can_route() && !map.ready_to_navigate(500000000),"caption hit");
+        map.command(CityMap::Navigate,&world);
+        check(map.destination && map.destination_name==map.labels[box.label].name,"caption navigation");
+        map.clear_destination();
+#if __has_include(<SDL3/SDL.h>)
+        auto click_name=[&](Uint64 held){
+            SDL_Event e{};
+            e.type=SDL_EVENT_FINGER_DOWN;
+            e.tfinger.fingerID=7;
+            e.tfinger.timestamp=900000000;
+            e.tfinger.x=box.x/view.w;
+            e.tfinger.y=box.y/view.h;
+            city_map_event(map,e,w,h);
+            e.type=SDL_EVENT_FINGER_UP;
+            e.tfinger.timestamp+=held;
+            city_map_event(map,e,w,h);
+        };
+        map.command(CityMap::Overview);
+        build_game_hud(state,w,h);
+        click_name(500000000);
+        check(map.selected==box.label && !map.ready_to_navigate(2000000000),"long press should only show details");
+        click_name(50000000);
+        check(map.selected==box.label && map.ready_to_navigate(2000000000),"tap label should navigate");
+#endif
+    }
+    map.command(CityMap::Overview);
+    build_game_hud(state,w,h);
+    CityMap::Point pixel{};
+    for (float x=-.4f;x<.4f && !map.pin;x+=.1f)
+        for (float y=-.4f;y<.4f && !map.pin;y+=.1f) {
+            pixel=view.pixel({map.center.x+x*(map.hi.x-map.lo.x),map.center.y+y*(map.hi.y-map.lo.y)});
+            map.last_tap_ns=0;
+            map.tap(view,pixel,22,100);
+        }
+    check(map.pin && map.selected<0 && map.can_route(),"empty map pick");
+    const auto point=view.unproject(pixel);
+    check(!map.ready_to_navigate(100+CityMap::double_tap_ns-1),"single tap too early");
+    check(map.ready_to_navigate(100+CityMap::double_tap_ns) && !map.ready_to_navigate(900000000),"single tap not consumed");
+    map.command(CityMap::Navigate,&world);
+    check(map.destination && map.destination_index==-1 && map.destination->x==point.x && map.destination->z==point.y &&
+          std::abs(map.destination->y-world.ride_elevation(point.x,point.y)-kRoadY)<1e-6,"unprojection and height");
+    auto goal=*map.destination;
+    check(map.arrived(goal,1.15) && !map.arrived(goal,1.16),"coordinate arrival");
+    map.open(world,{});
+    check(map.cancel_selected() && map.destination->x==point.x,"resume map pin");
+    map.tap(view,pixel,22,100);
+    check(!map.cancel_selected(),"new coordinate cancels old goal");
+    map.tap(view,pixel,22,200);
+    check(!map.pin && map.zoom==2 && !map.ready_to_navigate(500000000),"double tap started navigation");
+    map.command(CityMap::Navigate,&world);
+    check(!map.destination,"coordinate navigation cancel");
+#if __has_include(<SDL3/SDL.h>)
+    map.command(CityMap::Overview);
+    auto touch=[&](Uint32 type,SDL_FingerID id,float dx) {
+        SDL_Event e{};
+        e.type=type;
+        e.tfinger.timestamp=100;
+        e.tfinger.fingerID=id;
+        e.tfinger.x=(pixel.x+dx)/view.w;
+        e.tfinger.y=pixel.y/view.h;
+        city_map_event(map,e,w,h);
+    };
+    touch(SDL_EVENT_FINGER_DOWN,1,0);
+    touch(SDL_EVENT_FINGER_MOTION,1,20);
+    touch(SDL_EVENT_FINGER_UP,1,0);
+    check(!map.pin && !map.ready_to_navigate(500000000),"drag created a pin");
+    touch(SDL_EVENT_FINGER_DOWN,1,0);
+    touch(SDL_EVENT_FINGER_DOWN,2,24);
+    touch(SDL_EVENT_FINGER_MOTION,2,48);
+    touch(SDL_EVENT_FINGER_UP,2,48);
+    touch(SDL_EVENT_FINGER_UP,1,0);
+    check(map.zoom>1 && !map.pin && !map.ready_to_navigate(500000000),"pinch created a pin");
+    map.command(CityMap::Overview);
+    touch(SDL_EVENT_FINGER_DOWN,1,0);
+    touch(SDL_EVENT_FINGER_CANCELED,1,0);
+    check(!map.pin,"canceled touch created a pin");
+    touch(SDL_EVENT_FINGER_DOWN,1,0);
+    touch(SDL_EVENT_FINGER_UP,1,0);
+    check(map.ready_to_navigate(500000000),"touch release did not navigate");
+    touch(SDL_EVENT_FINGER_DOWN,1,0);
+    touch(SDL_EVENT_FINGER_UP,1,0);
+    SDL_Event lost{};
+    lost.type=SDL_EVENT_WINDOW_FOCUS_LOST;
+    city_map_event(map,lost,w,h);
+    check(!map.ready_to_navigate(500000000) && !map.pin && map.fingers.empty(),"stale destination after focus loss");
+#endif
+}
+
 void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, int& roads) {
     CityMap map;
     map.open(world,{});
@@ -157,6 +263,7 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
     h.map_label=world.campus();
     map.command(CityMap::Next);
     for (auto size : {std::pair{390,844},std::pair{1600,900},std::pair{844,390}}) {
+        test_pin(world,size.first,size.second);
         h.touch_ui=size.first<900;
         for (bool big : {false,true}) {
             h.city_map=big ? &map : nullptr;

@@ -23,6 +23,11 @@ add_library(forzero_sim STATIC
     src/race/official_courses.cpp
     src/race/rivals.cpp
     src/race/activities.cpp
+    src/race/career.cpp
+    src/race/package_reader.cpp
+    src/race/story_workshop.cpp
+    src/race/phone.cpp
+    src/race/venues.cpp
     src/world/city_map.cpp
     src/world/bus_ride.cpp
     src/render/camera.cpp
@@ -60,6 +65,11 @@ function(add_content_check name asset)
         set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
 endfunction()
+add_content_check(career src/race/career_layouts.inl)
+add_content_check(phone assets/maps/whut/world.fzwq)
+add_content_check(story tools/story/example.json)
+add_content_check(package tools/story/example.json)
+add_content_check(venues src/race/venues_data.inc)
 add_content_check(rivals assets/maps/bloomsbury/rivals.fzrv)
 add_content_check(activities assets/maps/bloomsbury/rejoin.fzsp)
 add_content_check(city_map build/city-map/whut.json)
@@ -97,6 +107,7 @@ find_package(SDL3 QUIET)
 find_program(GLSLC_EXECUTABLE glslc)
 
 if(SDL3_FOUND)
+    target_link_libraries(forzero_city_map_check PRIVATE SDL3::SDL3)
     add_library(forzero_audio STATIC src/platform/audio_engine.cpp src/platform/ride_synth.cpp)
     target_link_libraries(forzero_audio PUBLIC forzero_sim SDL3::SDL3)
     if(MSVC)

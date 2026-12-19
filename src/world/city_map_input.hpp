@@ -48,8 +48,9 @@ inline void city_map_event(CityMap& map, const SDL_Event& ev, int width, int hei
         }
     }
     auto& fingers = map.fingers;
-    if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+    if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST || ev.type == SDL_EVENT_WINDOW_MINIMIZED) {
         fingers.clear();
+        map.pin.reset();
         map.last_tap_ns = 0;
         return;
     }
@@ -75,15 +76,25 @@ inline void city_map_event(CityMap& map, const SDL_Event& ev, int width, int hei
     if (ev.type == SDL_EVENT_FINGER_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         if (it != fingers.end() || fingers.size() >= 2 || !v.contains(p)) return;
         map.dragged = !fingers.empty();
-        if (map.dragged) map.last_tap_ns = 0;
-        fingers.push_back({id, p});
+        if (map.dragged) {
+            map.pin.reset();
+            map.last_tap_ns = 0;
+        }
+        fingers.push_back({id, p, ev.common.timestamp});
         return;
     }
     if (it == fingers.end()) return;
     auto dist = [](P a, P b) { return std::hypot(a.x - b.x, a.y - b.y); };
     if (ev.type == SDL_EVENT_FINGER_UP || ev.type == SDL_EVENT_FINGER_CANCELED || ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-        if (!map.dragged && dist(it->p, p) < 7 && v.contains(p) && ev.type != SDL_EVENT_FINGER_CANCELED)
-            map.tap(v, p, touch ? 22.f : 12.f, ev.common.timestamp);
+        if (!map.dragged && dist(it->p, p) < 7 && v.contains(p) && ev.type != SDL_EVENT_FINGER_CANCELED) {
+            map.tap(v, p, touch ? 22.f : 12.f, std::max<std::uint64_t>(1,ev.common.timestamp));
+            // Hold to inspect a place without replacing the rider's active guide.
+            if (ev.common.timestamp-it->down_ns>=450000000) map.last_tap_ns=0;
+            else map.route_selection=map.selected>=0;
+        } else {
+            map.pin.reset();
+            map.last_tap_ns = 0;
+        }
         fingers.erase(it);
         return;
     }

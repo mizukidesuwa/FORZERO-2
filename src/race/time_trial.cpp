@@ -435,7 +435,7 @@ std::string TimeTrialSession::record_path_for(
 }
 
 void TimeTrialSession::enter_free_ride() {
-    team_ = false;
+    team_ = isolated_ = false;
     phase_ = TrialPhase::FreeRide;
     workshop_gates_.clear();
     countdown_ticks_ = 0;
@@ -534,13 +534,14 @@ void TimeTrialSession::start_route(
     BudgetClass budget_cls,
     const std::string& weather,
     const BikeParts& parts,
-    int countdown_ticks, bool team) {
+    int countdown_ticks, bool team, bool isolated) {
+    isolated_ = isolated;
     team_ = team;
     route_ = route;
     active_budget_ = budget_cls;
     active_weather_ = weather;
     active_parts_ = parts;
-    pb_record_ = team_ ? std::nullopt : load_record_json(record_path_for(route_, active_budget_, active_weather_));
+    pb_record_ = (team_ || isolated_) ? std::nullopt : load_record_json(record_path_for(route_, active_budget_, active_weather_));
     begin_attempt(countdown_ticks);
 }
 
@@ -554,7 +555,7 @@ void TimeTrialSession::retry(
     if (budget_cls != active_budget_ || weather != active_weather_) {
         active_budget_ = budget_cls;
         active_weather_ = weather;
-        pb_record_ = team_ ? std::nullopt : load_record_json(record_path_for(route_, active_budget_, active_weather_));
+        pb_record_ = (team_ || isolated_) ? std::nullopt : load_record_json(record_path_for(route_, active_budget_, active_weather_));
     }
     begin_attempt(countdown_ticks);
 }
@@ -669,7 +670,7 @@ TrialStepEvent TimeTrialSession::step(
                 if (pb_record_.has_value()) {
                     last_finish_delta_ms_ = hit_ms - pb_record_->time_ms;
                 }
-                if (!team_ && (!pb_record_.has_value() || hit_ms < pb_record_->time_ms)) {
+                if (!team_ && !isolated_ && (!pb_record_.has_value() || hit_ms < pb_record_->time_ms)) {
                     last_new_pb_ = true;
                     pb_record_ = run;
                     save_record_json(run, record_path_for(route_, active_budget_, active_weather_));

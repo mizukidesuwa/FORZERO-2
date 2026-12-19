@@ -66,7 +66,7 @@ void draw_event_status(Canvas& c, const HudState& s) {
         else if (g.turn_distance>0) detail+=fmt("    %.0f 米后",std::ceil(g.turn_distance/5)*5)+string(g.turn>0?"右转":"左转");
     }
     c.text(x+16,y+32,20,title,white,Face::Bold,0,w-164);
-    c.text(x+w-16,y+32,18,s.navigation?"导航中":e.chase()?format_race_time(e.elapsed_ms()):fmt("剩余 %.1f 秒",e.remaining_sec()),
+    c.text(x+w-16,y+32,18,s.navigation?(e.guide().line.empty()?"直线指引":"导航中"):e.chase()?format_race_time(e.elapsed_ms()):fmt("剩余 %.1f 秒",e.remaining_sec()),
            !s.navigation && !e.chase() && e.remaining_sec()<10?warning:ice,Face::Bold,1);
     c.text(x+16,y+71,16,detail,dim,Face::Body,0,w-68);
     if (arrow) {

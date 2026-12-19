@@ -3,6 +3,11 @@
 #include "app/verify_courses.hpp"
 #include "app/verify_events.hpp"
 #include "app/ride_events.hpp"
+#include "app/journey.hpp"
+#include "app/verify_budget.hpp"
+#include "app/verify_phone.hpp"
+#include "app/verify_pin.hpp"
+#include "app/verify_story.hpp"
 #include "render/street_markers.hpp"
 #include "world/city_map_input.hpp"
 #include "app/race_prep.hpp"
@@ -1870,7 +1875,14 @@ int main(int argc, char** argv) {
         bool verify_workshop = false, verify_courses=false, verify_street=false;
         CourseCheck course_check;
         EventCheck event_check;
-        bool verify_events=false;
+        bool verify_events=false, verify_budget=false;
+        BudgetCheck budget_check;
+        bool verify_phone=false;
+        PhoneCheck phone_check;
+        bool verify_pin=false;
+        PinCheck pin_check;
+        bool verify_story=false;
+        StoryCheck story_check;
         std::string reopen_workshop;
         std::string verify_route;
         bool prefer_low_power = false;
@@ -1922,6 +1934,10 @@ int main(int argc, char** argv) {
             else if (arg == "--verify-p5-practice") verify_p5_practice = true;
             else if (arg == "--verify-p5-trail") verify_p5_trail = true;
             else if (arg == "--verify-ride-ui") verify_ride_ui = true;
+            else if (arg=="--verify-story") verify_story=verify_ride_ui=true;
+            else if (arg=="--verify-pin") verify_pin=verify_ride_ui=true;
+            else if (arg=="--verify-phone") verify_phone=verify_ride_ui=true;
+            else if (arg=="--verify-budget") verify_budget=verify_ride_ui=true;
             else if (arg=="--verify-events" || arg=="--verify-chase" || arg=="--verify-team" || arg=="--verify-bus" || arg=="--verify-delivery") {
                 verify_events=verify_ride_ui=true;
                 event_check.team=arg=="--verify-team";
@@ -1989,7 +2005,7 @@ int main(int argc, char** argv) {
             if(!capture_dir.empty()) fs::create_directories(capture_dir);
         }
         const auto catalog = build_map_catalog();
-        const bool interactive_profile = (!verify_ride_ui || verify_workshop || verify_events) &&
+        const bool interactive_profile = (!verify_ride_ui || verify_workshop || verify_events || verify_budget || verify_phone || verify_story) &&
             script_inputs_path.empty() && !verify_collision && !verify_three_maps && !verify_eight_maps && !verify_p4 &&
             !verify_p5_practice && !verify_p5_trail && !verify_visual_parity && exit_after_frames < 0 && exit_after_ticks < 0;
         const std::string profile_path = (fs::path(save_dir) / "profile.json").string();
@@ -2260,17 +2276,40 @@ int main(int argc, char** argv) {
         };
         traffic=load_traffic(*world);
         RideEvents events;
+        Journey journey;
+        if (interactive_profile && !journey.load(save_dir)) show_toast("剧情存档无法读取，原文件已保留");
         events.bus.reset(*world);
         events.progress_file=(fs::path(save_dir)/"activities.json").string();
         if (interactive_profile && fs::exists(events.progress_file) && !events.progress.load(events.progress_file))
             show_toast("未能读取本机活动纪录");
-        if (event_check.team || event_check.pursuit) {
+        if (event_check.team || event_check.pursuit || verify_budget) {
             if (world->campus()!="bloomsbury") throw std::runtime_error("Use --map=bloomsbury for --verify-team");
             prep.load_editor(*world,rider.position);
             auto route=prep.editor->network.build({WorkshopCheck::from,WorkshopCheck::to})
                 .make_trial(*world,"team-bedford",WorkshopCheck::name);
             prep.select(route);
             if (!save_route_json(route,time_trial.route_path_for(route))) throw std::runtime_error("Cannot stage team test");
+        }
+        if (verify_story) {
+            if (world->campus()!="whut") throw std::runtime_error("Use --map=whut for --verify-story");
+            fs::create_directories(fs::path(save_dir)/"stories");
+            fs::copy_file("tools/story/example.json",fs::path(save_dir)/"stories"/"example.json");
+            for (auto& p:roadside_landmarks("whut",world->map_revision())) if (p.id=="canteen") {
+                relocate_rider(rider,{p.x,world->ride_elevation(p.x,p.z)+params.course.spawn.y,p.z},0,params);
+                camera.reset();
+                break;
+            }
+        }
+        if (verify_phone) {
+            if (world->campus()!="whut") throw std::runtime_error("Use --map=whut for --verify-phone");
+            for (auto& v:map_venues(world->campus())) {
+                Vec3 p{v.x,world->ride_elevation(v.x,v.z)+params.course.spawn.y,v.z};
+                if (!v.arcade && !v.items.empty() && events.bus.nearby(p)<0 && nearby_venue("whut",p,0)==&v) {
+                    relocate_rider(rider,p,0,params);
+                    camera.reset();
+                    break;
+                }
+            }
         }
         if (event_check.bus) {
             if (events.bus.stops().empty()) throw std::runtime_error("Use a campus with a bus stop");
@@ -2312,10 +2351,11 @@ int main(int argc, char** argv) {
             const auto suffix=std::string(r.reversed?"reverse:":"forward:")+std::to_string(r.laps)+
                               (is_rain?":rain:none":":day:none");
             // Keep the preview, retries, ghosts and leaderboard on the same resolved density.
+            const bool fixed=racing && journey.budget.active();
             traffic.reset(traffic_modes[racing ? time_trial.traffic_density() : profile.traffic],
-                          rider.position,racing,rider.heading,c?c->base_id:r.id,3.,
+                          rider.position,racing,rider.heading,fixed?journey.budget.course_id():(c?c->base_id:r.id),3.,
                           verify_street ? std::optional<std::uint32_t>(1234) : std::nullopt,
-                          verify_street ? 3 : -1,suffix,free_clock);
+                          fixed ? 0 : verify_street ? 3 : -1,fixed ? journey.budget.traffic_suffix() : suffix,free_clock);
             if (!racing) time_trial.set_traffic_density(traffic.density());
             rider.traffic={};
             practice.clear_history();
@@ -2334,12 +2374,12 @@ int main(int argc, char** argv) {
         };
 
         auto persist_profile = [&]() {
-            if (!interactive_profile) return;
+            if (!interactive_profile || journey.prior) return;
             profile.last_map = world->campus();
             profile.last_route = prep.selected_id;
             profile.reverse = prep.reverse;
             profile.laps = prep.laps;
-            profile.is_rain = is_rain;
+            profile.is_rain = journey.original_weather.value_or(is_rain);
             profile.ride_mode = ride_mode;
             profile.vehicle = active_vehicle;
             profile.parts = bike_parts;
@@ -2353,7 +2393,7 @@ int main(int argc, char** argv) {
             profile.audio_muted = audio.is_muted();
             profile.audio_volume = audio.volume();
             profile.audio_use_custom = audio.use_custom_wavs();
-            if (!events.bus.active() && time_trial.phase() == TrialPhase::FreeRide &&
+            if (!journey.phone.active() && !events.bus.active() && time_trial.phase() == TrialPhase::FreeRide &&
                 world->safe_to_ride(rider.position.x, rider.position.z, false, true)) {
                 profile.map_poses[world->campus()] = {rider.position, rider.heading};
             }
@@ -2486,7 +2526,7 @@ int main(int argc, char** argv) {
                 auto bundle = map_loader.take_ready();
                 if (bundle) {
                     try {
-                        if (time_trial.phase() == TrialPhase::FreeRide &&
+                        if (!journey.phone.active() && time_trial.phase() == TrialPhase::FreeRide &&
                             world->safe_to_ride(rider.position.x, rider.position.z, false, true)) {
                             profile.map_poses[world->campus()] = {rider.position, rider.heading};
                         }
@@ -2496,6 +2536,14 @@ int main(int argc, char** argv) {
                         BusRide next_bus;
                         next_bus.reset(*bundle->world);
                         const double upload_ms = renderer.replace_map_meshes(bundle->mesh, false, nullptr, &bundle->signs);
+                        if (journey.phone.active()) {
+                            journey.phone.suspend();
+                            if (journey.original_weather) is_rain=*journey.original_weather;
+                            journey.original_weather.reset();
+                            journey.save();
+                        }
+                        journey.show(Journey::Closed);
+                        journey.returning=false;
                         world = std::move(bundle->world);
                         prep=std::move(next_prep);
                         traffic=std::move(next_traffic);
@@ -2805,7 +2853,7 @@ int main(int argc, char** argv) {
             };
 
             using A = UiAction;
-            auto drawer = [&] { return garage_open || routes_open || maps_open || events.overlay(); };
+            auto drawer = [&] { return journey.open() || garage_open || routes_open || maps_open || events.overlay(); };
             auto modal = [&] { return nav.root || drawer(); };
             auto free_ride = [&] {
                 return !events.busy() && time_trial.phase() == TrialPhase::FreeRide && practice.phase() == PracticePhase::Off;
@@ -2908,15 +2956,70 @@ int main(int argc, char** argv) {
                     return false;
                 }
             };
+            #include "app/journey_actions.inl"
             auto activate = [&](A action, int index = 0) {
                 auto close_for_action = [&] {
                     dismiss();
                     paused = false;
                 };
+                if (story.running() && action==A::Leave && !events.bus.active()) {
+                    dismiss();
+                    story_result("cancelled");
+                    return;
+                }
+                if (story.running() && (action==A::Routes || action==A::Activities || action==A::Challenges ||
+                    action==A::Maps || action==A::Start || action==A::Rewind || action==A::Place || action==A::Section)) {
+                    show_toast("请先在手机里结束剧情任务"); return;
+                }
+                if (journey.prior && (action==A::Start || action==A::Routes || action==A::Garage ||
+                    action==A::Maps || action==A::Activities || action==A::Challenges)) {
+                    if (time_trial.phase()!=TrialPhase::Finished) return;
+                    end_challenge();
+                }
+                if (journey.phone.active() && (action==A::Start || action==A::Routes || action==A::Activities ||
+                    action==A::Challenges || action==A::Place || action==A::Rewind || action==A::Section))
+                    suspend_day();
                 switch (action) {
+                case A::Phone:
+                case A::Story:
+                case A::Challenges:
+                case A::Venue:
+                    if (!free_ride()) break;
+                    if (routes_open && !route_entries.empty()) prep.select(route_entries[route_cursor].route);
+                    close_for_action();
+                    if (action==A::Challenges) {
+                        refresh_route_list();
+                        journey_screen(Journey::Challenge);
+                    } else if (action==A::Venue) {
+                        if (journey.venues.enter(world->campus(),rider.position,rider.speed))
+                            journey_screen(Journey::Shop);
+                    } else {
+                        journey.phone.open(action==A::Story);
+                        journey_screen(Journey::Handset);
+                    }
+                    break;
+                case A::JourneyPick: journey_pick(index); break;
+                case A::JourneyTurn: journey.view.turn(index); nav.invalidate(); break;
+                case A::JourneyClose:
+                    if (journey.screen==Journey::Shop) handle_venue(VenueAction::Close);
+                    else if (journey.screen==Journey::Handset && journey.phone.dialogue()) phone_action(journey.phone.back());
+                    else journey_screen(Journey::Closed);
+                    break;
                 case A::Back:
                 case A::Menu:
-                    if (events.map_open) events.map_open=false;
+                    if (journey.open()) {
+                        if (journey.screen==Journey::Handset) phone_action(journey.phone.back());
+                        else if (journey.screen==Journey::Shop) handle_venue(VenueAction::Close);
+                        else if (journey.screen==Journey::Workshop) {
+                            if (journey.story.back()) journey_screen(Journey::Workshop);
+                            else journey_screen(Journey::Handset);
+                        }
+                        else journey_screen(journey.screen==Journey::Places?Journey::Handset:Journey::Closed);
+                    } else if (events.map_open) {
+                        events.map_open=false;
+                        if (journey.returning) journey_screen(Journey::Handset);
+                        journey.returning=false;
+                    }
                     else if (events.panel) events.panel=false;
                     else if (events.bus.choosing()) events.bus.command(BusRide::Cancel,rider.position);
                     else if (prep.renaming || prep.deleting)
@@ -2971,7 +3074,8 @@ int main(int argc, char** argv) {
                 case A::CityMapCommand:
                     if (index==CityMap::Navigate) {
                         if (!free_ride() || (!events.city.can_route() && !events.city.destination)) break;
-                        events.city.command(index);
+                        journey.returning=false;
+                        events.city.command(index,world.get());
                         events.navigation.stop();
                         if (events.city.destination) {
                             if (prep.available) prep.load_editor(*world,rider.position);
@@ -2986,7 +3090,10 @@ int main(int argc, char** argv) {
                     if (free_ride() || events.bus.active()) {
                         if (nav.root && !events.bus.choosing()) { index=BusRide::Action; nav.close(); }
                         const bool boarding=!events.bus.active();
+                        if (index==BusRide::Action && events.bus.onboard())
+                            journey.phone.skip_bus(events.bus.seconds_left());
                         if (events.bus.command(index,rider.position)) {
+                            journey.phone.track_bus(events.bus);
                             if (events.bus.active()) camera.reset();
                             if (boarding && events.bus.active()) {
                                 events.city.clear_destination();
@@ -3054,11 +3161,20 @@ int main(int argc, char** argv) {
                     break;
                 case A::Retry:
                     if (events.bus.active()) break;
+                    if (story.task()=="courier") {
+                        auto id=story.parameters().at("landmarkId").as_string();
+                        events.session.stop();
+                        if (!events.session.start_courier(*world,rider,journey.story_progress,events.network(prep),id))
+                            story_result("failed");
+                        else close_for_action();
+                        break;
+                    }
                     if (events.session.active()) {
                         if (start_event()) close_for_action();
                         break;
                     }
                     close_for_action();
+                    if (journey.prior && !story.running() && !journey.budget.activate_retry()) { end_challenge(); break; }
                     ui_retry_or_respawn();
                     break;
                 case A::Leave:
@@ -3066,6 +3182,7 @@ int main(int argc, char** argv) {
                         events.bus.command(BusRide::Cancel,rider.position);
                         passenger_pose();
                     }
+                    end_challenge();
                     events.leave();
                     practice.exit_practice();
                     time_trial.enter_free_ride();
@@ -3076,7 +3193,7 @@ int main(int argc, char** argv) {
                     nav.detail = (nav.detail + 1) % 3;
                     break;
                 case A::Weather:
-                    if (free_ride()) {
+                    if (free_ride() && !journey.phone.active()) {
                         is_rain = !is_rain;
                         persist_profile();
                     }
@@ -3281,7 +3398,27 @@ int main(int argc, char** argv) {
                     break;
                 }
             };
-            if (verify_events) {
+            if (verify_story) {
+                story_check.advance(nav,journey,time_trial,win_w,win_h,capture_dir,elapsed_ms);
+                ui_check.capture=story_check.capture;
+                ui_check.passed=story_check.passed;
+                if (ui_check.passed) break;
+            } else if (verify_pin) {
+                pin_check.advance(nav,events,win_w,win_h,capture_dir,elapsed_ms);
+                ui_check.capture=pin_check.capture;
+                ui_check.passed=pin_check.passed;
+                if (ui_check.passed) break;
+            } else if (verify_phone) {
+                phone_check.advance(nav,journey,events,rider,win_w,win_h,capture_dir,elapsed_ms);
+                ui_check.capture=phone_check.capture;
+                ui_check.passed=phone_check.passed;
+                if (ui_check.passed) break;
+            } else if (verify_budget) {
+                budget_check.advance(nav,journey,time_trial,win_w,win_h,capture_dir,elapsed_ms);
+                ui_check.capture=budget_check.capture;
+                ui_check.passed=budget_check.passed;
+                if (ui_check.passed) break;
+            } else if (verify_events) {
                 event_check.advance(nav,events,time_trial,rider,sim_ticks,win_w,win_h,capture_dir,elapsed_ms);
                 ui_check.capture=event_check.capture;
                 ui_check.passed=event_check.passed;
@@ -3315,6 +3452,7 @@ int main(int argc, char** argv) {
                 }
                 if (ev.type == SDL_EVENT_WINDOW_MINIMIZED || ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
                     if (prep.editing) prep.editor->cancel_pointer();
+                    if (events.map_open) city_map_event(events.city,ev,win_w,win_h);
                     if (!verify_ride_ui && scripted_inputs.empty() && exit_after_frames < 0 &&
                         exit_after_ticks < 0) {
                         if (!modal())
@@ -3398,6 +3536,25 @@ int main(int argc, char** argv) {
                     activate(A::Fullscreen);
                     continue;
                 }
+                if (journey.open()) {
+                    if (sc==SDL_SCANCODE_UP || sc==SDL_SCANCODE_DOWN)
+                        journey.view.move(sc==SDL_SCANCODE_UP?-1:1);
+                    if (sc==SDL_SCANCODE_LEFT || sc==SDL_SCANCODE_PAGEUP) activate(A::JourneyTurn,-1);
+                    if (sc==SDL_SCANCODE_RIGHT || sc==SDL_SCANCODE_PAGEDOWN) activate(A::JourneyTurn,1);
+                    if (ev.type==SDL_EVENT_MOUSE_WHEEL && ev.wheel.y) activate(A::JourneyTurn,ev.wheel.y>0?-1:1);
+                    if (sc==SDL_SCANCODE_RETURN) activate(A::JourneyPick,journey.view.focus);
+                    if (sc==SDL_SCANCODE_I || (sc==SDL_SCANCODE_Q && journey.screen==Journey::Challenge))
+                        activate(A::JourneyClose);
+                    if (sc==SDL_SCANCODE_TAB && journey.screen==Journey::Challenge) {
+                        activate(A::JourneyClose); activate(A::Garage);
+                    }
+                    continue;
+                }
+                if (free_ride() && !prep.editing && !prep.renaming && !prep.deleting && !nav.settings &&
+                    (!drawer() || routes_open) && (sc==SDL_SCANCODE_I || sc==SDL_SCANCODE_Q)) {
+                    activate(sc==SDL_SCANCODE_Q?A::Challenges:shift?A::Story:A::Phone);
+                    continue;
+                }
                 if (events.map_open) {
                     if (sc==SDL_SCANCODE_Y) activate(A::Back);
                     else if (sc==SDL_SCANCODE_N || (pad && ev.gbutton.button==SDL_GAMEPAD_BUTTON_START))
@@ -3478,7 +3635,7 @@ int main(int argc, char** argv) {
                     }
                     continue;
                 }
-                const bool available = free_ride() || time_trial.phase() == TrialPhase::Finished;
+                const bool available = free_ride() || (time_trial.phase() == TrialPhase::Finished && !journey.prior);
                 if (!maps_open && !garage_open && available &&
                     (sc==SDL_SCANCODE_J || (pad && routes_open && ev.gbutton.button==SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER))) {
                     activate(A::Activities);
@@ -3486,8 +3643,11 @@ int main(int argc, char** argv) {
                 }
                 if (!modal() && sc==SDL_SCANCODE_Y) { activate(A::CityMapOpen); continue; }
                 if (free_ride() && !modal() && (sc==SDL_SCANCODE_E ||
-                    (pad && ev.gbutton.button==SDL_GAMEPAD_BUTTON_SOUTH && events.bus.nearby(rider.position)>=0))) {
-                    activate(A::BusCommand,BusRide::Action);
+                    (pad && ev.gbutton.button==SDL_GAMEPAD_BUTTON_SOUTH && (events.bus.nearby(rider.position)>=0 ||
+                        nearby_venue(world->campus(),rider.position,rider.speed))))) {
+                    if (events.bus.nearby(rider.position)<0 && nearby_venue(world->campus(),rider.position,rider.speed))
+                        activate(A::Venue);
+                    else activate(A::BusCommand,BusRide::Action);
                     continue;
                 }
                 if (events.ended()) {
@@ -3751,6 +3911,8 @@ int main(int argc, char** argv) {
                 }
             }
 
+            if (events.map_open && free_ride() && events.city.ready_to_navigate(SDL_GetTicksNS()))
+                activate(A::CityMapCommand,CityMap::Navigate);
             const bool typing = prep.renaming || garage_state.naming;
             if (typing != SDL_TextInputActive(window)) {
                 if (typing) SDL_StartTextInput(window);
@@ -3768,7 +3930,9 @@ int main(int argc, char** argv) {
                         persist_profile();
                     }
                     audio.play_finish(tev.new_pb);
-                    prep.select(time_trial.active_route());
+                    if (journey.budget.active() && time_trial.last_record())
+                        journey.result=journey.budget.finish(*time_trial.last_record());
+                    else if (!time_trial.isolated()) prep.select(time_trial.active_route());
                     prep.split_page = 0;
                     actions.release_all();
                     toast_text.clear();
@@ -3828,7 +3992,8 @@ int main(int argc, char** argv) {
                                 move_cyclist(rider,in,params.clock.physics_step,false,clock,clock*1000,weather,ride_mode,
                                     true,*world,params,&traffic,clock+params.clock.physics_step);
                             }
-                            auto event=events.session.step(params.clock.physics_step,rider,*world,events.progress,events.network(prep));
+                            auto& progress=story.task()=="courier"?journey.story_progress:events.progress;
+                            auto event=events.session.step(params.clock.physics_step,rider,*world,progress,events.network(prep));
                             if (event.countdown_tick) audio.play_countdown(false);
                             if (event.go) audio.play_countdown(true);
                             if (event.penalty_sec>0) {
@@ -3848,7 +4013,7 @@ int main(int argc, char** argv) {
                                 else if (phase==ActivityPhase::Escaped) audio.play(SoundSlot::Rejoin);
                                 else audio.play(SoundSlot::Hazard);
                             }
-                            if (event.save && interactive_profile && !events.progress.save(events.progress_file))
+                            if (event.save && story.task()!="courier" && interactive_profile && !events.progress.save(events.progress_file))
                                 show_toast("无法保存本机活动纪录");
                         } else if (practice.phase() == PracticePhase::LeadInReplay) {
                             const PracticeStepResult pres = practice.step_lead_in(rider, *world, weather, ride_mode, params);
@@ -3895,15 +4060,42 @@ int main(int argc, char** argv) {
                                 events.navigation.stop();
                             } else events.navigation.guide_to(rider,*world,events.network(prep),*events.city.destination);
                         }
+                        if (story.playing() && (story.running() || free_ride()) &&
+                            story.step(params.clock.physics_step,rider.position,rider.speed)) show_story();
+                        if (journey.phone.active() && (free_ride() || events.bus.active())) {
+                            auto& phone=journey.phone;
+                            const double dt=params.clock.physics_step;
+                            journey.pending_dialog|=phone.step(dt,rider.position,rider.heading,rider.speed,rider.travel,
+                                                               events.bus.active(),rider.bike.road_speed);
+                            phone.track_bus(events.bus);
+                            if (phone.alert()!=journey.last_alert) {
+                                journey.last_alert=phone.alert();
+                                if (!journey.last_alert.empty()) show_toast(journey.last_alert);
+                            }
+                            journey.save_clock+=dt;
+                            if (journey.save_clock>=4) store_day();
+                            if (journey.pending_dialog && !events.bus.active()) {
+                                journey.pending_dialog=false;
+                                journey_screen(Journey::Handset);
+                                store_day();
+                            }
+                        }
                         if (splash && rider.in_puddle) audio.play(SoundSlot::Splash);
                         accumulator -= params.clock.physics_step;
                         tire_effects.step(params.clock.physics_step, rider, *world, is_rain);
                         ++sim_ticks;
-                        if (events.ended()) { accumulator=0; break; }
+                        if (events.ended() || journey.open()) { accumulator=0; break; }
                     }
                 }
             }
 
+            if (free_ride() && !events.city.destination && (journey.phone.active() || story.running())) {
+                auto goal=journey.phone.active()?journey.phone.target():story.target();
+                if (goal) {
+                    if (prep.available && !prep.editor) prep.load_editor(*world,rider.position);
+                    events.navigation.guide_to(rider,*world,events.network(prep),*goal);
+                }
+            }
             audio.update(rider, !frozen && !events.bus.active() && !events.session.countdown() && time_trial.phase() != TrialPhase::Countdown);
 
             int pix_w = win_w, pix_h = win_h;
@@ -4082,6 +4274,8 @@ int main(int argc, char** argv) {
                     hs.practice_entry_lean_deg = atk->lean * (180.0 / kPi);
                 }
                 events.decorate(hs,*world,rider,profile,time_trial,route_entries,route_cursor);
+                hs.isolated=time_trial.isolated();
+                journey.decorate(hs,*world,rider,events);
                 hs.toast_text = toast_text;
                 hud_verts = build_game_hud(hs, pix_w, pix_h, &nav.buttons);
             } else {
@@ -4117,7 +4311,11 @@ int main(int argc, char** argv) {
             }
             std::optional<Vec3> destination;
             if (auto site=events.session.target()) destination=Vec3{site->x,site->y,site->z};
-            if (free_ride()) destination=events.city.destination;
+            if (free_ride()) {
+                destination=events.city.destination;
+                if (!destination) destination=journey.phone.target();
+                if (!destination) destination=story.target();
+            }
             markers.append(traffic_draws,*world,rider.position,destination,free_ride(),sim_ticks*params.clock.physics_step);
             if (verify_street && !traffic_draws.empty()) ++traffic_frames;
             const FrameGpuStats st = renderer.render_frame(
@@ -4255,6 +4453,8 @@ int main(int argc, char** argv) {
             }
         }
 
+        journey.story.pause();
+        if (journey.phone.active()) journey.save();
         audio.shutdown();
         map_loader.cancel_and_wait();
         renderer.shutdown();

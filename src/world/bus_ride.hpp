@@ -29,6 +29,8 @@ class BusRide {
     bool choosing() const { return origin_ >= 0 && !active(); }
     bool active() const { return destination_ >= 0; }
     bool onboard() const { return active() && !waiting_; }
+    double elapsed() const { return elapsed_; }
+    double seconds_left() const;
     bool waiting() const { return waiting_; }
     int origin() const { return origin_; }
     int destination() const { return destination_; }
