@@ -12,6 +12,7 @@ namespace forzero {
 class RideUiCheck {
     int frame_ = 0;
     int touch_step_ = 0;
+    int audio_step_ = 0;
     int hold_until_tick_ = 0;
     double touch_speed_ = 0;
     int paused_tick_ = 0;
@@ -48,9 +49,9 @@ class RideUiCheck {
         e.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
         push(e);
     }
-    static void click(const RideNavigation& nav, UiAction a, bool touch, int w, int h) {
+    static void click(const RideNavigation& nav, UiAction a, bool touch, int w, int h, int index = -1) {
         for (const auto& b : nav.buttons) {
-            if (b.action != a)
+            if (b.action != a || (index >= 0 && b.index != index))
                 continue;
             SDL_Event e{};
             if (touch) {
@@ -177,6 +178,21 @@ public:
             break;
         case 11:
             check(garage && nav.root, "finger open garage");
+            if (audio_step_ == 0) {
+                click(nav, UiAction::Tab, true, w, h, 2);
+                save("04a-sound");
+                ++audio_step_;
+                --frame_;
+                break;
+            }
+            if (audio_step_ == 1) {
+                click(nav, UiAction::Adjust, true, w, h, 4);
+                click(nav, UiAction::Select, true, w, h, 3);
+                save("04b-preview");
+                ++audio_step_;
+                --frame_;
+                break;
+            }
             pad(SDL_GAMEPAD_BUTTON_EAST);
             break;
         case 12:
@@ -276,6 +292,7 @@ public:
                         break;
                     case 1:
                         check(state.direction == 1 && state.gas && !state.brake, "accelerate and steer");
+                        click(nav, UiAction::Bell, true, w, h);
                         check(rider.speed > touch_speed_ && rider.steering > 0, "touch throttle and turn reached rider");
                         touch_speed_ = rider.speed;
                         hold_until_tick_ = ticks + 18;

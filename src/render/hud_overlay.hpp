@@ -63,6 +63,7 @@ enum class UiAction {
     Detail,
     TouchStyle,
     TouchSide,
+    Bell,
     Fullscreen,
     Ghost,
     Rewind,
@@ -142,7 +143,7 @@ struct HudState {
     int tuning_row = 0; // 0=PRESET, 1..4=params
     std::string tuning_preset_label = "BALANCED";
 
-    float audio_volume = 0.85f;
+    float audio_volume = 1.f;
     bool audio_use_custom = true;
     int custom_wav_count = 0;
     int audio_row = 0; // 0=VOL, 1=MUTE, 2=PACK, 3=PREVIEW, 4=RELOAD

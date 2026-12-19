@@ -116,7 +116,7 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
         p.touch_joystick = root.bool_or("touchJoystick", false);
         p.touch_swapped = root.bool_or("touchSwapped", false);
         p.audio_muted = root.bool_or("audioMuted", false);
-        p.audio_volume = std::clamp(static_cast<float>(root.number_or("audioVolume", 0.85)), 0.0f, 1.0f);
+        p.audio_volume = std::clamp(static_cast<float>(root.number_or("audioVolume", 1.0)), 0.0f, 1.0f);
         p.audio_use_custom = root.bool_or("audioUseCustom", true);
         if (root.has("mapPoses") && root.at("mapPoses").is_object()) {
             for (const auto& [campus, val] : root.at("mapPoses").as_object()) {

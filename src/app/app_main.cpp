@@ -2109,8 +2109,6 @@ int main(int argc, char** argv) {
         bool hud_visible = true;
         std::string toast_text;
         double toast_timer = 0.0;
-        bool last_gas_held = false;
-        bool last_brake_held = false;
 
         if (had_profile) {
             audio.set_muted(profile.audio_muted);
@@ -2435,10 +2433,10 @@ int main(int argc, char** argv) {
                         persist_profile();
                     } else if (audio_row == 2) {
                         audio.set_use_custom_wavs(!audio.use_custom_wavs());
-                        show_toast(audio.use_custom_wavs() ? "自定义音效" : "默认音效");
+                        show_toast(audio.use_custom_wavs() ? "优先使用自定义音效" : "使用原版音效");
                         persist_profile();
                     } else if (audio_row == 3) {
-                        audio_preview_slot = (audio_preview_slot + dir + 4) % 4;
+                        audio_preview_slot = (audio_preview_slot + dir + SoundCount) % SoundCount;
                     }
                 }
             };
@@ -2446,7 +2444,7 @@ int main(int argc, char** argv) {
                 if (garage_tab != 2) return;
                 if (audio_row == 3) {
                     audio.preview_sound(audio_preview_slot);
-                    show_toast(std::string("试听  ") + AudioEngine::preview_slot_label(audio_preview_slot));
+                    show_toast(std::string("正在试听") + AudioEngine::preview_slot_label(audio_preview_slot) + "音效");
                 } else if (audio_row == 4) {
                     const int n = audio.reload_custom_wavs();
                     show_toast("已载入音效  " + std::to_string(n));
@@ -2458,7 +2456,7 @@ int main(int argc, char** argv) {
                     apply_tuning(DrivingTuning{});
                     show_toast("调校已重置");
                 } else if (garage_tab == 2) {
-                    audio.set_volume(0.85f);
+                    audio.set_volume(1.f);
                     audio.set_muted(false);
                     audio.set_use_custom_wavs(false);
                     show_toast("声音已重置");
@@ -2504,6 +2502,7 @@ int main(int argc, char** argv) {
                 } else {
                     practice.clear_history();
                     spawn_rider_on_map(rider, camera, params, *world, "", active_parts_ref(), driving_tuning, active_vehicle);
+                    audio.play(SoundSlot::Rejoin);
                 }
             };
             auto ui_quick_rewind = [&]() {
@@ -2634,6 +2633,9 @@ int main(int argc, char** argv) {
                         is_rain = !is_rain;
                         persist_profile();
                     }
+                    break;
+                case A::Bell:
+                    if (!paused && !modal()) audio.play(SoundSlot::Bell);
                     break;
                 case A::Mute:
                     audio.set_muted(!audio.is_muted());
@@ -2939,6 +2941,10 @@ int main(int argc, char** argv) {
                     actions.release_all();
                     continue;
                 }
+                if (sc == SDL_SCANCODE_B && shift) {
+                    activate(A::Bell);
+                    continue;
+                }
                 if (sc == SDL_SCANCODE_H) {
                     hud_visible = !hud_visible;
                     nav.invalidate();
@@ -3109,10 +3115,7 @@ int main(int argc, char** argv) {
             auto handle_trial_event = [&](const TrialStepEvent& tev) {
                 if (tev.countdown_tick) audio.play_countdown(false);
                 if (tev.go_signal) audio.play_countdown(true);
-                if (tev.gate_crossed && !tev.finished) {
-                    const bool ahead = !tev.split_delta_ms.has_value() || *tev.split_delta_ms <= 0.0;
-                    audio.play_gate(ahead);
-                }
+                if (tev.gate_crossed && !tev.finished) audio.play_gate();
                 if (tev.finished) {
                     audio.play_finish(tev.new_pb);
                     show_toast(tev.new_pb ? "刷新个人最佳" : "完赛   R 重试", 3.0);
@@ -3148,6 +3151,7 @@ int main(int argc, char** argv) {
                         const double sample_ms = elapsed_ms - (accumulator - params.clock.physics_step) * 1000.;
                         const DriveInput in = actions.sample(sample_ms, sim_ticks, params);
                         const Vec3 prev_pos = rider.position;
+                        const bool splash = !rider.in_puddle && rider.speed > params.surface_physics.puddle_splash_min_speed;
                         if (practice.phase() == PracticePhase::LeadInReplay) {
                             const PracticeStepResult pres = practice.step_lead_in(rider, *world, weather, ride_mode, params);
                             if (pres.lead_in_finished) {
@@ -3155,8 +3159,6 @@ int main(int argc, char** argv) {
                                 show_toast(practice.is_section_drill() ? "开始接管" : "继续骑行", 1.2);
                             }
                         } else if (practice.phase() == PracticePhase::Active) {
-                            last_gas_held = in.gas;
-                            last_brake_held = in.brake;
                             const double clock_sec = static_cast<double>(sim_ticks) * params.clock.physics_step;
                             const double now_ms = static_cast<double>(sim_ticks) * params.clock.step_ms;
                             move_cyclist(rider, in, params.clock.physics_step, false, clock_sec, now_ms, weather, ride_mode, true, *world, params);
@@ -3166,15 +3168,11 @@ int main(int argc, char** argv) {
                                 show_toast(pres.new_best ? "刷新练习最佳" : "区间完成   R 重试", 2.5);
                             }
                         } else if (practice.phase() == PracticePhase::SectionFinished) {
-                            last_gas_held = in.gas;
-                            last_brake_held = in.brake;
                             const double clock_sec = static_cast<double>(sim_ticks) * params.clock.physics_step;
                             const double now_ms = static_cast<double>(sim_ticks) * params.clock.step_ms;
                             move_cyclist(rider, in, params.clock.physics_step, false, clock_sec, now_ms, weather, ride_mode, true, *world, params);
                         } else {
                             if (time_trial.phase() != TrialPhase::Countdown) {
-                                last_gas_held = in.gas;
-                                last_brake_held = in.brake;
                                 const double clock_sec = static_cast<double>(sim_ticks) * params.clock.physics_step;
                                 const double now_ms = static_cast<double>(sim_ticks) * params.clock.step_ms;
                                 practice.record_pre_step(sim_ticks, clock_sec, now_ms, rider, in, practice_ctx);
@@ -3183,6 +3181,7 @@ int main(int argc, char** argv) {
                             const TrialStepEvent tev = time_trial.step(prev_pos, rider, *world, params.clock.step_ms);
                             handle_trial_event(tev);
                         }
+                        if (splash && rider.in_puddle) audio.play(SoundSlot::Splash);
                         accumulator -= params.clock.physics_step;
                         tire_effects.step(params.clock.physics_step, rider, *world, is_rain);
                         ++sim_ticks;
@@ -3190,22 +3189,7 @@ int main(int argc, char** argv) {
                 }
             }
 
-            const bool coasting = !frozen && time_trial.phase() != TrialPhase::Countdown &&
-                                  !last_gas_held && !last_brake_held && rider.speed > 1.5;
-            audio.update(
-                frame_dt,
-                frozen ? 0.0 : rider.speed,
-                rider.paved,
-                is_rain,
-                rider.brake,
-                rider.sprinting,
-                coasting,
-                rider.vehicle == VehicleId::Trail,
-                rider.rpm,
-                rider.gear,
-                !rider.skill.empty(),
-                rider.slip,
-                rider.throttle);
+            audio.update(rider, !frozen && time_trial.phase() != TrialPhase::Countdown);
 
             int pix_w = win_w, pix_h = win_h;
             SDL_GetWindowSizeInPixels(window, &pix_w, &pix_h);

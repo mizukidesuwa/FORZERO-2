@@ -51,7 +51,20 @@ endif()
 find_package(SDL3 QUIET)
 find_program(GLSLC_EXECUTABLE glslc)
 
+if(SDL3_FOUND)
+    add_library(forzero_audio STATIC src/platform/audio_engine.cpp src/platform/ride_synth.cpp)
+    target_link_libraries(forzero_audio PUBLIC forzero_sim SDL3::SDL3)
+    if(MSVC)
+        target_compile_options(forzero_audio PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(forzero_audio PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endif()
+
 if(SDL3_FOUND AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(forzero_audio_check src/tools/audio_check.cpp)
+    target_link_libraries(forzero_audio_check PRIVATE forzero_audio)
+    add_test(NAME ride_audio COMMAND forzero_audio_check "${CMAKE_BINARY_DIR}/audio-check")
     add_executable(forzero_touch_check src/tools/touch_check.cpp src/platform/input_actions.cpp)
     target_link_libraries(forzero_touch_check PRIVATE forzero_sim SDL3::SDL3)
     add_test(NAME touch_v8 COMMAND forzero_touch_check
@@ -143,12 +156,11 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
         src/render/gpu_renderer.cpp
         src/platform/input_actions.cpp
         src/platform/memory_stats.cpp
-        src/platform/audio_engine.cpp
         src/app/app_main.cpp
     )
     set_target_properties(forzero_app PROPERTIES OUTPUT_NAME "FORZERO 2")
     add_dependencies(forzero_app forzero_shaders)
-    target_link_libraries(forzero_app PRIVATE forzero_sim SDL3::SDL3)
+    target_link_libraries(forzero_app PRIVATE forzero_sim SDL3::SDL3 forzero_audio)
     if(WIN32)
         target_link_libraries(forzero_app PRIVATE psapi)
     endif()

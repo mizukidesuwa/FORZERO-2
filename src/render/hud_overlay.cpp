@@ -1,5 +1,6 @@
 #include "render/hud_overlay.hpp"
 #include "core/touch_layout.hpp"
+#include "core/sound_slots.hpp"
 #include "render/ride_font.hpp"
 
 #include <algorithm>
@@ -379,7 +380,6 @@ void drawer(Canvas& c, const HudState& s) {
     const char* moto[] = {"车型", "轮胎", "传动", "悬挂", "制动", "增压"};
     const char* tuning[] = {"预设", "胎压", "制动分配", "转向响应", "传动微调"};
     const char* sound[] = {"音量", "静音", "音源", "试听", "重新扫描"};
-    const char* preview[] = {"棘轮", "过门", "最佳成绩", "发车"};
     float pitch = std::min(parts ? 49.f : 62.f, (c.h - y - 279) / (parts ? 7 : 5));
     for (int i = 0; i < (parts ? (bike ? 7 : 6) : 5); ++i) {
         const float top = y + 156 + i * pitch;
@@ -407,9 +407,9 @@ void drawer(Canvas& c, const HudState& s) {
         else if (i == 1)
             val = s.muted ? "开启" : "关闭";
         else if (i == 2)
-            val = s.audio_use_custom ? "自定义 WAV" : "默认合成";
+            val = s.audio_use_custom ? "优先使用自定义音效" : "原版音效";
         else
-            val = i == 3 ? preview[s.audio_preview_slot] : "扫描 WAV 文件";
+            val = i == 3 ? sound_slots[s.audio_preview_slot].name : "扫描 WAV 文件";
         c.text(33, top + pitch * .5f + 5, 16, label, sel ? white : dim);
         c.text((w + 98) * .5f, top + pitch * .5f + 5, 16, val, white, Face::Bold, .5f, w - 215);
         c.hit(Action::Select, i, 20, top, w - 40, pitch - 3);
@@ -430,8 +430,9 @@ void drawer(Canvas& c, const HudState& s) {
                    bt.force),
                dim, Face::Body, 0, w - 60);
     }
+    if (!s.toast_text.empty() || s.loading_map) return;
     c.text(30, c.h - 24, 14,
-           s.touch_ui ? "轻触箭头调整，轻触顶部返回"
+           s.touch_ui ? (parts || tune ? "轻触箭头调整，轻触顶部返回" : "轻触箭头选声音，再点名称试听")
            : parts    ? "[ ] 切换分页    ← → 调整    F5–F9 预设"
            : tune     ? "[ ] 切换分页    ← → 调整"
                       : "← → 调整    Enter 试听或扫描",
@@ -542,8 +543,8 @@ void instruments(Canvas& c, const HudState& s) {
     c.rect(x + 17, y + 78, w - 34, 5, hair);
     c.rect(x + 17, y + 78, (w - 34) * amount, 5, s.boost_locked ? warning : s.sprinting ? blue : ice);
     if (s.detail != 1) {
-        string status = moto ? fmt("%d 挡   %.0f rpm", s.gear, s.rpm) : fmt("耐力 %.0f%%", amount * 100);
-        c.text(x + 17, y + 108, 15, status, white, Face::Bold);
+        string status = moto ? fmt("%d 挡  %.0f rpm", s.gear + 1, s.rpm) : fmt("耐力 %.0f%%", amount * 100);
+        c.text(x + 17, y + 108, 15, status, white, Face::Bold, 0, small ? 87 : 115);
         c.text(x + w - 17, y + 108, 14,
                s.boost_locked   ? "冷却"
                : s.skill_active ? s.skill_label
@@ -573,6 +574,12 @@ void instruments(Canvas& c, const HudState& s) {
     c.text(c.w - pad - 57, pad + 28, 15, s.camera_label.empty() ? "第三人称" : s.camera_label, white, Face::Bold,
            .5f);
     c.hit(Action::Camera, 0, c.w - pad - 114, pad, 114, 44);
+    if (s.touch_ui) {
+        const float bx = c.w - pad - 196;
+        c.box(bx, pad, 72, 44, panel);
+        c.text(bx + 36, pad + 28, 16, "车铃", white, Face::Bold, .5f);
+        c.hit(Action::Bell, 0, bx, pad, 72, 44);
+    }
 }
 
 void race_info(Canvas& c, const HudState& s) {

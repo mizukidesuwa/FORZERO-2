@@ -27,7 +27,7 @@ struct PlayerProfile {
     bool ghost_enabled = true;
     bool touch_joystick = false, touch_swapped = false;
     bool audio_muted = false;
-    float audio_volume = 0.85f;
+    float audio_volume = 1.f;
     bool audio_use_custom = true;
     std::unordered_map<std::string, SavedPose> map_poses;
 };
