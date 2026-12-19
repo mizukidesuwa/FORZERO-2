@@ -80,6 +80,8 @@ if(EXISTS "${LONDON_ASSETS}/world.fzwq" AND EXISTS "${LONDON_ASSETS}/workshop.js
 endif()
 add_content_check(bike_mechanics baselines/hk-dam-r5/params.json)
 add_content_check(bike_bench baselines/hk-dam-r5/params.json)
+add_content_check(assembly_ride baselines/hk-dam-r5/params.json)
+add_content_check(official_bike assets/maps/bloomsbury/rivals.fzrv)
 add_content_check(playback assets/maps/bloomsbury/world.fzwq)
 add_content_check(skin tools/skin/example.json)
 if(EXISTS "${LONDON_ASSETS}/official.json")

@@ -165,7 +165,8 @@ Vec3 move_cyclist(
         rider.wheel_materials.clear();
     }
     const bool recovering = rider.crash_time > 0.0;
-    const bool held_brake = recovering && input_in.brake;
+    const BikeTuning& bike = rider.bike;
+    const bool held_brake = recovering && input_in.brake && bike.has_brakes();
     const auto brake_press = input_in.brake_press;
 
     DriveInput input = input_in;
@@ -182,8 +183,19 @@ Vec3 move_cyclist(
     const double wheel_grip = (rear_loaded && front_loaded) ? 1.0 : params.terrain_contact.one_wheel_grip;
     const bool cycling = (rider.vehicle == VehicleId::Bike);
     const bool had_puddle = rider.in_puddle;
-    const BikeTuning& bike = rider.bike;
     const auto& rear_tyre = bike.rear_grip_profile();
+    // Filter unavailable controls before v8 pressure, reverse, posture and
+    // sprint handling. Clear stored torque when swapping a moving bike.
+    if (!bike.drive_enabled) {
+        input.gas = false;
+        rider.throttle = 0;
+    }
+    if (!bike.sprint_enabled) input.sprint = false;
+    if (const auto& brakes = bike.independent_brakes) {
+        if (!(front_loaded && brakes->front.power > 0) && !(rear_loaded && brakes->rear.power > 0))
+            input.brake = false;
+        if (!bike.has_brakes()) rider.brake = rider.brake_lock = 0;
+    }
 
     const auto on_deck = query.flyover_at(p.x, p.z);
     const double ground_before = query.ride_elevation(p.x, p.z);
@@ -326,14 +338,24 @@ Vec3 move_cyclist(
     if (!grounded) {
         rider.speed *= std::exp(-tcr.air_drag * dt);
     } else if (input.brake) {
-        const bool custom_split = bike.front_brake_share > 0.0;
+        const bool custom_split = bike.uses_axle_brakes();
         const double assisted_lock = custom_split ? 0.0 : rider.brake_lock * (1.0 - params.assist_for(ride_mode).grip_blend);
         const double material = custom_split
             ? rider.front_material_grip * bike.front_brake_share + rider.rear_material_grip * (1.0 - bike.front_brake_share)
             : rider.front_material_grip * 0.69 + rider.rear_material_grip * 0.31;
-        const double demand = wheel_grip * (1.0 - 0.12 * assisted_lock) * rider.brake * (manual ? ar.manual_brake_ratio : 1.0) *
-                              material * handling.brake_base *
-                              bike.brake_power * wet_brake * (powered_on_gravel ? bike.gravel_brake : 1.0);
+        const double pressure = wheel_grip * (1.0 - 0.12 * assisted_lock) * rider.brake * (manual ? ar.manual_brake_ratio : 1.0);
+        double front_demand, rear_demand;
+        if (const auto& brakes = bike.independent_brakes) {
+            auto demand = [&](const AxleBrake& brake, double grip, bool rainy) {
+                const double weather_scale = rainy ? mix(weather.brake_scale, 1.0, brake.wet_mitigate) : 1.0;
+                return pressure * grip * handling.brake_base * brake.power * weather_scale;
+            };
+            front_demand = demand(brakes->front, rider.front_material_grip, wet_steering);
+            rear_demand = demand(brakes->rear, rider.rear_material_grip, wet);
+        } else {
+            front_demand = rear_demand = pressure * material * handling.brake_base *
+                bike.brake_power * wet_brake * (powered_on_gravel ? bike.gravel_brake : 1.0);
+        }
         auto tyre_grip = [&](const std::string& surface, const TyreGrip& tyre) {
             if (surface == "paved") return tyre.road_grip * wet_grip_scale(params, tyre, weather.grip_scale);
             if (surface == "gravel") {
@@ -343,8 +365,8 @@ Vec3 move_cyclist(
             return tyre.grass_grip;
         };
         const double stopping = (ride_mode == RideMode::Standard && !custom_split)
-            ? demand
-            : axle_braking(rider, susp, ride_mode, demand,
+            ? front_demand
+            : axle_braking(rider, susp, ride_mode, front_demand, rear_demand,
                            tyre_grip(turn_surface, bike) * rider.front_material_grip,
                            tyre_grip(drive_surface, rear_tyre) * rider.rear_material_grip,
                            front_loaded, rear_loaded, params);

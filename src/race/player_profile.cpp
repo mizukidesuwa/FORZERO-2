@@ -112,6 +112,7 @@ void read_library(const JsonValue& data, GarageLibrary& library) {
                 if (key.is_string()) slot.parts.slot(j) = key.as_string();
             }
             slot.parts = sanitize_parts(vehicle, slot.parts);
+            if(slot.tuning.assembly) slot.parts=project_assembly(slot.tuning);
         }
     }
 }
@@ -215,6 +216,10 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
             p.trail_parts = sanitize_parts(VehicleId::Trail, p.trail_parts);
         }
         p.tuning=read_tuning(root,VehicleId::Bike);
+        if(p.tuning.assembly) {
+            if(resolve_assembly(*p.tuning.assembly).rideable) p.parts=project_assembly(p.tuning);
+            else {p.tuning={};p.parts={};}
+        }
         p.trail_tuning=read_tuning(root,VehicleId::Trail,"trailTuning",read_tuning(root,VehicleId::Trail));
         p.traffic=int(std::clamp(root.number_or("traffic",1),0.,4.));
         p.traffic_hints=root.bool_or("trafficHints",true);

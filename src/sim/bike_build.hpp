@@ -51,6 +51,19 @@ struct BikePaint {
     float b = 0.427f;
 };
 
+// The old five identifiers are a projection for legacy consumers only.
+// Hardware in a custom build is a variable-length bill of materials.
+struct BikeComponent {
+    std::string mount, key;
+    int teeth=0;
+    bool operator==(const BikeComponent&) const = default;
+};
+struct BikeAssembly {
+    std::vector<BikeComponent> items;
+    int engaged=0;
+    bool operator==(const BikeAssembly&) const = default;
+};
+
 struct DrivingTuning {
     double tyre_pressure = 0.0;  // [-1, +1]
     double brake_bias = 0.0;     // [-1, +1]
@@ -59,6 +72,8 @@ struct DrivingTuning {
     std::string rear_tyre = ""; // Empty follows BikeParts::tyres.
     double front_brake_share = 0.0; // Zero keeps v8, otherwise [0.3, 0.9].
     double drive_ratio = 0.0; // Zero uses the fitted gear set.
+
+    std::optional<BikeAssembly> assembly{};
 
     double& param(int index);
     double param(int index) const;

@@ -416,6 +416,10 @@ std::optional<RunRecord> load_record_json(const std::string& path) {
         rec.parts.brakes = pj.at("brakes").as_string();
         rec.parts.frame = pj.at("frame").as_string();
         rec.parts.sprint = pj.at("sprint").as_string();
+        if(rec.tuning.assembly) {
+            if(!resolve_assembly(*rec.tuning.assembly).rideable) return std::nullopt;
+            rec.parts=project_assembly(rec.tuning);
+        }
         rec.time_ms = root.at("timeMs").as_number();
         for (const auto& sv : root.at("splitsMs").as_array()) {
             rec.splits_ms.push_back(sv.as_number());

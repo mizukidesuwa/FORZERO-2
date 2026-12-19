@@ -175,7 +175,8 @@ double axle_braking(
     const Rider& rider,
     SuspensionState& state,
     RideMode mode,
-    double demand,
+    double front_demand,
+    double rear_demand,
     double front_grip,
     double rear_grip,
     bool front_loaded,
@@ -188,13 +189,21 @@ double axle_braking(
     const double balance = (front_loaded && rear_loaded && mode != RideMode::Standard)
         ? 1.0 - ramp_range(rider.brake, ar.balance_limit, 1.0)
         : 0.0;
-    // A rider-selected split fixes the requested torque, not the available
-    // grip. Apply both axle limits even in standard mode, keeping low-speed aid.
-    const bool custom = rider.bike.front_brake_share > 0.0;
-    const double bias = custom ? rider.bike.front_brake_share : mix(params.suspension_for(rider.vehicle).brake_bias, load, balance);
-    const double front = brake_at_axle(state.front, demand * bias, front_loaded ? load : 0.0, front_grip, lateral, assist.brake_lock, ar);
-    const double rear = brake_at_axle(state.rear, demand * (1.0 - bias), rear_loaded ? (1.0 - load) : 0.0, rear_grip, lateral, assist.brake_lock, ar);
-    return mix(demand, front + rear, (custom ? 1.0 : assist.grip_blend) * clamp(rider.speed / 2.0, 0.0, 1.0));
+    // Manual splits and independently fitted brakes use the same tyre limits
+    // even in standard mode. A rear-only bike reserves zero share for the front.
+    const auto& bike = rider.bike;
+    const bool rear_only = bike.independent_brakes && bike.independent_brakes->front.power == 0;
+    const double bias = bike.front_brake_share > 0.0 || rear_only ? bike.front_brake_share
+        : mix(params.suspension_for(rider.vehicle).brake_bias, load, balance);
+    const double front_request = front_demand * bias;
+    const double rear_request = rear_demand * (1.0 - bias);
+    const double front = brake_at_axle(state.front, front_request, front_loaded ? load : 0.0, front_grip, lateral, assist.brake_lock, ar);
+    const double rear = brake_at_axle(state.rear, rear_request, rear_loaded ? (1.0 - load) : 0.0, rear_grip, lateral, assist.brake_lock, ar);
+    // Keep the v8 rounding order for paired brakes. On a split build the
+    // low-speed assist may only use requests from wheels touching ground.
+    const double demand = bike.independent_brakes
+        ? (front_loaded ? front_request : 0.0) + (rear_loaded ? rear_request : 0.0) : front_demand;
+    return mix(demand, front + rear, (bike.uses_axle_brakes() ? 1.0 : assist.grip_blend) * clamp(rider.speed / 2.0, 0.0, 1.0));
 }
 
 void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& params) {
@@ -258,14 +267,18 @@ void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& param
     const double front_use = b.has_suspension ? b.suspension.front.brake_use : 0.0;
     const double rear_use = b.has_suspension ? b.suspension.rear.brake_use : 0.0;
     const double speed_blend = assist.grip_blend * clamp(v / 2.0, 0.0, 1.0);
-    const double brake_blend = b.bike.front_brake_share > 0.0 && s.brake ? clamp(v / 2.0, 0.0, 1.0) : speed_blend;
+    const double brake_blend = b.bike.uses_axle_brakes() && s.brake ? clamp(v / 2.0, 0.0, 1.0) : speed_blend;
     const double assisted_lock = clamp((brake_demand * 9.4 / std::max(1.0, s.front) - 0.86) * 1.6, 0.0, 1.0);
     const double lock = mix(assisted_lock, clamp((std::max(front_use, rear_use) - ar.lock_threshold) * 2.0, 0.0, 1.0), brake_blend);
     b.brake_lock = mix(b.brake_lock, lock * assist.brake_lock, blend_rate(21.0, dt));
 
-    const double front_demand = mix(brake_demand * (0.55 + angle * 0.45) + b.brake_lock * 0.16, front_use, brake_blend);
+    const auto& brakes = b.bike.independent_brakes;
+    const double front_demand = brakes && !brakes->front.power ? 0.0
+        : mix(brake_demand * (0.55 + angle * 0.45) + b.brake_lock * 0.16, front_use, brake_blend);
     const double drive_slip = trail_power(b, s.loose, rear_power);
-    const double rear_demand = mix(brake_demand * (0.43 + b.front_load * 0.29), rear_use, brake_blend) + rear_power * 0.62 +
+    const double rear_brake = brakes && !brakes->rear.power ? 0.0
+        : mix(brake_demand * (0.43 + b.front_load * 0.29), rear_use, brake_blend);
+    const double rear_demand = rear_brake + rear_power * 0.62 +
                                b.power_slip + (s.boosting ? 0.19 * std::abs(b.steering) : 0.0);
     const double airborne_grip = s.gravity ? (1.0 - rules.gravity_lift) : 1.0;
     auto capacity = [](double longitudinal) {

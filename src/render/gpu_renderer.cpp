@@ -4,6 +4,7 @@
 #include "render/gate_mesh.hpp"
 #include "render/ride_font.hpp"
 #include "render/ride_transform.hpp"
+#include "render/bike_motion.hpp"
 #include "render/trail_pose.hpp"
 
 #include <algorithm>
@@ -1426,6 +1427,7 @@ void GpuRenderer::set_bicycle_style(const MeshPack& pack,Vec3 grip) {
         }
     } catch (...) { release(); throw; }
     player_bike_.swap(next);
+    has_bike_style_=true;
     bike_grip_=grip;
     release();
 }
@@ -1972,13 +1974,22 @@ FrameGpuStats GpuRenderer::render_frame(
     }
     const bool custom = rider_skin_ && (rider_is_trail ? rider_skin_->trail : rider_skin_->bike);
     if (custom) build_skin_mesh(skin_mesh_, *rider_skin_, rider, steer, rider_is_trail, support_pitch, bike_grip_);
-    const auto& local_bike=player_bike_.empty()?bike_meshes_:player_bike_;
+    const auto& local_bike=has_bike_style_?player_bike_:bike_meshes_;
+    const bool hide_bike_rider=!rider_is_trail && !local_bike.contains("bike_frame");
+    auto bike_hardware=[&](auto emit) {
+        visit_bike_hardware([&](const char* name)->const GpuSubmesh* {
+            const auto it=local_bike.find(name);
+            return it==local_bike.end()?nullptr:&it->second;
+        },[&](const GpuSubmesh& mesh,Vec3 p,double yaw,double phase) {
+            emit(mesh,mat4_multiply(root,mat4_placement(p,0,yaw,phase)));
+        },bike_rear_,front_hub,turn,spin,rider.pedal_phase);
+    };
     const auto& limbs = custom ? skin_mesh_ : rider_is_trail ? limbs_builder_.build_trail(steer, support_pitch)
                                        : limbs_builder_.build(rider, steer, bike_grip_);
     if (!rider_is_trail) body_world = mat4_multiply(root, limbs.body_pose);
     // Keep the full rider for the shadow pass. Only the road camera receives
     // the camera-local controls appended to the same dynamic upload.
-    const bool grips=first_person_ && !(street && street->hide_player);
+    const bool grips=first_person_ && !hide_bike_rider && !(street && street->hide_player);
     Mat4 grip_model;
     if(grips) grip_model=build_grip_mesh(grip_mesh_,custom?rider_skin_.get():nullptr,rider,cam,
                                         bike_grip_,brake_pitch,grip_style_,bike_paint_rgb,grip_feedback_);
@@ -2663,16 +2674,13 @@ FrameGpuStats GpuRenderer::render_frame(
                 }
             } else {
                 if (auto it = local_bike.find("bike_frame"); it != local_bike.end()) draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, root);
-                if (auto it = bike_meshes_.find("bike_body"); !custom && it != bike_meshes_.end()) draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, body_world);
+                if (auto it = bike_meshes_.find("bike_body"); !hide_bike_rider && !custom && it != bike_meshes_.end()) draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, body_world);
                 if (auto it = local_bike.find("bike_steering"); it != local_bike.end()) draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, mat4_multiply(root, fork));
                 if (auto it = local_bike.find("bike_fork_lower"); it != local_bike.end()) draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, mat4_multiply(root, fork));
-                if (auto it = local_bike.find("bike_wheel"); it != local_bike.end()) {
-                    const auto rear=local_bike.find("bike_rear_wheel");
-                    const auto& wheel=rear==local_bike.end()?it->second:rear->second;
-                    draw_one(wheel.vertex_buffer, wheel.index_buffer, wheel.index_count, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)));
-                    draw_one(it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)));
-                }
-                if (limb_vb_ && limb_ib_ && !limbs.indices.empty()) draw_one(limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), root);
+                bike_hardware([&](const GpuSubmesh& m,const Mat4& pose) {
+                    draw_one(m.vertex_buffer,m.index_buffer,m.index_count,pose);
+                });
+                if (!hide_bike_rider && limb_vb_ && limb_ib_ && !limbs.indices.empty()) draw_one(limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), root);
             }
             if (draw_external) {
                 for (const auto& m : external_meshes_) draw_one(m.vertex_buffer, m.index_buffer, m.index_count, ext_model);
@@ -3041,16 +3049,13 @@ FrameGpuStats GpuRenderer::render_frame(
             }
         } else {
             if (auto it = local_bike.find("bike_frame"); it != local_bike.end()) draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, root, player_bike_.empty()?bike_paint_rgb:nullptr);
-            if (auto it = bike_meshes_.find("bike_body"); !custom && it != bike_meshes_.end()) draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.55f, 0.0f, body_world);
+            if (auto it = bike_meshes_.find("bike_body"); !hide_bike_rider && !custom && it != bike_meshes_.end()) draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.55f, 0.0f, body_world);
             if (auto it = local_bike.find("bike_steering"); it != local_bike.end()) draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(root, fork), player_bike_.empty()?bike_paint_rgb:nullptr);
             if (auto it = local_bike.find("bike_fork_lower"); it != local_bike.end()) draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, it->second.back_cull, 0.45f, 0.0f, mat4_multiply(root, fork), player_bike_.empty()?bike_paint_rgb:nullptr);
-            if (auto it = local_bike.find("bike_wheel"); it != local_bike.end()) {
-                const auto rear=local_bike.find("bike_rear_wheel");
-                const auto& wheel=rear==local_bike.end()?it->second:rear->second;
-                draw_dynamic_one(c, pass, bound, wheel.vertex_buffer, wheel.index_buffer, wheel.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(bike_rear_, 0.0, 0.0, spin)));
-                draw_dynamic_one(c, pass, bound, it->second.vertex_buffer, it->second.index_buffer, it->second.index_count, 5, false, 0.65f, 0.0f, mat4_multiply(root, mat4_placement(front_hub, 0.0, turn, spin)));
-            }
-            if (limb_vb_ && limb_ib_ && !limbs.indices.empty()) draw_dynamic_one(c, pass, bound, limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), 5, false, 0.55f, 0.0f, root);
+            bike_hardware([&](const GpuSubmesh& m,const Mat4& pose) {
+                draw_dynamic_one(c,pass,bound,m.vertex_buffer,m.index_buffer,m.index_count,5,false,.65f,0,pose);
+            });
+            if (!hide_bike_rider && limb_vb_ && limb_ib_ && !limbs.indices.empty()) draw_dynamic_one(c, pass, bound, limb_vb_, limb_ib_, static_cast<std::uint32_t>(limbs.indices.size()), 5, false, 0.55f, 0.0f, root);
         }
         if (draw_external) {
             for (const auto& m : external_meshes_) draw_dynamic_one(c, pass, bound, m.vertex_buffer, m.index_buffer, m.index_count, 6, m.back_cull, m.roughness, m.metallic, ext_model);
@@ -3501,6 +3506,7 @@ void GpuRenderer::shutdown() {
         if (m.index_buffer) SDL_ReleaseGPUBuffer(device_,m.index_buffer);
     }
     player_bike_.clear();
+    has_bike_style_=false;
     for (auto& [_, m] : trail_meshes_) {
         if (m.vertex_buffer) SDL_ReleaseGPUBuffer(device_, m.vertex_buffer);
         if (m.index_buffer) SDL_ReleaseGPUBuffer(device_, m.index_buffer);

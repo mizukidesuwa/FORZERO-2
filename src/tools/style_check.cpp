@@ -1,4 +1,5 @@
 #include "app/garage.hpp"
+#include "render/skin_mesh.hpp"
 #include <chrono>
 #include <iostream>
 namespace fs=std::filesystem;
@@ -31,6 +32,98 @@ int main(int argc,char** argv) try {
           pack.model.find("bike_rear_wheel")->vertices==wheel &&
           pack.model.find("bike_wheel")->vertices!=wheel,"independent rear tyre mesh");
     check(pack.select({},race,"classic") && !pack.model.find("bike_rear_wheel"),"return to matched wheels");
+    // Independently check the four 6.x handlebar contacts, not just the
+    // presence of a nonzero grip in the exported category table.
+    constexpr Vec3 bars[]{{.43,1.052,.238},{.545,.945,.171},{.510,.986,.171},{.529,.975,.220}};
+    pack.model.rear[0]=-.62f;
+    pack.model.front[0]=.65f;
+    pack.model.front[1]=pack.model.rear[1]=.347f;
+    pack.model.pivot[0]=.483f; pack.model.pivot[1]=.756f;
+    auto kit=split_bike({},{});
+    GarageModels projection;
+    auto select=[&](BikeStyle look={}) {
+        check(pack.select(look,{},"classic",{},&kit),"assembly changed");
+        check(!pack.select(look,{},"classic",{},&kit),"assembly cache");
+        size_t indices=0;
+        for (const auto& sm:pack.model.submeshes) {
+            check(sm.vertex_count*11==sm.vertices.size() && sm.index_count==sm.indices.size() &&
+                  sm.index_count && sm.index_count%3==0,"assembly layout");
+            for (auto v:sm.vertices) check(std::isfinite(v),"finite assembly");
+            for (auto i:sm.indices) check(i<sm.vertex_count,"assembly index");
+            indices+=sm.index_count;
+        }
+        projection.project(VehicleId::Bike,pack.model,.3f,true);
+        check(projection.bike.size()*3==indices,"each assembly part projected exactly once");
+        return indices;
+    };
+    auto mesh=[&](const char* name)->const SubmeshData& {
+        auto p=pack.model.find(name); check(p,name); return *p;
+    };
+    for (int k=0;k<4;++k) {
+        select({k,0,0,k,k%3});
+        check(pack.grip.x==bars[k].x && pack.grip.y==bars[k].y && pack.grip.z==bars[k].z,"6.x grip");
+        const auto& v=mesh("bike_steering").vertices;
+        for (double side:{-1.,1.}) {
+            bool contact=false;
+            for (size_t i=0;i<v.size();i+=11)
+                contact|=std::hypot(v[i]+pack.model.pivot[0]-bars[k].x,v[i+1]+pack.model.pivot[1]-bars[k].y,
+                                    v[i+2]-side*bars[k].z)<.021;
+            check(contact,"both grips meet steering mesh");
+        }
+    }
+    const auto single=select();
+    const auto rotor=mesh("bike_front_wheel").vertices;
+    const auto chain=mesh("bike_chain").vertices;
+    const auto ring=mesh("bike_ring").vertices;
+    const auto cassette=mesh("bike_cassette").vertices;
+    auto remove=[&](std::string_view mount) {
+        std::erase_if(kit.items,[&](const auto& p){return p.mount==mount;});
+    };
+    kit.items.push_back({"cog","stock",max_cog});
+    check(select()>single && mesh("bike_cassette").vertex_count*11>cassette.size(),"second cog");
+    const auto shifted=mesh("bike_chain").vertices;
+    kit.engaged=max_cog;
+    const auto paired=select();
+    check(mesh("bike_chain").vertices!=shifted && mesh("bike_chain").vertices!=chain,"engaged sprocket drives chain path");
+    auto skin=parse_skin(to_json_string(parse_json_file("tools/skin/example.json")));
+    const auto view=project_skin(*skin,false,skin_angles[2],.7,false,330,220,&pack.model,pack.grip);
+    check(view.size()==paired+3*(skin->triangles+184),"skin export includes all mechanical parts exactly once");
+    for (int i=0;i<max_sprockets-2;++i) kit.items.push_back({"cog","stock",max_cog-1-i});
+    for (auto& part:kit.items) if (part.mount=="ring") part.teeth=min_ring;
+    check(select()>paired && mesh("bike_ring").vertices!=ring,"full cassette and smaller chainring");
+    remove("chain"); select();
+    check(!pack.model.find("bike_chain"),"chain removed");
+    remove("ring"); remove("cog"); kit.engaged=0; select();
+    check(!pack.model.find("bike_ring") && !pack.model.find("bike_cassette"),"bare drivetrain");
+    for (auto& part:kit.items) if (part.mount=="rearBrake") part.key="power";
+    select();
+    check(mesh("bike_rear_wheel").vertices!=rotor && mesh("bike_front_wheel").vertices==rotor,"independent rotor");
+    remove("frontBrake"); select();
+    check(mesh("bike_front_wheel").vertices.size()<rotor.size() &&
+          mesh("bike_rear_wheel").vertices.size()==rotor.size(),"front rotor removed");
+    remove("rearTyre"); select();
+    check(!projection.rear_tyre && projection.front_tyre && projection.frame &&
+          pack.model.find("bike_rear_rotor") && !pack.model.find("bike_rear_wheel"),"rotor without tyre contact");
+    remove("rearBrake"); remove("frame"); select();
+    check(pack.model.submeshes.size()==1 && pack.model.find("bike_front_wheel"),"front only");
+    remove("frontTyre"); kit.items.push_back({"rearTyre","stock"}); select();
+    check(pack.model.submeshes.size()==1 && pack.model.find("bike_rear_wheel"),"rear only");
+    kit={};
+    check(select()==0 && projection.bike.empty(),"empty workbench");
+    for (const auto& finish:bike_paints()) {
+        for (const auto& item:default_loadouts().bike) {
+            const auto pieces=split_bike(item.parts,{});
+            pack.select(item.look,item.parts,finish.id,{},&pieces);
+            const auto& v=mesh("bike_frame").vertices;
+            for (size_t j=0;j<v.size();j+=11) {
+                const int material=bike_mesh::paint(v.data()+j);
+                check(material!=0x656d61 && material!=0xb8c2ba && material!=0x8f9a92 && material!=0xd4a22b,
+                      "remove old chain, cassette and cassette cover");
+            }
+        }
+    }
+    check(pack.select({},{},"classic") && mesh("bike_frame").vertices==frame &&
+          mesh("bike_wheel").vertices==wheel,"restore untouched legacy mesh");
     const auto root=fs::absolute(argv[0]).parent_path()/("award-check-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     check(fs::create_directories(root/"records"),"isolated medal save");
     const auto map=parse_json_file("assets/maps/bloomsbury/official.json");
@@ -100,6 +193,6 @@ int main(int argc,char** argv) try {
     awards.refresh(root.string());
     check(!awards.gold && !awards.author,"removed record");
     fs::remove_all(root);
-    std::cout<<"[PASS] "<<count<<" bike styles, grip, equipment geometry, cache, medal unlocks\n";
+    std::cout<<"[PASS] "<<count<<" bike styles, grips, independent wheels and brakes, chain, cassette, skin export, cache, medal unlocks\n";
     return 0;
 } catch(const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; }

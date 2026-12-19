@@ -44,6 +44,7 @@ auto challenge_start = [&](const BudgetLaunch& launch,int countdown=360) {
     journey.prior=Journey::Setup{active_vehicle,active_parts_ref(),budget_class,is_rain,time_trial.traffic_density(),driving_tuning};
     // Legacy room and challenge codes carry five parts and price tyres as a pair.
     // Keep their declared setup for that attempt, restore solo mechanics afterwards.
+    driving_tuning.assembly.reset();
     driving_tuning.rear_tyre.clear();
     driving_tuning.front_brake_share=driving_tuning.drive_ratio=0;
     time_trial.set_tuning(driving_tuning);

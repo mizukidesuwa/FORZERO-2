@@ -33,14 +33,24 @@ void diagram(Canvas &c, const HudState &s, const G &g, const BikeParts &preview,
         const float u=i*w/6;
         c.line(mid+u*.53f,horizon,mid+u,y+h-10,1,{.85f,.95f,1,.35f});
     }
-    // Project both contact patches at the selected viewing angle.
+    if (bike && g.models && g.models->bike.empty()) {
+        c.text(mid,py(137),18,"选择车架或车轮开始组装",ink,Face::Bold,.5f,w-24);
+        return;
+    }
+    // A rotor or a loose cassette has no tyre contact patch.
+    const bool rear_contact=!bike || !g.models || g.models->rear_tyre;
+    const bool front_contact=!bike || !g.models || g.models->front_tyre;
     const auto rear=GarageModels::side(bike?-.55f:-.72f,0,0,g.angle);
     const auto front=GarageModels::side(bike?.55f:.72f,0,0,g.angle);
     for (int j=0;j<5;++j) {
         const Color shade{.018f,.05f,.105f,.085f};
-        c.line(px(rear.x),py(rear.y+1),px(front.x),py(front.y+1),(22-4*j)*k,shade);
-        for (auto p:{rear,front})
+        if (!bike || !g.models || g.models->frame)
+            c.line(px(rear.x),py(rear.y+1),px(front.x),py(front.y+1),(22-4*j)*k,shade);
+        auto contact=[&](GarageModels::Point p) {
             c.box(px(p.x-42+7*j),py(p.y-7+j*1.5f),(84-14*j)*k,(15-3*j)*k,shade,4*k);
+        };
+        if (rear_contact) contact(rear);
+        if (front_contact) contact(front);
     }
     if (!bike && !g.styling && h - 306 * k > 106) {
         const float span = (w - 20) / 5;
@@ -64,7 +74,7 @@ void diagram(Canvas &c, const HudState &s, const G &g, const BikeParts &preview,
                 c.verts.push_back(c.point(px(p.x), py(p.y), color));
         }
     }
-    if (g.styling) return;
+    if (g.styling || (bike && g.candidate_tuning(s.vehicle,s.tuning).assembly)) return;
     // Part anchors in model space, labels in the reference 604 x 302 view.
     struct Anchor {
         float x, y, z, u, v;

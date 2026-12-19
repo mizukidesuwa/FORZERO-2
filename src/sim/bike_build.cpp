@@ -1,4 +1,5 @@
 #include "sim/bike_build.hpp"
+#include "sim/bike_assembly.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -399,6 +400,19 @@ BudgetSummary summarize_budget(const BikeParts& parts, BudgetClass cls) {
     return summarize_budget(VehicleId::Bike, parts, cls);
 }
 
+static BudgetSummary check_budget(BudgetSummary out, BudgetClass cls) {
+    out.limit = budget_class_limit(cls);
+    out.over = out.limit >= 0 ? std::max(0, out.total_price - out.limit) : 0;
+    if (out.illegal && !budget_allows_illegal(cls)) {
+        out.valid = false;
+        out.violation = "ILLEGAL PART";
+    } else if (out.over > 0) {
+        out.valid = false;
+        out.violation = "OVER BUDGET +Y" + std::to_string(out.over);
+    }
+    return out;
+}
+
 static BudgetSummary price_build(VehicleId vehicle, const BikeParts& parts, BudgetClass cls, const std::string& rear) {
     const BikeParts clean = sanitize_parts(vehicle, parts);
     BudgetSummary out;
@@ -415,17 +429,7 @@ static BudgetSummary price_build(VehicleId vehicle, const BikeParts& parts, Budg
         out.total_price += price;
         if (part_is_illegal(k)) out.illegal = true;
     }
-    out.limit = budget_class_limit(cls);
-    out.over = (out.limit >= 0 && out.total_price > out.limit) ? (out.total_price - out.limit) : 0;
-
-    if (out.illegal && !budget_allows_illegal(cls)) {
-        out.valid = false;
-        out.violation = "ILLEGAL PART";
-    } else if (out.over > 0) {
-        out.valid = false;
-        out.violation = "OVER BUDGET +Y" + std::to_string(out.over);
-    }
-    return out;
+    return check_budget(out, cls);
 }
 
 BudgetSummary summarize_budget(VehicleId vehicle, const BikeParts& parts, BudgetClass cls) {
@@ -433,6 +437,13 @@ BudgetSummary summarize_budget(VehicleId vehicle, const BikeParts& parts, Budget
 }
 
 BudgetSummary summarize_build(const BikeParts& parts, BudgetClass cls, const DrivingTuning& tuning) {
+    if (tuning.assembly) {
+        const auto m = resolve_assembly(*tuning.assembly);
+        BudgetSummary out;
+        out.total_price = m.price;
+        out.illegal = m.illegal;
+        return check_budget(out, cls);
+    }
     return price_build(VehicleId::Bike, parts, cls, tuning.rear_tyre);
 }
 
@@ -444,6 +455,7 @@ double fitted_drive_ratio(const BikeParts& parts) {
 // FORZERO-6 src/ride/budget.js. Preserve the preview, then minimize replacements,
 // then minimize the cost sacrificed. Slot order breaks any remaining tie.
 std::optional<BikeParts> budget_swap(VehicleId vehicle, const BikeParts& parts, int keep, BudgetClass cls,const DrivingTuning& tuning) {
+    if (vehicle == VehicleId::Bike && tuning.assembly) return std::nullopt;
     const auto summary = vehicle==VehicleId::Bike?summarize_build(parts,cls,tuning):summarize_budget(vehicle,parts,cls);
     if (summary.illegal || !summary.over) return std::nullopt;
     std::optional<BikeParts> best;
@@ -735,7 +747,7 @@ bool DrivingTuning::is_neutral() const {
            std::abs(brake_bias) < 1e-12 &&
            std::abs(steer_response) < 1e-12 &&
            std::abs(gear_trim) < 1e-12 &&
-           rear_tyre.empty() && front_brake_share == 0.0 && drive_ratio == 0.0;
+           rear_tyre.empty() && front_brake_share == 0.0 && drive_ratio == 0.0 && !assembly;
 }
 
 const char* tuning_param_label(int index) {
@@ -757,7 +769,7 @@ std::vector<TuningPreset> tuning_presets() {
 }
 
 std::string detect_tuning_preset_label(const DrivingTuning& tuning) {
-    if (!tuning.rear_tyre.empty() || tuning.front_brake_share != 0.0 || tuning.drive_ratio != 0.0) return "CUSTOM";
+    if (tuning.assembly || !tuning.rear_tyre.empty() || tuning.front_brake_share != 0.0 || tuning.drive_ratio != 0.0) return "CUSTOM";
     for (const auto& tp : tuning_presets()) {
         if (std::abs(tp.tuning.tyre_pressure - tuning.tyre_pressure) < 1e-3 &&
             std::abs(tp.tuning.brake_bias - tuning.brake_bias) < 1e-3 &&
@@ -785,7 +797,12 @@ BikeTuning apply_driving_tuning(const BikeTuning& base, const DrivingTuning& tun
     out.gravel_speed *= (1.0 + 0.015 * p);
     out.rain_grip *= (1.0 - 0.05 * p);
 
-    out.brake_power *= (1.0 + 0.08 * b);
+    const double brake_scale = 1.0 + 0.08 * b;
+    out.brake_power *= brake_scale;
+    if (out.independent_brakes) {
+        out.independent_brakes->front.power *= brake_scale;
+        out.independent_brakes->rear.power *= brake_scale;
+    }
     out.brake_turn_loss *= (1.0 + 0.18 * b);
 
     out.steer_scale *= (1.0 + 0.14 * s);
@@ -798,11 +815,40 @@ BikeTuning apply_driving_tuning(const BikeTuning& base, const DrivingTuning& tun
     return out;
 }
 
-BikeTuning build_tuned_bike(const BikeParts& parts, const DrivingTuning& tuning, double landing_stability_cap) {
-    auto bike = apply_driving_tuning(build_bike(parts, landing_stability_cap), tuning);
-    if (separate_rear(bike.tyres, tuning.rear_tyre)) {
+static void fit_components(BikeTuning& bike, const AssemblyResult& m) {
+    bike.illegal = m.illegal;
+    bike.drive_enabled = m.rideable && m.chain;
+    bike.sprint_enabled = bike.drive_enabled && m.sprint;
+    if (!bike.drive_enabled) bike.force = bike.high_force = 0;
+    if (!bike.sprint_enabled) {
+        bike.sprint_force = 0;
+        bike.rocket_boost = bike.magic_energy = false;
+    }
+    // A matching pair follows v8, including its standard-mode brake assist.
+    if (!m.front_brake.empty() && m.front_brake == m.rear_brake) return;
+    auto axle = [](const std::string& key) -> AxleBrake {
+        if (key.empty()) return {};
+        const auto& brake = find_def(kBrakes, key);
+        return {brake.power, brake.wet_brake_mitigate};
+    };
+    bike.independent_brakes = IndependentBrakes{axle(m.front_brake), axle(m.rear_brake)};
+    if (!bike.has_brakes()) {
+        bike.brake_power = bike.brake_turn_loss = 0;
+        bike.brakes.clear();
+    }
+}
+
+BikeTuning build_tuned_bike(const BikeParts& legacy, const DrivingTuning& tuning, double landing_stability_cap) {
+    std::optional<AssemblyResult> assembly;
+    if (tuning.assembly) assembly = resolve_assembly(*tuning.assembly);
+    const auto& parts = assembly ? assembly->parts : legacy;
+    const auto& rear_tyre = assembly ? assembly->rear_tyre : tuning.rear_tyre;
+    auto bike = build_bike(parts, landing_stability_cap);
+    if (assembly) fit_components(bike, *assembly);
+    bike = apply_driving_tuning(bike, tuning);
+    if (separate_rear(bike.tyres, rear_tyre)) {
         BikeParts rear_parts = parts;
-        rear_parts.tyres = tuning.rear_tyre;
+        rear_parts.tyres = rear_tyre;
         const auto rear = apply_driving_tuning(build_bike(rear_parts, landing_stability_cap), tuning);
         // Steering uses the front contact. Drive limits follow the driven wheel.
         // Both tyres contribute to rolling resistance and landing recovery.
@@ -821,13 +867,16 @@ BikeTuning build_tuned_bike(const BikeParts& parts, const DrivingTuning& tuning,
     }
     if (std::isfinite(tuning.front_brake_share) && tuning.front_brake_share > 0.0)
         bike.front_brake_share = std::clamp(tuning.front_brake_share, 0.3, 0.9);
-    if (std::isfinite(tuning.drive_ratio) && tuning.drive_ratio > 0.0) {
+    if (assembly && (assembly->front_brake.empty() || assembly->rear_brake.empty()))
+        bike.front_brake_share = assembly->front_brake.empty() ? 0.0 : 1.0;
+    const double ratio = assembly ? assembly->ratio : tuning.drive_ratio;
+    if (std::isfinite(ratio) && ratio > 0.0) {
         const double fitted = fitted_drive_ratio(parts);
-        const double selected = std::clamp(tuning.drive_ratio, fitted_drive_ratio({.gears = "short"}),
-                                           fitted_drive_ratio({.gears = "long"}));
+        const double selected = assembly ? ratio : std::clamp(ratio, fitted_drive_ratio({.gears = "short"}),
+                                                              fitted_drive_ratio({.gears = "long"}));
         // Leaving an explicitly selected stock ratio on the v8 path keeps
         // the original floating-point order in the cadence calculation.
-        if (selected == fitted) return bike;
+        if (!assembly && selected == fitted) return bike;
         bike.drive_ratio = selected;
         const double leverage = fitted / selected;
         bike.force *= leverage;

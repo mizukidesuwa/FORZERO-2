@@ -171,6 +171,9 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
         out.look=look;
         if (traffic) out.traffic=std::make_shared<TrafficSystem>(*traffic);
     };
+    // The selected cog can change mid-clip. Only changing hardware starts a new clip.
+    if(clip_.tuning.assembly && tuning.assembly && clip_.tuning.assembly->items==tuning.assembly->items)
+        clip_.tuning.assembly->engaged=tuning.assembly->engaged;
     // ride-clip.js counts motion only. Keep the first upright sample after a crash.
     if (!ring_.empty() && (clip_.vehicle!=r.vehicle || clip_.paint!=paint || clip_.weather!=weather ||
         clip_.look!=look || clip_.skin!=skin || clip_.parts!=parts || clip_.tuning!=tuning ||
@@ -642,6 +645,10 @@ void Playback::load(PlaybackRecord& result,const char* type) {
         require(parts.size()==5);
         for (int i=0;i<5;++i) {
             rec.parts.slot(i)=parts[i].as_string();
+        }
+        if(rec.tuning.assembly) {
+            require(resolve_assembly(*rec.tuning.assembly).rideable);
+            rec.parts=project_assembly(rec.tuning);
         }
         const auto& skin=header.at("skin").as_string();
         if (!skin.empty()) rec.skin=parse_skin(skin);

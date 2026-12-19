@@ -1,6 +1,6 @@
 #pragma once
 #include "core/json.hpp"
-#include "sim/bike_build.hpp"
+#include "sim/bike_assembly.hpp"
 #include <algorithm>
 
 namespace forzero {
@@ -14,6 +14,16 @@ inline JsonValue write_tuning(const DrivingTuning& t) {
     out.set("rearTyre",JsonValue::make_string(t.rear_tyre));
     number("frontBrakeShare",t.front_brake_share);
     number("driveRatio",t.drive_ratio);
+    if(t.assembly) {
+        auto items=JsonValue::make_array();
+        for(const auto& i:t.assembly->items) {
+            items.arr_val.push_back(JsonValue::make_object({
+                {"mount",JsonValue::make_string(i.mount)},{"id",JsonValue::make_string(i.key)},
+                {"teeth",JsonValue::make_number(i.teeth)}}));
+        }
+        out.set("assembly",JsonValue::make_object({
+            {"items",std::move(items)},{"engaged",JsonValue::make_number(t.assembly->engaged)}}));
+    }
     return out;
 }
 inline DrivingTuning read_tuning(const JsonValue& obj, VehicleId vehicle,
@@ -31,6 +41,22 @@ inline DrivingTuning read_tuning(const JsonValue& obj, VehicleId vehicle,
         if (share>=.3 && share<=.9) t.front_brake_share=share;
         const double ratio=value->number_or("driveRatio",0.);
         if (ratio>=1.8832 && ratio<=2.3968) t.drive_ratio=ratio;
+        if(const auto* saved=value->find("assembly")) {
+            if(!saved->is_object()) return fallback;
+            const auto* items=saved->find("items");
+            if(!items || !items->is_array() || items->as_array().size()>8+max_sprockets) return fallback;
+            auto teeth=[](double n){return n>=0 && n<=max_ring && n==std::floor(n)?int(n):-1;};
+            BikeAssembly kit;
+            kit.engaged=teeth(saved->number_or("engaged",-1));
+            for(const auto& value:items->as_array()) {
+                if(!value.is_object()) return fallback;
+                kit.items.push_back({value.string_or("mount",""),value.string_or("id",""),
+                                     teeth(value.number_or("teeth",-1))});
+            }
+            if(!valid_assembly(kit)) return fallback;
+            t.assembly=std::move(kit);
+            project_assembly(t);
+        }
     }
     return t;
 }

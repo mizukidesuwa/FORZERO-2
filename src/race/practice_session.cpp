@@ -13,6 +13,13 @@ double round_q(double x, double factor) {
     return std::round(x * factor) / factor;
 }
 
+void replay_step(const RecordedTick& rt, Rider& rider, MapWorldQuery& world, const WeatherParams& weather,
+                 RideMode ride_mode, const SimParams& params, const TrafficSystem* traffic) {
+    rt.restore_gear(rider.bike);
+    move_cyclist(rider, rt.input, params.clock.physics_step, false, rt.clock_sec, rt.now_ms, weather, ride_mode,
+                 true, world, params, traffic, rt.clock_sec + params.clock.physics_step);
+}
+
 } // namespace
 
 void PracticeSession::clear_history() {
@@ -77,7 +84,7 @@ void PracticeSession::record_pre_step(
     }
 
     if (ticks_.empty() || (sim_tick - last_snap_tick_) >= kSnapshotIntervalTicks) {
-        snaps_.push_back({sim_tick, clock_sec, now_ms, rider_before_step});
+        snaps_.push_back({sim_tick, clock_sec, now_ms, rider_before_step, {}});
         last_snap_tick_ = sim_tick;
     }
 
@@ -92,23 +99,18 @@ void PracticeSession::record_pre_step(
     rt.travel = rider_before_step.travel;
     rt.steering = rider_before_step.steering;
     rt.lean = rider_before_step.lean;
+    rt.drive_ratio = rider_before_step.bike.drive_ratio;
+    rt.force = rider_before_step.bike.force;
+    rt.high_force = rider_before_step.bike.high_force;
     ticks_.push_back(rt);
 
     while (ticks_.size() > kMaxHistoryTicks) {
-        ticks_.pop_front();
-    }
-    if (!ticks_.empty()) {
-        const int oldest_tick = ticks_.front().sim_tick;
-        // Retain at least one snapshot <= oldest_tick if present; drop older redundant snapshots
-        while (snaps_.size() >= 2 && snaps_[1].sim_tick <= oldest_tick) {
+        // Keep up to one partial snapshot interval for exact reconstruction.
+        if (snaps_.size() >= 2 && snaps_[1].sim_tick <= ticks_[1].sim_tick)
             snaps_.pop_front();
-        }
-        // If our oldest snapshot is strictly newer than oldest_tick, trim ticks before it
-        if (!snaps_.empty() && ticks_.front().sim_tick < snaps_.front().sim_tick) {
-            while (!ticks_.empty() && ticks_.front().sim_tick < snaps_.front().sim_tick) {
-                ticks_.pop_front();
-            }
-        }
+        else
+            snaps_.front().prefix.push_back(ticks_.front());
+        ticks_.pop_front();
     }
 }
 
@@ -122,33 +124,24 @@ bool PracticeSession::reconstruct_at_index(
     if (anchored_ticks_.empty() || anchored_snaps_.empty() || target_idx >= anchored_ticks_.size()) {
         return false;
     }
-    const int target_sim_tick = anchored_ticks_[target_idx].sim_tick;
+    const auto& target = anchored_ticks_[target_idx];
     const RiderSnapshot* chosen = nullptr;
     for (const auto& sn : anchored_snaps_) {
-        if (sn.sim_tick <= target_sim_tick) chosen = &sn;
+        if (sn.sim_tick <= target.sim_tick) chosen = &sn;
         else break;
     }
     if (!chosen) return false;
 
     out_rider = chosen->rider;
+    auto replay = [&](const RecordedTick& rt) {
+        replay_step(rt, out_rider, world, weather, ride_mode, params, traffic_);
+    };
+    for (const auto& rt : chosen->prefix) replay(rt);
     for (std::size_t i = 0; i < target_idx; ++i) {
         const auto& rt = anchored_ticks_[i];
-        if (rt.sim_tick < chosen->sim_tick) continue;
-        move_cyclist(
-            out_rider,
-            rt.input,
-            params.clock.physics_step,
-            false,
-            rt.clock_sec,
-            rt.now_ms,
-            weather,
-            ride_mode,
-            true,
-            world,
-            params,
-            traffic_,
-            rt.clock_sec + params.clock.physics_step);
+        if (rt.sim_tick >= chosen->sim_tick) replay(rt);
     }
+    target.restore_gear(out_rider.bike);
     return true;
 }
 
@@ -322,22 +315,9 @@ PracticeStepResult PracticeSession::step_lead_in(
     PracticeStepResult res;
     if (phase_ != PracticePhase::LeadInReplay) return res;
     if (replay_cursor_ < takeover_idx_ && replay_cursor_ < anchored_ticks_.size()) {
-        const auto& rt = anchored_ticks_[replay_cursor_];
-        move_cyclist(
-            rider,
-            rt.input,
-            params.clock.physics_step,
-            false,
-            rt.clock_sec,
-            rt.now_ms,
-            weather,
-            ride_mode,
-            true,
-            world,
-            params,
-            traffic_,
-            rt.clock_sec + params.clock.physics_step);
+        replay_step(anchored_ticks_[replay_cursor_], rider, world, weather, ride_mode, params, traffic_);
         ++replay_cursor_;
+        anchored_ticks_[replay_cursor_].restore_gear(rider.bike);
     }
     if (replay_cursor_ >= takeover_idx_) {
         res.lead_in_finished = true;

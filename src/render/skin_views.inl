@@ -15,21 +15,27 @@ std::vector<SkinViewPoint> project_skin(const RiderSkin& skin,bool trail,double 
     build_skin_mesh(mesh,skin,pose,steer,trail,0,grip);
     if(vehicle && !face) {
         // The steering assembly is pivot-relative. Tyre meshes are hub-relative.
-        auto append=[&](const char* suffix,const Mat4& placement) {
-            const auto* sub=vehicle->find(std::string(trail?"trail_":"bike_")+suffix);
-            if(!sub)return;
+        auto draw=[&](const SubmeshData& sub,const Mat4& placement) {
             const auto start=mesh.vertices.size();
-            mesh.vertices.insert(mesh.vertices.end(),sub->vertices.begin(),sub->vertices.end());
+            mesh.vertices.insert(mesh.vertices.end(),sub.vertices.begin(),sub.vertices.end());
             transform_grip(mesh,start,placement);
-            for(auto i:sub->indices) mesh.indices.push_back(unsigned(start/11)+i);
+            for(auto i:sub.indices) mesh.indices.push_back(unsigned(start/11)+i);
+        };
+        auto append=[&](const char* suffix,const Mat4& placement) {
+            if (auto sub=vehicle->find(std::string(trail?"trail_":"bike_")+suffix)) draw(*sub,placement);
         };
         append("frame",mat4_placement({}));
         if(trail) append("swing",mat4_placement({}));
         append("steering",fork);
         append("fork_lower",fork);
         const double spin=-pose.travel/vehicle->tyre_radius;
-        append(!trail && vehicle->find("bike_rear_wheel")?"rear_wheel":"wheel",mat4_placement(vec(vehicle->rear),0,0,spin));
-        append("wheel",mat4_placement(mat4_transform_point(steer,vec(vehicle->front)),0,turn,spin));
+        const auto front=mat4_transform_point(steer,vec(vehicle->front));
+        if (trail) {
+            append("wheel",mat4_placement(vec(vehicle->rear),0,0,spin));
+            append("wheel",mat4_placement(front,0,turn,spin));
+        } else visit_bike_hardware([&](const char* name){return vehicle->find(name);},
+            [&](const SubmeshData& sub,Vec3 p,double yaw,double phase){draw(sub,mat4_placement(p,0,yaw,phase));},
+            vec(vehicle->rear),front,turn,spin,pose.pedal_phase);
     }
     const float co=float(std::cos(angle)),si=float(std::sin(angle));
     using Point=SkinViewPoint;

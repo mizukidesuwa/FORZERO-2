@@ -2,6 +2,7 @@
 #include "race/arcade.hpp"
 #include "render/skin_geometry.hpp"
 #include "render/mesh_pack.hpp"
+#include "render/bike_motion.hpp"
 #include "render/trail_pose.hpp"
 
 namespace forzero {

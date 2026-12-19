@@ -82,6 +82,16 @@ inline double gear_ratio_scale(const std::string& gears) {
     return gears == "short" ? 0.88 : (gears == "long" ? 1.12 : 1.0);
 }
 
+struct AxleBrake {
+    double power = 0.0;
+    double wet_mitigate = 0.0;
+};
+
+struct IndependentBrakes {
+    AxleBrake front;
+    AxleBrake rear;
+};
+
 struct BikeTuning : TyreGrip {
     std::string tyres;
     std::string gears;
@@ -126,6 +136,17 @@ struct BikeTuning : TyreGrip {
     std::optional<TyreGrip> rear_tyre;
     double front_brake_share = 0.0;
     double drive_ratio = 0.0;
+    std::optional<IndependentBrakes> independent_brakes;
+    bool drive_enabled = true;
+    bool sprint_enabled = true;
+
+    bool uses_axle_brakes() const {
+        return independent_brakes.has_value() || front_brake_share > 0.0;
+    }
+
+    bool has_brakes() const {
+        return !independent_brakes || independent_brakes->front.power > 0 || independent_brakes->rear.power > 0;
+    }
 
     const TyreGrip& rear_grip_profile() const {
         if (rear_tyre) return *rear_tyre;

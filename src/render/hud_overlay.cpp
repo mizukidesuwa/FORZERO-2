@@ -619,6 +619,20 @@ void instruments(Canvas& c, const HudState& s) {
         }
     }
     c.hit(Action::Detail, 0, x, y, w, h);
+    if(s.can_shift && s.tuning.assembly) {
+        const auto m=resolve_assembly(*s.tuning.assembly);
+        if(m.chain && m.cogs.size()>1) {
+            float yy=s.touch_ui || small?y+h+5:y-51;
+            const float key=(w-76)/2;
+            c.box(x,yy,w,46,panel);
+            c.text(x+w*.5f,yy+29,16,fmt("%d 齿",m.cog),ice,Face::Bold,.5f);
+            for(int i=0;i<2;++i) {
+                const bool enabled=m.cog!=(i?m.cogs.front():m.cogs.back());
+                garage_ui::button(c,i+1,i?x+w-key:x,yy,key,46,i?"加挡":"减挡",
+                    enabled?garage_ui::selected:ink,enabled?Action::ShiftCog:Action::None);
+            }
+        }
+    }
     c.box(pad, pad, 100, 44, panel);
     for (int i = 0; i < 3; ++i)
         c.rect(pad + 15, pad + 15 + i * 6, 18, 2, white);

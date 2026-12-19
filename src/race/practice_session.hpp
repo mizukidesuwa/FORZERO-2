@@ -32,6 +32,16 @@ struct RecordedTick {
     double travel = 0.0;
     double steering = 0.0;
     double lean = 0.0;
+    // Gear changes happen before input sampling, including on the takeover tick.
+    double drive_ratio = 0.0;
+    double force = 0.0;
+    double high_force = 0.0;
+
+    void restore_gear(BikeTuning& bike) const {
+        bike.drive_ratio = drive_ratio;
+        bike.force = force;
+        bike.high_force = high_force;
+    }
 };
 
 struct RiderSnapshot {
@@ -39,6 +49,8 @@ struct RiderSnapshot {
     double clock_sec = 0.0;
     double now_ms = 0.0;
     Rider rider;
+    // Only the oldest snapshot needs inputs preceding the rolling window.
+    std::vector<RecordedTick> prefix;
 };
 
 struct PracticeSectionStats {

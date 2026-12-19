@@ -336,6 +336,7 @@ private:
     std::vector<GpuPropProto> prop_protos_;
     std::vector<GpuSignGroup> sign_groups_;
     std::unordered_map<std::string, GpuSubmesh> bike_meshes_, player_bike_;
+    bool has_bike_style_ = false; // An empty workbench is a valid selection.
     Vec3 bike_grip_{.43,1.052,.238};
     std::unordered_map<std::string, GpuSubmesh> trail_meshes_;
     std::vector<GpuSubmesh> traffic_meshes_;

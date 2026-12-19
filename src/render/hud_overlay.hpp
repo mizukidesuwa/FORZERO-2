@@ -96,6 +96,7 @@ enum class UiAction {
     Page,
     Select,
     Budget,
+    ShiftCog,
     GarageCommand,
     EditorCommand,
     OpenEditor,
@@ -192,6 +193,7 @@ struct HudState {
     BudgetClass budget_class = BudgetClass::Open;
     std::string paint_name = "TEAL";
     HudColor paint_swatch{0.161f, 0.455f, 0.427f, 1.0f};
+    bool can_shift = false;
     bool garage_open = false;
     const GarageState* garage_state = nullptr;
     int garage_tab = 0; // 0=PARTS, 1=TUNING, 2=AUDIO

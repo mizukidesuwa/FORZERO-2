@@ -1,5 +1,6 @@
 #include "sim/bike_bench.hpp"
 
+#include "sim/bike_assembly.hpp"
 #include "sim/rider.hpp"
 
 #include <algorithm>
@@ -61,6 +62,7 @@ struct Trial {
 
 BikeBenchResult run_bike_bench(const SimParams& params, const BikeParts& parts, const DrivingTuning& tuning) {
     BikeBenchResult result;
+    if (tuning.assembly && !resolve_assembly(*tuning.assembly).rideable) return result;
     const double dt = params.clock.physics_step;
     if (!(dt > 0 && dt <= 5) || 30 / dt > std::numeric_limits<int>::max() || !params.weathers.contains("day"))
         return result;
@@ -83,8 +85,10 @@ BikeBenchResult run_bike_bench(const SimParams& params, const BikeParts& parts, 
         }
         return sum / sample_ticks;
     };
-    result.flat_kmh = sustained(0);
-    result.climb_8_kmh = sustained(0.08);
+    if (bike.drive_enabled) {
+        result.flat_kmh = sustained(0);
+        result.climb_8_kmh = sustained(0.08);
+    }
 
     auto stopping_distance = [&](const WeatherParams& weather) {
         Trial trial(params, bike, weather, 0);
@@ -98,11 +102,14 @@ BikeBenchResult run_bike_bench(const SimParams& params, const BikeParts& parts, 
         }
         return -1.0;
     };
-    result.brake_30_m = stopping_distance(day);
-    const auto rain = params.weathers.find("rain");
-    if (rain != params.weathers.end() && rain->second.rain)
-        result.wet_brake_30_m = stopping_distance(rain->second);
+    if (bike.has_brakes()) {
+        result.brake_30_m = stopping_distance(day);
+        const auto rain = params.weathers.find("rain");
+        if (rain != params.weathers.end() && rain->second.rain)
+            result.wet_brake_30_m = stopping_distance(rain->second);
+    }
 
+    if (!bike.sprint_enabled) return result;
     Trial sprint(params, bike, day, 0);
     sprint.input.gas = sprint.input.sprint = true;
     double peak = 0;
