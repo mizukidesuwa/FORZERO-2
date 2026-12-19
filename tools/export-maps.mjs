@@ -835,10 +835,34 @@ function crossValidateAndLogStarter(mapId, worldData, prov, courses, elevToleran
   }
 }
 
+// Bedford Place. Keep original survey indices: London derives each tree's
+// size, colour and branches from its index. Skip the site before the builder
+// emits the trunk, foliage, canopy shade and collision data.
+function buildLondonScene() {
+  const {survey} = bData;
+  const original = Object.getOwnPropertyDescriptor(survey, 'trees');
+  assert.ok(original);
+  const sites = survey.trees;
+  const excluded = sites.findIndex(([x,z]) => x === 583.2 && z === 385.2);
+  assert.ok(excluded >= 0, 'Bedford Place survey changed');
+  const local = sites.slice();
+  Object.defineProperty(local, 'entries', { value: function* () {
+    for (const entry of sites.entries()) if (entry[0] !== excluded) yield entry;
+  }});
+  Object.defineProperty(survey, 'trees', { value:local, configurable:true });
+  try {
+    buildRidingScene('bloomsbury');
+    assert.ok(!treeSites.some(t => t.x === 583.2 && t.z === 385.2));
+  } finally {
+    Object.defineProperty(survey, 'trees', original);
+  }
+}
+
 async function exportMap(mapId, rig) {
   const t0 = performance.now();
   setActiveCampus(mapId);
-  buildRidingScene(mapId);
+  if (mapId === 'bloomsbury') buildLondonScene();
+  else buildRidingScene(mapId);
   const prov = getCampusProvider(mapId);
   const def = mapDefinition(mapId);
   const courses = prov.getCourses();
@@ -968,7 +992,10 @@ async function exportMap(mapId, rig) {
       flyoverDecks: [],
       footprints,
       polyLots,
-      trees: treeSites.map(t => ({ x: t[0], z: t[2], r: 0.31 })),
+      trees: treeSites.map(({x,z}) => {
+        assert.ok(Number.isFinite(x) && Number.isFinite(z), 'Invalid London collision site');
+        return {x,z,r:.31};
+      }),
       puddles: rainPuddleSites('bloomsbury').map(p => ({ x: p.x, z: p.z, r2: p.r2 })),
     };
   } else if (mapId === 'yuehai') {
