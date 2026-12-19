@@ -17,6 +17,9 @@ struct RouteGate {
     Vec3 side;
     double half_width = 5.5;
     double rise = 0.0;
+    // Terrain deltas at the left and right timing boundaries. Recomputed on load.
+    double left_dy = 0.0, right_dy = 0.0;
+    void sample_cross_slope(MapWorldQuery& world);
 };
 
 struct CustomRoute {
@@ -27,6 +30,10 @@ struct CustomRoute {
     Vec3 start_pos;
     double start_heading = 0.0;
     std::vector<RouteGate> gates;
+    // A network course has a run-up. Legacy routes spawn on the first line.
+    bool starts_before_gate = false;
+    int first_timed_gate() const { return starts_before_gate ? 0 : 1; }
+    int timed_gate_count() const { return gates.empty() ? 0 : static_cast<int>(gates.size()) - first_timed_gate(); }
 };
 
 struct GhostSample {

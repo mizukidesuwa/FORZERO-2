@@ -160,6 +160,7 @@ struct HudState {
     TrialPhase trial_phase = TrialPhase::FreeRide;
     std::string route_name;
     int gate_index = 1;
+    int first_timed_gate = 1;
     int gate_total = 0;
     int workshop_gate_count = 0;
     int countdown_ticks = 0;

@@ -462,7 +462,9 @@ void minimap(Canvas& c, const HudState& s, float x, float y, float size) {
                 c.line(a + lo * dx, b + lo * dy, a + hi * dx, b + hi * dy, 3, {.54f, .66f, .78f, 1});
         }
     if (s.gates)
-        for (size_t i = 0; i < s.gates->size(); ++i) {
+        for (size_t i = s.gates->size(); i-- > 0;) {
+            // Draw the current gate last when a loop shares its start and finish.
+            if (s.trial_phase != TrialPhase::Workshop && int(i) < s.gate_index) continue;
             const auto& p = (*s.gates)[i].pos;
             if (std::abs(px(p.x) - cx) < r && std::abs(py(p.z) - cy) < r)
                 c.box(px(p.x) - 4, py(p.z) - 4, 8, 8, int(i) == s.gate_index ? warning : ice, 3);
@@ -612,7 +614,7 @@ void race_info(Canvas& c, const HudState& s) {
     bool best = practice ? stats.new_best : s.last_new_pb;
     string label = practice ? "区间练习（不计成绩）"
                             : route_title(s.route_name) + "  " +
-                                  fmt("第 %d 门，共 %d 门", s.gate_index, std::max(1, s.gate_total - 1));
+                                  fmt("第 %d 门，共 %d 门", s.gate_index - s.first_timed_gate + 1, s.gate_total);
     if (finish)
         label = best ? "刷新个人最佳" : practice ? "练习完成" : "完赛";
     c.text(x + 17, y + 26, 15, label, ice, Face::Bold, 0, w - 145);

@@ -103,6 +103,15 @@ std::optional<GhostPose> sample_ghost_at(
     return out;
 }
 
+void RouteGate::sample_cross_slope(MapWorldQuery& world) {
+    const double center = world.ride_elevation(pos.x, pos.z);
+    auto delta = [&](double offset) {
+        return world.ride_elevation(pos.x + offset * side.x, pos.z + offset * side.z) - center;
+    };
+    left_dy = delta(-half_width);
+    right_dy = delta(half_width);
+}
+
 RouteGate make_gate_from_pose(const Vec3& pos, double heading, double half_width) {
     const double ch = std::cos(heading);
     const double sh = std::sin(heading);
@@ -132,6 +141,7 @@ CustomRoute make_starter_route(MapWorldQuery& world, const SimParams& params) {
                 first = false;
             }
             r.gates.push_back(make_gate_from_pose({gs.x, gy, gs.z}, gs.hdg, half_w));
+            r.gates.back().sample_cross_slope(world);
         }
         return r;
     };
@@ -214,6 +224,7 @@ bool save_route_json(const CustomRoute& route, const std::string& path) {
         << "  \"mapRevision\": \"" << json_escape(route.map_revision) << "\",\n"
         << "  \"startPos\": [" << route.start_pos.x << ", " << route.start_pos.y << ", " << route.start_pos.z << "],\n"
         << "  \"startHeading\": " << route.start_heading << ",\n"
+        << "  \"startsBeforeGate\": " << (route.starts_before_gate ? "true" : "false") << ",\n"
         << "  \"gates\": [\n";
     for (std::size_t i = 0; i < route.gates.size(); ++i) {
         const auto& g = route.gates[i];
@@ -239,6 +250,7 @@ std::optional<CustomRoute> load_route_json(const std::string& path) {
         const auto& sp = root.at("startPos").as_array();
         r.start_pos = {sp[0].as_number(), sp[1].as_number(), sp[2].as_number()};
         r.start_heading = root.at("startHeading").as_number();
+        r.starts_before_gate = root.bool_or("startsBeforeGate", false);
         for (const auto& gj : root.at("gates").as_array()) {
             RouteGate g;
             const auto& p = gj.at("pos").as_array();
@@ -372,6 +384,7 @@ bool TimeTrialSession::drop_gate(const Vec3& pos, double heading, MapWorldQuery&
         ws_start_heading_ = heading;
     }
     workshop_gates_.push_back(make_gate_from_pose(pos, heading, 5.5));
+    workshop_gates_.back().sample_cross_slope(world);
     return true;
 }
 
@@ -455,9 +468,9 @@ void TimeTrialSession::retry(
 void TimeTrialSession::begin_attempt(int countdown_ticks) {
     elapsed_ms_ = 0.0;
     next_sample_ms_ = 0.0;
-    next_gate_ = 1;
+    next_gate_ = route_.first_timed_gate();
     splits_ms_.clear();
-    splits_ms_.push_back(0.0); // Gate 0 = start line
+    if (next_gate_ == 1) splits_ms_.push_back(0.0);
     samples_.clear();
     last_new_pb_ = false;
     last_split_delta_ms_.reset();
@@ -610,6 +623,7 @@ std::vector<RouteLibraryEntry> TimeTrialSession::list_routes_for_map(
             if (fname.rfind(prefix, 0) != 0 || entry.path().extension() != ".json") continue;
             if (auto loaded = load_route_json(entry.path().string())) {
                 if (loaded->campus != world.campus() || loaded->id == starter.id) continue;
+                for (auto& gate : loaded->gates) gate.sample_cross_slope(world);
                 RouteLibraryEntry item;
                 summarize_pb(*loaded, item);
                 item.route = std::move(*loaded);

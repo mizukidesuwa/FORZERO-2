@@ -1,4 +1,5 @@
 #include "render/gpu_renderer.hpp"
+#include "render/gate_mesh.hpp"
 #include "render/ride_font.hpp"
 #include "render/trail_pose.hpp"
 
@@ -144,88 +145,6 @@ WeatherPalette get_weather_palette(WeatherKind w) {
     }
     normalize3(p.sun);
     return p;
-}
-
-void push_gate_box(
-    std::vector<float>& verts,
-    std::vector<std::uint32_t>& indices,
-    const Vec3& center,
-    const Vec3& right,
-    const Vec3& fwd,
-    double half_w,
-    double half_h,
-    double half_d,
-    float r, float g, float b) {
-    auto corner = [&](double sx, double sy, double sz) -> Vec3 {
-        return {
-            center.x + right.x * sx + fwd.x * sz,
-            center.y + sy,
-            center.z + right.z * sx + fwd.z * sz,
-        };
-    };
-    auto add_face = [&](const Vec3& a, const Vec3& b0, const Vec3& c, const Vec3& d, const Vec3& n) {
-        const std::uint32_t base = static_cast<std::uint32_t>(verts.size() / 11);
-        const Vec3 ps[4] = {a, b0, c, d};
-        for (const auto& p : ps) {
-            verts.push_back(static_cast<float>(p.x));
-            verts.push_back(static_cast<float>(p.y));
-            verts.push_back(static_cast<float>(p.z));
-            verts.push_back(static_cast<float>(n.x));
-            verts.push_back(static_cast<float>(n.y));
-            verts.push_back(static_cast<float>(n.z));
-            verts.push_back(r);
-            verts.push_back(g);
-            verts.push_back(b);
-            verts.push_back(0.0f);
-            verts.push_back(0.0f);
-        }
-        indices.push_back(base + 0); indices.push_back(base + 1); indices.push_back(base + 2);
-        indices.push_back(base + 0); indices.push_back(base + 2); indices.push_back(base + 3);
-    };
-    const Vec3 p000 = corner(-half_w, -half_h, -half_d);
-    const Vec3 p100 = corner( half_w, -half_h, -half_d);
-    const Vec3 p110 = corner( half_w,  half_h, -half_d);
-    const Vec3 p010 = corner(-half_w,  half_h, -half_d);
-    const Vec3 p001 = corner(-half_w, -half_h,  half_d);
-    const Vec3 p101 = corner( half_w, -half_h,  half_d);
-    const Vec3 p111 = corner( half_w,  half_h,  half_d);
-    const Vec3 p011 = corner(-half_w,  half_h,  half_d);
-    add_face(p001, p101, p111, p011, fwd);
-    add_face(p100, p000, p010, p110, {-fwd.x, 0.0, -fwd.z});
-    add_face(p000, p001, p011, p010, {-right.x, 0.0, -right.z});
-    add_face(p101, p100, p110, p111, right);
-    add_face(p011, p111, p110, p010, {0.0, 1.0, 0.0});
-    add_face(p000, p100, p101, p001, {0.0, -1.0, 0.0});
-}
-
-void build_gates_geometry(
-    const std::vector<RouteGate>& gates,
-    int active_idx,
-    bool workshop_mode,
-    std::vector<float>& out_verts,
-    std::vector<std::uint32_t>& out_indices) {
-    out_verts.clear();
-    out_indices.clear();
-    if (gates.empty()) return;
-    const int n = static_cast<int>(gates.size());
-    for (int i = 0; i < n; ++i) {
-        if (!workshop_mode && active_idx >= 0 && i < active_idx) continue;
-        const auto& g = gates[static_cast<std::size_t>(i)];
-        float r = 0.85f, gr = 0.90f, b = 0.98f;
-        if (i == 0 && workshop_mode) { r = 0.25f; gr = 0.95f; b = 0.48f; }
-        else if (i == n - 1 && !workshop_mode) { r = 1.0f; gr = 0.34f; b = 0.28f; }
-        else if (i == active_idx) { r = 0.20f; gr = 0.94f; b = 1.0f; }
-        else if (workshop_mode) { r = 1.0f; gr = 0.82f; b = 0.24f; }
-
-        const double hw = g.half_width;
-        const double pylon_h = 4.2;
-        const Vec3 left_base{g.pos.x - g.side.x * hw, g.pos.y + pylon_h * 0.5, g.pos.z - g.side.z * hw};
-        const Vec3 right_base{g.pos.x + g.side.x * hw, g.pos.y + pylon_h * 0.5, g.pos.z + g.side.z * hw};
-        const Vec3 top_bar{g.pos.x, g.pos.y + pylon_h, g.pos.z};
-        push_gate_box(out_verts, out_indices, left_base, g.side, g.forward, 0.22, pylon_h * 0.5, 0.22, r, gr, b);
-        push_gate_box(out_verts, out_indices, right_base, g.side, g.forward, 0.22, pylon_h * 0.5, 0.22, r, gr, b);
-        push_gate_box(out_verts, out_indices, top_bar, g.side, g.forward, hw + 0.22, 0.28, 0.22, r, gr, b);
-    }
 }
 
 struct Plane {
@@ -2062,12 +1981,25 @@ FrameGpuStats GpuRenderer::render_frame(
         }
     }
 
+    const FrustumPlanes cam_frustum = extract_frustum_planes_zo(cam.vp);
     // Route gates upload
     std::uint32_t gate_idx_count = 0;
     if (gates != nullptr && !gates->empty()) {
         std::vector<float> gv;
         std::vector<std::uint32_t> gi;
-        build_gates_geometry(*gates, active_gate_index, workshop_mode, gv, gi);
+        const int count = static_cast<int>(gates->size());
+        for (int i = workshop_mode ? 0 : std::max(0, active_gate_index); i < count; ++i) {
+            const auto& gate = (*gates)[i];
+            const auto p = gate.pos;
+            // A shared start/finish must not blend two arches at the same position.
+            if (!workshop_mode && active_gate_index == 0 && i == count - 1 &&
+                std::hypot(p.x - gates->front().pos.x, p.z - gates->front().pos.z) < .001) continue;
+            const double r = gate.half_width + .5;
+            const double dy = std::max(std::abs(gate.left_dy), std::abs(gate.right_dy)) * 1.2;
+            if (!aabb_intersects_frustum(cam_frustum, {p.x-r, p.y+gate.rise-dy-1, p.z-r},
+                                         {p.x+r, p.y+gate.rise+dy+6, p.z+r})) continue;
+            append_gate_mesh(gate, i == 0 || i == count-1, i == active_gate_index, workshop_mode, gv, gi);
+        }
         if (!gv.empty() && !gi.empty()) {
             const std::uint32_t gvb = static_cast<std::uint32_t>(gv.size() * sizeof(float));
             const std::uint32_t gib = static_cast<std::uint32_t>(gi.size() * sizeof(std::uint32_t));
@@ -2199,7 +2131,6 @@ FrameGpuStats GpuRenderer::render_frame(
     }
     const Mat4 near_light_vp = compute_light_vp(near_center, wp.sun, 22.0, 260.0, 353.0, kNearShadowMapSize);
 
-    const FrustumPlanes cam_frustum = extract_frustum_planes_zo(cam.vp);
     const FrustumPlanes far_light_frustum = extract_frustum_planes_zo(far_light_vp);
     const FrustumPlanes near_light_frustum = extract_frustum_planes_zo(near_light_vp);
 

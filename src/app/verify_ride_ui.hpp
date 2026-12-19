@@ -18,6 +18,7 @@ class RideUiCheck {
     int paused_tick_ = 0;
     double race_ms_ = 0;
     int race_frame_ = 0;
+    bool captured_approach_ = false, crossed_start_ = false;
     static void push(SDL_Event e) {
         if (!SDL_PushEvent(&e))
             throw std::runtime_error(SDL_GetError());
@@ -111,6 +112,7 @@ public:
         expect(0, 0, false);
     }
     std::string capture;
+    std::string expected_route;
     bool passed = false;
     void advance(const RideNavigation& nav, const InputActions& input, bool maps, bool garage, bool routes,
                  bool paused, int ticks, const TimeTrialSession& trial, const Rider& rider, CameraView camera, int w, int h,
@@ -214,10 +216,13 @@ public:
             break;
         case 15:
             check(routes, "gamepad route list");
+            if (!expected_route.empty()) pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
             key(SDL_SCANCODE_RETURN);
             break;
         case 16:
             check(!nav.root && !routes && trial.phase() == TrialPhase::Countdown, "countdown");
+            check(expected_route.empty() || trial.active_route().id == expected_route, "custom route selected");
+            if (trial.active_route().starts_before_gate) check(trial.next_gate() == 0, "run-up before gate zero");
             key(SDL_SCANCODE_ESCAPE);
             paused_tick_ = ticks;
             break;
@@ -247,6 +252,7 @@ public:
                 break;
             case 7:
                 check(!nav.root && trial.phase() == TrialPhase::Racing, "race retained");
+                if (trial.active_route().starts_before_gate) key(SDL_SCANCODE_W, true);
                 break;
             default:
                 if (touch_step_ > 0 && nav.root) {
@@ -269,9 +275,26 @@ public:
                     default: check(false, "unexpected touch menu step");
                     }
                 } else if (frame_ - race_frame_ > 7 && !nav.root && trial.phase() == TrialPhase::Racing &&
-                    trial.elapsed_ms() > race_ms_)
+                    trial.elapsed_ms() > race_ms_) {
+                    if (trial.active_route().starts_before_gate && !crossed_start_) {
+                        const auto& gate = trial.active_route().gates.front();
+                        const auto dx = gate.pos.x - rider.position.x, dz = gate.pos.z - rider.position.z;
+                        const auto remaining = dx * gate.forward.x + dz * gate.forward.z;
+                        if (trial.next_gate() == 0) {
+                            check(remaining >= -1e-6 && trial.elapsed_ms() < 5000, "start line reached on approach");
+                            if (!captured_approach_ && remaining < .5) {
+                                save("07a-approach");
+                                captured_approach_ = true;
+                            }
+                        } else {
+                            check(captured_approach_ && remaining <= 0 && trial.next_gate() == 1, "first gate counted once");
+                            save("07b-crossed");
+                            crossed_start_ = true;
+                        }
+                        break;
+                    }
                     key(SDL_SCANCODE_ESCAPE);
-                else if (frame_ - race_frame_ > 7 && nav.root && trial.phase() == TrialPhase::Racing)
+                } else if (frame_ - race_frame_ > 7 && nav.root && trial.phase() == TrialPhase::Racing)
                     click(nav, UiAction::Leave, false, w, h);
                 else if (trial.phase() == TrialPhase::FreeRide && !nav.root) {
                     if (ticks < hold_until_tick_) break;

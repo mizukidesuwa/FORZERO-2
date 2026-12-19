@@ -20,6 +20,7 @@ add_library(forzero_sim STATIC
     src/sim/rider.cpp
     src/sim/bike_build.cpp
     src/race/time_trial.cpp
+    src/race/workshop_network.cpp
     src/race/player_profile.cpp
     src/race/practice_session.cpp
     src/world/map_world_query.cpp
@@ -28,6 +29,7 @@ add_library(forzero_sim STATIC
     src/render/radiance_grid.cpp
     src/render/tire_effects.cpp
     src/render/hud_overlay.cpp
+    src/render/gate_mesh.cpp
     src/render/ride_font.cpp
     src/world/map_manager.cpp
 )
@@ -41,6 +43,13 @@ else()
 endif()
 
 add_executable(forzero_replay src/tools/replay_main.cpp)
+add_executable(forzero_workshop_check src/tools/workshop_check.cpp)
+target_link_libraries(forzero_workshop_check PRIVATE forzero_sim)
+set(LONDON_NETWORK "${CMAKE_BINARY_DIR}/route-workshop/bloomsbury.json")
+if(EXISTS "${LONDON_NETWORK}")
+    add_test(NAME workshop_routes COMMAND forzero_workshop_check "${LONDON_NETWORK}")
+    set_tests_properties(workshop_routes PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+endif()
 target_link_libraries(forzero_replay PRIVATE forzero_sim)
 if(MSVC)
     target_compile_options(forzero_replay PRIVATE /W4 /permissive-)

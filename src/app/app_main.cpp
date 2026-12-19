@@ -774,13 +774,14 @@ int run_p4_verify(
         if (routes_open) {
             const auto entries = tt.list_routes_for_map(world, params, BudgetClass::Open, weather_str);
             for (const auto& e : entries) {
-                hs.route_items.push_back({e.route.id, e.route.name, static_cast<int>(e.route.gates.size()), e.builtin, e.pb_ms});
+                hs.route_items.push_back({e.route.id, e.route.name, e.route.timed_gate_count(), e.builtin, e.pb_ms});
             }
         }
         hs.trial_phase = tt.phase();
         hs.route_name = tt.active_route().name;
         hs.gate_index = tt.next_gate();
-        hs.gate_total = static_cast<int>(tt.active_route().gates.size());
+        hs.first_timed_gate = tt.active_route().first_timed_gate();
+        hs.gate_total = tt.active_route().timed_gate_count();
         hs.workshop_gate_count = static_cast<int>(tt.workshop_gates().size());
         hs.countdown_ticks = tt.countdown_ticks();
         hs.elapsed_ms = tt.elapsed_ms();
@@ -1298,7 +1299,8 @@ int run_p5_trail_verify(
             hs.trial_phase = tt->phase();
             hs.route_name = tt->active_route().name;
             hs.gate_index = tt->next_gate();
-            hs.gate_total = static_cast<int>(tt->active_route().gates.size());
+            hs.first_timed_gate = tt->active_route().first_timed_gate();
+            hs.gate_total = tt->active_route().timed_gate_count();
             hs.elapsed_ms = tt->elapsed_ms();
             if (tt->pb_record().has_value()) hs.pb_ms = tt->pb_record()->time_ms;
             hs.ghost_enabled = true;
@@ -1853,6 +1855,7 @@ int main(int argc, char** argv) {
         bool verify_p5_trail = false;
         bool verify_visual_parity = false;
         bool verify_ride_ui = false;
+        std::string verify_route;
         bool prefer_low_power = false;
         bool shadow_cache = true;
         bool enable_audio = true;
@@ -1902,6 +1905,10 @@ int main(int argc, char** argv) {
             else if (arg == "--verify-p5-practice") verify_p5_practice = true;
             else if (arg == "--verify-p5-trail") verify_p5_trail = true;
             else if (arg == "--verify-ride-ui") verify_ride_ui = true;
+            else if (arg.rfind("--verify-route=", 0) == 0) {
+                verify_route = arg.substr(15);
+                verify_ride_ui = true;
+            }
             else if (arg == "--verify-visual-parity") verify_visual_parity = true;
             else if (arg == "--low-power") prefer_low_power = true;
             else if (arg == "--no-audio") enable_audio = false;
@@ -2145,6 +2152,15 @@ int main(int argc, char** argv) {
         TimeTrialSession time_trial;
         time_trial.set_save_root(save_dir);
         time_trial.set_vehicle(active_vehicle);
+        if (!verify_route.empty()) {
+            auto route = load_route_json(verify_route);
+            if (!route || route->campus != world->campus() || route->map_revision != world->map_revision())
+                throw std::runtime_error("Route doesn't match the active map and revision");
+            route->id = "workshop-test";
+            if (!save_route_json(*route, time_trial.route_path_for(*route)))
+                throw std::runtime_error("Cannot stage verification route");
+            ui_check.expected_route = route->id;
+        }
         PracticeSession practice;
         MapAsyncLoader map_loader;
 
@@ -3300,7 +3316,7 @@ int main(int argc, char** argv) {
                 hs.route_cursor = route_cursor;
                 if (routes_open) {
                     for (const auto& e : route_entries) {
-                        hs.route_items.push_back({e.route.id, e.route.name, static_cast<int>(e.route.gates.size()), e.builtin, e.pb_ms});
+                        hs.route_items.push_back({e.route.id, e.route.name, e.route.timed_gate_count(), e.builtin, e.pb_ms});
                     }
                 }
                 hs.maps_open = maps_open;
@@ -3313,7 +3329,8 @@ int main(int argc, char** argv) {
                 hs.trial_phase = time_trial.phase();
                 hs.route_name = time_trial.active_route().name;
                 hs.gate_index = time_trial.next_gate();
-                hs.gate_total = static_cast<int>(time_trial.active_route().gates.size());
+                hs.first_timed_gate = time_trial.active_route().first_timed_gate();
+                hs.gate_total = time_trial.active_route().timed_gate_count();
                 hs.workshop_gate_count = static_cast<int>(time_trial.workshop_gates().size());
                 hs.countdown_ticks = time_trial.countdown_ticks();
                 hs.elapsed_ms = time_trial.elapsed_ms();

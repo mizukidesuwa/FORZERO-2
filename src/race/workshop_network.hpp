@@ -1,0 +1,76 @@
+#pragma once
+
+#include "core/math.hpp"
+#include "core/json.hpp"
+
+#include <cstddef>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace forzero {
+
+struct CustomRoute;
+class MapWorldQuery;
+
+struct WorkshopSample {
+    Vec3 p;
+    double distance;
+};
+
+struct WorkshopGate {
+    Vec3 p, forward;
+    double distance, half_width;
+    std::string name;
+};
+
+struct WorkshopStart {
+    Vec3 spawn;
+    double heading = 0;
+};
+
+struct WorkshopRoute {
+    enum class Status { NeedPoints, Disconnected, TooManyEdges, OutOfRange, CodeTooLong, Ready };
+    Status status = Status::NeedPoints;
+    bool loop = false;
+    std::vector<std::string> edges; // Directed IDs in traversal order, each with R1 direction +1.
+    std::vector<WorkshopSample> path;
+    std::vector<WorkshopGate> gates;
+    WorkshopStart forward, reverse;
+    std::string code;
+    CustomRoute make_trial(MapWorldQuery& world, std::string id, std::string name) const;
+};
+
+// Owns the routing data independently of the offline snapshot's JSON lifetime.
+class WorkshopNetwork {
+public:
+    explicit WorkshopNetwork(const JsonValue& snapshot);
+    WorkshopRoute build(const std::vector<std::string>& waypoints) const;
+
+private:
+    using Index = std::size_t;
+    using Path = std::vector<WorkshopSample>;
+    struct Edge {
+        std::string id;
+        Index from, to, path, base;
+        double start, end, span;
+        Vec3 entry, exit;
+        double half_width;
+        std::string name;
+    };
+    std::unordered_map<std::string, Index> nodes_;
+    std::vector<std::vector<Index>> outgoing_;
+    std::vector<Edge> edges_;
+    std::vector<Path> paths_;
+    std::vector<std::string> labels_;
+    JsonValue gate_rules_;
+    std::string code_prefix_;
+    Index max_edges_, max_code_;
+    double minimum_, maximum_, gate_inset_, roll_in_, straight_, loop_search_, end_search_;
+
+    std::vector<Index> shortest_leg(Index from, Index to, Index previous, Index closing,
+                                    const std::vector<bool>& used) const;
+    void layout(std::vector<Index> sections, WorkshopRoute& route) const;
+};
+
+} // namespace forzero
