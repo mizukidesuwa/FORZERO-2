@@ -910,6 +910,7 @@ int run_p4_verify(
     prof.paint_id = "shared";
     prof.tuning = {-0.5, 0.25, 0.75, -0.25};
     prof.ghost_enabled = false;
+    prof.touch_joystick = prof.touch_swapped = true;
     prof.audio_muted = true;
     prof.audio_volume = 0.65f;
     prof.audio_use_custom = false;
@@ -922,6 +923,7 @@ int run_p4_verify(
     if (prof2.last_map != "bloomsbury" || !prof2.is_rain || prof2.ride_mode != RideMode::Advanced ||
         prof2.parts != aero_parts || prof2.budget_class != BudgetClass::Cap700 ||
         prof2.paint_id != "shared" || prof2.ghost_enabled || !prof2.audio_muted ||
+        !prof2.touch_joystick || !prof2.touch_swapped ||
         std::abs(prof2.audio_volume - 0.65f) > 1e-4f || prof2.audio_use_custom ||
         std::abs(prof2.tuning.steer_response - 0.75) > 1e-5 ||
         prof2.map_poses.count("tai-tam-tuk") == 0) {
@@ -2054,6 +2056,7 @@ int main(int argc, char** argv) {
 
         InputActions actions;
         if (verify_ride_ui) RideUiCheck::verify_contacts(actions, params);
+        actions.configure_touch(profile.touch_joystick, profile.touch_swapped);
         RideCamera camera;
         VehicleId active_vehicle = (had_profile && !cli_vehicle_set) ? profile.vehicle : parse_vehicle_id(vehicle_name);
         if (active_vehicle == VehicleId::Trail && !renderer.has_vehicle_pack(VehicleId::Trail)) {
@@ -2147,6 +2150,8 @@ int main(int argc, char** argv) {
             profile.paint_id = paint_id;
             profile.tuning = driving_tuning;
             profile.ghost_enabled = ghost_enabled;
+            profile.touch_joystick = actions.joystick();
+            profile.touch_swapped = actions.swapped();
             profile.audio_muted = audio.is_muted();
             profile.audio_volume = audio.volume();
             profile.audio_use_custom = audio.use_custom_wavs();
@@ -2261,6 +2266,7 @@ int main(int argc, char** argv) {
 
         while (running) {
             const auto now = std::chrono::steady_clock::now();
+            const Uint64 frame_ns = SDL_GetTicksNS();
             const double frame_dt = std::min(0.05, std::chrono::duration<double>(now - prev_time).count());
             prev_time = now;
             const double elapsed_ms = std::chrono::duration<double, std::milli>(now - app_start).count();
@@ -2619,6 +2625,14 @@ int main(int argc, char** argv) {
                     ghost_enabled = !ghost_enabled;
                     persist_profile();
                     break;
+                case A::TouchStyle:
+                    actions.configure_touch(!actions.joystick(), actions.swapped());
+                    persist_profile();
+                    break;
+                case A::TouchSide:
+                    actions.configure_touch(actions.joystick(), !actions.swapped());
+                    persist_profile();
+                    break;
                 case A::Mode:
                     if (free_ride()) {
                         ride_mode = ride_mode == RideMode::Standard   ? RideMode::Advanced
@@ -2710,10 +2724,11 @@ int main(int argc, char** argv) {
             };
             if (verify_ride_ui) {
                 ui_check.advance(nav, actions, maps_open, garage_open, routes_open, paused, sim_ticks, time_trial,
-                                 active_camera_view, win_w, win_h, capture_dir, elapsed_ms);
+                                 rider, active_camera_view, win_w, win_h, capture_dir, elapsed_ms);
                 if (ui_check.passed) {
                     std::cout
-                        << "[PASS] Ride UI: pause, focus, map, camera, garage, settings, race, explicit exit\n";
+                        << "[PASS] Ride UI: pause, focus, map, camera, garage, settings, race, explicit exit, "
+                           "touch steering, pedals, mirrored controls and stick\n";
                     break;
                 }
             }
@@ -3066,7 +3081,9 @@ int main(int argc, char** argv) {
                     }
                 }
                 if (!consumed_by_ui && !modal() && !paused) {
-                    actions.handle_event(ev, elapsed_ms, win_w, win_h, params);
+                    const auto stamp = ev.common.timestamp;
+                    const double age_ms = stamp && stamp < frame_ns ? (frame_ns - stamp) * 1e-6 : 0.;
+                    actions.handle_event(ev, std::max(0., elapsed_ms - age_ms), win_w, win_h, params);
                 }
             }
 
@@ -3110,6 +3127,8 @@ int main(int argc, char** argv) {
                         std::to_string(static_cast<int>(std::llround(driving_tuning.steer_response * 100.0))) + "," +
                         std::to_string(static_cast<int>(std::llround(driving_tuning.gear_trim * 100.0)));
                     while (accumulator >= params.clock.physics_step) {
+                        const double sample_ms = elapsed_ms - (accumulator - params.clock.physics_step) * 1000.;
+                        const DriveInput in = actions.sample(sample_ms, sim_ticks, params);
                         const Vec3 prev_pos = rider.position;
                         if (practice.phase() == PracticePhase::LeadInReplay) {
                             const PracticeStepResult pres = practice.step_lead_in(rider, *world, weather, ride_mode, params);
@@ -3118,7 +3137,6 @@ int main(int argc, char** argv) {
                                 show_toast(practice.is_section_drill() ? "开始接管" : "继续骑行", 1.2);
                             }
                         } else if (practice.phase() == PracticePhase::Active) {
-                            const DriveInput in = actions.sample(elapsed_ms, sim_ticks, params);
                             last_gas_held = in.gas;
                             last_brake_held = in.brake;
                             const double clock_sec = static_cast<double>(sim_ticks) * params.clock.physics_step;
@@ -3130,7 +3148,6 @@ int main(int argc, char** argv) {
                                 show_toast(pres.new_best ? "刷新练习最佳" : "区间完成   R 重试", 2.5);
                             }
                         } else if (practice.phase() == PracticePhase::SectionFinished) {
-                            const DriveInput in = actions.sample(elapsed_ms, sim_ticks, params);
                             last_gas_held = in.gas;
                             last_brake_held = in.brake;
                             const double clock_sec = static_cast<double>(sim_ticks) * params.clock.physics_step;
@@ -3138,7 +3155,6 @@ int main(int argc, char** argv) {
                             move_cyclist(rider, in, params.clock.physics_step, false, clock_sec, now_ms, weather, ride_mode, true, *world, params);
                         } else {
                             if (time_trial.phase() != TrialPhase::Countdown) {
-                                const DriveInput in = actions.sample(elapsed_ms, sim_ticks, params);
                                 last_gas_held = in.gas;
                                 last_brake_held = in.brake;
                                 const double clock_sec = static_cast<double>(sim_ticks) * params.clock.physics_step;
@@ -3223,9 +3239,15 @@ int main(int argc, char** argv) {
                 nav.decorate(hs);
                 hs.fullscreen = is_fullscreen;
                 hs.touch_ui = nav.touch_ui;
-                hs.touching_stick = actions.touching_stick();
-                hs.stick_x = actions.touch_steering();
-                hs.stick_y = actions.touch_pedal();
+                const auto touch = actions.touch();
+                hs.touch_joystick = actions.joystick();
+                hs.touch_swapped = actions.swapped();
+                hs.touch_gas = touch.gas;
+                hs.touch_brake = touch.brake;
+                hs.touch_sprint = touch.sprint;
+                hs.touching_stick = touch.stick;
+                hs.stick_x = touch.steering(elapsed_ms);
+                hs.stick_y = touch.pedal;
                 hs.world = world.get();
                 hs.position = rider.position;
                 hs.heading = rider.heading;

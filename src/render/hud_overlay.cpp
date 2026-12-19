@@ -1,4 +1,5 @@
 #include "render/hud_overlay.hpp"
+#include "core/touch_layout.hpp"
 #include "render/ride_font.hpp"
 
 #include <algorithm>
@@ -62,8 +63,7 @@ struct Canvas {
     std::vector<HudVertex> verts;
     std::vector<UiButton>* buttons;
     Canvas(int width, int height, std::vector<UiButton>* controls) : buttons(controls) {
-        const float scale = std::min(width / 390.f, std::max(width / 1600.f, height / 900.f));
-        const float u = std::min(height / 620.f, std::max(scale, std::min(width / 760.f, height / 720.f)));
+        const float u = hud_scale(width, height);
         w = width / u;
         h = height / u;
         verts.reserve(5000);
@@ -209,6 +209,8 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
                                      : s.detail == 1 ? "简略"
                                                      : "详细"},
                                     {Action::Camera, "视角", s.camera_label},
+                                    {Action::TouchStyle, "触屏操控", s.touch_joystick ? "摇杆" : "双键与横滑"},
+                                    {Action::TouchSide, "转向位置", s.touch_swapped ? "右手" : "左手"},
                                     {Action::Ghost, "个人最佳影子", s.ghost_enabled ? "开启" : "关闭"},
                                     {Action::Mute, "游戏声音", s.muted ? "关闭" : "开启"},
                                     {Action::Fullscreen, "全屏显示", s.fullscreen ? "开启" : "关闭"}};
@@ -263,7 +265,7 @@ void menu(Canvas& c, const HudState& s) {
     c.text(end + 24, y + 36, 43, "2", white, Face::Sport, .5f);
     c.text(left + 1, y + 75, 15, s.options_open ? "骑行设置" : ride(s) + "已暂停", ice, Face::Bold);
     const auto rows = ride_menu(s);
-    const float pitch = std::min(55.f, (c.h - y - 165) / 9.f);
+    const float pitch = std::min(55.f, (c.h - y - 165) / std::max(9.f, float(rows.size())));
     float top = y + 100;
     for (size_t i = 0; i < rows.size(); ++i) {
         const auto& row = rows[i];
@@ -476,31 +478,62 @@ void minimap(Canvas& c, const HudState& s, float x, float y, float size) {
     c.hit(Action::Maps, 0, x, y, size, size);
 }
 
+void touch_controls(Canvas& c, const HudState& s, bool moto) {
+    const TouchLayout layout(c.w, c.h, s.touch_swapped, s.touch_joystick);
+    const Color plate{.025f, .048f, .084f, .71f};
+    const Color red{.9f, .19f, .22f, 1.f};
+    auto button = [&](TouchRect r, bool held, Color active) {
+        c.box(r.x, r.y, r.w, r.h, held ? active : plate, 17);
+        c.box(r.x + 1, r.y + 1, r.w - 2, r.h - 2, held ? active : hair, 16);
+        c.box(r.x + 2, r.y + 2, r.w - 4, r.h - 4, held ? active : panel, 15);
+    };
+    auto pedal = [&](TouchRect r, bool held, Color active, std::string_view text) {
+        button(r, held, active);
+        c.text(r.cx(), r.cy() + 6, 20, text, white, Face::Bold, .5f);
+        c.box(r.cx() - 15, r.bottom() - 13, 30, 3, held ? white : active, 1.5f);
+    };
+    pedal(layout.skill, s.touch_sprint || s.sprinting, blue, moto ? "增压" : "冲刺");
+    if (!s.touch_joystick) {
+        pedal(layout.gas, s.touch_gas, blue, "加速");
+        pedal(layout.brake, s.touch_brake, red, "刹车");
+        auto arrow = [&](TouchRect r, int sign) {
+            const float amount = std::max(0.f, float(s.stick_x) * sign);
+            button(r, amount > 0, blue);
+            const float x = r.cx(), y = r.cy() - 3;
+            c.line(x - sign * 7, y - 14, x + sign * 7, y, 5, white);
+            c.line(x + sign * 7, y, x - sign * 7, y + 14, 5, white);
+            c.rect(r.x + 13, r.bottom() - 14, r.w - 26, 4, hair);
+            const float fill = (r.w - 26) * amount;
+            c.rect(sign < 0 ? r.right() - 13 - fill : r.x + 13, r.bottom() - 14, fill, 4, ice);
+        };
+        arrow(layout.left, -1);
+        arrow(layout.right, 1);
+        return;
+    }
+    // Clamp only the visual indicator. Both axes can still reach full travel together.
+    const float cx = layout.stick.cx(), cy = layout.stick.cy();
+    const auto color = s.stick_y < 0 ? red : ice;
+    c.box(layout.stick.x, layout.stick.y, 124, 124, panel, 62);
+    c.line(cx - 49, cy, cx + 49, cy, 1, hair);
+    c.line(cx, cy - 49, cx, cy + 49, 1, hair);
+    const auto radius = std::max(1., std::hypot(s.stick_x, s.stick_y));
+    const float tx = cx + float(43 * s.stick_x / radius), ty = cy - float(43 * s.stick_y / radius);
+    if (s.touching_stick)
+        c.line(cx, cy, tx, ty, 4, color);
+    else {
+        c.text(cx, cy - 32, 13, "加速", ice, Face::Bold, .5f);
+        c.text(cx, cy + 42, 13, "刹车", dim, Face::Bold, .5f);
+    }
+    c.box(tx - 13, ty - 13, 26, 26, s.touching_stick ? color : white, 13);
+}
+
 void instruments(Canvas& c, const HudState& s) {
     const bool small = c.w < 650, moto = s.vehicle == VehicleId::Trail;
     const float pad = small ? 14 : 25, w = small ? 202 : 252, h = s.detail == 1 ? 96 : s.detail == 2 ? 180 : 145;
     const float x = pad, y = s.touch_ui || small ? pad + 58 : c.h - pad - h;
     const float size = small ? 120 : 158;
     minimap(c, s, c.w - size - pad, (s.touch_ui || small) ? pad + 58 : c.h - size - pad, size);
-    if (s.touch_ui) {
-        // Clamp only the visual indicator to the circle. The two input axes stay independent.
-        const float cx = pad + 72, cy = c.h - 92;
-        const auto color = s.stick_y < 0 ? Color{1.f, .28f, .32f, 1.f} : ice;
-        c.box(cx - 62, cy - 62, 124, 124, panel, 62);
-        c.line(cx - 49, cy, cx + 49, cy, 1, hair);
-        c.line(cx, cy - 49, cx, cy + 49, 1, hair);
-        const auto radius = std::max(1., std::hypot(s.stick_x, s.stick_y));
-        const float tx = cx + float(43 * s.stick_x / radius), ty = cy - float(43 * s.stick_y / radius);
-        if (s.touching_stick)
-            c.line(cx, cy, tx, ty, 4, color);
-        else {
-            c.text(cx, cy - 32, 13, "加速", ice, Face::Bold, .5f);
-            c.text(cx, cy + 42, 13, "刹车", dim, Face::Bold, .5f);
-        }
-        c.box(tx - 13, ty - 13, 26, 26, s.touching_stick ? color : white, 13);
-        c.box(c.w - pad - 94, c.h - 110, 90, 78, s.sprinting ? blue : panel, 16);
-        c.text(c.w - pad - 49, c.h - 64, 19, moto ? "增压" : "冲刺", white, Face::Bold, .5f);
-    }
+    if (s.touch_ui) touch_controls(c, s, moto);
     c.box(x, y, w, h, panel, 10);
     c.rect(x + 16, y, 46, 3, blue);
     c.text(x + 16, y + 62, 64, fmt("%.1f", std::abs(s.speed_kmh)), white, Face::Sport, 0, w - 94);
@@ -632,7 +665,8 @@ std::vector<HudVertex> build_game_hud(const HudState& s, int width, int height, 
     if (!message.empty()) {
         float tw = std::min(c.w - 32, c.measure(message, 16, Face::Bold) + 42);
         const bool drawer_open = s.garage_open || s.maps_open || s.routes_open || s.menu_open;
-        const float y = drawer_open ? c.h - 50 : s.touch_ui && c.w < tw + 340 ? c.h - 205
+        const bool free_ride = s.trial_phase == TrialPhase::FreeRide && s.practice_phase == PracticePhase::Off;
+        const float y = drawer_open ? c.h - 50 : s.touch_ui && c.w < tw + 645 ? (free_ride ? 272 : c.h - 285)
                                                    : s.touch_ui || c.w < 650 ? c.h - 69 : c.h - 201;
         c.box((c.w - tw) / 2, y, tw, 44, ink);
         c.text(c.w / 2, y + 28, 16, message, white, Face::Bold, .5f, tw - 24);

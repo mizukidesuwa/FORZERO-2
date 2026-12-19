@@ -194,6 +194,11 @@ struct TouchStick {
     double dead_zone, horizontal, vertical;
 };
 
+struct TouchButtons {
+    double full_ms, reverse_ms, reverse_window_ms, drift_px, transition_ratio;
+    double switch_inset, release_margin;
+};
+
 struct GamepadControls {
     double dead_zone = 0.0;
     double trigger_threshold = 0.0;
@@ -443,6 +448,7 @@ struct SimParams {
     KeyboardSteering keyboard_steering;
     GamepadControls gamepad_controls;
     TouchStick touch_stick{};
+    TouchButtons touch_buttons{};
     TerrainImpactFeedback terrain_impact;
     ChassisParams bike_chassis;
     ChassisParams trail_chassis;

@@ -59,6 +59,8 @@ bool save_player_profile(const PlayerProfile& p, const std::string& path) {
         << ",\"steerResponse\":" << clamp(p.tuning.steer_response, -1.0, 1.0)
         << ",\"gearTrim\":" << clamp(p.tuning.gear_trim, -1.0, 1.0) << "},\n"
         << "  \"ghostEnabled\": " << (p.ghost_enabled ? "true" : "false") << ",\n"
+        << "  \"touchJoystick\": " << (p.touch_joystick ? "true" : "false") << ",\n"
+        << "  \"touchSwapped\": " << (p.touch_swapped ? "true" : "false") << ",\n"
         << "  \"audioMuted\": " << (p.audio_muted ? "true" : "false") << ",\n"
         << "  \"audioVolume\": " << std::clamp(p.audio_volume, 0.0f, 1.0f) << ",\n"
         << "  \"audioUseCustom\": " << (p.audio_use_custom ? "true" : "false") << ",\n"
@@ -111,6 +113,8 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
             p.tuning.gear_trim = clamp(tj.number_or("gearTrim", 0.0), -1.0, 1.0);
         }
         p.ghost_enabled = root.bool_or("ghostEnabled", true);
+        p.touch_joystick = root.bool_or("touchJoystick", false);
+        p.touch_swapped = root.bool_or("touchSwapped", false);
         p.audio_muted = root.bool_or("audioMuted", false);
         p.audio_volume = std::clamp(static_cast<float>(root.number_or("audioVolume", 0.85)), 0.0f, 1.0f);
         p.audio_use_custom = root.bool_or("audioUseCustom", true);

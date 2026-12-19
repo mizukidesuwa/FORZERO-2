@@ -61,6 +61,8 @@ enum class UiAction {
     Weather,
     Mode,
     Detail,
+    TouchStyle,
+    TouchSide,
     Fullscreen,
     Ghost,
     Rewind,
@@ -104,6 +106,8 @@ struct HudState {
     double grip_load = 0.0;
     bool has_front_load = false;
     bool touch_ui = false;
+    bool touch_joystick = false, touch_swapped = false;
+    bool touch_gas = false, touch_brake = false, touch_sprint = false;
     bool touching_stick = false;
     double stick_x = 0, stick_y = 0;
     const std::vector<RouteGate>* gates = nullptr;

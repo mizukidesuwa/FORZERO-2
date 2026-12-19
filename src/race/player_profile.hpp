@@ -25,6 +25,7 @@ struct PlayerProfile {
     std::string paint_id = "classic";
     DrivingTuning tuning;
     bool ghost_enabled = true;
+    bool touch_joystick = false, touch_swapped = false;
     bool audio_muted = false;
     float audio_volume = 0.85f;
     bool audio_use_custom = true;

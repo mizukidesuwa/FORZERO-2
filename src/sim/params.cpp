@@ -173,7 +173,13 @@ SimParams load_sim_params(const std::string& params_json_path) {
     p.keyboard_steering.precision_steer = ks.at("precisionSteer").as_number();
     p.keyboard_steering.full_steer_ms = ks.at("fullSteerMs").as_number();
 
-    const auto& stick = ctrl.at("touchSteering").at("stick");
+    const auto& steer = ctrl.at("touchSteering");
+    const auto& pedals = ctrl.at("touchPedals");
+    p.touch_buttons = {steer.at("fullMs").as_number(), steer.at("reverseMs").as_number(),
+                       steer.at("reverseWindowMs").as_number(), steer.at("driftPx").as_number(),
+                       steer.at("transitionRatio").as_number(), pedals.at("switchInset").as_number(),
+                       pedals.at("releaseMargin").as_number()};
+    const auto& stick = steer.at("stick");
     p.touch_stick = {stick.at("deadZone").as_number(), stick.at("horizontal").as_number(), stick.at("vertical").as_number()};
     const auto& gp = ctrl.at("gamepadControls");
     p.gamepad_controls.dead_zone = gp.at("deadZone").as_number();

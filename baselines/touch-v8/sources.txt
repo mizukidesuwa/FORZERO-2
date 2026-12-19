@@ -1,0 +1,8 @@
+ride-controls-v8, 1280x720, 48 events, 300 samples, touch = pointer
+0f04d209da0a4cfe3335fb8bfc7282384448c9c2bcaaf76ea649ce1c3be2d4ee ui/drive-input.js
+ff2bf4dfdc05cf4c528ec3b7257251904c3fc8a29cc496d4a878ff288496cb5f data/ride-controls.js
+99e3cdbe859212ca9cd6c7c2d6dc22e82da02969572b680d4ca0856f819b5638 core/clock.js
+f57044988ad46db00a802afb345c71ba973c497669cdc29aaee519a4a3ba678a ride/control-state.js
+133bb9807c0aa55def8993b066148f10cfa6a1acdeb4514ae77a6d5c92301266 core/math.js
+FORZERO-6 48fdbd1eebbae2706d7e0d0629a9205b3e0a0a09 + source.patch
+Zero-context diff. Reconstruct in a separate clone with git apply --unidiff-zero.

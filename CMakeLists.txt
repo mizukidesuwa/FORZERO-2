@@ -51,6 +51,14 @@ endif()
 find_package(SDL3 QUIET)
 find_program(GLSLC_EXECUTABLE glslc)
 
+if(SDL3_FOUND AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(forzero_touch_check src/tools/touch_check.cpp src/platform/input_actions.cpp)
+    target_link_libraries(forzero_touch_check PRIVATE forzero_sim SDL3::SDL3)
+    add_test(NAME touch_v8 COMMAND forzero_touch_check
+        "${CMAKE_CURRENT_SOURCE_DIR}/baselines/hk-dam-r5/params.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/baselines/touch-v8/contacts.jsonl")
+endif()
+
 if(SDL3_FOUND AND GLSLC_EXECUTABLE)
     set(SHADER_OUT_DIR "${CMAKE_BINARY_DIR}/shaders")
     file(MAKE_DIRECTORY "${SHADER_OUT_DIR}")

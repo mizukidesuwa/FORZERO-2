@@ -11,7 +11,9 @@ namespace forzero {
 // Feeds SDL events through the normal application loop; never edits gameplay state.
 class RideUiCheck {
     int frame_ = 0;
-    bool stick_seen_ = false, released_ = false;
+    int touch_step_ = 0;
+    int hold_until_tick_ = 0;
+    double touch_speed_ = 0;
     int paused_tick_ = 0;
     double race_ms_ = 0;
     int race_frame_ = 0;
@@ -29,10 +31,10 @@ class RideUiCheck {
             push(e);
         }
     }
-    static void stick(Uint32 type, float x, float y) {
+    static void stick(Uint32 type, float x, float y, SDL_FingerID id = 32) {
         SDL_Event e{};
         e.type = type;
-        e.tfinger.fingerID = 32;
+        e.tfinger.fingerID = id;
         e.tfinger.touchID = 1;
         e.tfinger.x = x;
         e.tfinger.y = y;
@@ -76,6 +78,7 @@ class RideUiCheck {
 
 public:
     static void verify_contacts(InputActions& input, const SimParams& params) {
+        input.configure_touch(true, false);
         auto finger = [&](Uint32 type, SDL_FingerID id, int x, int y) {
             SDL_Event e{};
             e.type = type;
@@ -109,7 +112,7 @@ public:
     std::string capture;
     bool passed = false;
     void advance(const RideNavigation& nav, const InputActions& input, bool maps, bool garage, bool routes,
-                 bool paused, int ticks, const TimeTrialSession& trial, CameraView camera, int w, int h,
+                 bool paused, int ticks, const TimeTrialSession& trial, const Rider& rider, CameraView camera, int w, int h,
                  const std::string& dir, double elapsed_ms) {
         if (elapsed_ms > 30000)
             throw std::runtime_error("Ride UI test timeout");
@@ -230,27 +233,93 @@ public:
                 check(!nav.root && trial.phase() == TrialPhase::Racing, "race retained");
                 break;
             default:
-                if (frame_ - race_frame_ > 7 && !nav.root && trial.phase() == TrialPhase::Racing &&
+                if (touch_step_ > 0 && nav.root) {
+                    switch (touch_step_++) {
+                    case 3:
+                    case 8:
+                        check(!input.touch().direction && !input.touch().sprint, "menu clears contacts");
+                        click(nav, UiAction::Options, true, w, h);
+                        break;
+                    case 4:
+                    case 9:
+                        click(nav, UiAction::TouchSide, true, w, h);
+                        if (touch_step_ == 10) click(nav, UiAction::TouchStyle, true, w, h);
+                        break;
+                    case 5:
+                    case 10:
+                        key(SDL_SCANCODE_ESCAPE);
+                        key(SDL_SCANCODE_ESCAPE);
+                        break;
+                    default: check(false, "unexpected touch menu step");
+                    }
+                } else if (frame_ - race_frame_ > 7 && !nav.root && trial.phase() == TrialPhase::Racing &&
                     trial.elapsed_ms() > race_ms_)
                     key(SDL_SCANCODE_ESCAPE);
                 else if (frame_ - race_frame_ > 7 && nav.root && trial.phase() == TrialPhase::Racing)
                     click(nav, UiAction::Leave, false, w, h);
                 else if (trial.phase() == TrialPhase::FreeRide && !nav.root) {
-                    if (!stick_seen_) {
+                    if (ticks < hold_until_tick_) break;
+                    const float u = hud_scale(w, h);
+                    const TouchLayout layout(w / u, h / u, input.swapped(), input.joystick());
+                    const auto state = input.touch();
+                    auto press = [&](Uint32 type, TouchRect b, SDL_FingerID id) {
+                        stick(type, b.cx() * u / w, b.cy() * u / h, id);
+                    };
+                    switch (touch_step_++) {
+                    case 0:
+                        check(!input.joystick() && !input.swapped(), "default touch layout");
+                        touch_speed_ = rider.speed;
+                        hold_until_tick_ = ticks + 24;
+                        press(SDL_EVENT_FINGER_DOWN, layout.right, 32);
+                        press(SDL_EVENT_FINGER_DOWN, layout.gas, 33);
+                        save("09-turn");
+                        break;
+                    case 1:
+                        check(state.direction == 1 && state.gas && !state.brake, "accelerate and steer");
+                        check(rider.speed > touch_speed_ && rider.steering > 0, "touch throttle and turn reached rider");
+                        touch_speed_ = rider.speed;
+                        hold_until_tick_ = ticks + 18;
+                        stick(SDL_EVENT_FINGER_MOTION, (layout.right.x + .15f * layout.right.w) * u / w,
+                              layout.right.cy() * u / h, 32);
+                        press(SDL_EVENT_FINGER_MOTION, layout.brake, 33);
+                        save("10-brake");
+                        break;
+                    case 2:
+                        check(std::abs(state.direction - .5) < 1e-4 && !state.gas && state.brake, "brake mid-turn");
+                        check(rider.speed < touch_speed_ && rider.brake > 0 && rider.steering > 0,
+                              "touch brake and partial turn reached rider");
+                        press(SDL_EVENT_FINGER_UP, layout.brake, 33);
+                        press(SDL_EVENT_FINGER_CANCELED, layout.right, 32);
+                        click(nav, UiAction::Menu, true, w, h);
+                        break;
+                    case 6:
+                        check(input.swapped(), "handedness option");
+                        hold_until_tick_ = ticks + 24;
+                        press(SDL_EVENT_FINGER_DOWN, layout.left, 32);
+                        press(SDL_EVENT_FINGER_DOWN, layout.skill, 33);
+                        save("11-swapped");
+                        break;
+                    case 7:
+                        check(state.sprint && state.direction == -1, "mirrored sprint and turn");
+                        check(rider.steering < 0, "mirrored turn reached rider");
+                        click(nav, UiAction::Menu, true, w, h);
+                        break;
+                    case 11:
+                        check(input.joystick() && !input.swapped(), "joystick option");
                         stick(SDL_EVENT_FINGER_DOWN, .2f, .82f);
                         stick(SDL_EVENT_FINGER_MOTION, .2f + 22.f / w, .82f + 18.f / h);
-                        save("09-braking");
-                        stick_seen_ = true;
-                    } else if (!released_) {
-                        check(input.touching_stick() && std::abs(input.touch_steering() - .5) < 1e-4 &&
-                                  std::abs(input.touch_pedal() + .5) < 1e-4,
-                              "diagonal brake through SDL");
+                        save("12-stick");
+                        break;
+                    case 12:
+                        check(state.stick && std::abs(state.direction - .5) < 1e-4 &&
+                                  std::abs(state.pedal + .5) < 1e-4, "diagonal brake through SDL");
                         stick(SDL_EVENT_FINGER_UP, .2f, .82f);
-                        released_ = true;
-                    } else {
-                        check(!input.touching_stick() && input.touch_pedal() == 0 && input.touch_steering() == 0,
-                              "stick release");
+                        break;
+                    case 13:
+                        check(!state.stick && !state.pedal && !state.direction, "stick release");
                         passed = true;
+                        break;
+                    default: check(false, "unexpected touch step");
                     }
                 }
             }
