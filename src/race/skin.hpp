@@ -1,0 +1,51 @@
+#pragma once
+
+#include "race/journey_page.hpp"
+
+#include <chrono>
+#include <filesystem>
+#include <memory>
+#include <string_view>
+
+namespace forzero {
+
+struct SkinGeometry;
+struct RiderSkin {
+    std::string id, label, hash, json;
+    int version = 0, triangles = 0, dynamic_triangles = 0;
+    bool bike = false, trail = false;
+    std::shared_ptr<const SkinGeometry> geometry;
+};
+using SkinPtr = std::shared_ptr<const RiderSkin>;
+
+// Accept a model spec, proposal or fenced JSON. Throws with a field diagnostic.
+SkinPtr parse_skin(std::string_view text);
+
+class SkinStudio {
+public:
+    void load(const std::filesystem::path& save_dir);
+    void inspect(std::string_view json);
+    void import_file(const std::filesystem::path& path);
+    void rename(std::string_view label);
+    JourneyPage page() const;
+    void select(std::string_view id);
+    SkinPtr preview() const { return original_ ? pinned_ : trying_ ? candidate_ : active_; }
+    SkinPtr active() const { return active_; }
+    void cancel() {
+        trying_ = original_ = locking_ = false;
+        candidate_.reset(); pinned_.reset(); locked_.clear();
+        confirm_ = {}; message_.clear();
+    }
+
+private:
+    std::filesystem::path dir_;
+    std::vector<SkinPtr> library_;
+    SkinPtr active_, candidate_, pinned_;
+    std::vector<std::string> locked_;
+    bool trying_ = false, original_ = false, locking_ = false;
+    std::chrono::steady_clock::time_point confirm_{};
+    std::string message_;
+    void save(SkinPtr skin, bool remove = false);
+};
+
+} // namespace forzero

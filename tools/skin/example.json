@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 2,
+  "id": "sunset",
+  "label": "落日小熊猫",
+  "base": {"kind": "animal", "species": "red-panda", "outfit": "jacket", "badge": "star"},
+  "palette": {"coat": "#137a83", "trim": "#ffcb58"}
+}

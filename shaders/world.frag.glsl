@@ -820,5 +820,11 @@ void main() {
         shaded += vec3(0.010, 0.018, 0.03) * (1.0 - planeLight) * (1.0 - 0.68 * occ);
     }
 
+    // QSS 2 marks in the moving rider's untextured UV channel.
+    if (matId == 5 && vUv.x < -16.5 && vUv.y > 0.0 && vUv.y <= 1.001) {
+        if (abs(vUv.x + 17.0) < 0.01) shaded += toLinear(vColor) * (0.58 * min(1.0, vUv.y));
+        if (abs(vUv.x + 18.0) < 0.01 && ign(gl_FragCoord.xy) < 0.32) discard;
+        if (abs(vUv.x + 19.0) < 0.01) shaded += vec3(0.38) * pow(max(0.0, dot(n, normalize(viewDir + sunDir))), 22.0);
+    }
     outColor = vec4(applyFog(shaded, viewDir, sunDir), 1.0);
 }

@@ -21,26 +21,38 @@ void diagram(Canvas &c, const HudState &s, const G &g, const BikeParts &preview,
     const float k = std::min(w / 604, h / 306), mid = x + w / 2;
     auto px = [&](float a) { return mid + (a - 302) * k; };
     auto py = [&](float b) { return y + h / 2 + (b - 151) * k; };
-    c.box(x, y, w, h, {.092f, .155f, .225f, 1}, 11);
-    for (int i = -8; i <= 8; ++i) {
-        float u = mid + i * w / 18;
-        c.rect(u, y + 5, 1, h - 10, {.72f, .87f, 1, .06f});
-        c.rect(u, py(259), 1, i % 3 ? 4.f : 9.f, hair);
+    const float horizon=py(197);
+    c.box(x,y,w,h,{.56f,.67f,.76f,1},10);
+    for (int i=0;i<36;++i) {
+        const float t=i/36.f;
+        c.rect(x,y+10+(horizon-y-10)*t,w,(horizon-y-10)/36+1,
+               {.56f+.30f*t,.67f+.24f*t,.76f+.19f*t,1});
     }
-    c.rect(x + 5, py(259), w - 10, 1, hair);
-    for (int j = 0; j < 4; ++j)
-        c.box(px(78 + j * 16), py(251 + j), (448 - 32 * j) * k, 12 * k, {0, 0, .02f, .13f}, 5 * k);
-    if (h - 306 * k > 106) {
+    c.rect(x,horizon-4,w,4,{.94f,.98f,1,1});
+    for (int i=-3;i<=3;++i) {
+        const float u=i*w/6;
+        c.line(mid+u*.53f,horizon,mid+u,y+h-10,1,{.85f,.95f,1,.35f});
+    }
+    // Project both contact patches at the selected viewing angle.
+    const auto rear=GarageModels::side(bike?-.55f:-.72f,0,0,g.angle);
+    const auto front=GarageModels::side(bike?.55f:.72f,0,0,g.angle);
+    for (int j=0;j<5;++j) {
+        const Color shade{.018f,.05f,.105f,.085f};
+        c.line(px(rear.x),py(rear.y+1),px(front.x),py(front.y+1),(22-4*j)*k,shade);
+        for (auto p:{rear,front})
+            c.box(px(p.x-42+7*j),py(p.y-7+j*1.5f),(84-14*j)*k,(15-3*j)*k,shade,4*k);
+    }
+    if (!g.styling && h - 306 * k > 106) {
         const float span = (w - 20) / 5;
         for (int i = 0; i < 5; ++i) {
             const float cx = x + 10 + span * (i + .5f);
             const bool changed = preview.slot(i) != s.parts.slot(i);
-            c.text(cx, y + h - 27, 15, part_name(s.vehicle, i, preview.slot(i)), changed ? ice : white, Face::Bold,
+            c.text(cx, y + h - 27, 15, part_name(s.vehicle, i, preview.slot(i)), changed ? Color{.03f,.16f,.39f,1} : ink, Face::Bold,
                    .5f, span - 8);
             c.hit(Action::GarageCommand, G::part + i, cx - span / 2, y + h - 53, span, 46);
         }
-        c.text(x + 19, y + 33, 15, slot < 0 || preview != s.parts ? "整车预览" : "当前配装", dim, Face::Bold);
-        c.text(x + w - 19, y + 33, 15, g.in_library ? g.selection(s.vehicle).name : "选择部件查看性能", dim,
+        c.text(x + 19, y + 33, 15, slot < 0 || preview != s.parts ? "整车预览" : "当前配装", ink, Face::Bold);
+        c.text(x + w - 19, y + 33, 15, g.in_library ? g.selection(s.vehicle).name : "选择部件查看性能", ink,
                Face::Body, 1, w - 160);
     }
     if (g.models) {
@@ -52,6 +64,7 @@ void diagram(Canvas &c, const HudState &s, const G &g, const BikeParts &preview,
                 c.verts.push_back(c.point(px(p.x), py(p.y), color));
         }
     }
+    if (g.styling) return;
     // Part anchors in model space, labels in the reference 604 x 302 view.
     struct Anchor {
         float x, y, z, u, v;
@@ -71,7 +84,7 @@ void diagram(Canvas &c, const HudState &s, const G &g, const BikeParts &preview,
         const auto p = GarageModels::side(a.x, a.y, a.z);
         const float u = px(a.u), v = py(a.v), ax = px(p.x), ay = py(p.y);
         const bool active = slot == i;
-        const Color accent = active ? ice : dim;
+        const Color accent = active ? ice : white;
         const float bw = std::clamp(78 * k, 60.f, 100.f), bh = std::clamp(38 * k, 31.f, 48.f);
         c.line(ax, ay, u, v, 4, ink);
         c.line(ax, ay, u, v, 1.6f, accent);
@@ -210,7 +223,7 @@ void garage_parts(Canvas &c, const HudState &s) {
     const auto v = s.vehicle;
     const bool bike = v == VehicleId::Bike;
     const bool wide = c.w >= 859;
-    const bool full_build = g.in_library || g.pending == G::stock || g.pending == G::personal_best;
+    const bool full_build = g.in_library || g.pending == G::stock || g.pending == G::personal_best || g.pending==G::opponent;
     const int slot = s.garage_slot >= 1 && s.garage_slot <= 5 ? s.garage_slot - 1 : 0;
     const auto candidate = g.preview(v, s.parts, slot);
     const auto budget = summarize_budget(v, candidate, s.budget_class);
@@ -234,14 +247,62 @@ void garage_parts(Canvas &c, const HudState &s) {
     c.chevron(x + 7, y + 31, -1, ice);
     c.text(x + 24, y + 39, wide ? 24 : 19, "车库", white, Face::Bold);
     c.hit(Action::Back, 0, x - 6, y + 5, 94, 51);
-    const char *tabs[] = {"装车", "驾驶调校", "声音"};
-    const float tab_w = std::min(132.f, (w - 98) / 3);
-    for (int i = 0; i < 3; ++i) {
-        const float tx = x + w - (3 - i) * tab_w;
-        c.text(tx + tab_w / 2, y + 37, 16, tabs[i], i ? dim : white, Face::Bold, .5f);
+    if (g.styling) {
+        auto cmd=[&](int code,float a,float b,float width,float height,const string& title,Color bg=slate) {
+            button(c,code,a,b,width,height,title,bg,Action::Style);
+        };
+        c.text(x+w,y+38,19,"自行车外观",white,Face::Bold,1);
+        const auto paint=find_bike_paint(g.pending_paint);
+        diagram(c,s,g,s.parts,{paint.r,paint.g,paint.b,1},x,top,left_w,left_h-56,-1);
+        cmd(G::rotate_left,x,top+left_h-48,88,44,"向左转");
+        cmd(G::rotate_right,x+left_w-88,top+left_h-48,88,44,"向右转");
+        c.text(x+left_w/2,top+left_h-20,16,styles[0].names[g.pending_style[0]],white,Face::Bold,.5f,left_w-184);
+        const float rx=right_x, rw=right_w, pitch=std::min(66.f,(right_h-215)/5);
+        for (int i=0;i<5;++i) {
+            float row=right_y+i*pitch;
+            const auto& item=styles[i];
+            c.box(rx,row,rw,pitch-5,i==g.style_row?selected:slate);
+            c.text(rx+16,row+pitch*.5f+3,16,item.title,dim,Face::Body,0,rw*.38f);
+            c.text(rx+rw-45,row+pitch*.5f+3,17,item.names[g.pending_style[i]],white,Face::Bold,1,rw*.44f);
+            c.chevron(rx+rw-23,row+pitch*.5f-2,1,ice);
+            c.hit(Action::Style,-(i+1),rx,row,rw*.4f,pitch-5);
+            c.hit(Action::Style,i+1,rx+rw*.4f,row,rw*.6f,pitch-5);
+        }
+        const float py=right_y+5*pitch+13;
+        c.text(rx,py+19,17,"车架涂装",g.style_row==5?ice:white,Face::Bold);
+        c.text(rx+rw,py+19,17,paint.name,white,Face::Bold,1);
+        const auto colors=bike_paints();
+        const float gap=(rw+6)/colors.size();
+        for (size_t i=0;i<colors.size();++i) {
+            const auto& p=colors[i];
+            const auto px=rx+i*gap;
+            c.box(px,py+34,gap-6,52,paint.id==p.id?ice:slate);
+            c.box(px+4,py+38,gap-14,44,{p.r,p.g,p.b,1},5);
+            if (!g.awards.allowed(p.id)) {
+                c.box(px+gap/2-14,py+47,22,25,ink);
+                c.text(px+gap/2-3,py+65,13,"锁",white,Face::Bold,.5f);
+            }
+            c.hit(Action::Style,G::color_start+int(i),px,py+34,gap-6,52);
+        }
+        string note=g.awards.allowed(paint.id)?"保存后上路，外观不会改变性能":
+            paint.id=="amethyst"?fmt("已获 %d 枚金牌，集齐 6 枚或取得作者奖牌解锁",g.awards.gold)
+                              :"取得一枚作者奖牌解锁暗曜金";
+        c.text(rx,py+116,15,note,dim,Face::Body,0,rw);
+        cmd(G::cancel_style,rx,bottom-52,rw*.36f,52,"取消");
+        cmd(G::apply_style,rx+rw*.36f+8,bottom-52,rw*.64f-8,52,
+            g.awards.allowed(paint.id)?"保存外观":"保留原涂装并保存",blue);
+        c.w=canvas_w;
+        c.h=canvas_h;
+        return;
+    }
+    const char *tabs[] = {"装车", "驾驶调校", "声音", "骑手皮肤"};
+    const float tab_w = std::min(132.f, (w - 98) / 4);
+    for (int i = 0; i < 4; ++i) {
+        const float tx = x + w - (4 - i) * tab_w;
+        c.text(tx + tab_w / 2, y + 37, 16, tabs[i], i ? dim : white, Face::Bold, .5f,tab_w-5);
         if (!i)
             c.rect(tx + 6, y + 53, tab_w - 12, 3, ice);
-        c.hit(Action::Tab, i, tx, y + 5, tab_w, 51);
+        c.hit(i==3?Action::Skins:Action::Tab, i==3?0:i, tx, y + 5, tab_w, 51);
     }
     c.rect(x, y + 56, w, 1, hair);
 
@@ -259,23 +320,26 @@ void garage_parts(Canvas &c, const HudState &s) {
         const float bx = x + cell + 6;
         c.box(bx, top, cell, 42, s.garage_slot == 6 ? selected : slate);
         c.box(bx + 10, top + 13, 18, 16, paint, 4);
-        c.text(bx + cell / 2 + 10, top + 26, 15, paint_name + (g.in_library ? "" : "  ›"), white, Face::Bold, .5f,
+        c.text(bx + cell / 2 + 10, top + 26, 15, g.in_library ? paint_name : "外观与涂装  ›", white, Face::Bold, .5f,
                cell - 44);
         if (!g.in_library)
-            c.hit(Action::Adjust, 7, bx, top, cell, 42);
+            c.hit(Action::Style, G::open_style, bx, top, cell, 42);
     } else {
         c.text(x + 1.5f * cell + 6, top + 26, 14, "原厂配色", dim, Face::Body, .5f);
     }
     button(c, 1, x + 2 * cell + 12, top, cell, 42, "预算 " + cap + "  ›", slate, Action::Budget);
     diagram(c, s, g, candidate, paint, x, top + 50, left_w, left_h - 100, full_build ? -1 : slot);
     const float tools = top + left_h - 42;
-    button(c, G::library_page, x, tools, cell, 42, g.in_library ? "返回装车" : "配装库", g.in_library ? blue : slate);
-    button(c, G::stock, x + cell + 6, tools, cell, 42, "恢复原厂", g.pending == G::stock ? selected : slate);
-    button(c, G::personal_best, x + 2 * cell + 12, tools, cell, 42, "个人最佳",
+    const float tool_w=g.rival?(left_w-18)/4:cell;
+    button(c, G::library_page, x, tools, tool_w, 42, g.in_library ? "返回装车" : "配装库", g.in_library ? blue : slate);
+    button(c, G::stock, x + tool_w + 6, tools, tool_w, 42, "恢复原厂", g.pending == G::stock ? selected : slate);
+    button(c, G::personal_best, x + 2 * tool_w + 12, tools, tool_w, 42, "个人最佳",
            g.pending == G::personal_best ? selected : slate);
 
+    if (g.rival) button(c,G::opponent,x+3*tool_w+18,tools,tool_w,42,"对手配装",g.pending==G::opponent?selected:slate);
     const float rx = right_x, rw = right_w, ry = right_y;
     const string title = g.in_library                    ? "配装库"
+                         : g.pending == G::opponent      ? "对手配装"
                          : g.pending == G::stock         ? "原厂整车"
                          : g.pending == G::personal_best ? "个人最佳"
                                                          : slot_name(bike, slot);
@@ -302,7 +366,7 @@ void garage_parts(Canvas &c, const HudState &s) {
             const auto p = find_bike_paint(item.paint_id);
             if (bike)
                 c.box(rx + 40, row + pitch / 2 - 9, 16, 16, {p.r, p.g, p.b, 1}, 4);
-            const bool fitted = item.parts == s.parts && (!bike || p.name == s.paint_name);
+            const bool fitted = item.parts == s.parts && (!bike || (p.name == s.paint_name && item.look==g.equipped_style));
             if (fitted)
                 c.text(rx + rw - 91, row + pitch / 2 + 4, 14, "已装", ice, Face::Body, 1);
             c.text(rx + (bike ? 68 : 48), row + pitch / 2 + 4, 16, item.name, white, Face::Bold, 0,

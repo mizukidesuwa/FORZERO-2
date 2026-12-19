@@ -37,7 +37,7 @@ auto end_challenge = [&] {
     practice.clear_history();
     reset_traffic=true;
 };
-auto challenge_start = [&](const BudgetLaunch& launch) {
+auto challenge_start = [&](const BudgetLaunch& launch,int countdown=360) {
     if (launch.vehicle!=active_vehicle) { journey.budget.cancel(); show_toast("请先换到挑战指定的车型"); return; }
     suspend_day();
     journey.prior=Journey::Setup{active_vehicle,active_parts_ref(),budget_class,is_rain,time_trial.traffic_density()};
@@ -47,12 +47,12 @@ auto challenge_start = [&](const BudgetLaunch& launch) {
     is_rain=launch.rain;
     time_trial.set_vehicle(active_vehicle);
     time_trial.set_traffic_density(launch.traffic);
-    time_trial.start_route(launch.route,budget_class,is_rain?"rain":"day",active_parts_ref(),360,false,true);
+    time_trial.start_route(launch.route,budget_class,is_rain?"rain":"day",active_parts_ref(),countdown,false,true);
     place_rider_at_route_start(rider,camera,params,*world,launch.route,active_parts_ref(),driving_tuning,active_vehicle);
     reset_traffic=true;
     journey_screen(Journey::Closed);
     paused=false;
-    show_toast("挑战开始，成绩单独记录");
+    if (!journey.online_race) show_toast("挑战开始，成绩单独记录");
 };
 auto handle_venue = [&](VenueAction reply) {
     if (journey.phone.active()) {
@@ -168,7 +168,27 @@ auto journey_pick = [&](int index) {
         index>=int(journey.view.sheets.size()) || journey.view.sheets[index]!=journey.view.sheet) return;
     const std::string id=rows[index].id;
     nav.invalidate();
-    if (journey.screen==Journey::Workshop) {
+    #include "app/studio_pick.inl"
+    if (journey.screen==Journey::Room) {
+        if (id=="garage") { journey_screen(Journey::Closed); ui_toggle_garage(); return; }
+        if (id=="vehicle") {
+            switch_vehicle(active_vehicle==VehicleId::Bike?VehicleId::Trail:VehicleId::Bike);
+            journey_screen(Journey::Room);
+            return;
+        }
+        auto& room=journey.friends;
+        std::string invitation;
+        if (id=="copy") {
+            if (verify_friends) friends_check.clipboard=room.invite();
+            else if (!SDL_SetClipboardText(room.invite().c_str())) {
+                show_toast("无法复制，请手动分享完整邀请");
+                return;
+            }
+        }
+        if (id=="join") invitation=verify_friends?friends_check.clipboard:read_clipboard();
+        room.select(id,budget_context(),std::move(invitation));
+        journey_screen(Journey::Room);
+    } else if (journey.screen==Journey::Workshop) {
         auto reply=story.choose(id);
         if (reply=="start") story_start();
         else if (reply=="close") journey_screen(Journey::Closed);
@@ -181,7 +201,13 @@ auto journey_pick = [&](int index) {
         story.resume();
         show_story();
     } else if (journey.screen==Journey::Challenge) {
-        if (id=="garage") { journey_screen(Journey::Closed); ui_toggle_garage(); return; }
+        if (id=="garage") {
+            auto comparison=journey.budget.comparison(budget_context());
+            journey_screen(Journey::Closed);
+            ui_toggle_garage();
+            if (comparison) garage_state.rival=comparison;
+            return;
+        }
         if (auto launch=journey.budget.select(id,budget_context())) challenge_start(*launch);
         else journey_screen(Journey::Challenge);
     } else if (journey.screen==Journey::Places) {
@@ -210,6 +236,36 @@ auto journey_pick = [&](int index) {
         phone_action(journey.phone.select(id));
     }
 };
+// Pump the nonblocking listener and every participant even while a page is open.
+// Only an accepted launch owns the saved solo setup.
+{
+    auto& room=journey.friends;
+    room.update(budget_context(),rider,time_trial);
+    if (auto launch=room.take_launch()) {
+        if (!free_ride() || story.running() || journey.prior || launch->setup.vehicle!=active_vehicle) {
+            room.leave();
+            show_toast("当前无法参加比赛，已离开房间");
+        } else {
+            dismiss();
+            journey.online_race=true;
+            journey.online_prior_mode=ride_mode;
+            ride_mode=launch->mode.value_or(ride_mode);
+            challenge_start(launch->setup,launch->countdown_ticks);
+        }
+    }
+    if (journey.online_race && !room.racing()) {
+        journey.online_race=false;
+        ride_mode=journey.online_prior_mode;
+        end_challenge();
+        dismiss();
+        paused=false;
+        journey_screen(Journey::Room);
+    }
+    if (room.changed() && journey.screen==Journey::Room) {
+        journey.refresh(budget_context(),rider);
+        nav.invalidate();
+    }
+}
 if (story.task()=="travel" && lstate!=AsyncLoadState::Loading) {
     const bool arrived=story.map()==world->campus() && story.parameters().at("mapRevision").as_string()==world->map_revision();
     story_result(arrived?"completed":lstate==AsyncLoadState::Cancelled?"cancelled":"failed");

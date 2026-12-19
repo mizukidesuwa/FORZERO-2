@@ -61,6 +61,7 @@ public:
         CameraView view = CameraView::Third,
         bool postcard = false);
     const CameraFrame& update_third_person(const Rider& rider, WorldQuery& query, double aspect, double dt);
+    const CameraFrame& roadside(const Rider& anchor, const Rider& rider, int side, WorldQuery& query, double aspect);
     const CameraFrame& current() const { return state_; }
 
 private:

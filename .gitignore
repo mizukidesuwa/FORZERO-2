@@ -21,4 +21,5 @@ assets/maps/*/rejoin.fzsp
 assets/city-map/
 assets/traffic/*.fzms
 assets/traffic/*.json
+assets/garage/
 saves/

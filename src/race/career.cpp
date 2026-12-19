@@ -374,7 +374,8 @@ std::string summary(const J& entry) {
         + " 元  " + (entry.at("rain").as_bool()?"雨天":"晴天") + "  " + traffic_labels.at(static_cast<size_t>(traffic));
 }
 
-void leaderboard(JourneyPage& page,const J& entry,const BudgetContext& ctx,const std::string& compare) {
+std::optional<BikeParts> leaderboard(JourneyPage& page,const J& entry,const BudgetContext& ctx,const std::string& compare) {
+    std::optional<BikeParts> comparison;
     struct Rank { const J* row; double time; int total; };
     std::vector<Rank> ranks;
     int rejected=0;
@@ -397,6 +398,7 @@ void leaderboard(JourneyPage& page,const J& entry,const BudgetContext& ctx,const
             const auto parts=decode_parts(v,snapshot.at("parts"));
             auto& body=page.body;
             const bool mine=ctx.vehicle==v;
+            if (mine) comparison=parts;
             body+="\n第 "+std::to_string(place)+" 名  "+minutes(rank.time)+(mine?"    我的配装 → 榜单配装":"    榜单配装");
             for (int slot=0;slot<5;++slot) {
                 auto label=[&](const std::string& k){return part_labels::part_name(v,slot,k)+" "+price(part_price(v,slot,k));};
@@ -407,8 +409,16 @@ void leaderboard(JourneyPage& page,const J& entry,const BudgetContext& ctx,const
         }
     }
     if (rejected) page.body+="\n有 "+std::to_string(rejected)+" 条成绩未通过校验，未计入排名。";
+    return comparison;
 }
 } // namespace
+
+std::optional<BikeParts> BudgetChallenges::comparison(const BudgetContext& ctx) const {
+    JourneyPage page;
+    const auto* entry=find_entry(archive_,selected_id_);
+    if (!entry || compare_id_.empty()) return {};
+    return leaderboard(page,*entry,ctx,compare_id_);
+}
 
 void BudgetChallenges::load(const std::string& save_root) {
     *this = {};

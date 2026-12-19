@@ -89,6 +89,9 @@ void draw_event_result(Canvas& c, const HudState& s) {
     const auto& p=*s.progress;
     c.text(x+22,y+152,16,e.unranked()?"娱乐改装不计榜":e.chase()?(e.new_best()?"刷新追捕纪录":fmt("参加 %d 次，成功 %d 次",p.attempts,p.wins)):
             fmt("累计送达 %d 单，最长连续 %d 单",p.total_deliveries,p.best_streak),dim,Face::Body,0,w-42);
-    race_button(c,Action::Leave,0,x+20,y+189,w*.5f-25,54,"自由骑行");
-    race_button(c,Action::Retry,0,x+w*.5f+5,y+189,w*.5f-25,54,"再来一次",true);
+    const float span=(w-32)/3;
+    race_button(c,Action::Leave,0,x+20,y+189,span-8,54,"自由骑行");
+    race_button(c,Action::Playback,0,x+20+span,y+189,span-8,54,
+                s.touch_ui || w<400?"查看回放":"回放  F2");
+    race_button(c,Action::Retry,0,x+20+2*span,y+189,span-8,54,"再来一次",true);
 }

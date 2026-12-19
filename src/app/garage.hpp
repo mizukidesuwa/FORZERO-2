@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/garage_models.hpp"
+#include "app/garage_style.hpp"
 #include "race/player_profile.hpp"
 
 #include <optional>
@@ -24,6 +25,7 @@ struct GarageState {
         library_page,
         stock,
         personal_best,
+        opponent,
         rebalance,
         save,
         rename,
@@ -34,9 +36,16 @@ struct GarageState {
     };
 
     const GarageModels *models = nullptr;
+    BikeStyle equipped_style{}, pending_style{};
+    std::string pending_paint;
+    PaintAwards awards;
+    int style_row=0;
+    bool styling=false;
+    float angle=0;
+
     const SimParams *params = nullptr;
     const GarageLibrary *library = nullptr;
-    std::optional<BikeParts> best;
+    std::optional<BikeParts> best, rival;
     bool in_library = false, naming = false;
     int selected = 0;
     int pending = -1;
@@ -44,10 +53,41 @@ struct GarageState {
     std::string preview_key, name;
 
     void reset() {
+        styling=false;
+        angle=0;
         in_library = naming = false;
         pending = preview_slot = -1;
         preview_key.clear();
         name.clear();
+    }
+
+    enum StyleAction { open_style=0, rotate_left=10, rotate_right, apply_style, cancel_style, color_start=20 };
+    bool edit_style(int code,PlayerProfile& profile,std::string& paint) {
+        if (code==open_style) {
+            reset();
+            styling=true;
+            pending_style=profile.look;
+            pending_paint=paint;
+            style_row=0;
+        } else if (!styling) return false;
+        else if (code==apply_style) {
+            profile.look=pending_style;
+            if (awards.allowed(pending_paint)) paint=pending_paint;
+            reset();
+            return true;
+        } else if (code==cancel_style) reset();
+        else if (code==rotate_left || code==rotate_right) {
+            angle=std::remainder(angle+(code==rotate_left?-.5235988f:.5235988f),6.2831853f);
+        } else if (code>=color_start) {
+            const auto colors=bike_paints();
+            if (code-color_start<int(colors.size())) pending_paint=colors[code-color_start].id;
+        } else if (std::abs(code)<=5) {
+            style_row=std::abs(code)-1;
+            auto& k=pending_style[style_row];
+            const int n=styles[style_row].count;
+            k=(k+n+(code<0?-1:1))%n;
+        }
+        return false;
     }
 
     void append(std::string_view input) {
@@ -71,6 +111,7 @@ struct GarageState {
             return selection(vehicle).parts;
         if (pending == stock)
             return {};
+        if (pending==opponent && rival) return *rival;
         if (pending == personal_best && best)
             return *best;
         BikeParts result = equipped;
@@ -113,7 +154,8 @@ struct GarageState {
             selected = code - loadout;
             return {};
         }
-        if (code == personal_best || code == stock) {
+        if (code==opponent && !rival) return {};
+        if (code == personal_best || code == stock || code==opponent) {
             if (code == personal_best && !best)
                 return {{}, "这条路线在本组还没有最佳成绩"};
             reset();
@@ -139,8 +181,10 @@ struct GarageState {
                 const bool overwrite = pending == save;
                 if (overwrite) {
                     chosen.parts = equipped;
-                    if (vehicle == VehicleId::Bike)
+                    if (vehicle == VehicleId::Bike) {
                         chosen.paint_id = paint_id;
+                        chosen.look = profile.look;
+                    }
                 } else {
                     chosen = default_loadouts().slots(vehicle)[selected];
                 }
@@ -177,8 +221,10 @@ struct GarageState {
                 return {{}, "没有符合预算的换件方案"};
             candidate = *revised;
         }
-        if (in_library && vehicle == VehicleId::Bike)
-            paint_id = chosen.paint_id;
+        if (in_library && vehicle == VehicleId::Bike) {
+            if (awards.allowed(chosen.paint_id)) paint_id = chosen.paint_id;
+            profile.look = chosen.look;
+        }
         reset();
         return {candidate, "已装上并保存", true};
     }

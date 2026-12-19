@@ -14,10 +14,10 @@ namespace forzero {
 // Same four templates per vehicle as FORZERO-6 src/data/parts.js.
 const GarageLibrary& default_loadouts() {
     static const GarageLibrary library{
-        {{{"深南气动公路", {"race", "long", "stock", "aero", "burst"}, "bay"},
-          {"杜鹃轻量爬坡", {"stock", "short", "power", "agile", "burst"}, "red"},
-          {"全地形越野瓜车", {"traction", "short", "control", "stock", "endurance"}, "white"},
-          {"经典荔园校园", {}, "shared"}}},
+        {{{"深南气动公路", {"race", "long", "stock", "aero", "burst"}, "bay",{1,2,0,3,0}},
+          {"杜鹃轻量爬坡", {"stock", "short", "power", "agile", "burst"}, "red",{2,1,0,1,0}},
+          {"全地形越野瓜车", {"traction", "short", "control", "stock", "endurance"}, "white",{3,1,1,1,1}},
+          {"经典荔园校园", {}, "shared",{0,1,1,2,1}}}},
         {{{"公路压弯竞技", {"road", "speed", "stiff", "frontDisc", "quickEngage"}},
           {"山地攀爬扭矩", {"stock", "climb", "stock", "stock", "longDrive"}},
           {"碎石泥地越野", {"mud", "climb", "soft", "linked", "longDrive"}},
@@ -76,6 +76,7 @@ void write_library(std::ostream& out, const GarageLibrary& library) {
             const auto& slot = slots[i];
             out << (i ? ", " : "") << "{\"name\":\"" << json_escape(clean_loadout_name(slot.name)) << "\"";
             if (vehicle == VehicleId::Bike) out << ",\"paint\":\"" << json_escape(slot.paint_id) << "\"";
+            if (vehicle == VehicleId::Bike) out << ",\"look\":" << to_json_string(write_style(slot.look));
             out << ",\"parts\":[";
             for (int j = 0; j < 5; ++j)
                 out << (j ? "," : "") << "\"" << json_escape(slot.parts.slot(j)) << "\"";
@@ -99,6 +100,7 @@ void read_library(const JsonValue& data, GarageLibrary& library) {
             if (!name.empty()) slot.name = name;
             if (vehicle == VehicleId::Bike)
                 slot.paint_id = find_bike_paint(entry.string_or("paint", slot.paint_id)).id;
+            if (vehicle == VehicleId::Bike) slot.look=read_style(entry,slot.look);
             auto* values = entry.find("parts");
             if (!values || !values->is_array() || values->as_array().size() != 5) continue;
             for (int j = 0; j < 5; ++j) {
@@ -128,6 +130,7 @@ bool save_player_profile(const PlayerProfile& p, const std::string& path) {
         << "  \"rideMode\": \"" << ride_mode_name(p.ride_mode) << "\",\n"
         << "  \"vehicle\": \"" << vehicle_id_name(p.vehicle) << "\",\n"
         << "  \"budgetClass\": \"" << budget_class_name(p.budget_class) << "\",\n"
+        << "  \"look\": " << to_json_string(write_style(p.look)) << ",\n"
         << "  \"paintId\": \"" << json_escape(p.paint_id) << "\",\n";
     write_library(ofs, p.loadouts);
     ofs << "  \"parts\": {\"tyres\":\"" << json_escape(p.parts.tyres)
@@ -188,6 +191,7 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
         p.ride_mode = parse_ride_mode(root.string_or("rideMode", "standard"));
         p.vehicle = parse_vehicle_id(root.string_or("vehicle", "bike"));
         p.budget_class = parse_budget_class(root.string_or("budgetClass", "open"));
+        p.look=read_style(root);
         p.paint_id = find_bike_paint(root.string_or("paintId", "classic")).id;
         if (const auto* data = root.find("loadouts"); data && data->is_object()) read_library(*data, p.loadouts);
         if (root.has("parts") && root.at("parts").is_object()) {

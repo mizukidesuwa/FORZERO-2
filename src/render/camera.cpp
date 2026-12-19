@@ -203,6 +203,47 @@ Vec3 avoid_obstacle(const Vec3& origin, const Vec3& eye, HitFn&& hit) {
 
 } // namespace
 
+// FORZERO-6 ride-camera.js. Probe both verges at the fixed anchor, then
+// shorten only the subject ray when the rider passes behind a wall or tree.
+const CameraFrame& RideCamera::roadside(const Rider& anchor, const Rider& rider, int side,
+                                        WorldQuery& query, double aspect) {
+    auto ground = [&](double x, double z) {
+        double y=query.ride_elevation(x,z);
+        return std::max(y,query.terrain_mesh_height(x,z).value_or(y));
+    };
+    auto clear_ray = [&](Vec3 start, Vec3 end, double margin) {
+        return avoid_obstacle(start,end,[&](double x,double z,double y) {
+            return query.is_camera_blocked(x,z,.3,y) || y<ground(x,z)+.12 || query.is_tree_blocked(x,z,margin);
+        });
+    };
+    const Vec3 origin=v_add(anchor.position,{0,1.42,0});
+    const Vec3 right={-std::sin(anchor.heading),0,std::cos(anchor.heading)};
+    const double distance=4.4+std::min(3.8,std::abs(anchor.speed)*.23);
+    auto place = [&](int sign) {
+        Vec3 p=v_add(origin,v_scale(right,sign*distance));
+        p.y=std::max(p.y,ground(p.x,p.z)+1.15);
+        return clear_ray(origin,p,1.15);
+    };
+    auto range = [&](Vec3 p) { return std::hypot(p.x-origin.x,p.z-origin.z); };
+    Vec3 tripod=place(side);
+    if (range(tripod)<distance*.7) {
+        Vec3 other=place(-side);
+        if (range(other)>range(tripod)) tripod=other;
+    }
+    const Vec3 subject=v_add(rider.position,{0,1.04,0});
+    const double fov=aspect<1 ? .83 : .69;
+    state_={};
+    state_.eye=clear_ray(subject,tripod,.4);
+    state_.target=v_add(subject,{.18*std::cos(rider.heading),0,.18*std::sin(rider.heading)});
+    state_.tan_half_fov_y=std::tan(fov*.5);
+    state_.tan_half_fov_x=aspect*state_.tan_half_fov_y;
+    state_.near_z=.08;
+    state_.view=view_at(state_.eye,state_.target,state_.right,state_.up,state_.back);
+    state_.vp=mat4_multiply(mat4_perspective_zo(fov,aspect,state_.near_z,state_.far_z),state_.view);
+    state_.initialized=true;
+    return state_;
+}
+
 const CameraFrame& RideCamera::update(
     const Rider& rider,
     WorldQuery& query,

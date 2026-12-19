@@ -242,7 +242,7 @@ void trial_result(Canvas &c, const HudState &s) {
     const int pages = std::max(1, (n - first + 4) / 5);
     const int page = std::clamp(s.split_page, 0, pages - 1);
     const float w = std::min(c.w - 32, 480.f), x = (c.w - w) * .5f;
-    const float height = 554 - 33 * std::max(0, 5 - (n - first)) - (pages == 1 ? 32 : 0);
+    const float height = 554 + (s.advice?46:0) - 33 * std::max(0, 5 - (n - first)) - (pages == 1 ? 32 : 0);
     const float y = (c.h - height) * .5f;
     c.rect(0, 0, c.w, c.h, {0, .02f, .04f, .45f});
     c.box(x, y, w, height, ink, 12);
@@ -278,8 +278,20 @@ void trial_result(Canvas &c, const HudState &s) {
         if (page + 1 < pages)
             race_button(c, Action::ResultPage, 1, x + w - 103, y + 375, 80, 40, "下一页");
     }
-    race_button(c, Action::Retry, 0, x + 20, y + height - 124, w - 40, 50, s.touch_ui ? "立即重试" : "立即重试   R",
-                true);
+    if (s.advice) {
+        const auto& tip=*s.advice;
+        auto candidate=run.parts;
+        candidate.slot(tip.slot)=tip.part;
+        const auto cost=summarize_budget(run.vehicle,candidate,parse_budget_class(run.budget_class));
+        const auto label=fmt("%s占时 %d%%，试试",tip.slot?"爬坡":"碎石路",tip.percent)
+            +part_labels::part_name(run.vehicle,tip.slot,tip.part)
+            +(cost.over?fmt("，超出预算 ¥%d",cost.over):fmt("，整车 ¥%d",cost.total_price));
+        race_button(c,Action::Garage,1,x+20,y+height-170,w-40,40,label+"  ›");
+    }
+    race_button(c, Action::Playback, 0, x + 20, y + height - 124, w * .5f - 24, 50,
+                s.touch_ui ? "查看回放" : "查看回放   F2");
+    race_button(c, Action::Retry, 0, x + w * .5f + 4, y + height - 124, w * .5f - 24, 50,
+                s.touch_ui ? "立即重试" : "立即重试   R", true);
     race_button(c, s.isolated ? Action::Challenges : Action::Routes, 0, x + 20, y + height - 66, w * .5f - 24, 46, s.isolated ? "返回挑战" : "赛前准备");
     race_button(c, Action::Leave, 0, x + w * .5f + 4, y + height - 66, w * .5f - 24, 46, "自由骑行");
 }

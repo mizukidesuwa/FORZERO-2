@@ -20,6 +20,11 @@ add_library(forzero_sim STATIC
     src/sim/rider.cpp
     src/sim/bike_build.cpp
     src/race/time_trial.cpp
+    src/online/friends.cpp
+    src/race/playback.cpp
+    src/race/skin.cpp
+    src/race/skin_spec.cpp
+    src/render/skin_mesh.cpp
     src/race/official_courses.cpp
     src/race/rivals.cpp
     src/race/activities.cpp
@@ -49,6 +54,9 @@ add_library(forzero_sim STATIC
     src/world/map_manager.cpp
 )
 
+if(WIN32)
+    target_link_libraries(forzero_sim PUBLIC ws2_32 iphlpapi)
+endif()
 target_include_directories(forzero_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 if(MSVC)
@@ -65,6 +73,15 @@ function(add_content_check name asset)
         set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
 endfunction()
+set(LONDON_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets/maps/bloomsbury")
+if(EXISTS "${LONDON_ASSETS}/world.fzwq" AND EXISTS "${LONDON_ASSETS}/workshop.json")
+    add_content_check(friends assets/maps/bloomsbury/official.json)
+endif()
+add_content_check(playback assets/maps/bloomsbury/world.fzwq)
+add_content_check(skin tools/skin/example.json)
+if(EXISTS "${LONDON_ASSETS}/official.json")
+    add_content_check(style assets/garage/classic.json)
+endif()
 add_content_check(career src/race/career_layouts.inl)
 add_content_check(phone assets/maps/whut/world.fzwq)
 add_content_check(story tools/story/example.json)

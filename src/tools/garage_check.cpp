@@ -127,6 +127,42 @@ void exercise(VehicleId v, PlayerProfile &p) {
 } // namespace
 
 int main() try {
+    RideFeedback feedback;
+    Rider rider{};
+    rider.position={1,0,0};
+    rider.previous_rise=.04;
+    rider.surface_kind="gravel";
+    feedback.step({},rider,180);
+    check(!feedback.advice(VehicleId::Bike,{},1001),"below both thresholds");
+    const auto climb=feedback.advice(VehicleId::Bike,{},1000);
+    check(climb && climb->part=="short" && climb->percent==18,"4 percent uphill, 18 percent of time");
+    rider.hazard="water";
+    feedback.step({},rider,20);
+    check(feedback.climb==180 && feedback.gravel==200,"hazard excludes hill");
+    auto trail=feedback.advice(VehicleId::Trail,{},1000);
+    check(trail && trail->part=="mud" && trail->percent==20,"trail gravel");
+    BikeParts installed;
+    installed.tyres="mud";
+    auto other=feedback.advice(VehicleId::Trail,installed,1000);
+    check(other && other->part=="climb","second recommendation");
+    GarageState style;
+    PlayerProfile copy;
+    auto paint=copy.paint_id;
+    style.edit_style(GarageState::open_style,copy,paint);
+    style.pending_paint="obsidian";
+    style.edit_style(1,copy,paint);
+    check(copy.look==BikeStyle{} && style.edit_style(GarageState::apply_style,copy,paint) &&
+          paint=="classic" && copy.look[0]==1,"locked paint preview");
+    style.awards.gold=6;
+    check(style.awards.allowed("amethyst") && !style.awards.allowed("obsidian"),"six golds");
+    style.awards.author=1;
+    check(style.awards.allowed("obsidian"),"author medal");
+    int row=1;
+    style.rival=installed;
+    style.command(GarageState::opponent,VehicleId::Trail,row,{},BudgetClass::Open,paint,copy);
+    check(style.preview(VehicleId::Trail,{},0)==installed && copy.trail_parts==BikeParts{},"preview opponent");
+    check(style.command(GarageState::confirm,VehicleId::Trail,row,{},BudgetClass::Open,paint,copy).install==installed,
+          "confirm opponent build");
     PlayerProfile p;
     p.paint_id = "red";
     p.reverse=true;
@@ -146,16 +182,17 @@ int main() try {
     const auto path =
         fs::temp_directory_path() /
         ("forzero-garage-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    p.look={2,1,1,2,1};
     check(save_player_profile(p, path.string()), "save profile");
     PlayerProfile loaded;
-    check(load_player_profile(path.string(), loaded) && loaded.parts == p.parts &&
+    check(load_player_profile(path.string(), loaded) && loaded.parts == p.parts && loaded.look==p.look &&
               loaded.team_wins==p.team_wins && loaded.team_size==2 && loaded.team_difficulty==3 &&
               loaded.reverse && loaded.laps==3 && loaded.traffic==3 && !loaded.traffic_hints &&
               loaded.trail_parts == p.trail_parts && loaded.paint_id == p.paint_id && loaded.loadouts == p.loadouts,
           "reload profile");
     std::ofstream(path) << R"({"paintId":"white","parts":{"tyres":"race"}})";
     check(load_player_profile(path.string(), loaded) && loaded.parts.tyres == "race" &&
-              loaded.loadouts == default_loadouts() && loaded.team_wins.empty() && loaded.team_size==3 && loaded.team_difficulty==0 &&
+              loaded.look==BikeStyle{} && loaded.loadouts == default_loadouts() && loaded.team_wins.empty() && loaded.team_size==3 && loaded.team_difficulty==0 &&
               !loaded.reverse && loaded.laps==1 && loaded.traffic==1 && loaded.traffic_hints,
           "legacy profile");
     fs::remove(path);

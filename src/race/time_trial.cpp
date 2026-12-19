@@ -354,6 +354,7 @@ bool save_record_json(const RunRecord& rec, const std::string& path) {
         << "  \"schema\": \"forzero-record-v1\",\n"
         << "  \"routeId\": \"" << json_escape(rec.route_id) << "\",\n"
         << "  \"campus\": \"" << json_escape(rec.campus) << "\",\n"
+        << "  \"mapRevision\": \"" << json_escape(rec.map_revision) << "\",\n"
         << "  \"budgetClass\": \"" << json_escape(rec.budget_class) << "\",\n"
         << "  \"weather\": \"" << json_escape(rec.weather) << "\",\n"
         << "  \"vehicle\": \"" << vehicle_id_name(rec.vehicle) << "\",\n"
@@ -386,6 +387,7 @@ std::optional<RunRecord> load_record_json(const std::string& path) {
         RunRecord rec;
         rec.route_id = root.at("routeId").as_string();
         rec.campus = root.at("campus").as_string();
+        rec.map_revision = root.string_or("mapRevision", "");
         rec.budget_class = root.at("budgetClass").as_string();
         rec.weather = root.at("weather").as_string();
         rec.vehicle = parse_vehicle_id(root.string_or("vehicle", "bike"));
@@ -561,6 +563,7 @@ void TimeTrialSession::retry(
 }
 
 void TimeTrialSession::begin_attempt(int countdown_ticks) {
+    feedback_={};
     elapsed_ms_ = 0.0;
     next_sample_ms_ = 0.0;
     sample_interval_ms_ = kSampleIntervalMs;
@@ -624,6 +627,7 @@ TrialStepEvent TimeTrialSession::step(
         next_sample_ms_ = kSampleIntervalMs;
     }
 
+    feedback_.step(prev_pos,rider,step_ms);
     const double prev_ms = elapsed_ms_;
     elapsed_ms_ += step_ms;
 
@@ -658,6 +662,7 @@ TrialStepEvent TimeTrialSession::step(
                 RunRecord run;
                 run.route_id = route_.id;
                 run.campus = route_.campus;
+                run.map_revision = world.map_revision();
                 run.budget_class = budget_class_name(active_budget_);
                 run.weather = active_weather_;
                 run.vehicle = active_vehicle_;

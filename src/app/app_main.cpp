@@ -5,6 +5,11 @@
 #include "app/ride_events.hpp"
 #include "app/journey.hpp"
 #include "app/verify_budget.hpp"
+#include "app/verify_friends.hpp"
+#include "app/verify_skin.hpp"
+#include "app/verify_style.hpp"
+#include "app/verify_playback.hpp"
+#include "app/playback_input.hpp"
 #include "app/verify_phone.hpp"
 #include "app/verify_pin.hpp"
 #include "app/verify_story.hpp"
@@ -1877,6 +1882,12 @@ int main(int argc, char** argv) {
         EventCheck event_check;
         bool verify_events=false, verify_budget=false;
         BudgetCheck budget_check;
+        bool verify_friends=false,verify_playback=false,verify_skin=false;
+        FriendsCheck friends_check;
+        PlaybackCheck playback_check;
+        SkinCheck skin_check;
+        bool verify_style=false,try_bedford=false;
+        StyleCheck style_check;
         bool verify_phone=false;
         PhoneCheck phone_check;
         bool verify_pin=false;
@@ -1937,6 +1948,14 @@ int main(int argc, char** argv) {
             else if (arg=="--verify-story") verify_story=verify_ride_ui=true;
             else if (arg=="--verify-pin") verify_pin=verify_ride_ui=true;
             else if (arg=="--verify-phone") verify_phone=verify_ride_ui=true;
+            else if (arg=="--try-bedford") try_bedford=true;
+            else if (arg=="--verify-style") verify_style=verify_ride_ui=true;
+            else if (arg=="--verify-skin") verify_skin=verify_ride_ui=true;
+            else if (arg=="--verify-playback") verify_playback=verify_ride_ui=true;
+            else if (arg=="--verify-host" || arg=="--verify-guest") {
+                verify_friends=verify_ride_ui=true;
+                friends_check.host=arg=="--verify-host";
+            }
             else if (arg=="--verify-budget") verify_budget=verify_ride_ui=true;
             else if (arg=="--verify-events" || arg=="--verify-chase" || arg=="--verify-team" || arg=="--verify-bus" || arg=="--verify-delivery") {
                 verify_events=verify_ride_ui=true;
@@ -2005,7 +2024,7 @@ int main(int argc, char** argv) {
             if(!capture_dir.empty()) fs::create_directories(capture_dir);
         }
         const auto catalog = build_map_catalog();
-        const bool interactive_profile = (!verify_ride_ui || verify_workshop || verify_events || verify_budget || verify_phone || verify_story) &&
+        const bool interactive_profile = (!verify_ride_ui || verify_workshop || verify_events || verify_budget || verify_friends || verify_playback || verify_style || verify_skin || verify_phone || verify_story) &&
             script_inputs_path.empty() && !verify_collision && !verify_three_maps && !verify_eight_maps && !verify_p4 &&
             !verify_p5_practice && !verify_p5_trail && !verify_visual_parity && exit_after_frames < 0 && exit_after_ticks < 0;
         const std::string profile_path = (fs::path(save_dir) / "profile.json").string();
@@ -2053,6 +2072,12 @@ int main(int argc, char** argv) {
         const MeshPack meshes = load_mesh_pack(mesh_path, nullptr, /*build_chunks=*/true);
         GarageModels garage_models;
         garage_models.project(VehicleId::Bike, meshes);
+        StylePack style_pack;
+        bool styles_ready=fs::exists("assets/garage/classic.fzms");
+        float model_angle=0;
+        std::copy_n(meshes.front,3,style_pack.model.front);
+        std::copy_n(meshes.rear,3,style_pack.model.rear);
+        std::copy_n(meshes.pivot,3,style_pack.model.pivot);
 
         std::vector<DriveInput> scripted_inputs;
         if (!script_inputs_path.empty()) {
@@ -2277,18 +2302,24 @@ int main(int argc, char** argv) {
         traffic=load_traffic(*world);
         RideEvents events;
         Journey journey;
+        auto& pb=journey.playback;
+        if (interactive_profile) {
+            journey.skins.load(save_dir);
+            pb.bind(save_dir,*world);
+        }
         if (interactive_profile && !journey.load(save_dir)) show_toast("剧情存档无法读取，原文件已保留");
         events.bus.reset(*world);
         events.progress_file=(fs::path(save_dir)/"activities.json").string();
         if (interactive_profile && fs::exists(events.progress_file) && !events.progress.load(events.progress_file))
             show_toast("未能读取本机活动纪录");
-        if (event_check.team || event_check.pursuit || verify_budget) {
+        if (try_bedford || event_check.team || event_check.pursuit || verify_budget || verify_friends || verify_playback) {
             if (world->campus()!="bloomsbury") throw std::runtime_error("Use --map=bloomsbury for --verify-team");
             prep.load_editor(*world,rider.position);
             auto route=prep.editor->network.build({WorkshopCheck::from,WorkshopCheck::to})
                 .make_trial(*world,"team-bedford",WorkshopCheck::name);
             prep.select(route);
-            if (!save_route_json(route,time_trial.route_path_for(route))) throw std::runtime_error("Cannot stage team test");
+            const auto path=time_trial.route_path_for(route);
+            if (!fs::exists(path) && !save_route_json(route,path)) throw std::runtime_error("Cannot stage Bedford route");
         }
         if (verify_story) {
             if (world->campus()!="whut") throw std::runtime_error("Use --map=whut for --verify-story");
@@ -2353,7 +2384,8 @@ int main(int argc, char** argv) {
             // Keep the preview, retries, ghosts and leaderboard on the same resolved density.
             const bool fixed=racing && journey.budget.active();
             traffic.reset(traffic_modes[racing ? time_trial.traffic_density() : profile.traffic],
-                          rider.position,racing,rider.heading,fixed?journey.budget.course_id():(c?c->base_id:r.id),3.,
+                          journey.online_race ? journey.friends.traffic_spawn() : rider.position,racing,rider.heading,
+                          fixed?journey.budget.course_id():(c?c->base_id:r.id),journey.online_race ? 5. : 3.,
                           verify_street ? std::optional<std::uint32_t>(1234) : std::nullopt,
                           fixed ? 0 : verify_street ? 3 : -1,fixed ? journey.budget.traffic_suffix() : suffix,free_clock);
             if (!racing) time_trial.set_traffic_density(traffic.density());
@@ -2425,6 +2457,7 @@ int main(int argc, char** argv) {
                 show_toast("摩托车模型缺失或版本过旧，请更新车辆资源");
                 return;
             }
+            garage_state.rival.reset();
             active_vehicle = next_v;
             compatible_budget();
             applied_budget = budget_class;
@@ -2545,6 +2578,7 @@ int main(int argc, char** argv) {
                         journey.show(Journey::Closed);
                         journey.returning=false;
                         world = std::move(bundle->world);
+                        if (interactive_profile) pb.bind(save_dir,*world);
                         prep=std::move(next_prep);
                         traffic=std::move(next_traffic);
                         events.leave();
@@ -2608,6 +2642,7 @@ int main(int argc, char** argv) {
                     show_toast("当前配装不符合新预算，已保留原组别");
                 } else toast_text.clear();
                 garage_state.reset();
+                garage_state.rival.reset();
                 garage_open = false;
                 routes_open = prep.from_routes;
                 prep.from_routes = false;
@@ -2620,6 +2655,8 @@ int main(int argc, char** argv) {
                 prep.from_routes = routes_open;
                 if (routes_open || time_trial.phase() == TrialPhase::Finished) garage_tab = 0;
                 garage_open = true;
+                garage_state.awards.refresh(save_dir);
+                garage_state.rival=journey.friends.rival_parts();
                 routes_open = maps_open = false;
                 refresh_route_list();
                 actions.release_all();
@@ -2712,7 +2749,7 @@ int main(int argc, char** argv) {
                         switch_vehicle(active_vehicle == VehicleId::Bike ? VehicleId::Trail : VehicleId::Bike);
                     } else if (garage_slot == 6 && active_vehicle == VehicleId::Bike) {
                         garage_state.reset();
-                        paint_id = cycle_bike_paint(paint_id, dir);
+                        do { paint_id = cycle_bike_paint(paint_id, dir); } while (!garage_state.awards.allowed(paint_id));
                         show_toast("涂装  " + find_bike_paint(paint_id).name);
                         persist_profile();
                     }
@@ -2853,7 +2890,7 @@ int main(int argc, char** argv) {
             };
 
             using A = UiAction;
-            auto drawer = [&] { return journey.open() || garage_open || routes_open || maps_open || events.overlay(); };
+            auto drawer = [&] { return pb.active() || journey.open() || garage_open || routes_open || maps_open || events.overlay(); };
             auto modal = [&] { return nav.root || drawer(); };
             auto free_ride = [&] {
                 return !events.busy() && time_trial.phase() == TrialPhase::FreeRide && practice.phase() == PracticePhase::Off;
@@ -2869,6 +2906,7 @@ int main(int argc, char** argv) {
             auto nav_state = [&] {
                 HudState state;
                 nav.decorate(state);
+                state.online_race=journey.online_race;
                 state.trial_phase = time_trial.phase();
                 state.practice_phase = practice.phase();
                 state.team = time_trial.team();
@@ -2956,12 +2994,46 @@ int main(int argc, char** argv) {
                     return false;
                 }
             };
+            auto read_clipboard=[] {
+                char* text=SDL_GetClipboardText();
+                std::string result=text ? text : "";
+                SDL_free(text);
+                return result;
+            };
             #include "app/journey_actions.inl"
             auto activate = [&](A action, int index = 0) {
                 auto close_for_action = [&] {
                     dismiss();
                     paused = false;
                 };
+                if (pb.active()) {
+                    if (action==A::Back) pb.stop();
+                    if (action==A::PlaybackCommand) pb.command(static_cast<PlaybackCommand>(index));
+                    if (!pb.active()) {
+                        journey.seeking=false;
+                        actions.release_all();
+                        nav.invalidate();
+                        camera.reset();
+                    }
+                    return;
+                }
+                if (journey.online_race) {
+                    if (action==A::Leave) {
+                        journey.friends.retire();
+                        close_for_action();
+                        journey_screen(Journey::Room);
+                        return;
+                    }
+                    if (action!=A::Friends && action!=A::JourneyPick && action!=A::JourneyTurn &&
+                        action!=A::JourneyClose && action!=A::Back && action!=A::Menu && action!=A::Resume &&
+                        action!=A::Fullscreen && action!=A::Camera && action!=A::Mute && action!=A::Bell)
+                        return;
+                }
+                if (journey.friends.active() && (action==A::Start || action==A::Maps || action==A::Playback ||
+                    action==A::Place || action==A::Activities || action==A::Challenges || action==A::Phone ||
+                    action==A::BusCommand || action==A::Story || action==A::Section || action==A::Rewind || action==A::Venue)) {
+                    show_toast("请先退出好友房间"); return;
+                }
                 if (story.running() && action==A::Leave && !events.bus.active()) {
                     dismiss();
                     story_result("cancelled");
@@ -2980,6 +3052,26 @@ int main(int argc, char** argv) {
                     action==A::Challenges || action==A::Place || action==A::Rewind || action==A::Section))
                     suspend_day();
                 switch (action) {
+                case A::Playback:
+                    if (map_loader.state()==AsyncLoadState::Loading) break;
+                    if (free_ride() || events.ended() || time_trial.phase()==TrialPhase::Finished) {
+                        close_for_action();
+                        journey_screen(Journey::PlaybackMenu);
+                    }
+                    break;
+                case A::Friends:
+                    if (map_loader.state()==AsyncLoadState::Loading || story.running() || (!free_ride() && !journey.online_race)) break;
+                    if (journey.phone.active()) suspend_day();
+                    close_for_action();
+                    if (!journey.online_race) refresh_route_list();
+                    journey_screen(Journey::Room);
+                    break;
+                case A::Skins:
+                    if (garage_open || free_ride()) {
+                        if (!garage_open) close_for_action();
+                        journey_screen(Journey::Skins);
+                    }
+                    break;
                 case A::Phone:
                 case A::Story:
                 case A::Challenges:
@@ -3027,7 +3119,8 @@ int main(int argc, char** argv) {
                     else if (prep.editing) {
                         prep.editing = false;
                         prep.editor->cancel_pointer();
-                    } else if (garage_open && (garage_state.naming || garage_state.in_library))
+                    } else if (garage_open && garage_state.styling) garage_state.reset();
+                    else if (garage_open && (garage_state.naming || garage_state.in_library))
                         garage_command(GarageState::cancel);
                     else if (garage_open)
                         close_garage();
@@ -3061,6 +3154,14 @@ int main(int argc, char** argv) {
                     break;
                 case A::Garage:
                     ui_toggle_garage();
+                    if (index==1 && garage_open) {
+                        if (auto tip=time_trial.advice();tip && active_vehicle==time_trial.last_record()->vehicle) {
+                            garage_state.reset();
+                            garage_slot=tip->slot+1;
+                            garage_state.preview_slot=tip->slot;
+                            garage_state.preview_key=tip->part;
+                        }
+                    }
                     nav.invalidate();
                     break;
                 case A::CityMapOpen:
@@ -3292,6 +3393,14 @@ int main(int argc, char** argv) {
                     } else show_toast("请调整配装后再使用这档预算");
                     refresh_route_list();
                     break;
+                case A::Style:
+                    if (!garage_open || active_vehicle!=VehicleId::Bike) break;
+                    if (garage_state.edit_style(index,profile,paint_id)) {
+                        persist_profile();
+                        show_toast("已保存自行车外观");
+                    }
+                    nav.invalidate();
+                    break;
                 case A::GarageCommand:
                     garage_command(index);
                     break;
@@ -3385,6 +3494,12 @@ int main(int argc, char** argv) {
                         dismiss();
                     } else if (routes_open && index >= 0 && index < int(route_entries.size())) {
                         route_cursor = index;
+                        if (journey.friends.active()) {
+                            prep.select(route_entries[index].route);
+                            close_for_action();
+                            journey_screen(Journey::Room);
+                            break;
+                        }
                         ui_start_selected_route();
                         if (!routes_open)
                             close_for_action();
@@ -3412,6 +3527,22 @@ int main(int argc, char** argv) {
                 phone_check.advance(nav,journey,events,rider,win_w,win_h,capture_dir,elapsed_ms);
                 ui_check.capture=phone_check.capture;
                 ui_check.passed=phone_check.passed;
+                if (ui_check.passed) break;
+            } else if (verify_style) {
+                if (!styles_ready || elapsed_ms>30000) throw std::runtime_error("Garage model unavailable or test timed out");
+                style_check.advance(nav,garage_state,profile,profile_path,sim_ticks,win_w,win_h,capture_dir);
+                ui_check.capture=style_check.capture;
+                ui_check.passed=style_check.passed;
+                if (ui_check.passed) break;
+            } else if (verify_playback || verify_friends || verify_skin) {
+                auto advance_check=[&](auto& test){
+                    test.advance(nav,journey,time_trial,win_w,win_h,capture_dir,elapsed_ms);
+                    ui_check.capture=test.capture;
+                    ui_check.passed=test.passed;
+                };
+                if (verify_playback) advance_check(playback_check);
+                else if (verify_friends) advance_check(friends_check);
+                else advance_check(skin_check);
                 if (ui_check.passed) break;
             } else if (verify_budget) {
                 budget_check.advance(nav,journey,time_trial,win_w,win_h,capture_dir,elapsed_ms);
@@ -3451,17 +3582,19 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 if (ev.type == SDL_EVENT_WINDOW_MINIMIZED || ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                    journey.seeking=false;
                     if (prep.editing) prep.editor->cancel_pointer();
                     if (events.map_open) city_map_event(events.city,ev,win_w,win_h);
                     if (!verify_ride_ui && scripted_inputs.empty() && exit_after_frames < 0 &&
                         exit_after_ticks < 0) {
-                        if (!modal())
+                        if (!modal() && !journey.online_race)
                             paused = true;
                         actions.release_all();
                         nav.invalidate();
                     }
                     continue;
                 }
+                if (pb.active() && playback_pointer(journey,nav,ev,win_w,win_h)) continue;
                 if (nav.pointer(ev, win_w, win_h, drawer(), activate))
                     continue;
                 if (ev.type == SDL_EVENT_GAMEPAD_ADDED || ev.type == SDL_EVENT_GAMEPAD_REMOVED) {
@@ -3527,6 +3660,38 @@ int main(int argc, char** argv) {
                     default:
                         break;
                     }
+                }
+                if (pb.active() && sc!=SDL_SCANCODE_F11) {
+                    if (auto command=playback_key(sc,pad?ev.gbutton.button:-1))
+                        activate(A::PlaybackCommand,int(*command));
+                    continue;
+                }
+                if (journey.screen==Journey::Skins) {
+                    if (ev.type==SDL_EVENT_DROP_FILE && ev.drop.data) {
+                        journey.skins.import_file(fs::path(reinterpret_cast<const char8_t*>(ev.drop.data)));
+                        journey.refresh(budget_context(),rider);
+                        continue;
+                    }
+                    if (key && (ev.key.mod & SDL_KMOD_CTRL) && (sc==SDL_SCANCODE_V || sc==SDL_SCANCODE_R)) {
+                        if (sc==SDL_SCANCODE_V) journey.skins.inspect(read_clipboard());
+                        else journey.skins.rename(read_clipboard());
+                        journey.refresh(budget_context(),rider);
+                        continue;
+                    }
+                }
+                if (sc==SDL_SCANCODE_F4 && free_ride() && !journey.open() &&
+                    ((routes_open && !prep.editing && !prep.deleting && !prep.renaming) ||
+                     (garage_open && !garage_state.naming && !garage_state.styling))) {
+                    if (routes_open && !route_entries.empty()) prep.select(route_entries.at(route_cursor).route);
+                    activate(A::Friends);
+                    continue;
+                }
+                if (sc==SDL_SCANCODE_F4 && journey.screen==Journey::Room) { activate(A::Back); continue; }
+                if (!drawer() && (free_ride() || journey.online_race || events.ended() ||
+                                  time_trial.phase()==TrialPhase::Finished)) {
+                    if (sc==SDL_SCANCODE_F4) { activate(A::Friends); continue; }
+                    if (sc==SDL_SCANCODE_F2) { activate(A::Playback); continue; }
+                    if (shift && sc==SDL_SCANCODE_K) { activate(A::Skins); continue; }
                 }
                 if (sc == SDL_SCANCODE_ESCAPE) {
                     activate(A::Back);
@@ -3709,7 +3874,24 @@ int main(int argc, char** argv) {
                     }
                     continue;
                 }
+                if (garage_open && garage_state.styling) {
+                    auto& row=garage_state.style_row;
+                    if (sc==SDL_SCANCODE_UP || sc==SDL_SCANCODE_DOWN)
+                        row=(row+(sc==SDL_SCANCODE_UP?5:1))%6;
+                    if (sc==SDL_SCANCODE_LEFT || sc==SDL_SCANCODE_RIGHT) {
+                        int step=sc==SDL_SCANCODE_LEFT?-1:1;
+                        if (row==5) garage_state.pending_paint=cycle_bike_paint(garage_state.pending_paint,step);
+                        else activate(A::Style,(row+1)*step);
+                    }
+                    if (sc==SDL_SCANCODE_Q) activate(A::Style,GarageState::rotate_left);
+                    if (sc==SDL_SCANCODE_E) activate(A::Style,GarageState::rotate_right);
+                    if (sc==SDL_SCANCODE_RETURN) activate(A::Style,GarageState::apply_style);
+                    continue;
+                }
                 if (garage_open) {
+                    if (sc==SDL_SCANCODE_K && shift) { activate(A::Skins); continue; }
+                    if (garage_tab==0 && !garage_state.in_library && (sc==SDL_SCANCODE_F2 ||
+                        (sc==SDL_SCANCODE_RETURN && garage_slot==6))) { activate(A::Style); continue; }
                     if (sc == SDL_SCANCODE_LEFTBRACKET || sc == SDL_SCANCODE_RIGHTBRACKET)
                         activate(A::Tab, (garage_tab + (sc == SDL_SCANCODE_LEFTBRACKET ? 2 : 1)) % 3);
                     else if (sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_DOWN)
@@ -3748,6 +3930,8 @@ int main(int argc, char** argv) {
                     activate(A::Weather);
                     continue;
                 }
+                if (journey.friends.active() && ((sc>=SDL_SCANCODE_1 && sc<=SDL_SCANCODE_8) ||
+                    sc==SDL_SCANCODE_X || sc==SDL_SCANCODE_F1 || sc==SDL_SCANCODE_P || sc==SDL_SCANCODE_F10)) continue;
                 if (sc == SDL_SCANCODE_P) {
                     paused = !paused;
                     actions.release_all();
@@ -3951,8 +4135,8 @@ int main(int argc, char** argv) {
                 events.city.clear_destination();
                 events.navigation.stop();
             }
-            const bool frozen = paused || modal() || events.ended() || time_trial.phase()==TrialPhase::Finished;
-            if (frozen) actions.release_all();
+            const bool frozen = (!journey.online_race && (paused || modal())) || events.ended() || time_trial.phase()==TrialPhase::Finished;
+            if (frozen || modal()) actions.release_all();
             else actions.check_pad_neutral(params);
             if (!frozen) {
                 if (!scripted_inputs.empty()) {
@@ -4080,6 +4264,14 @@ int main(int argc, char** argv) {
                                 store_day();
                             }
                         }
+                        if (interactive_profile && !events.bus.active() && story.task()!="courier") {
+                            const double tick_time=(sim_ticks+1)*params.clock.physics_step;
+                            const auto& peers=journey.online_race?journey.friends.poses():events.pack.poses();
+                            pb.record(params.clock.physics_step,rider,tick_time,traffic_racing?race_traffic_time():tick_time,
+                                time_trial,events.session,*world,paint_id,is_rain?WeatherKind::Rain:dry_weather,
+                                rider_brake_pitch,&traffic,journey.skins.active(),peers.empty()?nullptr:&peers.front(),
+                                profile.look,active_parts_ref());
+                        }
                         if (splash && rider.in_puddle) audio.play(SoundSlot::Splash);
                         accumulator -= params.clock.physics_step;
                         tire_effects.step(params.clock.physics_step, rider, *world, is_rain);
@@ -4103,8 +4295,12 @@ int main(int argc, char** argv) {
             const double aspect = (pix_h > 0) ? (static_cast<double>(pix_w) / static_cast<double>(pix_h)) : (16.0 / 9.0);
             const double cam_dt = frozen ? 0.0 : !scripted_inputs.empty() ? (1.0 / 60.0) : frame_dt;
             rider_brake_pitch = trail_brake_pitch(rider, params, rider_brake_pitch, cam_dt);
-            const CameraFrame& cam = camera.update(rider, *world, aspect, cam_dt,
-                events.bus.onboard() ? CameraView::Third : active_camera_view, false);
+            pb.update(frame_dt);
+            const auto& shown=pb.active()?pb.rider():rider;
+            const CameraFrame& cam = pb.active() && pb.roadside()
+                ? camera.roadside(pb.anchor(),shown,pb.side(),*world,aspect)
+                : camera.update(shown,*world,aspect,pb.active()?(pb.playing()?frame_dt:0.):cam_dt,
+                    events.bus.onboard() ? CameraView::Third : active_camera_view,false);
 
             std::string capture_path;
             if(verify_ride_ui) capture_path=ui_check.capture;
@@ -4142,7 +4338,31 @@ int main(int argc, char** argv) {
             } else if (!in_practice && ghost_enabled) {
                 ghost_opt = time_trial.current_ghost(*world);
             }
-            const BikePaint cur_paint = find_bike_paint(paint_id);
+            if (pb.active()) ghost_opt=pb.ghost();
+            const auto& gs=garage_state;
+            const bool library=garage_open && gs.in_library;
+            const auto skin=pb.active()?pb.skin():journey.screen==Journey::Skins?journey.skins.preview():journey.skins.active();
+            renderer.set_rider_skin(skin);
+            const BikePaint cur_paint=find_bike_paint(pb.active()?pb.paint_id():gs.styling?gs.pending_paint:
+                library?gs.selection(active_vehicle).paint_id:paint_id);
+            if (styles_ready && shown.vehicle==VehicleId::Bike && interactive_profile) {
+                const BikeStyle look=pb.active()?pb.look():gs.styling?gs.pending_style:
+                    library?gs.selection(active_vehicle).look:profile.look;
+                const auto parts=pb.active()?pb.parts():garage_open?gs.preview(active_vehicle,active_parts_ref(),
+                                      std::clamp(garage_slot-1,0,4)):active_parts_ref();
+                try {
+                    bool changed=style_pack.select(look,parts,cur_paint.id);
+                    if (changed) renderer.set_bicycle_style(style_pack.model,style_pack.grip);
+                    if (changed || model_angle!=gs.angle) {
+                        garage_models.project(VehicleId::Bike,style_pack.model,gs.angle,true);
+                        model_angle=gs.angle;
+                    }
+                } catch (const std::exception& e) {
+                    std::cerr<<"Garage meshes: "<<e.what()<<'\n';
+                    styles_ready=false;
+                    show_toast("外观资源缺失，请重新导出车库模型");
+                }
+            }
             const float cur_paint_rgb[3] = {cur_paint.r, cur_paint.g, cur_paint.b};
             const bool apply_paint = (cur_paint.id != "classic");
             std::vector<HudVertex> hud_verts;
@@ -4193,7 +4413,8 @@ int main(int argc, char** argv) {
                 hs.boost_locked = rider.boost_locked;
                 hs.parts = active_parts_ref();
                 hs.budget_class = budget_class;
-                hs.paint_name = cur_paint.name;
+                hs.paint_name = library?find_bike_paint(paint_id).name:cur_paint.name;
+                garage_state.equipped_style=profile.look;
                 hs.paint_swatch = {cur_paint.r, cur_paint.g, cur_paint.b, 1.0f};
                 hs.garage_open = garage_open;
                 hs.garage_state = &garage_state;
@@ -4276,7 +4497,17 @@ int main(int argc, char** argv) {
                 events.decorate(hs,*world,rider,profile,time_trial,route_entries,route_cursor);
                 hs.isolated=time_trial.isolated();
                 journey.decorate(hs,*world,rider,events);
-                hs.toast_text = toast_text;
+                hs.playback=pb.active()?&pb:nullptr;
+                hs.skin_page=journey.screen==Journey::Skins;
+                hs.skin_preview=skin.get();
+                hs.online_race=journey.online_race;
+                hs.advice=time_trial.advice();
+                if (journey.online_race) {
+                    hs.result=nullptr;
+                    for (const auto& peer:journey.friends.poses()) hs.peer_points.push_back(peer.position);
+                }
+                if (journey.online_race) hs.room_status=journey.friends.hud();
+                hs.toast_text=toast_text;
                 hud_verts = build_game_hud(hs, pix_w, pix_h, &nav.buttons);
             } else {
                 nav.invalidate();
@@ -4299,12 +4530,14 @@ int main(int argc, char** argv) {
                 ? (static_cast<double>(sim_ticks) * params.clock.physics_step)
                 : (elapsed_ms * 0.001);
             WakePair wake;
-            const auto street=events.actors(*world,rider,wake,sim_ticks*params.clock.physics_step);
+            const auto street=events.actors(*world,rider,wake,sim_ticks*params.clock.physics_step,journey.friends.poses());
             const auto shuttle=events.bus.vehicle();
-            auto traffic_draws=prepare_traffic(traffic,traffic_racing ? race_traffic_time() :
-                sim_ticks*params.clock.physics_step,*world,cam,rider,profile.traffic_hints && !events.bus.active(),
-                shuttle ? &shuttle->position : nullptr,markers.half_length);
-            if (shuttle && markers.shuttle) {
+            auto traffic_draws=prepare_traffic(pb.active() && pb.traffic()?*pb.traffic():traffic,
+                pb.active()?pb.traffic_time():traffic_racing?race_traffic_time():sim_ticks*params.clock.physics_step,
+                *world,cam,shown,!pb.active() && profile.traffic_hints && !events.bus.active(),
+                !pb.active() && shuttle ? &shuttle->position : nullptr,markers.half_length);
+            if (pb.active() && !pb.traffic()) traffic_draws.clear();
+            if (!pb.active() && shuttle && markers.shuttle) {
                 const auto& p=shuttle->position;
                 const auto pitch=std::atan(world->rider_grade(p,shuttle->heading));
                 traffic_draws.push_back({*markers.shuttle,mat4_placement(p,0,-shuttle->heading,pitch),1,1});
@@ -4316,16 +4549,17 @@ int main(int argc, char** argv) {
                 if (!destination) destination=journey.phone.target();
                 if (!destination) destination=story.target();
             }
-            markers.append(traffic_draws,*world,rider.position,destination,free_ride(),sim_ticks*params.clock.physics_step);
+            if (!pb.active()) markers.append(traffic_draws,*world,rider.position,destination,free_ride(),sim_ticks*params.clock.physics_step);
             if (verify_street && !traffic_draws.empty()) ++traffic_frames;
             const FrameGpuStats st = renderer.render_frame(
-                cam, rider, is_rain ? WeatherKind::Rain : dry_weather, time_sec, ext_inst.visible ? &ext_inst : nullptr, capture_path, profile_mode,
+                cam, shown, pb.active()?pb.weather():is_rain ? WeatherKind::Rain : dry_weather, pb.active()?pb.scene_time():time_sec, ext_inst.visible ? &ext_inst : nullptr, capture_path, profile_mode,
                 ghost_opt.has_value() ? &(*ghost_opt) : nullptr,
-                gate_ptr,
+                pb.active()?nullptr:gate_ptr,
                 active_gate_idx,
                 ws_mode,
                 hud_verts.empty() ? nullptr : &hud_verts,
-                apply_paint ? cur_paint_rgb : nullptr, &tire_effects, &wake, rider_brake_pitch, &traffic_draws,&street);
+                apply_paint ? cur_paint_rgb : nullptr, pb.active()?nullptr:&tire_effects, pb.active()?nullptr:&wake,
+                pb.active()?pb.brake_pitch():rider_brake_pitch, &traffic_draws,pb.active()?nullptr:&street);
 
             if (st.rendered) {
                 ++valid_frames;

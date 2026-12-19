@@ -2,6 +2,7 @@
 
 #include "core/math.hpp"
 #include "sim/bike_build.hpp"
+#include "sim/bike_style.hpp"
 #include "sim/params.hpp"
 
 #include <array>
@@ -20,6 +21,7 @@ struct GarageLoadout {
     std::string name;
     BikeParts parts;
     std::string paint_id = "classic";
+    BikeStyle look{};
     bool operator==(const GarageLoadout&) const = default;
 };
 
@@ -45,6 +47,7 @@ struct PlayerProfile {
     BikeParts trail_parts;
     BudgetClass budget_class = BudgetClass::Open;
     std::string paint_id = "classic";
+    BikeStyle look{};
     GarageLibrary loadouts = default_loadouts();
     DrivingTuning tuning;
     bool ghost_enabled = true;

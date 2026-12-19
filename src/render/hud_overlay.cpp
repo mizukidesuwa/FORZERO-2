@@ -1,3 +1,5 @@
+#include "race/playback.hpp"
+#include "render/skin_mesh.hpp"
 #include "render/hud_overlay.hpp"
 #include "race/venues.hpp"
 #include "app/garage.hpp"
@@ -223,6 +225,9 @@ void icon(Canvas& c, Action a, float x, float y, Color col) {
 } // namespace
 
 std::vector<MenuEntry> ride_menu(const HudState& s) {
+    if (s.online_race) return {{Action::Resume,"继续比赛","Esc"},
+                               {Action::Friends,"好友房间","F4"},
+                               {Action::Leave,"退出比赛",""}};
     const bool free = !s.event && !(s.bus && s.bus->active()) && s.trial_phase == TrialPhase::FreeRide && s.practice_phase == PracticePhase::Off;
     if (s.options_open) {
         std::vector<MenuEntry> rows{{Action::Detail, "仪表信息",
@@ -258,6 +263,8 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
         rows.push_back({Action::Phone, "手机", "I"});
         rows.push_back({Action::Story, "剧情与生涯", "Shift+I"});
         rows.push_back({Action::Challenges, "好友预算挑战", "Q"});
+        rows.push_back({Action::Friends, "好友联机", "F4"});
+        rows.push_back({Action::Playback, "骑行回放", "F2"});
     } else {
         if (s.bus && s.bus->active()) {
             if (!s.bus->primary().empty()) rows.push_back({Action::BusCommand, s.bus->primary(), "E"});
@@ -288,36 +295,49 @@ std::string format_delta_time(double ms) { return fmt("%+.3f s", ms * .001); }
 
 namespace {
 void menu(Canvas& c, const HudState& s) {
-    const float w = c.w < 520 ? c.w : 408.f, left = 36 - 12 * (1 - s.reveal);
+    const auto rows=ride_menu(s);
+    const bool settings=s.options_open && !s.online_race;
+    const bool dual=rows.size()>9 && c.h<165+float(rows.size())*46;
+    const int count=dual ? (int(rows.size())+1)/2 : int(rows.size());
+    const float w=dual ? std::min(c.w,668.f) : c.w<520 ? c.w : 408.f;
+    const bool tight=dual && w<530;
+    const float left=(tight?22.f:36.f)-12*(1-s.reveal);
     c.rect(0, 0, c.w, c.h, {.01f, .025f, .05f, .28f * s.reveal});
     c.rect(0, 0, w, c.h, ink);
     c.rect(w - 1, 0, 1, c.h, hair);
-    const float y = std::max(22.f, (c.h - 634) * .38f);
+    const float y=std::max(16.f,(c.h-165-count*52)*.38f);
     c.text(left, y + 38, 48, "FORZERO", white, Face::Sport);
     const float end = left + c.measure("FORZERO", 48, Face::Sport) + 12;
     c.quad(c.point(end + 8, y + 2, blue), c.point(end + 53, y + 2, blue), c.point(end + 45, y + 41, blue),
            c.point(end, y + 41, blue));
     c.text(end + 24, y + 36, 43, "2", white, Face::Sport, .5f);
-    c.text(left + 1, y + 75, 15, s.options_open ? "骑行设置" : ride(s) + "已暂停", ice, Face::Bold);
-    const auto rows = ride_menu(s);
-    const float pitch = std::min(55.f, (c.h - y - 165) / std::max(9.f, float(rows.size())));
-    float top = y + 100;
+    c.text(left+1,y+75,15,s.online_race?"好友联机":settings?"骑行设置":ride(s)+"已暂停",ice,Face::Bold);
+    // Fill down each column in keyboard order. Keep every action accessible
+    // by touch, including the last two rows on the shortest phone layout.
+    const float pitch=std::min(55.f,(c.h-y-165)/count);
+    const float column=(w-2*left+20)/(dual?2:1);
+    if (dual) c.rect(w/2,y+100,1,count*pitch-4,hair);
     for (size_t i = 0; i < rows.size(); ++i) {
         const auto& row = rows[i];
         const bool active = int(i) == s.focus;
-        if (active)
-            c.box(left - 10, top, w - left - 17, pitch - 4, blue);
-        if (!s.options_open)
-            icon(c, row.action, left + 14, top + pitch * .5f - 2, active ? white : dim);
-        c.text(left + (s.options_open ? 6 : 43), top + pitch * .5f + 5, 19, row.name, white, Face::Bold);
-        c.text(w - 46, top + pitch * .5f + 4, 15, s.touch_ui && !s.options_open ? "" : row.detail,
-               active ? white : dim, Face::Body, 1);
-        c.hit(row.action, int(i), left - 10, top, w - left - 17, pitch - 4);
-        top += pitch;
+        const float top=y+100+(int(i)%count)*pitch;
+        const float bx=left-10+(int(i)/count)*column+4, bw=column-8;
+        const float mid=top+pitch*.5f-2;
+        const bool show_icon=!settings && !tight;
+        if (active) c.box(bx,top,bw,pitch-4,blue);
+        if (show_icon) icon(c,row.action,bx+22,mid,active?white:dim);
+        const float label=bx+(show_icon?45:10);
+        const auto detail=s.touch_ui && !settings ? std::string_view{} : std::string_view(row.detail);
+        const float detail_size=tight?13.f:15.f;
+        const float reserve=detail.empty()?0:std::min(c.measure(detail,detail_size,Face::Body),bw*.42f)+8;
+        c.text(label,mid+6,tight?16:19,row.name,white,Face::Bold,0,bx+bw-label-10-reserve);
+        c.text(bx+bw-10,mid+5,detail_size,detail,active?white:dim,Face::Body,1,bw*.42f);
+        c.hit(row.action,int(i),bx,top,bw,pitch-4);
     }
     c.rect(left, c.h - 55, w - left - 36, 1, hair);
-    c.text(left, c.h - 23, 14, s.touch_ui ? "轻触选择，滑出按钮取消" : "↑ ↓ 选择      Enter 确认      Esc 返回",
-           dim);
+    if (s.toast_text.empty() && !s.loading_map)
+        c.text(left,c.h-23,14,s.touch_ui?"轻触选择，滑出按钮取消":"↑ ↓ 选择      Enter 确认      Esc 返回",
+               dim,Face::Body,0,w-left-24);
     if (c.w > w + 325) {
         c.box(c.w - 316, c.h - 132, 284, 102, panel);
         c.rect(c.w - 316, c.h - 112, 3, 62, ice);
@@ -334,7 +354,9 @@ void menu(Canvas& c, const HudState& s) {
 #include "render/city_map_ui.inl"
 #include "render/activity_ui.inl"
 #include "render/venue_ui.inl"
+#include "render/skin_preview.inl"
 #include "render/journey_ui.inl"
+#include "render/playback_ui.inl"
 
 void drawer(Canvas& c, const HudState& s) {
     const float w = std::min(c.w, 490.f), edge = w - 30;
@@ -676,7 +698,7 @@ void race_info(Canvas& c, const HudState& s) {
         if (s.wake>0) c.rect(x+17,y+99,float(124*s.wake),3,ice);
     } else if (s.ghost_gap_m)
         note = std::abs(*s.ghost_gap_m)<.05 ? "与影子并排" : fmt("影子间距 %+.1f m", *s.ghost_gap_m);
-    if (!practice && s.route_preview && size_t(s.gate_index)<s.route_preview->gate_names.size() &&
+    if (!s.online_race && !practice && s.route_preview && size_t(s.gate_index)<s.route_preview->gate_names.size() &&
         size_t(s.gate_index)<s.route_preview->gates.size()) {
         const auto& p=s.route_preview->gates[s.gate_index].pos;
         const auto target=s.route_preview->gate_names[s.gate_index]+fmt("  %.0f m",std::hypot(p.x-s.position.x,p.z-s.position.z));
@@ -690,11 +712,12 @@ void race_info(Canvas& c, const HudState& s) {
                    s.practice_entry_offset_sec);
     else if (practice)
         note = fmt("原段 %.3f s   ", stats.orig_section_ms * .001) + note + "   按 F4 或 F2 调整";
-    c.text(x + 17, y + 92, 14, note, dim, Face::Body, 0, practice ? w-34 : 142.f);
+    if (s.online_race) note=s.room_status;
+    c.text(x + 17, y + 92, 14, note, dim, Face::Body, 0, practice || s.online_race ? w-34 : 142.f);
     if (finish) {
         c.box(x + 15, y + 108, w - 30, 43, blue);
-        c.text(c.w / 2, y + 136, 17, s.touch_ui ? "立即重试" : "按 R 立即重试", white, Face::Bold, .5f);
-        c.hit(Action::Retry, 0, x + 15, y + 108, w - 30, 43);
+        c.text(c.w / 2, y + 136, 17, s.online_race?"查看好友房间":s.touch_ui ? "立即重试" : "按 R 立即重试", white, Face::Bold, .5f);
+        c.hit(s.online_race?Action::Friends:Action::Retry, 0, x + 15, y + 108, w - 30, 43);
     }
 }
 } // namespace
@@ -705,7 +728,8 @@ std::vector<HudVertex> build_game_hud(const HudState& s, int width, int height, 
     if (!s.visible || width <= 0 || height <= 0)
         return {};
     Canvas c(width, height, buttons);
-    if (s.journey) draw_journey(c,s);
+    if (s.playback) draw_playback(c,s);
+    else if (s.journey) draw_journey(c,s);
     else if (s.city_map) draw_city_map(c,s);
     else if (s.activities) draw_activity_panel(c,s);
     else if (s.bus && (s.bus->choosing() || (s.bus->active() && !s.menu_open && !s.paused)))

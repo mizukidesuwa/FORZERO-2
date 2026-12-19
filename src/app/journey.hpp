@@ -1,6 +1,8 @@
 #pragma once
 
 #include "app/ride_events.hpp"
+#include "online/friends.hpp"
+#include "race/playback.hpp"
 #include "race/career.hpp"
 #include "race/phone.hpp"
 #include "race/venues.hpp"
@@ -10,7 +12,13 @@
 
 namespace forzero {
 struct Journey {
-    enum Screen { Closed, Handset, Places, Shop, Challenge, Workshop };
+    enum Screen { Closed, Handset, Places, Shop, Challenge, Workshop, Skins, Room, PlaybackMenu };
+    SkinStudio skins;
+    FriendsRoom friends;
+    Playback playback;
+    bool online_race=false, seeking=false;
+    RideMode online_prior_mode=RideMode::Standard;
+    int64_t seek_id=0;
     Screen screen=Closed;
     JourneyView view;
     VenueSession venues;
@@ -38,6 +46,7 @@ struct Journey {
     double& minute() { return phone.active() ? phone.game_minute() : free_minute; }
     bool open() const { return screen!=Closed; }
     void show(Screen next) {
+        if (screen==Skins && next!=Skins) skins.cancel();
         if (screen==Shop && next!=Shop) venues.close();
         if (next==Shop && !phone.active()) {
             const auto now=std::time(nullptr);
@@ -57,6 +66,9 @@ struct Journey {
             if (phone.home() && story.playing())
                 p.rows.insert(p.rows.begin(),{"继续剧情","查看消息、日程和当前任务","continue"});
             break;
+        case Room: p=friends.page(ctx); break;
+        case PlaybackMenu: p=playback.menu(); break;
+        case Skins: p=skins.page(); break;
         case Workshop: p=story.page(); break;
         case Places: p=venues.places(map,rider.position,true,phone.ledger()); break;
         case Shop: p=venues.page(minute(),phone.ledger()); break;

@@ -13,6 +13,8 @@
 namespace forzero {
 
 struct JourneyView;
+class Playback;
+struct RiderSkin;
 class VenueSession;
 struct GarageState;
 struct RouteEditor;
@@ -63,6 +65,7 @@ enum class UiAction {
     Garage,
     Maps,
     Options,
+    Skins, Style, Friends, Playback, PlaybackCommand, PlaybackSeek,
     Phone, Story, Challenges, Venue, JourneyPick, JourneyTurn, JourneyClose,
     Activities, EventTab, EventChoice, EventOption, EventStart, EventRecover,
     CityMapOpen, CityMapCommand, BusCommand,
@@ -116,6 +119,10 @@ struct MenuEntry {
 
 struct HudState {
     JourneyView* journey = nullptr;
+    const Playback* playback=nullptr;
+    const RiderSkin* skin_preview=nullptr;
+    bool skin_page=false, online_race=false;
+    std::string room_status;
     const VenueSession* arcade = nullptr;
     std::string venue_prompt, story_hint, challenge_result;
     bool isolated = false, phone_available = false;
@@ -205,6 +212,7 @@ struct HudState {
     const std::vector<MapWorldQuery::RoadLine>* course_roads = nullptr;
     bool confirm_delete = false, renaming_route = false;
     std::string route_input;
+    std::optional<BuildAdvice> advice;
     const RunRecord* result = nullptr;
     int split_page = 0;
     int route_cursor = 0;

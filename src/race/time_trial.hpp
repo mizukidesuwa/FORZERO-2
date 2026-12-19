@@ -71,6 +71,31 @@ struct GhostPose {
     VehicleId vehicle = VehicleId::Bike;
 };
 
+// FORZERO-6 race/workshop-advice.js and data/race.js. Measure actual
+// ridden time including the complete final physics step, independent of FPS.
+struct BuildAdvice { int slot; std::string part; int percent; };
+struct RideFeedback {
+    double gravel=0, climb=0;
+    void step(const Vec3& prev,const Rider& rider,double ms) {
+        if (rider.surface_kind=="gravel") gravel+=ms;
+        const double dx=rider.position.x-prev.x, dz=rider.position.z-prev.z, d2=dx*dx+dz*dz;
+        const double rise=rider.previous_rise;
+        if (!rider.hazard && rise>0 && d2>.001*.001 && rise*rise>=.04*.04*d2) climb+=ms;
+    }
+    std::optional<BuildAdvice> advice(VehicleId vehicle,const BikeParts& parts,double ms) const {
+        if (!(ms>0)) return {};
+        const bool bike=vehicle==VehicleId::Bike;
+        for (int i=0;i<2;++i) {
+            const int slot=climb>gravel?1-i:i;
+            const std::string part=slot?(bike?"short":"climb"):(bike?"traction":"mud");
+            const double share=(slot?climb:gravel)/ms;
+            if (share>=(slot?.18:.20) && parts.slot(slot)!=part)
+                return BuildAdvice{slot,part,int(std::round(std::min(1.,share)*100))};
+        }
+        return {};
+    }
+};
+
 struct RunRecord {
     std::string route_id;
     std::string campus;
@@ -81,6 +106,8 @@ struct RunRecord {
     double time_ms = 0.0;
     std::vector<double> splits_ms;
     std::vector<GhostSample> samples;
+    // Legacy saves omit this. Keep their times but don't assert a map match in playback.
+    std::string map_revision;
 };
 
 enum class TrialPhase {
@@ -147,6 +174,10 @@ public:
     int countdown_ticks() const { return countdown_ticks_; }
     double elapsed_ms() const { return elapsed_ms_; }
     double last_finish_ms() const { return last_finish_ms_; }
+    std::optional<BuildAdvice> advice() const {
+        return phase_==TrialPhase::Finished && last_record_ && !isolated_
+            ? feedback_.advice(last_record_->vehicle,last_record_->parts,last_record_->time_ms) : std::nullopt;
+    }
     bool last_was_new_pb() const { return last_new_pb_; }
     std::optional<double> last_split_delta_ms() const { return last_split_delta_ms_; }
     std::optional<double> last_finish_delta_ms() const { return last_finish_delta_ms_; }
@@ -225,6 +256,7 @@ private:
     std::optional<RunRecord> pb_record_;
     std::optional<RunRecord> last_record_;
     double last_finish_ms_ = 0.0;
+    RideFeedback feedback_;
     bool last_new_pb_ = false;
     std::optional<double> last_split_delta_ms_;
     std::optional<double> last_finish_delta_ms_;

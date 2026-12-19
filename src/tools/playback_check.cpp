@@ -1,0 +1,261 @@
+#include "race/playback.hpp"
+#include "render/camera.hpp"
+#include "render/hud_overlay.hpp"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+
+using namespace forzero;
+namespace fs=std::filesystem;
+namespace {
+void check(bool ok,const std::string& context) {
+    if (!ok) throw std::runtime_error(context);
+}
+double worst=0;
+void near(double value,double expected,const std::string& context) {
+    const double error=std::abs(value-expected);
+    if (!(error<1e-8)) {
+        std::cerr<<context<<" expected "<<expected<<" got "<<value<<" error "<<error<<'\n';
+        throw std::runtime_error("source mismatch");
+    }
+    worst=std::max(worst,error);
+}
+void check_hud(HudState state,UiAction required) {
+    for (auto [w,h]:{std::pair{390,844},std::pair{1600,900},std::pair{844,390},std::pair{320,490}}) {
+        state.touch_ui=w<900;
+        std::vector<UiButton> buttons;
+        auto vertices=build_game_hud(state,w,h,&buttons);
+        check(!vertices.empty() && std::any_of(buttons.begin(),buttons.end(),
+            [&](const auto& b){return b.action==required;}),"missing control");
+        for (const auto& v:vertices) check(std::isfinite(v.x) && std::isfinite(v.y),"non-finite HUD");
+        for (const auto& b:buttons) {
+            check(b.w>0 && b.h>0 && b.x>=0 && b.y>=0 && b.x+b.w<=1.001 && b.y+b.h<=1.001,"control bounds");
+            for (const auto& other:buttons) if (&b!=&other) {
+                check(b.x+b.w<=other.x+.00001 || other.x+other.w<=b.x+.00001 ||
+                      b.y+b.h<=other.y+.00001 || other.y+other.h<=b.y+.00001,"overlapping controls");
+            }
+        }
+    }
+}
+void check_menu() {
+    HudState s;
+    s.menu_open=true;
+    check_hud(s,UiAction::Playback);
+    s.options_open=true;
+    check_hud(s,UiAction::TrafficHints);
+    s.online_race=true;
+    const auto rows=ride_menu(s);
+    check(rows.size()==3 && rows[0].action==UiAction::Resume && rows[1].action==UiAction::Friends &&
+          rows[2].action==UiAction::Leave,"online menu");
+    check_hud(s,UiAction::Friends);
+}
+void check_clip(MapWorldQuery& world,Playback& player,const JsonValue& source) {
+    TimeTrialSession trial;
+    ActivitySession event;
+    Rider rider;
+    for (int i=1;i<=1440;++i) {
+        rider.position={std::min(1200,i)/20.,3,8};
+        rider.speed=i<1200?6:0;
+        rider.lean=i<1200?.31:std::max(0.,.31-(i-1200)*.01);
+        rider.crash_time=rider.lean>=.005 && i>=1200?.1:0;
+        rider.heading=i<800?3.13:-3.13;
+        rider.travel=i/20.;
+        rider.steering=.12;
+        rider.pedal_phase=std::fmod(i*.04,2*kPi);
+        rider.stand=.2;
+        rider.tuck=.3;
+        player.record(1./120,rider,i/120.,5+i/120.,trial,event,world,"classic",{},.08);
+        if (i%120!=0) continue;
+        const auto& row=source.at("samples").as_array().at(i/120-1).as_array();
+        auto at=[&](int n){return row.at(n).as_number();};
+        const auto label="clip tick "+std::to_string(i);
+        check(i==at(0) && player.open("clip")==(at(1)>=1),label+" availability");
+        if (!player.active()) continue;
+        near(player.duration_ms()/1000,at(1),label+" duration");
+        player.seek(.55);
+        near(player.rider().position.x,at(2),label+" x");
+        near(std::remainder(player.rider().heading-at(3),2*kPi),0,label+" heading");
+        near(std::remainder(player.rider().pedal_phase-at(4),2*kPi),0,label+" pedal");
+        near(player.scene_time(),at(5),label+" scene");
+        near(player.traffic_time(),at(6),label+" traffic");
+        near(player.brake_pitch(),.08,label+" brake");
+        if (i>=1080) {
+            check(player.side()==-1 && player.data().main.frames.size()==121,"shot change and ring capacity");
+            RideCamera camera;
+            for (double aspect:{.58,1.6}) {
+                const auto& cam=camera.roadside(player.anchor(),player.rider(),player.side(),world,aspect);
+                near(cam.near_z,.08,"camera near");
+                near(cam.tan_half_fov_y,std::tan((aspect<1?.83:.69)/2),"camera vertical FOV");
+            }
+        }
+        player.seek(1);
+        near(player.rider().lean,at(7),label+" settled lean");
+        player.stop();
+    }
+    rider.speed=6;
+    rider.position.z+=80;
+    for (int i=0;i<12;++i) player.record(1./120,rider,0,0,trial,event,world);
+    check(!player.open("clip"),"teleport reset");
+    rider.vehicle=VehicleId::Trail;
+    for (int i=0;i<168;++i) player.record(1./120,rider,0,0,trial,event,world);
+    check(player.open("clip") && player.rider().vehicle==VehicleId::Trail,"motorcycle clip");
+    player.stop();
+    player.clear_clip();
+    for (int i=0;i<180;++i) {
+        rider.position.x=i*.6;
+        player.record(.1,rider,0,0,trial,event,world);
+    }
+    check(player.open("clip"),"slow clock");
+    near(player.rider().position.x,59.4,"rolling clip boundary");
+    player.seek(7.95/8);
+    near(player.rider().position.x,107.1,"rolling clip tail");
+    player.stop();
+}
+
+void run(MapWorldQuery& world,Playback& p,const std::string& root,double speed,bool team=false) {
+    CustomRoute route;
+    route.id="check";
+    route.name="直道";
+    route.campus=world.campus();
+    route.map_revision=world.map_revision();
+    for (double x:{0.,4.,8.}) route.gates.push_back(make_gate_from_pose({x,0,0},0));
+    Rider rider;
+    rider.speed=speed;
+    ActivitySession event;
+    TimeTrialSession trial;
+    trial.set_save_root(root);
+    BikeParts parts;
+    parts.tyres="slick";
+    parts.frame="light";
+    trial.start_route(route,BudgetClass::Open,"rain",parts,1,team);
+    TrafficSystem traffic;
+    RivalPose peer;
+    peer.name="同行者";
+    const auto skin=parse_skin(to_json_string(parse_json_file("tools/skin/example.json")));
+    for (int i=0;i<=130;++i) {
+        auto prev=rider.position;
+        rider.position.x=speed*.01*i;
+        peer.position={rider.position.x*.5,0,1};
+        trial.step(prev,rider,world,10);
+        p.record(.01,rider,i*.01,i*.01,trial,event,world,"shared",WeatherKind(3),0,&traffic,skin,
+                 team && i>=3 && (i<50 || i>=65)?&peer:nullptr,{1,2,1,0,1},parts);
+        if (trial.phase()==TrialPhase::Finished) break;
+    }
+    check(trial.last_record().has_value() && p.open("timed"),"timed finish");
+    HudState result;
+    result.result=&trial.last_record().value();
+    check_hud(result,UiAction::Playback);
+    near(p.data().main.duration(),8000/speed,"line crossing");
+    check(p.traffic() && p.paint_id()=="shared" && p.parts()==parts && p.look()[1]==2,"presentation snapshot");
+    if (team) {
+        check(!p.ghost(),"no ghost before first packet");
+        p.seek(.5);
+        check(p.ghost() && p.data().peer==peer.name && !p.gap_ms(),"team track without invented splits");
+        near(p.ghost()->position.x,2,"opponent mid-run");
+        p.seek(.7);
+        check(!p.ghost(),"no interpolation through lost connection");
+    }
+    p.stop();
+}
+
+void check_timed(MapWorldQuery& world,Playback& p,const std::string& root,const JsonValue& source) {
+    run(world,p,root,8);
+    run(world,p,root,10);
+    check(p.open("timed") && p.comparing() && p.ghost(),"original PB retained after new best");
+    for (const auto& item:source.at("gap").as_array()) {
+        const auto& row=item.as_array();
+        p.seek(row[0].as_number()/p.duration_ms());
+        near(p.gap_ms().value(),row[1].as_number(),"interpolated gap");
+    }
+    using C=PlaybackCommand;
+    p.seek(0);
+    p.command(C::Next);
+    check(!p.playing() && p.time_ms()==400,"next split");
+    p.command(C::Switch);
+    near(p.rider().speed,8,"PB selected");
+    near(p.ghost()->speed,10,"ghost changed");
+    p.command(C::Previous);
+    p.command(C::Toggle);
+    p.command(C::Rate);
+    p.update(.25);
+    near(p.time_ms(),500,"double speed");
+    p.command(C::Map);
+    p.update(.5);
+    check(p.map() && !p.playing() && p.time_ms()==1000,"end pause");
+    HudState view;
+    view.playback=&p;
+    view.world=&world;
+    check_hud(view,UiAction::PlaybackSeek);
+    p.command(C::Toggle);
+    check(p.time_ms()==0 && p.playing(),"restart");
+    p.command(C::Exit);
+}
+
+void delivery(MapWorldQuery& world,Playback& player) {
+    ActivitySession event;
+    TimeTrialSession trial;
+    ActivityProgress progress;
+    const auto& site=roadside_landmarks(world.campus(),world.map_revision()).front();
+    Rider r;
+    r.position={site.x+12,site.y,site.z};
+    check(event.start_courier(world,r,progress,nullptr,site.id),"start delivery");
+    for (int i=0;i<10;++i) {
+        r.position.x-=1;
+        auto e=event.step(.1,r,world,progress,nullptr);
+        player.record(.1,r,i*.1,i*.1,trial,event,world);
+        if (e.finished) break;
+    }
+    check(player.open("delivery") && player.data().finish=="已送达","delivery marker");
+    HudState result;
+    result.event=&event;
+    result.progress=&progress;
+    check_hud(result,UiAction::Playback);
+    player.command(PlaybackCommand::Next);
+    near(player.time_ms(),event.elapsed_ms(),"delivery time");
+    near(player.rider().position.x,r.position.x,"delivery last sample");
+    player.stop();
+}
+} // namespace
+
+int main() try {
+    check_menu();
+    const auto fixture=parse_json_file("tools/playback/reference.json");
+    const auto dir=fs::temp_directory_path()/("forzero-playback-"+std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    check(fs::create_directory(dir),"test directory");
+    MapWorldQuery world("assets/maps/bloomsbury/world.fzwq");
+    Playback p;
+    p.bind(dir.string(),world);
+    check_clip(world,p,fixture);
+    check_timed(world,p,dir.string(),fixture);
+    delivery(world,p);
+    p.bind(dir.string(),world);
+    check(!p.open("clip") && p.open("delivery"),"only complete rides persist");
+    p.stop();
+    check(p.open("timed") && p.comparing() && !p.traffic() && p.paint_id()=="shared" &&
+          p.look()[1]==2 && int(p.weather())==3 && p.parts().frame=="light" && p.skin() &&
+          p.skin()->id=="sunset","disk reload");
+    p.stop();
+    run(world,p,dir.string(),10,true);
+    const auto file=dir/"playback"/"bloomsbury_timed.jsonl";
+    std::ifstream in(file,std::ios::binary);
+    std::string data((std::istreambuf_iterator<char>(in)),{});
+    in.close();
+    data.replace(data.find(world.map_revision()),world.map_revision().size(),"wrong");
+    std::ofstream(file,std::ios::binary)<<data;
+    p.bind(dir.string(),world);
+    check(!p.open("timed") && !p.menu().rows.front().enabled && p.menu().rows.front().title.find("0:00.800")!=std::string::npos,
+          "map mismatch retains original times");
+    std::ofstream(file,std::ios::binary)<<data.substr(0,data.size()/2);
+    p.bind(dir.string(),world);
+    check(!p.open("timed") && !p.menu().body.empty() && p.open("delivery"),"damaged file isolation");
+    fs::remove_all(dir);
+    std::cout<<"[PASS] 1440 ride ticks, max JS difference "<<worst
+             <<", roadside cameras, previous PB, opponent, delivery, restart and bad saves\n";
+    return 0;
+} catch(const std::exception& error) {
+    std::cerr<<error.what()<<'\n';
+    return 1;
+}

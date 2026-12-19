@@ -106,7 +106,8 @@ struct RideEvents {
             }
         }
     }
-    StreetActors actors(MapWorldQuery& world, const Rider& rider, WakePair& wake, double clock) const {
+    StreetActors actors(MapWorldQuery& world, const Rider& rider, WakePair& wake, double clock,
+                        const std::vector<RivalPose>& peers={}) const {
         StreetActors result;
         result.hide_player=bus.onboard();
         auto add=[&](const RivalPose& pose, const BikePaint* paint) {
@@ -121,6 +122,10 @@ struct RideEvents {
             }
         };
         for (auto& p:pack.poses()) if (!p.finished_ms) {
+            auto paint=find_bike_paint(p.paint);
+            add(p,&paint);
+        }
+        for (auto& p:peers) {
             auto paint=find_bike_paint(p.paint);
             add(p,&paint);
         }

@@ -20,8 +20,10 @@ std::vector<std::string_view> letter_lines(std::string_view text, float width, f
 void draw_journey(Canvas& c,const HudState& s) {
     auto& view=*s.journey;
     const auto& page=view.page;
+    const bool preview=s.skin_page && s.skin_preview;
+    const float side=preview&&c.w>760?std::min(c.w-540,400.f):0;
     const float w=std::min(c.w-20,510.f), h=std::min(c.h-24,748.f);
-    const float x=(c.w-w)/2, y=(c.h-h)/2, l=x+20, inner=w-40;
+    const float x=(c.w-w+side)/2, y=(c.h-h)/2, l=x+20, inner=w-40;
     c.rect(0,0,c.w,c.h,{.01f,.025f,.05f,.52f});
     c.box(x,y,w,h,ink,21);
     c.box(x+w/2-28,y+9,56,4,hair,2);
@@ -32,7 +34,10 @@ void draw_journey(Canvas& c,const HudState& s) {
     c.hit(Action::JourneyClose,0,x+w-72,y+16,72,54);
     c.text(l,y+84,16,page.subtitle,ice,Face::Bold,0,inner);
     c.rect(l,y+100,inner,1,hair);
-    const float top=y+115, bottom=y+h-70;
+    const float above=preview&&!side?std::clamp(h-330,0.f,200.f):0;
+    if (side) draw_skin_preview(c,s,x-side,y,side-12,h);
+    if (above>20) draw_skin_preview(c,s,l,y+112,inner,above-8);
+    const float top=y+115+above, bottom=y+h-70;
     float at=top;
     if (s.arcade) { draw_arcade(c,*s.arcade,l,at,inner,110); at+=120; }
     struct Block { int sheet, row; float top, height; std::vector<std::string_view> lines; };
@@ -88,10 +93,10 @@ void draw_journey(Canvas& c,const HudState& s) {
     if (view.pages>1) {
         if (view.sheet>0) race_button(c,Action::JourneyTurn,-1,l,bottom+10,86,44,"上一页");
         if (view.sheet<sheet) race_button(c,Action::JourneyTurn,1,l+inner-86,bottom+10,86,44,"下一页");
-        c.text(c.w/2,bottom+37,15,fmt("第 %d 页，共 %d 页",view.sheet+1,view.pages),dim,Face::Bold,.5f);
+        c.text(x+w/2,bottom+37,15,fmt("第 %d 页，共 %d 页",view.sheet+1,view.pages),dim,Face::Bold,.5f);
     } else {
-        c.box(c.w/2-48,y+h-14,96,4,hair,2);
-        if (!s.touch_ui) c.text(c.w/2,bottom+34,14,"上下选择    Enter 确认    Esc 返回",dim,Face::Body,.5f);
+        c.box(x+w/2-48,y+h-14,96,4,hair,2);
+        if (!s.touch_ui) c.text(x+w/2,bottom+34,14,"上下选择    Enter 确认    Esc 返回",dim,Face::Body,.5f);
     }
 }
 

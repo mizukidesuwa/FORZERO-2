@@ -9,6 +9,7 @@
 #include "render/mesh_pack.hpp"
 #include "render/radiance_grid.hpp"
 #include "render/rider_limbs.hpp"
+#include "render/skin_mesh.hpp"
 #include "render/tire_effects.hpp"
 #include "sim/rider.hpp"
 
@@ -131,12 +132,14 @@ public:
         PresentModeChoice present_mode = PresentModeChoice::Vsync,
         bool enable_shadow_cache = false, const SignPack* signs = nullptr);
     void load_traffic_pack(const MeshPack& pack);
+    void set_rider_skin(SkinPtr skin) { rider_skin_ = std::move(skin); }
     void shutdown();
 
     void set_external_model(const ExternalModel& model);
     void clear_external_model();
     void load_vehicle_pack(VehicleId vehicle, const MeshPack& pack);
     bool has_vehicle_pack(VehicleId vehicle) const;
+    void set_bicycle_style(const MeshPack& pack,Vec3 grip);
 
     // Atomically replaces static map meshes, lamp sites, radiance grid, and optional props/signs.
     double replace_map_meshes(
@@ -330,13 +333,16 @@ private:
     std::vector<GpuSubmesh> puddle_meshes_;
     std::vector<GpuPropProto> prop_protos_;
     std::vector<GpuSignGroup> sign_groups_;
-    std::unordered_map<std::string, GpuSubmesh> bike_meshes_;
+    std::unordered_map<std::string, GpuSubmesh> bike_meshes_, player_bike_;
+    Vec3 bike_grip_{.43,1.052,.238};
     std::unordered_map<std::string, GpuSubmesh> trail_meshes_;
     std::vector<GpuSubmesh> traffic_meshes_;
     std::vector<GpuSubmesh> external_meshes_;
     std::vector<Vec3> lamp_sites_;
 
     RiderLimbsBuilder limbs_builder_;
+    SkinPtr rider_skin_;
+    RiderLimbsMesh skin_mesh_;
     RiderLimbsBuilder ghost_limbs_builder_;
     struct PeerBuffers {
         SDL_GPUBuffer *vb = nullptr, *ib = nullptr;

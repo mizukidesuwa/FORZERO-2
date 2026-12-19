@@ -23,11 +23,14 @@ struct GarageModels {
     const Model &get(VehicleId v) const { return v == VehicleId::Bike ? bike : trail; }
 
     // FORZERO-6 src/ui/workshop-vehicle-view.js sideView
-    static Point side(float x, float y, float z) {
+    static Point side(float x, float y, float z,float angle=0) {
+        const float a=x*std::cos(angle)-z*std::sin(angle);
+        z=x*std::sin(angle)+z*std::cos(angle);
+        x=a;
         return {302 + 222 * (.975f * x + .2f * z), 257 - 203 * y - 5 * x + 24 * z};
     }
 
-    void project(VehicleId vehicle, const MeshPack &pack) {
+    void project(VehicleId vehicle, const MeshPack &pack,float angle=0,bool colored=false) {
         auto &model = vehicle == VehicleId::Bike ? bike : trail;
         model.clear();
         const auto prefix = vehicle_id_name(vehicle) + "_";
@@ -42,14 +45,15 @@ struct GarageModels {
                 for (int j = 0; j < 3; ++j) {
                     const float *v = mesh->vertices.data() + 11 * size_t(indices[i + j]);
                     const float x = v[0] + offset[0], y = v[1] + offset[1], z = v[2] + offset[2];
-                    t.p[j] = side(x, y, z);
-                    t.depth += z - .205f * x + .123f * y;
+                    t.p[j] = side(x, y, z,angle);
+                    t.depth += z*(std::cos(angle)+.205f*std::sin(angle))+
+                               x*(std::sin(angle)-.205f*std::cos(angle))+.123f*y;
                     if (j != 0)
                         continue;
                     const float light = .85f + .32f * std::max(0.f, -.35f * v[3] + .67f * v[4] + .47f * v[5]);
                     // Match the frame tint mask in shaders/world.frag.glsl.
                     float mask = 0.f;
-                    if (vehicle == VehicleId::Bike && name == std::string_view("frame")) {
+                    if (!colored && vehicle == VehicleId::Bike && name == std::string_view("frame")) {
                         const float d = std::hypot(v[6] - .161f, v[7] - .455f, v[8] - .427f);
                         const float m = std::clamp((.32f - d) / .18f, 0.f, 1.f);
                         mask = m * m * (3.f - 2.f * m);
