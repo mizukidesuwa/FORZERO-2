@@ -190,6 +190,10 @@ struct KeyboardSteering {
     double full_steer_ms = 0.0;
 };
 
+struct TouchStick {
+    double dead_zone, horizontal, vertical;
+};
+
 struct GamepadControls {
     double dead_zone = 0.0;
     double trigger_threshold = 0.0;
@@ -438,6 +442,7 @@ struct SimParams {
     WallSlidePhysics wall_slide;
     KeyboardSteering keyboard_steering;
     GamepadControls gamepad_controls;
+    TouchStick touch_stick{};
     TerrainImpactFeedback terrain_impact;
     ChassisParams bike_chassis;
     ChassisParams trail_chassis;

@@ -268,6 +268,8 @@ private:
     // Persistent textures
     SDL_GPUTexture* far_shadow_target_ = nullptr;
     SDL_GPUTexture* near_shadow_target_ = nullptr;
+    SDL_GPUTexture* font_tex_ = nullptr;
+    unsigned font_version_ = 0;
     SDL_GPUTexture* cloud_density_tex_ = nullptr;
     SDL_GPUTexture* ground_noise_tex_ = nullptr;
     SDL_GPUTexture* default_cover_tex_ = nullptr;

@@ -27,6 +27,9 @@ InputActions::~InputActions() {
 
 void InputActions::release_all() {
     keys_.clear();
+    steering_finger_.reset();
+    skill_finger_.reset();
+    wait_for_pad_neutral_ = true;
     pad_steer_ = 0.0;
     pad_gas_ = 0.0;
     pad_brake_ = 0.0;
@@ -54,6 +57,10 @@ void InputActions::update_keyboard_axis_and_brake(double now_ms) {
     braking_ = now_braking;
 }
 
+void InputActions::check_pad_neutral(const SimParams& params) {
+    if (wait_for_pad_neutral_ && gamepad_) poll_gamepad(params);
+}
+
 void InputActions::poll_gamepad(const SimParams& params) {
     if (!gamepad_) {
         pad_steer_ = pad_gas_ = pad_brake_ = 0.0;
@@ -66,10 +73,14 @@ void InputActions::poll_gamepad(const SimParams& params) {
     const double dead = params.gamepad_controls.dead_zone;
     const double thresh = params.gamepad_controls.trigger_threshold;
     pad_steer_ = signum(raw_x) * clamp((std::abs(raw_x) - dead) / (1.0 - dead), 0.0, 1.0);
-    pad_gas_ = raw_rt > thresh ? clamp(raw_rt, 0.0, 1.0) : (SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_SOUTH) ? 1.0 : 0.0);
-    pad_brake_ = raw_lt > thresh ? clamp(raw_lt, 0.0, 1.0) : (SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_EAST) ? 1.0 : 0.0);
-    pad_sprint_ = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ||
-                  SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_WEST);
+    pad_gas_ = raw_rt > thresh ? clamp(raw_rt, 0.0, 1.0) : 0.0;
+    pad_brake_ = raw_lt > thresh ? clamp(raw_lt, 0.0, 1.0) : 0.0;
+    pad_sprint_ = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_SOUTH);
+    if(wait_for_pad_neutral_) {
+        wait_for_pad_neutral_ = pad_steer_ || pad_gas_ || pad_brake_ || pad_sprint_;
+        pad_steer_=pad_gas_=pad_brake_=0;
+        pad_sprint_=false;
+    }
 }
 
 void InputActions::handle_event(const SDL_Event& ev, double now_ms, int window_w, int window_h, const SimParams& params) {
@@ -85,7 +96,10 @@ void InputActions::handle_event(const SDL_Event& ev, double now_ms, int window_w
             update_keyboard_axis_and_brake(now_ms);
             break;
         case SDL_EVENT_GAMEPAD_ADDED:
-            if (!gamepad_) gamepad_ = SDL_OpenGamepad(ev.gdevice.which);
+            if (!gamepad_) {
+                gamepad_ = SDL_OpenGamepad(ev.gdevice.which);
+                check_pad_neutral(params);
+            }
             break;
         case SDL_EVENT_GAMEPAD_REMOVED:
             if (gamepad_ && SDL_GetGamepadID(gamepad_) == ev.gdevice.which) {
@@ -100,6 +114,40 @@ void InputActions::handle_event(const SDL_Event& ev, double now_ms, int window_w
         case SDL_EVENT_GAMEPAD_BUTTON_UP:
             poll_gamepad(params);
             update_keyboard_axis_and_brake(now_ms);
+            break;
+        case SDL_EVENT_FINGER_DOWN:
+            if(ev.tfinger.x < .5f && !steering_finger_) {
+                steering_finger_=ev.tfinger.fingerID;
+                touch_origin_x_=ev.tfinger.x;
+                touch_origin_y_=ev.tfinger.y;
+            } else if (ev.tfinger.x>=.5f && ev.tfinger.y>=.65f && !skill_finger_) {
+                skill_finger_=ev.tfinger.fingerID;
+            }
+            break;
+        case SDL_EVENT_FINGER_MOTION:
+            if(steering_finger_==ev.tfinger.fingerID) {
+                // FORZERO-6 drive-input.js stickAxis at the default 100% stick scale.
+                const auto& stick=params.touch_stick;
+                auto axis=[&](double delta,double travel){
+                    double distance=std::abs(delta);
+                    if(distance<=stick.dead_zone) return 0.0;
+                    return signum(delta)*clamp((distance-stick.dead_zone)/(travel-stick.dead_zone),0.,1.);
+                };
+                touch_steer_=axis((ev.tfinger.x-touch_origin_x_)*window_w,stick.horizontal);
+                const double pedal=axis((touch_origin_y_-ev.tfinger.y)*window_h,stick.vertical);
+                touch_gas_=std::max(0.,pedal);
+                touch_brake_=std::max(0.,-pedal);
+                update_keyboard_axis_and_brake(now_ms);
+            }
+            break;
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED:
+            if(steering_finger_==ev.tfinger.fingerID) {
+                steering_finger_.reset();
+                touch_steer_=touch_gas_=touch_brake_=0;
+                update_keyboard_axis_and_brake(now_ms);
+            }
+            if(skill_finger_==ev.tfinger.fingerID) skill_finger_.reset();
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             if (ev.button.button == SDL_BUTTON_LEFT && ev.button.x < static_cast<float>(window_w) * 0.5f) {
@@ -138,7 +186,7 @@ DriveInput InputActions::sample(double now_ms, int tick, const SimParams& params
     const bool key_brake = keys_.count(SDL_SCANCODE_S) || keys_.count(SDL_SCANCODE_DOWN);
     const bool key_sprint = keys_.count(SDL_SCANCODE_LSHIFT) || keys_.count(SDL_SCANCODE_RSHIFT);
 
-    const bool sprint = key_sprint || pad_sprint_;
+    const bool sprint = key_sprint || pad_sprint_ || skill_finger_.has_value();
     const bool digital_brake = key_brake;
     const double brake_pressure = digital_brake ? 1.0 : std::max(pad_brake_, touch_brake_);
     const double gas_pressure = (key_gas || (sprint && brake_pressure == 0.0)) ? 1.0 : std::max(pad_gas_, touch_gas_);

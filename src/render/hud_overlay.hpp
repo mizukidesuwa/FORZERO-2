@@ -19,6 +19,7 @@ struct HudVertex {
     float g = 1.0f;
     float b = 1.0f;
     float a = 1.0f;
+    float u = 0.001f, v = 0.001f;
 };
 
 struct HudColor {
@@ -43,7 +44,69 @@ struct HudMapItem {
     bool active = false;
 };
 
+enum class UiAction {
+    None,
+    Menu,
+    Back,
+    Resume,
+    Routes,
+    Garage,
+    Maps,
+    Options,
+    Retry,
+    Leave,
+    Quit,
+    Camera,
+    Mute,
+    Weather,
+    Mode,
+    Detail,
+    Fullscreen,
+    Ghost,
+    Rewind,
+    Section,
+    Place,
+    Undo,
+    Start,
+    Tab,
+    Adjust,
+    Page,
+    Select,
+    Budget,
+    Reset,
+    Unpause
+};
+struct UiButton {
+    UiAction action;
+    int index;
+    float x, y, w, h; // normalized, independent of window pixel density
+    bool contains(float px, float py) const { return px >= x && py >= y && px < x + w && py < y + h; }
+};
+struct MenuEntry {
+    UiAction action;
+    std::string name, detail;
+};
+
 struct HudState {
+    bool menu_open = false;
+    bool options_open = false;
+    int focus = 0;
+    int detail = 0;
+    bool fullscreen = false;
+    float reveal = 1.f;
+    std::string weather_label;
+    std::string camera_label;
+    const MapWorldQuery* world = nullptr;
+    Vec3 position{};
+    double heading = 0.0;
+    double grade = 0.0;
+    double front_load = 0.0;
+    double grip_load = 0.0;
+    bool has_front_load = false;
+    bool touch_ui = false;
+    bool touching_stick = false;
+    double stick_x = 0, stick_y = 0;
+    const std::vector<RouteGate>* gates = nullptr;
     bool visible = true;
     std::string map_label;
     bool is_rain = false;
@@ -116,28 +179,11 @@ struct HudState {
     std::string toast_text;
 };
 
-class HudBuilder {
-public:
-    HudBuilder(int width, int height);
-
-    void add_rect(float x, float y, float w, float h, HudColor c);
-    void add_bar(float x, float y, float w, float h, float fill01, HudColor fg, HudColor bg);
-    void add_text(float x, float y, float scale, const std::string& text, HudColor c);
-    float measure_text(float scale, const std::string& text) const;
-
-    const std::vector<HudVertex>& vertices() const { return verts_; }
-
-private:
-    float inv_w_ = 1.0f / 1280.0f;
-    float inv_h_ = 1.0f / 720.0f;
-    std::vector<HudVertex> verts_;
-
-    void push_quad(float x0, float y0, float x1, float y1, HudColor c);
-};
-
+std::vector<MenuEntry> ride_menu(const HudState& s);
 std::string format_race_time(double ms);
 std::string format_delta_time(double delta_ms);
 
-std::vector<HudVertex> build_game_hud(const HudState& state, int width, int height);
+std::vector<HudVertex> build_game_hud(const HudState& state, int width, int height,
+                                      std::vector<UiButton>* buttons = nullptr);
 
 } // namespace forzero

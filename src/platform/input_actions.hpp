@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 
 #include <set>
+#include <optional>
 
 namespace forzero {
 
@@ -16,6 +17,10 @@ public:
 
     void handle_event(const SDL_Event& ev, double now_ms, int window_w, int window_h, const SimParams& params);
     void release_all();
+    void check_pad_neutral(const SimParams& params);
+    double touch_steering() const { return touch_steer_; }
+    double touch_pedal() const { return touch_gas_ - touch_brake_; }
+    bool touching_stick() const { return steering_finger_.has_value(); }
     DriveInput sample(double now_ms, int tick, const SimParams& params) const;
 
 private:
@@ -28,6 +33,8 @@ private:
     bool pad_sprint_ = false;
 
     bool touch_active_ = false;
+    std::optional<SDL_FingerID> steering_finger_, skill_finger_;
+    bool wait_for_pad_neutral_ = false;
     float touch_origin_x_ = 0.0f;
     float touch_origin_y_ = 0.0f;
     double touch_steer_ = 0.0;

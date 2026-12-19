@@ -215,6 +215,26 @@ MapWorldQuery::MapWorldQuery(
     }
 }
 
+std::vector<MapWorldQuery::RoadLine> MapWorldQuery::nearby_roads(double x, double z, double radius) const {
+    std::vector<std::size_t> ids;
+    const auto cell = [](double pos) { return static_cast<int>(std::floor(pos / kRoadCell)); };
+    for (int i = cell(x-radius); i <= cell(x+radius); ++i) {
+        for (int j = cell(z-radius); j <= cell(z+radius); ++j) {
+            if (const auto it = road_grid_.find(pack_cell(i, j)); it != road_grid_.end())
+                ids.insert(ids.end(), it->second.begin(), it->second.end());
+        }
+    }
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    std::vector<RoadLine> out;
+    out.reserve(ids.size());
+    for (auto id : ids) {
+        const auto& s = road_segments_[id];
+        out.push_back({s.x, s.z, s.x+s.dx, s.z+s.dz});
+    }
+    return out;
+}
+
 void MapWorldQuery::index_road_segment(std::size_t idx, double edge) {
     const auto& seg = road_segments_[idx];
     const double ax = seg.x;

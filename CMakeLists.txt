@@ -5,6 +5,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD_EXTENSIONS OFF)
 
+enable_testing()
+add_test(NAME ui_copy COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-ui-copy.cmake")
+
 add_library(forzero_sim STATIC
     src/core/json.cpp
     src/sim/params.cpp
@@ -25,6 +28,7 @@ add_library(forzero_sim STATIC
     src/render/radiance_grid.cpp
     src/render/tire_effects.cpp
     src/render/hud_overlay.cpp
+    src/render/ride_font.cpp
     src/world/map_manager.cpp
 )
 
@@ -134,6 +138,7 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
         src/platform/audio_engine.cpp
         src/app/app_main.cpp
     )
+    set_target_properties(forzero_app PROPERTIES OUTPUT_NAME "FORZERO 2")
     add_dependencies(forzero_app forzero_shaders)
     target_link_libraries(forzero_app PRIVATE forzero_sim SDL3::SDL3)
     if(WIN32)

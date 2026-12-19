@@ -1,4 +1,5 @@
 #include "render/gpu_renderer.hpp"
+#include "render/ride_font.hpp"
 
 #include <algorithm>
 #include <array>
@@ -942,7 +943,7 @@ void GpuRenderer::init(
     SDL_GPUShader* tone_fs             = load_shader(spv("tone.frag.spv"),             SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 4);
     SDL_GPUShader* fxaa_fs             = load_shader(spv("fxaa.frag.spv"),             SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
     SDL_GPUShader* hud_vs              = load_shader(spv("hud.vert.spv"),              SDL_GPU_SHADERSTAGE_VERTEX,   0, 0);
-    SDL_GPUShader* hud_fs              = load_shader(spv("hud.frag.spv"),              SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+    SDL_GPUShader* hud_fs              = load_shader(spv("hud.frag.spv"),              SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
 
     SDL_GPUColorTargetDescription hdr_desc{};
     hdr_desc.format = hdr_format_;
@@ -1258,7 +1259,8 @@ void GpuRenderer::init(
         ldr_alpha.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 
         SDL_GPUVertexBufferDescription hvb{0, sizeof(HudVertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
-        SDL_GPUVertexAttribute hattrs[2] = {
+        SDL_GPUVertexAttribute hattrs[3] = {
+            {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 6 * sizeof(float)},
             {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 0},
             {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 2 * sizeof(float)},
         };
@@ -1268,7 +1270,7 @@ void GpuRenderer::init(
         pi.vertex_input_state.vertex_buffer_descriptions = &hvb;
         pi.vertex_input_state.num_vertex_buffers = 1;
         pi.vertex_input_state.vertex_attributes = hattrs;
-        pi.vertex_input_state.num_vertex_attributes = 2;
+        pi.vertex_input_state.num_vertex_attributes = 3;
         pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
         pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
@@ -1875,6 +1877,15 @@ FrameGpuStats GpuRenderer::render_frame(
     FrameGpuStats stats{};
     const bool per_stage = (profile_mode == GpuProfileMode::PerStage);
     const WeatherPalette wp = get_weather_palette(weather);
+    if (hud_verts && !hud_verts->empty()) {
+        const auto& font = ride_font_sheet();
+        if (!font_tex_ || font.version != font_version_) {
+            auto* replacement = upload_r8_texture(font.side, font.side, font.mask.data());
+            if (font_tex_) SDL_ReleaseGPUTexture(device_, font_tex_);
+            font_tex_ = replacement;
+            font_version_ = font.version;
+        }
+    }
 
     int pix_w = 1280, pix_h = 720;
     SDL_GetWindowSizeInPixels(window_, &pix_w, &pix_h);
@@ -3284,6 +3295,8 @@ FrameGpuStats GpuRenderer::render_frame(
         SDL_DrawGPUPrimitives(fpass, 3, 1, 0, 0);
         if (hud_vert_count > 0 && hud_vb_) {
             SDL_BindGPUGraphicsPipeline(fpass, hud_swapchain_pipeline_);
+            SDL_GPUTextureSamplerBinding font{font_tex_, linear_sampler_};
+            SDL_BindGPUFragmentSamplers(fpass, 0, &font, 1);
             SDL_GPUBufferBinding hbb{hud_vb_, 0};
             SDL_BindGPUVertexBuffers(fpass, 0, &hbb, 1);
             SDL_DrawGPUPrimitives(fpass, hud_vert_count, 1, 0, 0);
@@ -3309,6 +3322,8 @@ FrameGpuStats GpuRenderer::render_frame(
         SDL_DrawGPUPrimitives(fpass, 3, 1, 0, 0);
         if (hud_vert_count > 0 && hud_vb_) {
             SDL_BindGPUGraphicsPipeline(fpass, hud_capture_pipeline_);
+            SDL_GPUTextureSamplerBinding font{font_tex_, linear_sampler_};
+            SDL_BindGPUFragmentSamplers(fpass, 0, &font, 1);
             SDL_GPUBufferBinding hbb{hud_vb_, 0};
             SDL_BindGPUVertexBuffers(fpass, 0, &hbb, 1);
             SDL_DrawGPUPrimitives(fpass, hud_vert_count, 1, 0, 0);
@@ -3404,6 +3419,7 @@ void GpuRenderer::shutdown() {
     rel_tex(bloom_near_); rel_tex(bloom_mid_); rel_tex(bloom_far_); rel_tex(bloom_up_mid_); rel_tex(bloom_up_near_);
     rel_tex(tone_target_); rel_tex(color_target_); rel_tex(depth_target_);
     rel_tex(far_shadow_target_); rel_tex(near_shadow_target_);
+    rel_tex(font_tex_);
     rel_tex(cloud_density_tex_); rel_tex(ground_noise_tex_); rel_tex(default_cover_tex_); rel_tex(default_zero_tex_);
     rel_tex(ground_cover_tex_); rel_tex(canopy_tex_); rel_tex(canopy_depth_);
     rel_tex(floor_tex_); rel_tex(floor_depth_); rel_tex(irradiance_tex_);

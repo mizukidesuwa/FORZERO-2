@@ -34,6 +34,8 @@ public:
     const std::string& campus() const override { return id_; }
     const std::string& map_revision() const override { return map_revision_; }
     const std::vector<MapSpawnPoint>& spawns() const { return spawns_; }
+    struct RoadLine { double x, z, end_x, end_z; };
+    std::vector<RoadLine> nearby_roads(double x, double z, double radius) const;
     const MapSpawnPoint* find_spawn(const std::string& id) const;
 
     Vec3 course_ground(const CourseParams& course, const Vec3& spawn) override;
