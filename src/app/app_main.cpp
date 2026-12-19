@@ -356,7 +356,7 @@ int run_three_maps_verify(
                 cap_path = (fs::path(capture_dir) / bmp_name).string();
             }
             const FrameGpuStats st = renderer.render_frame(
-                cam, rider, is_rain, static_cast<double>(sim_tick) * params.clock.physics_step, nullptr, cap_path, GpuProfileMode::Off);
+                cam, rider, is_rain ? WeatherKind::Rain : WeatherKind::Day, static_cast<double>(sim_tick) * params.clock.physics_step, nullptr, cap_path, GpuProfileMode::Off);
             const auto now = Clock::now();
             if (st.rendered) {
                 ++valid;
@@ -422,7 +422,7 @@ int run_three_maps_verify(
         SDL_GetWindowSizeInPixels(window, &pw, &ph);
         const double aspect = (ph > 0) ? (static_cast<double>(pw) / static_cast<double>(ph)) : (16.0 / 9.0);
         const CameraFrame& cam = camera.update_third_person(rider, *active_world, aspect, 1.0 / 60.0);
-        const FrameGpuStats first_st = renderer.render_frame(cam, rider, is_rain, 0.0, nullptr, "", GpuProfileMode::Off);
+        const FrameGpuStats first_st = renderer.render_frame(cam, rider, is_rain ? WeatherKind::Rain : WeatherKind::Day, 0.0, nullptr, "", GpuProfileMode::Off);
         const double first_frame_ms = std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
         if (!first_st.rendered) throw std::runtime_error("First frame failed to render on " + dst_id);
 
@@ -798,7 +798,7 @@ int run_p4_verify(
             ? (fs::path(capture_dir) / bmp_name).string()
             : "";
         renderer.render_frame(
-            cam, rider, is_rain, sim_t, nullptr, cap, GpuProfileMode::Off,
+            cam, rider, is_rain ? WeatherKind::Rain : WeatherKind::Day, sim_t, nullptr, cap, GpuProfileMode::Off,
             ghost.has_value() ? &(*ghost) : nullptr,
             gate_list.empty() ? nullptr : &gate_list,
             ws_mode ? -1 : tt.next_gate(),
@@ -1050,7 +1050,7 @@ int run_p5_practice_verify(
             ? (fs::path(capture_dir) / bmp_name).string()
             : "";
         renderer.render_frame(
-            cam, rider, is_rain, sim_t, nullptr, cap, GpuProfileMode::Off,
+            cam, rider, is_rain ? WeatherKind::Rain : WeatherKind::Day, sim_t, nullptr, cap, GpuProfileMode::Off,
             ghost.has_value() ? &(*ghost) : nullptr,
             pgates.empty() ? nullptr : &pgates,
             0, false, &hud);
@@ -1299,7 +1299,7 @@ int run_p5_trail_verify(
         hs.toast_text = toast;
         const auto hud = build_game_hud(hs, pix_w, pix_h);
         const std::string out_path = capture_dir.empty() ? "" : (fs::path(capture_dir) / fname).string();
-        renderer.render_frame(cam, r, is_rain, time_sec, nullptr, out_path, GpuProfileMode::Off,
+        renderer.render_frame(cam, r, is_rain ? WeatherKind::Rain : WeatherKind::Day, time_sec, nullptr, out_path, GpuProfileMode::Off,
                               ghost, gates, active_gate, false, &hud, nullptr);
     };
 
@@ -1636,7 +1636,7 @@ int run_eight_maps_verify(
                 cap_path = (fs::path(capture_dir) / cap_name).string();
             }
             const FrameGpuStats st = renderer.render_frame(
-                cam, rider, is_rain, 1.0 + f * (1.0 / 60.0), nullptr, cap_path, GpuProfileMode::Off,
+                cam, rider, is_rain ? WeatherKind::Rain : WeatherKind::Day, 1.0 + f * (1.0 / 60.0), nullptr, cap_path, GpuProfileMode::Off,
                 nullptr, nullptr, -1, false, hv.empty() ? nullptr : &hv, nullptr);
             const auto now = Clock::now();
             if (st.rendered) {
@@ -1778,9 +1778,9 @@ int run_visual_parity_verify(
             max_eye_err = std::max(max_eye_err, eye_err);
 
             // Warm up 2 frames so far shadow cache & reflection settle cleanly before BMP readback
-            renderer.render_frame(cf, sr, is_rain, kCaptureTimeSec, nullptr, "", GpuProfileMode::Off);
+            renderer.render_frame(cf, sr, is_rain ? WeatherKind::Rain : WeatherKind::Day, kCaptureTimeSec, nullptr, "", GpuProfileMode::Off);
             const std::string bmp_path = (fs::path(out_dir) / (std::string(wname) + "-" + specs[s].name + ".bmp")).string();
-            renderer.render_frame(cf, sr, is_rain, kCaptureTimeSec, nullptr, bmp_path, GpuProfileMode::Off);
+            renderer.render_frame(cf, sr, is_rain ? WeatherKind::Rain : WeatherKind::Day, kCaptureTimeSec, nullptr, bmp_path, GpuProfileMode::Off);
 
             std::cout << "[PARITY] " << wname << "-" << specs[s].name
                       << " tick=" << specs[s].tick
@@ -1948,7 +1948,7 @@ int main(int argc, char** argv) {
         SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
         if (start_fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
 
-        SDL_Window* window = SDL_CreateWindow("FORZERO-2 | Workshop / Garage / Practice / Trail (P5)", init_w, init_h, flags);
+        SDL_Window* window = SDL_CreateWindow("FORZERO 2 | Workshop / Garage / Practice / Trail (P5)", init_w, init_h, flags);
         if (!window) {
             SDL_Quit();
             throw std::runtime_error(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
@@ -2095,6 +2095,8 @@ int main(int argc, char** argv) {
         RideMode ride_mode = had_profile ? profile.ride_mode : RideMode::Standard;
         bool is_rain = (had_profile && !cli_weather_set) ? profile.is_rain : (weather_name == "rain");
         bool is_fullscreen = start_fullscreen;
+        const WeatherKind dry_weather = weather_name == "rain" ? WeatherKind::Day : parse_weather_kind(weather_name);
+        TireEffectsState tire_effects;
         bool paused = false;
         bool running = true;
 
@@ -2255,6 +2257,7 @@ int main(int argc, char** argv) {
                         }
                         const double upload_ms = renderer.replace_map_meshes(bundle->mesh, false);
                         world = std::move(bundle->world);
+                        tire_effects.reset();
                         ext_inst.visible = false;
                         time_trial.enter_free_ride();
                         practice.exit_practice();
@@ -2780,6 +2783,7 @@ int main(int argc, char** argv) {
                         const double clock_sec = static_cast<double>(sim_ticks) * params.clock.physics_step;
                         const double now_ms = static_cast<double>(sim_ticks) * params.clock.step_ms;
                         move_cyclist(rider, in, params.clock.physics_step, false, clock_sec, now_ms, weather, ride_mode, true, *world, params);
+                        tire_effects.step(params.clock.physics_step, rider, *world, is_rain);
                         ++sim_ticks;
                     }
                 } else {
@@ -2833,6 +2837,7 @@ int main(int argc, char** argv) {
                             handle_trial_event(tev);
                         }
                         accumulator -= params.clock.physics_step;
+                        tire_effects.step(params.clock.physics_step, rider, *world, is_rain);
                         ++sim_ticks;
                     }
                 }
@@ -2995,13 +3000,13 @@ int main(int argc, char** argv) {
                 ? (static_cast<double>(sim_ticks) * params.clock.physics_step)
                 : (elapsed_ms * 0.001);
             const FrameGpuStats st = renderer.render_frame(
-                cam, rider, is_rain, time_sec, ext_inst.visible ? &ext_inst : nullptr, capture_path, profile_mode,
+                cam, rider, is_rain ? WeatherKind::Rain : dry_weather, time_sec, ext_inst.visible ? &ext_inst : nullptr, capture_path, profile_mode,
                 ghost_opt.has_value() ? &(*ghost_opt) : nullptr,
                 gate_ptr,
                 active_gate_idx,
                 ws_mode,
                 hud_verts.empty() ? nullptr : &hud_verts,
-                apply_paint ? cur_paint_rgb : nullptr);
+                apply_paint ? cur_paint_rgb : nullptr, &tire_effects);
 
             if (st.rendered) {
                 ++valid_frames;
@@ -3047,7 +3052,7 @@ int main(int argc, char** argv) {
                 char title[256];
                 std::snprintf(
                     title, sizeof(title),
-                    "FORZERO-2 [%s] | %.1f km/h | %.0f FPS | 1/2/3:Map C:Gate Enter:Race Tab:Garage R:Retry H:HUD V:Audio",
+                    "FORZERO 2 [%s] | %.1f km/h | %.0f FPS | 1/2/3:Map C:Gate Enter:Race Tab:Garage R:Retry H:HUD V:Audio",
                     world->campus().c_str(),
                     rider.speed * 3.6,
                     current_fps);
@@ -3076,7 +3081,7 @@ int main(int argc, char** argv) {
             : (static_cast<double>(valid_frames) / std::max(1e-4, total_sec));
         const ProcessMemoryStats mem = query_process_memory();
 
-        std::cout << "[OK] FORZERO-2 app exited cleanly: map=" << world->campus()
+        std::cout << "[OK] FORZERO 2 app exited cleanly: map=" << world->campus()
                   << " driver=" << renderer.driver_name()
                   << " hdr=" << renderer.hdr_format_name()
                   << " shadowCache=" << (renderer.shadow_cache_enabled() ? "on" : "off")

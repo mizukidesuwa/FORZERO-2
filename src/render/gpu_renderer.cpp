@@ -2205,9 +2205,10 @@ FrameGpuStats GpuRenderer::render_frame(
                 const double dx = inst.x - cam.eye.x;
                 const double dz = inst.z - cam.eye.z;
                 const double d2 = dx * dx + dz * dz;
-                const double max_d = (inst.flag <= 1.0f) ? (kPropFadeEnd + inst.radius_placeholder_unused() * 0.0) : (inst.flag == 2.0f ? kStreetEnd : 1e6);
-                if (inst.flag <= 1.0f && d2 > (kPropFadeEnd + proto.radius * inst.scale) * (kPropFadeEnd + proto.radius * inst.scale)) continue;
-                if (inst.flag == 2.0f && d2 > (max_d + proto.radius * inst.scale) * (max_d + proto.radius * inst.scale)) continue;
+                if (inst.flag <= 1.0f || inst.flag == 2.0f) {
+                    const double reach = (inst.flag == 2.0f ? kStreetEnd : kPropFadeEnd) + proto.radius * inst.scale;
+                    if (d2 > reach * reach) continue;
+                }
                 if (proto.is_avenue && d2 >= kCanopyEndSq) continue;
                 if (!prop_intersects_frustum(cam_frustum, inst, proto.radius, proto.bottom, proto.top)) continue;
                 PropInstanceData out = inst;
