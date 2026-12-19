@@ -11,7 +11,8 @@ void draw_skin_preview(Canvas& c,const HudState& state,float x,float y,float w,f
     const bool full=h>220;
     const float pad=full?39:5;
     c.box(x,y,w,h,{.165f,.239f,.325f,1},14);
-    for(const auto& v:project_skin(skin,trail,angle,frozen?.7:clock,view==5,w-22,h-2*pad))
+    for(const auto& v:project_skin(skin,trail,angle,frozen?.7:clock,view==5,w-22,h-2*pad,
+                                   state.skin_vehicle,state.skin_grip))
         c.verts.push_back(c.point(x+11+v.x,y+pad+v.y,{v.r,v.g,v.b,v.a}));
     if(full) {
         c.text(x+18,y+26,14,trail?"摩托车坐姿":"自行车踩踏",ice,Face::Bold);

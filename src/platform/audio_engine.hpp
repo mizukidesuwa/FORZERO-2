@@ -48,6 +48,7 @@ public:
     void play_gate();
     void play_finish(bool is_new_pb);
     void play(SoundSlot slot);
+    void play_campus(bool message);
 
     void update(const Rider& rider, bool active);
     void mix(std::span<float> output, const Rider& rider, bool active);

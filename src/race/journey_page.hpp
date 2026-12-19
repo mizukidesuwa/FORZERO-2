@@ -10,6 +10,7 @@ struct JourneyRow {
 struct JourneyPage {
     std::string title, subtitle = {}, body = {};
     std::vector<JourneyRow> rows = {};
+    enum Format { Default, Dialogue, Message } format=Default;
 };
 // The renderer reports the page boundaries after wrapping at the actual font size.
 struct JourneyView {

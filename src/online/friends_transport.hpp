@@ -158,7 +158,7 @@ struct Link : Socket {
     // A single compact, validated skin spec per seat before a race.
     static constexpr size_t skin_line=131072+16, max_queue=4*skin_line+65536;
     int seat=-1;
-    bool connecting=false;
+    bool connecting=false,waiting_map=false;
     std::string rx,tx;
     Time last=Clock::now();
 
@@ -203,7 +203,7 @@ struct Link : Socket {
         return count!=0;
     }
     template<class F> bool pump(Time now,F handle) {
-        if (ms(now,last)>(seat<0 ? 8000 : 15000) || !connected()) return false;
+        if (fd==invalid || ms(now,last)>(seat<0 ? 8000 : 15000) || !connected()) return false;
         if (connecting) return true;
         char buffer[16384];
         int n=static_cast<int>(recv(fd,buffer,sizeof(buffer),0));

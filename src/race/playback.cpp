@@ -1,4 +1,6 @@
 #include "race/playback.hpp"
+#include "race/career.hpp"
+#include "online/friends_rules.hpp"
 
 #include <cmath>
 #include <filesystem>
@@ -12,6 +14,11 @@ namespace fs = std::filesystem;
 using Frame = PlaybackFrame;
 constexpr double window_ms=8000, sample_hz=15, minimum_ms=1000;
 constexpr size_t max_frames=8200;
+constexpr const char* chase_slots[]{"chase:1","chase:2","chase:3","district:1","district:2"};
+constexpr const char* chase_files[]{"chase1","chase2","chase3","district1","district2"};
+constexpr int chase_rounds=room_rules::rounds[room_rules::Chase];
+constexpr int district_rounds=room_rules::rounds[room_rules::District];
+static_assert(std::size(chase_files)==chase_rounds+district_rounds && std::size(chase_files)==std::size(chase_slots));
 
 double turn(double a,double b,double t) {
     return a+std::atan2(std::sin(b-a),std::cos(b-a))*t;
@@ -129,6 +136,7 @@ void Playback::bind(const std::string& root,const MapWorldQuery& world) {
     if (!root.empty()) {
         load(timed_,"timed");
         load(delivery_,"delivery");
+        for(size_t i=0;i<chases_.size();++i) load(chases_[i],chase_files[i]);
     }
 }
 
@@ -146,7 +154,8 @@ double Playback::clip_duration() const {
 void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
                       const TimeTrialSession& trial,const ActivitySession& event,MapWorldQuery& world,
                       const std::string& paint,WeatherKind weather,double brake,const TrafficSystem* traffic,
-                      SkinPtr skin,const RivalPose* peer,BikeStyle look,const BikeParts& parts,std::span<const RivalPose> peers) {
+                      SkinPtr skin,const RivalPose* peer,BikeStyle look,const BikeParts& parts,std::span<const RivalPose> peers,
+                      bool chasing) {
     if (active() || !(dt>0) || !std::isfinite(dt)) return;
     if (campus_!=world.campus() || revision_!=world.map_revision()) bind(trial.save_root(),world);
     auto init=[&](PlaybackRecord& out) {
@@ -184,11 +193,11 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
         }
     }
 
-    const bool delivery=event.fixed_target() &&
+    const bool delivery=!chasing && event.fixed_target() &&
         (event.phase()==ActivityPhase::Delivering || event.phase()==ActivityPhase::Delivered);
     const bool finished=delivery ? event.phase()==ActivityPhase::Delivered : trial.phase()==TrialPhase::Finished;
     const Kind kind=delivery ? Kind::Delivery :
-        (trial.phase()==TrialPhase::Racing || finished) ? Kind::Timed : Kind::None;
+        (trial.phase()==TrialPhase::Racing || finished) ? (chasing?Kind::Chase:Kind::Timed) : Kind::None;
     if (kind==Kind::None) {
         recording_=Kind::None;
         terminal_=false;
@@ -202,7 +211,9 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
         missing_={};
         last_peer_={};
         interval_=112;
-        if (delivery) {
+        if (chasing) {
+            attempt_.title=trial.active_route().name;
+        } else if (delivery) {
             attempt_.title=event.target() ? std::string(event.target()->name) : "定点闪送";
             attempt_.finish="已送达";
         } else {
@@ -272,6 +283,7 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
         }
     }
     auto& frames=attempt_.main.frames;
+    if(chasing) chase_tail_=capture(ms,r,scene,traffic_sec,brake);
     if (ms>frames.back().ms && (finished || ms-frames.back().ms>=interval_)) {
         if (frames.size()>=max_frames) {
             size_t keep=1;
@@ -300,6 +312,46 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
     }
 }
 
+// Only a settled round has an authoritative duration. Match both endpoints
+// to the room clock, using the same time scale for every visible participant.
+void Playback::finish_chase(int round,int hunter,int me,const std::array<int,4>& results,const std::string& caption) {
+    if(recording_!=Kind::Chase) return;
+    recording_=Kind::None;
+    auto rec=std::move(attempt_);
+    const bool district=!caption.empty();
+    if(round<1 || round>(district?district_rounds:chase_rounds) || hunter<0 || hunter>=int(results.size()) ||
+       me<0 || me>=int(results.size()) || results[hunter]<0 || results[me]<0 || last_ms_<=0) return;
+    const int end=results[hunter]>0?results[hunter]:room_rules::duration_ms;
+    if(end>(district?room_rules::district_limit:room_rules::duration_ms) ||
+       *std::max_element(results.begin(),results.end())!=end) return;
+    auto align=[&](PlaybackTrack& track,const Frame* tail) {
+        if(tail && !track.frames.empty() && tail->ms>track.duration()) {
+            auto f=*tail;
+            f.disconnected=jump(track.frames.back(),f);
+            track.frames.push_back(f);
+        }
+        for(auto& f:track.frames) f.ms=f.ms==last_ms_?end:f.ms/last_ms_*end;
+    };
+    align(rec.main,&chase_tail_);
+    for(size_t i=0;i<rec.peers.size();++i) {
+        auto& p=rec.peers[i];
+        align(p.track,!missing_[i] && last_peer_[i]?&*last_peer_[i]:nullptr);
+        p.name+=(p.seat==hunter?"  捉人":"  逃跑");
+    }
+    for(int t:results) if(t>0 && t<end) rec.main.splits.push_back(t);
+    auto& times=rec.main.splits;
+    std::sort(times.begin(),times.end());
+    times.erase(std::unique(times.begin(),times.end()),times.end());
+    times.push_back(end);
+    const std::string result=district?caption:me==hunter?(results[hunter]?"全部抓获":"未抓全"):
+        results[me]==room_rules::duration_ms?"逃脱":elapsed(results[me])+" 被抓";
+    rec.title="第 "+std::to_string(round)+" 轮  "+result+"  "+rec.title;
+    rec.finish="本轮结束";
+    const auto slot=round-1+(district?chase_rounds:0);
+    chases_[slot]=std::move(rec);
+    save(chases_[slot],chase_files[slot]);
+}
+
 JourneyPage Playback::menu() const {
     JourneyPage page{"骑行回放","当前地图的最近记录",warning_};
     auto add=[&](const PlaybackRecord& rec,const char* name,const std::string& id) {
@@ -319,6 +371,7 @@ JourneyPage Playback::menu() const {
     };
     add(timed_,"计时","timed");
     add(delivery_,"闪送","delivery");
+    for(size_t i=0;i<chases_.size();++i) add(chases_[i],i<chase_rounds?"捉人":"街区捉人",chase_slots[i]);
     for (size_t i=0;i<imported_.size();++i) add(imported_[i],"友人","friend:"+std::to_string(i));
     const bool ready=clip_duration()>=minimum_ms;
     page.rows.push_back({"路边回看",ready ? "最近 "+elapsed(clip_duration()) : "骑行一秒后可用","clip",ready});
@@ -342,6 +395,7 @@ bool Playback::open(const std::string& id) {
         current_=&clip_;
     } else {
         const auto* rec=id=="timed"?&timed_:id=="delivery"?&delivery_:nullptr;
+        for(size_t i=0;i<chases_.size();++i) if(id==chase_slots[i]) rec=&chases_[i];
         for(size_t i=0;i<imported_.size();++i)
             if(id=="friend:"+std::to_string(i)) { rec=&imported_[i]; break; }
         if (!rec || rec->main.frames.empty() || rec->revision!=revision_) return false;
@@ -615,7 +669,7 @@ void Playback::load(PlaybackRecord& result,const char* type) {
         require(in.peek()==std::char_traits<char>::eof());
         if (rec.peer.empty() && !rec.reference.frames.empty())
             require(rec.reference.splits.size()==rec.main.splits.size() && rec.reference.frames.front().ms==0);
-        rec.finish=std::string_view(type)=="timed" ? "已完赛":"已送达";
+        rec.finish=std::string_view(type)=="timed" ? "已完赛":std::string_view(type)=="delivery" ? "已送达":"本轮结束";
         result=std::move(rec);
     } catch (const std::exception&) {
         warning_="有一份回放无法读取，已保留原文件。";

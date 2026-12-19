@@ -154,7 +154,6 @@ JourneyPage VenueSession::page(double minute, const VenueLedger* story) const {
         if (elapsed >= phone_time) out.body = replay ? "宿舍群　23 条未读　电量 6%" : "宿舍群　7 条未读　你到哪儿了？";
         else if (elapsed > 14.08 && elapsed < 15.27) out.body = "我按了啊";
         else if (elapsed < 2) out.body = replay ? "真是最后一把。" : "就打一把。";
-        else out.body = "两台圆屏跟着拍点同时亮了起来。";
         out.rows.push_back({paused ? "继续" : "暂停", {}, "pause"});
         out.rows.push_back({"跳过演出", "结算本局", "skip"});
         out.rows.push_back({"返回骑行", "取消本局，不记账", "leave"});

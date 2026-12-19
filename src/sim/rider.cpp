@@ -1,4 +1,5 @@
 #include "sim/rider.hpp"
+#include "sim/ride_heading.hpp"
 
 #include "race/rivals.hpp"
 #include "sim/control_state.hpp"
@@ -479,7 +480,7 @@ Vec3 move_cyclist(
     rider.dynamic_load = rider.grip_load;
     rider.grip_load = grounded ? (std::abs(rider.yaw_rate) * turn_speed / turn_grip) : 0.0;
     if (grounded) rider.heading += rider.yaw_rate * dt;
-    rider.heading = wrap_angle(rider.heading);
+    rider.heading = ride_math::wrap(rider.heading);
 
     const double over_scrub = std::max(0.0, load - cp.understeer_start) * cp.over_limit_scrub;
     if (grounded && velocity > 4.2 && (rider.slip > 0.04 || over_scrub > 0.0)) {

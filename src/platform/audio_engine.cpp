@@ -160,6 +160,11 @@ void AudioEngine::play(SoundSlot slot) {
     preview_sound(slot);
 }
 
+void AudioEngine::play_campus(bool message) {
+    static const SoundClip clips[]={{campus_click(false)},{campus_click(true)}};
+    push_voice(clips[message]);
+}
+
 void AudioEngine::play_countdown(bool is_go) {
     play(is_go ? SoundSlot::Go : SoundSlot::Countdown);
 }

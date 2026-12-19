@@ -1,5 +1,7 @@
 #include "render/skin_mesh.hpp"
+#include "race/arcade.hpp"
 #include "render/skin_geometry.hpp"
+#include "render/mesh_pack.hpp"
 #include "render/trail_pose.hpp"
 
 namespace forzero {
@@ -257,5 +259,6 @@ void build_skin_mesh(RiderLimbsMesh& out,const RiderSkin& skin,const Rider& ride
     }
 }
 #include "skin_grips.inl"
+#include "arcade_cast.inl"
 #include "skin_views.inl"
 } // namespace forzero

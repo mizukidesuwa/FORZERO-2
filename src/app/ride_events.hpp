@@ -113,7 +113,14 @@ struct RideEvents {
         auto add=[&](const RivalPose& pose, const BikePaint* paint) {
             // The room also applies the shorter visibility radius for each role.
             const double range=pose.seat>=0?85.:65.;
-            if (std::hypot(pose.position.x-rider.position.x,pose.position.z-rider.position.z)>range) return;
+            const double separation=std::hypot(pose.position.x-rider.position.x,pose.position.z-rider.position.z);
+            if (separation>range) return;
+            // A district round shares a single start. Keep both recorded tracks
+            // and the original catch distance, but don't draw two riders in one
+            // place while the runner and hunter are still stationary.
+            if (separation<.2 && std::abs(pose.position.y-rider.position.y)<.2 &&
+                std::abs(pose.speed)<.01 && std::abs(rider.speed)<.01 &&
+                std::cos(pose.heading-rider.heading)>.999) return;
             auto& p=result.riders.emplace_back();
             static_cast<GhostPose&>(p)=pose;
             p.skin=pose.skin;

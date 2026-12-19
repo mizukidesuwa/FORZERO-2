@@ -36,9 +36,22 @@ PlaybackRecord archived_ride(const J& file,MapWorldQuery& world) {
                row.direction==direction && row.laps==laps &&
                (rev?rev->as_string()==row.revision:row.legacy);
     });
-    require(layout!=std::end(layouts));
     PlaybackRecord rec;
-    rec.title=name+"  "+std::string(layout->name);
+    if(layout!=std::end(layouts)) rec.title=name+"  "+std::string(layout->name);
+    else {
+        // Verify the original R1 edge sequence and full geometry, even for
+        // routes that have never been installed in the local workshop.
+        const std::string prefix="R1."+campus+".n.";
+        require(code.starts_with(prefix) && code.size()<=12288 && !times.empty() &&
+                (rev?rev->as_string()==world.map_revision():std::any_of(std::begin(layouts),std::end(layouts),
+                    [&](const auto& row){return row.legacy && row.campus==campus && row.revision==world.map_revision();})));
+        std::string fingerprint;
+        const auto route=resolve_career_route(code,world,{},&fingerprint);
+        require(route && route->id==id && fingerprint==hash && route->gates.size()==times.size() &&
+                route_variant_code(*route)==code);
+        if(variant) require(direction==(route->reversed?"reverse":"forward") && route->laps==laps);
+        rec.title=name+"  工坊路线"+(route->reversed?"  反向":"")+"  "+std::to_string(route->laps)+" 圈";
+    }
     rec.revision=world.map_revision();
     rec.finish="已完赛";
     const auto& vehicle=rider.at("vehicle").as_string();

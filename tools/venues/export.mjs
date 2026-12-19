@@ -64,29 +64,65 @@ for (const [campus, venues] of Object.entries(MAP_VENUE_SPECS)) {
 data.push('constexpr std::span<const Venue> maps[] = {', ...maps, '};');
 await output('venues_data.inc', data);
 
-// Capture each unique hit once from the original two performances. The partner
-// makes the deliberate miss so that the two cabinet displays diverge on cue.
+// Read only the authored numeric keyframes. All easing, contact tests and IK run natively.
+const js = await readFile(new URL('../../../FORZERO-6/src/data/whut-arcade.js', import.meta.url), 'utf8');
+const raw = js.match(/const takes=(\[[\s\S]*?\]);/)[1];
+const tracks = JSON.parse(raw.replace(/,\s*]/g,']'));
 const beats = [banner, 'constexpr Pad pads[] = {'];
-for (const [y,z] of arcade.pads)
-  beats.push('    {' + [z/.42, (arcade.center-y)/.42].map(v=>v.toFixed(7)+'f').join(', ') + '},');
+for (const p of arcade.pads) beats.push('    {' + p.join(', ') + '},');
 beats.push('};');
-for (const replay of [false, true]) {
-  const hits = [];
-  for (const partner of [false, true]) {
-    const seen = new Set();
-    for (let tick = 0; tick <= arcade.duration*120; ++tick) {
-      const t = tick / 120;
-      for (const {key, pad, age} of arcadePose(t, replay, partner).hits) {
-        if (seen.has(key)) continue;
-        seen.add(key);
-        hits.push({time: (t-age).toFixed(3), pad, partner});
-      }
-    }
-  }
-  beats.push('constexpr Beat ' + (replay ? 'encore' : 'opening') + '[] = {');
-  for (const {time, pad, partner} of hits.sort((a,b)=>a.time-b.time))
-    beats.push('    {' + time + ', ' + pad + ', ' + partner + '},');
+for(const [i,track] of tracks.entries()) {
+  beats.push('constexpr Frame ' + (i ? 'encore' : 'opening') + '[] = {');
+  for(const row of track) beats.push('    {' + row.join(', ') + '},');
   beats.push('};');
 }
 await output('venue_beats.inc', beats);
+const ref=[banner];
+for(const replay of [false,true]) for(const partner of [false,true]) {
+  for(let tick=0;tick<=arcade.duration*8;++tick) {
+    const t=tick/8, p=arcadePose(t,partner?!replay:replay,partner);
+    ref.push('    {' + [t,replay,partner,...p.hands.flat(),p.weight,p.dip,p.turn,p.look,p.phone,
+      p.hits.reduce((bits,h)=>bits|(1<<h.pad),0)].join(', ') + '},');
+  }
+}
+await output('../tools/arcade_reference.inc', ref);
+await exportScene(check);
 console.log(count, 'venues,', items, 'items, 2 cabinet performances', check ? 'verified' : 'exported');
+
+import { Shape } from '../../../FORZERO-6/src/core/shape.js';
+import { emitDilaCorner } from '../../../FORZERO-6/src/world/assets/whut-arcade.js';
+import { standingRider } from '../../../FORZERO-6/src/ride/models.js';
+import everyday from '../../../FORZERO-6/src/data/everyday-rider.cjs';
+import { trailRiderLimbs } from '../../../FORZERO-6/src/data/rider-skin-trail.js';
+import { mkdir } from 'node:fs/promises';
+
+async function exportScene(check) {
+  // Frozen 144x32 glyph runs for 滴蜡 DX so exports are independent of installed fonts.
+  const rows=JSON.parse(await readFile(new URL('marquee.json',import.meta.url)));
+  const sign=[];
+  for (const [i,row] of rows.entries()) for(let k=0;k<row.length;k+=2) {
+    const a=row[k],j=row[k+1];
+    sign.push([2.015+(16-i)*.0075,((j+a)/2-72)*.0083,(j-a)*.0083]);
+  }
+  const room=new Shape();
+  emitDilaCorner({sign},{scenery:room});
+  const actor=standingRider(everyday);
+  const chunks=[Buffer.from('FDX1')];
+  for(const mesh of [room,actor.torso,actor.head]) {
+    assert.ok(mesh.vertices.length%11===0 && mesh.indices.every(i=>i<mesh.vertices.length/11));
+    chunks.push(Buffer.from(new Uint32Array([mesh.vertices.length,mesh.indices.length]).buffer),
+      Buffer.from(new Float32Array(mesh.vertices).buffer),Buffer.from(new Uint32Array(mesh.indices).buffer));
+  }
+  const file=new URL('../../assets/arcade/dila.bin',import.meta.url);
+  const bytes=Buffer.concat(chunks);
+  if(check) assert.ok(bytes.equals(await readFile(file)), 'Stale ' + file);
+  else { await mkdir(new URL('.',file),{recursive:true}); await writeFile(file,bytes); }
+  const kit=[banner];
+  const v=a=>'{'+(a||[0,0,0]).join(', ')+'}';
+  for(const p of trailRiderLimbs.model.parts) {
+    const col=trailRiderLimbs.palette[p.material].slice(1).match(/../g).map(x=>parseInt(x,16)/255);
+    const role=['leftHand','rightHand','leftFoot','rightFoot'].indexOf(p.anchor);
+    kit.push('    add(' + [q(p.id),role,v(col),v(p.from),v(p.to),p.radius||0,p.radius2||0,v(p.center),v(p.size),p.roll].join(', ') + ');');
+  }
+  await output('../render/arcade_kit.inc',kit);
+}

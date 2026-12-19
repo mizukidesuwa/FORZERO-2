@@ -6,6 +6,7 @@
 #include "race/career.hpp"
 #include "race/phone.hpp"
 #include "race/venues.hpp"
+#include "race/arcade.hpp"
 #include "race/story_workshop.hpp"
 #include <filesystem>
 #include <ctime>
@@ -27,6 +28,7 @@ struct Journey {
     ActivityProgress story_progress;
     BudgetChallenges budget;
     std::string phone_file, result, last_alert;
+    bool story_map=false;
     bool writable=false, returning=false, pending_story=false, pending_dialog=false;
     double save_clock=0, free_minute=0;
     std::optional<bool> original_weather;

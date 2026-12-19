@@ -66,6 +66,12 @@ int main(int argc, char** argv) {
         AudioEngine audio;
         audio.init(false, dir.string());
         audio.set_use_custom_wavs(false);
+        for(bool message:{false,true}) {
+            audio.play_campus(message);
+            auto impact=render(audio,rider,14400,false,137);
+            require(peak(impact)>.001f && impact==campus_click(message),"Campus impact timing");
+            require(peak(render(audio,rider,2400,false))==0,"Campus impact tail");
+        }
         constexpr int lengths[] = {1152, 11520, 24000, 10800, 4800, 24000, 11760, 8640, 6336, 9120, 17040, 10800};
         static_assert(std::size(lengths) == SoundCount);
         for (int i = 0; i < SoundCount; ++i) {

@@ -18,15 +18,18 @@ public:
     bool running() const { return !task_.empty(); }
     const std::string& task() const { return task_; }
     const JsonValue& parameters() const;
-    bool step(double dt,Vec3 pos,double speed);
+    bool step(double dt,Vec3 pos,double speed,double heading=0);
     bool settle(const std::string& status,double ms=0);
     void start();
+    struct Visit { Vec3 pos; double heading,elapsed; };
+    std::optional<Visit> restore_visit(const std::function<bool(Vec3)>& safe);
     void pause();
     void resume() { screen_=Read; }
     std::string hint() const;
     int unread() const;
     std::optional<Vec3> target() const;
     std::string map() const;
+    std::optional<Vec3> preview(std::string_view id,std::string_view campus,std::string_view revision) const;
     void error(std::string message) { notice_=std::move(message); }
 private:
     enum Screen { Library, Modes, Read, Inbox, Letter, Schedule };
@@ -35,7 +38,7 @@ private:
     std::vector<std::filesystem::path> works_;
     JsonValue book_, state_;
     std::string notice_,letter_,task_;
-    double elapsed_=0, stopped_=0;
+    double elapsed_=0, stopped_=0, saved_=0;
     bool trial_=false;
     const JsonValue& current() const;
     const JsonValue& notification(const std::string& id) const;

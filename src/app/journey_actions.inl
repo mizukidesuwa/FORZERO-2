@@ -63,20 +63,29 @@ auto handle_venue = [&](VenueAction reply) {
     if (reply!=VenueAction::Stay) journey_screen(Journey::Closed);
     else journey.refresh(budget_context(),rider);
 };
-auto phone_action = [&](const std::string& command) {
+auto phone_action = [&](const std::string& command,std::string_view story_place={}) {
     auto& phone=journey.phone;
-    if (command=="map") {
+    if (command=="map" || command=="story-map") {
+        journey.story_map=command=="story-map";
+        auto point=journey.story_map ? journey.story.preview(story_place,
+                    world->campus(),world->map_revision()) : phone.preview();
+        if (journey.story_map && !point) {
+            journey.story.error("请先前往作品指定的地图。");
+            journey.refresh(budget_context(),rider);
+            return;
+        }
         journey_screen(Journey::Closed);
         events.city.open(*world,rider.position);
-        if (auto point=phone.preview()) {
+        if (point) {
             auto& city=events.city;
             double best=1e10;
             for (int i=0;i<int(city.labels.size());++i) {
                 auto& label=city.labels[i];
                 const double d=std::hypot(label.x-point->x,label.z-point->z);
-                if (label.radius>0 && d<best) { best=d; city.selected=i; }
+                if (label.radius>0 && (!journey.story_map || label.kind==CityLabel::Landmark) && d<best) { best=d; city.selected=i; }
             }
             city.center={float(point->x),float(point->z)};
+            if (journey.story_map && best>.01) { city.selected=-1; city.pin=city.center; }
             city.zoom=3;
         }
         events.map_open=true;
@@ -156,6 +165,13 @@ auto story_start = [&] {
         }
         journey_screen(Journey::Closed);
     } else if (story.task()=="visit") {
+        if (auto saved=story.restore_visit([&](Vec3 p) { return world->safe_to_ride(p.x,p.z,true,false); })) {
+            relocate_rider(rider,saved->pos,saved->heading,params);
+            rider.speed=0;
+            camera.reset();
+            practice.clear_history();
+            reset_traffic=true;
+        }
         if (prep.available) prep.load_editor(*world,rider.position);
         events.city.clear_destination();
         events.navigation.stop();
@@ -185,14 +201,27 @@ auto journey_pick = [&](int index) {
                 return;
             }
         }
-        if (id=="join") invitation=verify_friends?friends_check.clipboard:read_clipboard();
-        room.select(id,budget_context(),std::move(invitation));
+        if (id=="join" || id=="custom" || id=="import")
+            invitation=verify_friends?friends_check.clipboard:read_clipboard();
+        if (id=="maps") {
+            FriendsRoom::Maps maps;
+            for (const auto& map:catalog) maps.emplace_back(map.id,short_map_label(map.id));
+            room.show_maps(std::move(maps));
+        } else {
+            const bool cancel=room.loading_map() && id=="leave";
+            room.select(id,budget_context(),std::move(invitation));
+            if (cancel) map_loader.cancel();
+        }
         if (id=="cloak") journey_screen(Journey::Closed);
         else if (room.active() && id!="host" && id!="join") {
             journey.refresh(budget_context(),rider);
             journey.view.reveal=true;
         } else journey_screen(Journey::Room);
     } else if (journey.screen==Journey::Workshop) {
+        if(id=="place" || id.starts_with("place:")) {
+            phone_action("story-map",id);
+            return;
+        }
         auto reply=story.choose(id);
         if (reply=="start") story_start();
         else if (reply=="close") journey_screen(Journey::Closed);
@@ -245,7 +274,20 @@ auto journey_pick = [&](int index) {
 {
     auto& room=journey.friends;
     room.set_skin(journey.skins.active());
+    if (room.loading_map() && lstate!=AsyncLoadState::Loading) {
+        refresh_route_list();
+        room.map_loaded(budget_context());
+        dismiss();
+        journey_screen(Journey::Room);
+    }
+    const bool was_loading=room.loading_map();
     room.update(budget_context(),rider,time_trial);
+    if (was_loading && !room.loading_map()) map_loader.cancel();
+    if (auto target=room.begin_map_load(); !target.empty()) {
+        dismiss();
+        journey_screen(Journey::Room);
+        request_map_switch(target);
+    }
     if (auto launch=room.take_launch()) {
         if (!free_ride() || story.running() || journey.prior || launch->setup.vehicle!=active_vehicle) {
             room.leave();
@@ -259,6 +301,8 @@ auto journey_pick = [&](int index) {
         }
     }
     if (journey.online_race && !room.racing()) {
+        const auto chase=room.chase_result();
+        pb.finish_chase(chase.round,chase.hunter,chase.me,chase.results,chase.caption);
         journey.online_race=false;
         ride_mode=journey.online_prior_mode;
         end_challenge();
@@ -287,7 +331,11 @@ if (journey.pending_story && world->campus()=="whut") {
     journey_screen(Journey::Handset);
 }
 if (journey.screen==Journey::Shop && journey.venues.id()=="dila-dx") {
-    auto reply=journey.venues.tick(frame_dt,journey.minute(),journey.phone.ledger());
+    const double before=journey.venues.arcade_time();
+    const bool second=journey.venues.arcade_replay();
+    const bool hidden=(SDL_GetWindowFlags(window)&(SDL_WINDOW_MINIMIZED|SDL_WINDOW_HIDDEN))!=0;
+    auto reply=journey.venues.tick(hidden?0:frame_dt,journey.minute(),journey.phone.ledger());
+    arcade::cues(second,before,journey.venues.arcade_time(),[&](bool message){ audio.play_campus(message); });
     if (reply!=VenueAction::Stay) handle_venue(reply);
     else journey.refresh(budget_context(),rider);
 }

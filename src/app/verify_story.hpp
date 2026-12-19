@@ -34,7 +34,20 @@ struct StoryCheck : RideUiCheck {
         case 2: if (!pick("workshop")) return; break;
         case 3: if (!pick("file:0")) return; break;
         case 4: if (!pick("trial")) return; shot("01-ride-club"); break;
-        case 5: if (!pick("next")) return; break;
+        case 5:
+            expect(j.view.page.format==JourneyPage::Message);
+            if(!pick("schedule"))return;
+            shot("01a-schedule"); step=20; return;
+        case 20: if(!pick("place:breakfast"))return; shot("01b-map"); break;
+        case 21: expect(!j.open() && j.returning && j.story_map && !j.story.running()); key(SDL_SCANCODE_Y); break;
+        case 22: expect(j.screen==Journey::Workshop && !j.returning); click(nav,A::Back,true,w,h); break;
+        case 23: if(!pick("inbox"))return; break;
+        case 24: if(!pick("mail:invite"))return; shot("01c-message"); break;
+        case 25: if(!pick("place"))return; shot("01d-place"); break;
+        case 26: expect(!j.open() && j.returning && j.story_map); key(SDL_SCANCODE_Y); break;
+        case 27: expect(j.view.page.format==JourneyPage::Message); click(nav,A::Back,true,w,h); break;
+        case 28: click(nav,A::Back,true,w,h); break;
+        case 29: if(!pick("next"))return; shot("01e-reply"); step=6; return;
         case 6: if (!pick("choice:yes")) return; break;
         case 7: if (!pick("start")) return; shot("02-arrival"); break;
         case 8: if (!pick("start")) return; break;

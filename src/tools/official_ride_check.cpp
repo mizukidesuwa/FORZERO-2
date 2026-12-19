@@ -99,7 +99,7 @@ void compare(const CustomRoute& route, const JsonValue& fixture, VehicleId vehic
             i * params.clock.step_ms, params.weather_for("day"), RideMode::Standard, true, world, params);
         session.step(prev, rider, world, params.clock.step_ms);
         const double d = std::hypot(expected.x - rider.position.x, expected.y - rider.position.y, expected.z - rider.position.z);
-        if (!divergence && std::max({d, std::abs(rider.speed - speed), std::abs(rider.heading - heading)}) > 1e-9) {
+        if (!divergence && !(d <= 1e-9 && std::abs(rider.speed-speed)<=1e-9 && std::abs(rider.heading-heading)<=1e-9)) {
             std::cout << key << " first deviation at tick " << i << ", " << d << " m, "
                       << rider.speed - speed << " m/s, " << rider.heading - heading << " rad\n";
             divergence = true;
@@ -109,6 +109,7 @@ void compare(const CustomRoute& route, const JsonValue& fixture, VehicleId vehic
     if (!session.last_record()) throw std::runtime_error(key + " did not finish with the reference input");
     std::cout << key << " max position error " << worst << " m, finish delta "
               << session.last_record()->time_ms - finish << " ms\n";
+    if (different_input || divergence) throw std::runtime_error(key+" v8 ride mismatch");
 }
 
 void ride(const OfficialCourse& course, const JsonValue& fixture, VehicleId vehicle,

@@ -1,15 +1,37 @@
 // Project the same mesh for HUD and PNG. The sixth view frames the head.
 // Angles and fixed clock are from workshop-skin-preview.js.
 std::vector<SkinViewPoint> project_skin(const RiderSkin& skin,bool trail,double angle,
-                                        double t,bool face,float w,float h) {
+                                        double t,bool face,float w,float h,const MeshPack* vehicle,Vec3 grip) {
     Rider pose{};
     pose.steering=.55*std::sin(1.8*t);
     pose.pedal_phase=-t*3.6;
     pose.travel=t*.7;
-    const Vec3 pivot{.36,1.04,0};
-    const auto steer=mat4_multiply(mat4_placement(pivot,0,-.25*pose.steering),mat4_placement({-pivot.x,-pivot.y,0}));
+    auto vec=[](const float* a){return Vec3{a[0],a[1],a[2]};};
+    const auto pivot=vehicle?vec(vehicle->pivot):Vec3{.36,1.04,0};
+    const double turn=(trail?-.25:-.253)*pose.steering;
+    const auto fork=mat4_placement(pivot,0,turn);
+    const auto steer=mat4_multiply(fork,mat4_placement(pivot*(-1)));
     RiderLimbsMesh mesh;
-    build_skin_mesh(mesh,skin,pose,steer,trail);
+    build_skin_mesh(mesh,skin,pose,steer,trail,0,grip);
+    if(vehicle && !face) {
+        // The steering assembly is pivot-relative. Both wheels share one
+        // hub-relative mesh, just as in the real riding pass.
+        auto append=[&](const char* suffix,const Mat4& placement) {
+            const auto* sub=vehicle->find(std::string(trail?"trail_":"bike_")+suffix);
+            if(!sub)return;
+            const auto start=mesh.vertices.size();
+            mesh.vertices.insert(mesh.vertices.end(),sub->vertices.begin(),sub->vertices.end());
+            transform_grip(mesh,start,placement);
+            for(auto i:sub->indices) mesh.indices.push_back(unsigned(start/11)+i);
+        };
+        append("frame",mat4_placement({}));
+        if(trail) append("swing",mat4_placement({}));
+        append("steering",fork);
+        append("fork_lower",fork);
+        const double spin=-pose.travel/vehicle->tyre_radius;
+        append("wheel",mat4_placement(vec(vehicle->rear),0,0,spin));
+        append("wheel",mat4_placement(mat4_transform_point(steer,vec(vehicle->front)),0,turn,spin));
+    }
     const float co=float(std::cos(angle)),si=float(std::sin(angle));
     using Point=SkinViewPoint;
     std::vector<Point> points;
@@ -74,7 +96,7 @@ std::vector<SkinViewPoint> project_skin(const RiderSkin& skin,bool trail,double 
     return result;
 }
 
-std::vector<std::uint8_t> render_skin_sheet(const RiderSkin& skin,bool trail) {
+std::vector<std::uint8_t> render_skin_sheet(const RiderSkin& skin,bool trail,const MeshPack* vehicle,Vec3 grip) {
     constexpr int w=3*skin_tile,h=2*skin_tile;
     std::vector<std::uint8_t> image(w*h*4);
     for(int i=0;i<w*h;++i) {
@@ -82,7 +104,7 @@ std::vector<std::uint8_t> render_skin_sheet(const RiderSkin& skin,bool trail) {
     }
     for(int view=0;view<6;++view) {
         constexpr int pad=18, extent=skin_tile-2*pad;
-        const auto pts=project_skin(skin,trail,skin_angles[view],.7,view==5,extent,extent);
+        const auto pts=project_skin(skin,trail,skin_angles[view],.7,view==5,extent,extent,vehicle,grip);
         std::vector<float> depth(extent*extent,-1e6f);
         for(size_t i=0;i<pts.size();i+=3) {
             auto a=pts[i],b=pts[i+1],c=pts[i+2];

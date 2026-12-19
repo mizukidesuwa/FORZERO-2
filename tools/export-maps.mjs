@@ -1085,7 +1085,7 @@ async function exportMap(mapId, rig) {
     };
   } else if (mapId === 'shunde') {
     const bounds = { ...parkBounds };
-    const step = 2.0;
+    const step = .5; // match the half-metre v8 grade probes on authored hills
     const cols = Math.ceil((bounds.maxX - bounds.minX) / step);
     const rows = Math.ceil((bounds.maxZ - bounds.minZ) / step);
     const heights = new Array((cols + 1) * (rows + 1));
@@ -1179,7 +1179,7 @@ async function exportMap(mapId, rig) {
     crossValidateAndLogStarter(mapId, worldData, prov, courses, 0.25);
   } else if (mapId === 'shunde2') {
     const bounds = { ...park2Bounds };
-    const step = 2.0;
+    const step = .5; // match the half-metre v8 grade probes on authored hills
     const cols = Math.ceil((bounds.maxX - bounds.minX) / step);
     const rows = Math.ceil((bounds.maxZ - bounds.minZ) / step);
     const heights = new Array((cols + 1) * (rows + 1));
@@ -1407,6 +1407,15 @@ async function exportMap(mapId, rig) {
     throw new Error(`Unsupported map id: ${mapId}`);
   }
 
+  if (process.argv.includes('--world-only')) {
+    const path = join(outDir, 'world.fzwq');
+    const temp = path + '.' + process.pid + '.tmp';
+    const world = encodeFzwqV1(worldData);
+    await writeFile(temp, world.buf);
+    await rename(temp, path);
+    console.log('[OK]', mapId, 'world only, bytes:', world.buf.length);
+    return;
+  }
   const coverMeta = prov?.groundCover;
   let cover = null;
   let coverStats = 'none';

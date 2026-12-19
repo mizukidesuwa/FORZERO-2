@@ -63,7 +63,8 @@ public:
                 const TimeTrialSession& trial, const ActivitySession& event, MapWorldQuery& world,
                 const std::string& paint="classic", WeatherKind weather={}, double brake_pitch=0,
                 const TrafficSystem* traffic=nullptr,SkinPtr skin={},const RivalPose* peer=nullptr,
-                BikeStyle look={},const BikeParts& parts={},std::span<const RivalPose> peers={});
+                BikeStyle look={},const BikeParts& parts={},std::span<const RivalPose> peers={},bool chasing=false);
+    void finish_chase(int round,int hunter,int me,const std::array<int,4>& results,const std::string& caption={});
     void clear_clip();
     JourneyPage menu() const;
     bool open(const std::string& id);
@@ -100,11 +101,13 @@ public:
     std::optional<double> gap_ms() const;
     const PlaybackRecord& data() const { return *current_; }
 private:
-    enum class Kind { None, Timed, Delivery };
+    enum class Kind { None, Timed, Delivery, Chase };
     std::string root_, campus_, revision_, warning_;
     std::deque<PlaybackFrame> ring_;
     double clip_clock_=0, due_=0;
     PlaybackRecord clip_, timed_, delivery_, attempt_;
+    std::array<PlaybackRecord,5> chases_;
+    PlaybackFrame chase_tail_{};
     std::vector<PlaybackRecord> imported_;
     Kind recording_=Kind::None;
     double last_ms_=0, interval_=112;

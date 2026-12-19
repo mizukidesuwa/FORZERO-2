@@ -1,10 +1,12 @@
 #pragma once
 
 #include <memory>
+#include <vector>
 
 namespace forzero {
 
 struct RideAudioTargets;
+std::vector<float> campus_click(bool message);
 
 class RideSynth {
 public:

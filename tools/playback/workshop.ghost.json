@@ -1,0 +1,16 @@
+{
+  "format":"litchi-ghost",
+  "version":1,
+  "course":{
+    "campus":"bloomsbury","id":"network-bade2328","mapRevision":"bloomsbury-p6",
+    "layout":"228c2287","seed":null,"variant":{"direction":"reverse","laps":1},
+    "routeCode":"R1.bloomsbury.n.bloomsbury-network-v1.reverse.1.e1332r~1"
+  },
+  "rider":{"name":"工坊样本","vehicle":"bike","paint":"classic"},
+  "run":{
+    "time":18000,
+    "splits":[500,18000],
+    "samples":[[0,667.3,0.041,510,-2.195,9.7,0,0],[500,664.49,0.041,506.13,-2.195,9.7,4.8,0],
+               [9000,616.1,0.041,438.94,-2.195,9.7,87.6,0],[18000,564.78,0.041,367.79,-2.195,9.7,175.3,0]]
+  }
+}

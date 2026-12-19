@@ -39,6 +39,32 @@ struct Client {
 
 void rules() {
     using namespace room_rules;
+    for (const auto& scene:districts) {
+        auto root=std::string("assets/maps/")+scene.map+"/";
+        MapWorldQuery city(root+"world.fzwq");
+        auto courses=load_official_courses(city,root+"official.json");
+        check(district_scene(city.campus(),city.map_revision())==&scene &&
+              find_official_course(courses,scene.course,false,1),"district catalog revision");
+        for (int i:{0,1}) {
+            DistrictRound r;
+            auto& a=scene.zones[i];
+            auto& b=scene.zones[i+2];
+            check(!r.sample(scene,b.x,b.z,1) && !r.sample(scene,a.x,a.z,-1) &&
+                  r.sample(scene,a.x,a.z,1000) && r.trigger==i && !r.sample(scene,a.x,a.z,2000) &&
+                  !r.sample(scene,b.x,b.z,district_limit) && r.sample(scene,b.x,b.z,district_limit-1) &&
+                  r.exit==i+2,"district zone order");
+        }
+    }
+    State duel;
+    duel.format=District;
+    duel.players[0].here=duel.players[3].here=true;
+    duel.begin_round();
+    check(duel.hunter==0 && duel.district.runner==3 && !duel.settle(84999) &&
+          duel.settle(85000) && duel.district.winner==0,"hunter wins on timeout");
+    duel.begin_round();
+    check(duel.hunter==3 && duel.district.runner==0,"duel rotation");
+    duel.players[0].result=-1;
+    check(duel.settle(15000) && duel.phase==Done && duel.score(0)==duel.score(3),"retirement and split result");
     GhostMotion m{1};
     std::istringstream legacy("");
     check(read_motion(legacy,m) && m.lean==0 && m.pedal==0,"legacy pose defaults");
@@ -102,6 +128,52 @@ void run() {
         for (auto& a:c) std::cerr<<a.room.page(ctx).body<<"\n";
         throw std::runtime_error(why);
     };
+    // Exercise the same async handshake as the game, supplying a second real map.
+    {
+        MapWorldQuery other("assets/maps/whut/world.fzwq");
+        const auto local=load_official_courses(other,"assets/maps/whut/official.json");
+        BudgetContext away{other,local,&local.front().route,VehicleId::Bike,{},false,0};
+        auto& g=c[1].room;
+        host.select("host",ctx);
+        auto switch_map=[&](const BudgetContext& h,const BudgetContext& v,const std::string& map) {
+            auto until=Clock::now()+2500ms;
+            while (Clock::now()<until) {
+                host.update(h,c[0].rider,c[0].trial);
+                g.update(v,c[1].rider,c[1].trial);
+                if (g.begin_map_load()==map) return;
+                std::this_thread::sleep_for(2ms);
+            }
+            throw std::runtime_error("map request "+map);
+        };
+        g.select("join",away,host.invite());
+        switch_map(ctx,away,"bloomsbury");
+        check(g.loading_map() && !g.accept_map(other) && g.accept_map(world),"validate before upload");
+        g.map_loaded(away);
+        check(!g.active(),"cancel map transfer");
+        spin([&]{return host.hud().find("1 人")!=std::string::npos;},"release failed map slot");
+        g.select("join",away,host.invite());
+        switch_map(ctx,away,"bloomsbury");
+        g.map_loaded(ctx);
+        spin([&]{return c[1].enabled(ctx,"ready");},"join from other map");
+        host.select("ready",owner);
+        g.select("ready",ctx);
+        spin([&]{return c[0].enabled(ctx,"start");},"map ready");
+        host.show_maps({{"whut","武理"}});
+        host.select("map:whut",ctx);
+        check(host.begin_map_load()=="whut" && host.accept_map(other),"host map selection");
+        host.map_loaded(away);
+        switch_map(away,ctx,"whut");
+        g.map_loaded(away);
+        for (int i=0;i<100 && !c[1].enabled(away,"ready");++i) {
+            host.update(away,c[0].rider,c[0].trial);
+            g.update(away,c[1].rider,c[1].trial);
+            std::this_thread::sleep_for(2ms);
+        }
+        check(c[1].enabled(away,"ready") && !c[0].enabled(away,"start") &&
+              g.page(away).subtitle.find(away.selected->name)!=std::string::npos,"map swap invalidates readiness");
+        g.leave();
+        host.leave();
+    }
     host.select("host",ctx);
     auto invitation=host.invite();
     check(invitation.starts_with("FZ2-1 127.0.0.1:"),"default listener must be loopback");
@@ -127,7 +199,15 @@ void run() {
 
     ctx.selected=&bedford;
     owner.selected=&bedford;
-    host.select("route",ctx);
+    host.select("import",ctx,bedford.route_code+"\r\n");
+    host.select("custom",ctx,"0");
+    spin([&]{return c[2].room.cap()==0 && !c[0].enabled(owner,"ready") && c[1].enabled(ctx,"ready");},"zero budget");
+    for (auto invalid:{"-1","20-3","1-","20a","2147483648","1-2-3",""}) {
+        host.select("custom",ctx,invalid);
+        check(host.cap()==0,"invalid custom budget discarded");
+    }
+    host.select("custom",ctx,"2147483647");
+    spin([&]{return c[1].room.cap()==2147483647;},"custom maximum");
     host.select("format",ctx);
     host.select("weather",ctx);
     host.select("collision",ctx);
@@ -198,6 +278,11 @@ void run() {
             }
             return true;
         },"pose relay");
+        const int seat=c[1].room.seat();
+        c[1].room.reconnect();
+        spin([&]{return c[1].room.reconnecting() && host.page(owner).body.find("重连中")!=std::string::npos;},"keep lost seat");
+        spin([&]{return !c[1].room.reconnecting() && host.poses().size()==3 && c[1].room.poses().size()==3;},"restore live race");
+        check(c[1].room.seat()==seat && !c[1].room.take_launch() && c[1].room.racing(),"resume without new launch");
         c[3].room.retire();
         spin([&]{return Clock::now()>=started+5050ms;},"countdown",6000);
         check(c[1].room.collision(),"collision rule");
@@ -212,6 +297,7 @@ void run() {
             return true;
         },"guest to guest impulse");
         check(host.take_contacts().empty(),"impulses are private");
+        c[2].room.reconnect(); // A finish reached in the gap must be submitted exactly once.
         for (int i=0;i<3;++i) c[i].finish(world,1000+std::min(i,1)*100);
         spin([&]{
             for (int i=0;i<4;++i) if (c[i].room.racing()) return false;
@@ -276,6 +362,18 @@ void run() {
         }
         check(c[0].trial.active_route().route_code==c[1].trial.active_route().route_code,"shared route draw");
     };
+    connect(room_rules::Single);
+    host.select("custom",ctx,"0-0");
+    spin([&]{return guest.page(ctx).body.find("随机 ¥0 至 0")!=std::string::npos;},"custom random budget");
+    prepare();
+    spin([&]{return guest.cap()==0 && host.cap()==0;},"zero random amount");
+    guest.select("ready",ctx);
+    host.select("ready",ctx);
+    launch_both();
+    host.retire(); guest.retire();
+    spin([&]{return !host.racing() && !guest.racing();},"custom settle");
+    host.leave();
+    spin([&]{return !guest.active();},"close custom");
     connect(room_rules::Blind);
     host.select("random",ctx);
     spin([&]{return guest.page(ctx).body.find("随机")!=std::string::npos;},"random budget");
@@ -296,6 +394,33 @@ void run() {
     }
     host.leave();
     spin([&]{return !guest.active();},"close blind");
+    connect(room_rules::District);
+    c[2].room.select("join",ctx,host.invite());
+    spin([&]{return !c[2].room.active();},"district third rider rejected");
+    check(c[2].room.page(ctx).body.find("两人")!=std::string::npos,"duel capacity");
+    prepare();
+    launch_both();
+    auto& d=*room_rules::district_scene(world.campus(),world.map_revision());
+    auto& runner=c[1].rider;
+    check(host.chasing() && host.locked() && !guest.locked() && runner.position.x==d.x &&
+          runner.position.z==d.z && !host.collision() && host.cap()<0,"district spawn and rules");
+    auto enter=[&](int i) { runner.position={d.zones[i].x,0,d.zones[i].z}; };
+    enter(2);
+    spin([&]{return c[0].room.hud().find("再等 3 秒")!=std::string::npos;},"district countdown",6500);
+    check(guest.radar().size()==2 && guest.hud().find("经过")!=std::string::npos,"exit requires trigger");
+    enter(1);
+    spin([&]{return host.radar().size()==1 && guest.hud().find("撤离")!=std::string::npos;},"district clue");
+    enter(3);
+    spin([&]{return !host.racing() && !guest.racing();},"district exit");
+    check(guest.chase_result().caption.find(d.zones[3].name)!=std::string::npos &&
+          host.page(ctx).body.find("1 胜  1 分")!=std::string::npos,"district escape score");
+    prepare(); launch_both();
+    check(guest.locked() && !host.locked(),"duel rotate over TCP");
+    guest.retire();
+    spin([&]{return !host.racing() && !guest.racing();},"district retirement");
+    check(guest.page(ctx).title=="比赛结束" && guest.page(ctx).body.find("冠军")!=guest.page(ctx).body.rfind("冠军"),"duel tie");
+    host.leave();
+    spin([&]{return !guest.active();},"close district");
     connect(room_rules::Chase);
     prepare();
     auto started=Clock::now();
@@ -329,7 +454,7 @@ void run() {
 int main() {
     try {
         run();
-        std::cout<<"[PASS] four TCP riders, reverse course, builds, skins, pose and impulse relay, tie, DNF, BO3, rematch, blind, tuning, chase, cloak, exit\n";
+        std::cout<<"[PASS] four TCP riders, cross-map join and switch, race reconnect, custom budgets, reverse course, builds, skins, pose and impulse relay, tie, DNF, BO3, rematch, blind, tuning, chase, cloak, six district scenes, escape, role swap, exit\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr<<"[FAIL] "<<e.what()<<'\n';

@@ -13,11 +13,11 @@ struct FriendsCheck : RideUiCheck {
     bool host=false;
     std::string clipboard;
     int step=-4, drawn_budget=0;
-    bool saw_peer=false,chase=false;
-    void advance(const RideNavigation& nav,const Journey& j,const TimeTrialSession& trial,
+    bool saw_peer=false,chase=false,district=false,custom=false,saw_loading=false,saw_outage=false;
+    void advance(const RideNavigation& nav,Journey& j,const TimeTrialSession& trial,
                  int w,int h,const std::string& dir,double ms) {
         using A=UiAction;
-        const auto& room=j.friends;
+        auto& room=j.friends;
         const auto role=std::string(host?"host":"guest");
         const auto base=std::filesystem::path(dir);
         auto expect=[&](bool ok) {
@@ -53,9 +53,15 @@ struct FriendsCheck : RideUiCheck {
         };
         capture.clear();
         expect(!dir.empty() && ms<120000);
+        if (room.loading_map()) {
+            saw_loading=true;
+            return;
+        }
         switch (step) {
         case -4: {
-            chase=read("scenario.txt")=="chase";
+            district=read("scenario.txt")=="district";
+            chase=district || read("scenario.txt")=="chase";
+            custom=read("scenario.txt")=="custom";
             if (host) { step=0; return; }
             SDL_Event event{};
             event.type=SDL_EVENT_KEY_DOWN;
@@ -85,11 +91,12 @@ struct FriendsCheck : RideUiCheck {
             break;
         case 2:
             expect(room.active());
-            if (host && chase && j.view.page.subtitle.find("多人捉人")==std::string::npos) {
+            if (host && chase && j.view.page.subtitle.find(district?"街区捉人":"多人捉人")==std::string::npos) {
                 pick("format");
                 return;
             }
-            if (host && !chase && !pick("random")) return;
+            if (host && custom) clipboard="371-419";
+            if (host && !chase && !pick(custom?"custom":"random")) return;
             break;
         case 3:
             expect(room.active());
@@ -102,6 +109,7 @@ struct FriendsCheck : RideUiCheck {
                 write("invite.txt");
             }
             if (!pick("ready")) return;
+            if (!host && read("cross-map.txt")=="whut") expect(saw_loading);
             shot("02-ready");
             break;
         case 5:
@@ -113,6 +121,7 @@ struct FriendsCheck : RideUiCheck {
             if (chase) break;
             if (!j.view.page.title.starts_with("限时改车")) return;
             drawn_budget=room.cap();
+            if (custom) expect(drawn_budget>=371 && drawn_budget<=419);
             expect(drawn_budget>=300 && drawn_budget<=700 &&
                    j.view.page.title.find("预算 ¥"+std::to_string(drawn_budget))!=std::string::npos);
             if (!pick("garage")) return;
@@ -139,7 +148,14 @@ struct FriendsCheck : RideUiCheck {
             return;
         case 7:
             expect(room.active());
-            if (!room.racing() || room.poses().empty()) return;
+            if (!room.racing() || (!district && room.poses().empty())) return;
+            if (district) {
+                expect(room.chasing() && room.locked()==host && trial.phase()==TrialPhase::Countdown &&
+                       trial.isolated() && trial.active_route().route_code.starts_with("R1.bloomsbury.f."));
+                shot("03-district");
+                step=50;
+                return;
+            }
             expect(trial.phase()==TrialPhase::Countdown && trial.isolated() && !trial.team() &&
                    trial.active_route().route_code.starts_with("R1.bloomsbury.n."));
             if (host) expect(room.poses().front().skin && room.poses().front().skin->id=="sunset");
@@ -159,7 +175,21 @@ struct FriendsCheck : RideUiCheck {
             if (std::abs(room.poses().front().motion.pedal)<.001) return;
             saw_peer=true;
             shot("04-race");
+            if (!host && custom) {
+                room.reconnect();
+                step=40;
+                return;
+            }
             break;
+        case 40:
+            expect(room.active() && room.racing() && trial.phase()==TrialPhase::Racing);
+            if (room.reconnecting()) { saw_outage=true; return; }
+            if (room.poses().empty()) return;
+            expect(saw_outage && room.seat()==1 && trial.elapsed_ms()>1500);
+            std::cout<<"[guest] resumed same seat and race after socket loss\n";
+            shot("04-resumed");
+            step=9;
+            return;
         case 9:
             expect(room.active() && saw_peer);
             if (room.racing()) return;
@@ -253,12 +283,49 @@ struct FriendsCheck : RideUiCheck {
             shot("06-caught");
             std::cout<<"["<<role<<"] "<<j.view.page.body<<'\n';
             break;
+        case 50:
+            expect(room.chasing());
+            if (trial.elapsed_ms()<500) return;
+            expect(room.locked()==host && (host?room.radar().empty():room.radar().size()==2));
+            shot("04-district-start");
+            break;
+        case 51:
+            expect(room.active());
+            if (room.racing()) return;
+            expect(j.screen==Journey::Room && j.view.page.title=="本轮成绩" &&
+                   j.view.page.body.find("1 胜  1 分")!=std::string::npos &&
+                   j.view.page.body.find("抓获跑者")!=std::string::npos);
+            shot("05-district-done");
+            std::cout<<"["<<role<<"] "<<j.view.page.body<<'\n';
+            step=24;
+            return;
         case 24:
             if (host) {
                 if (read("guest-complete.txt")!=clipboard) return;
             } else write("guest-complete.txt");
+            if (!pick("leave")) return;
+            break;
+        case 25:
+            expect(!room.active());
+            key(SDL_SCANCODE_F4);
+            break;
+        case 26: key(SDL_SCANCODE_F2); break;
+        case 27:
+            if (!pick(district?"district:1":"chase:1")) return;
+            break;
+        case 28:
+            expect(j.playback.active() && j.playback.data().peers.size()==1 &&
+                   j.playback.duration_ms()>=(district?4000:6000) && j.playback.duration_ms()<=(district?85000:120000));
+            click(nav,A::PlaybackSeek,true,w,h);
+            key(SDL_SCANCODE_TAB);
+            shot("07-chase-replay");
+            break;
+        case 29:
+            expect(j.playback.switched() && j.playback.opponents().size()==1 &&
+                   j.playback.peer_name().find(host?"逃跑":"捉人")!=std::string::npos);
             passed=true;
-            std::cout<<"[PASS] "<<role<<" chase head start, cloak, near visibility and capture\n";
+            std::cout<<"[PASS] "<<role<<(district?" district head start, capture and replay ":" chase head start, cloak, near visibility, capture and replay ")
+                     <<j.playback.duration_ms()<<" ms\n";
             break;
         }
         ++step;

@@ -10,6 +10,14 @@ import { coursesByCampus } from '../../../FORZERO-6/src/world/scene-builder.js';
 import { resolveRouteRef } from '../../../FORZERO-6/src/world/route-resolver.js';
 import { makeNetworkCourse, networkForCampus } from '../../../FORZERO-6/src/world/seed-courses.js';
 const rows=[];
+const workshop=JSON.parse(await readFile(new URL('workshop.ghost.json',import.meta.url),'utf8'));
+for(const [direction,layout] of [['reverse',workshop.course.layout],['forward','1df22863']]){
+  const code=workshop.course.routeCode.replace('.reverse.','.'+direction+'.');
+  const {event}=resolveRouteRef(code,{networkFor:networkForCampus,makeNetworkCourse});
+  assert.equal(event.id,workshop.course.id);
+  assert.equal(courseLayoutFingerprint(event),layout);
+  assert.equal(event.gates.length,workshop.run.splits.length);
+}
 for (const {id, mapRevision} of mapDefinitions()) {
   for (const kind of ['official','designed']) {
     const path=new URL('../../assets/maps/'+id+'/'+kind+'.json',import.meta.url);
@@ -30,4 +38,4 @@ const data=rows.map(row=>'{'+row.map(value=>JSON.stringify(value)).join(',')+'},
 const out=new URL('../../src/race/playback_layouts.inc',import.meta.url);
 if (process.argv.includes('--check')) assert.equal(await readFile(out,'utf8'),data);
 else await writeFile(out,data);
-console.log('Verified',rows.length,'course layouts');
+console.log('Verified',rows.length,'course layouts and two workshop directions');

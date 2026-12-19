@@ -1,5 +1,6 @@
 #include "race/skin.hpp"
 #include "render/skin_mesh.hpp"
+#include "render/mesh_pack.hpp"
 #include "core/json.hpp"
 #include <iostream>
 #include <fstream>
@@ -46,8 +47,35 @@ void pose_checks(const RiderSkin& skin) {
         }
     }
 }
+void feedback_checks() {
+    // Source values from createRideFeedback(true) on consecutive render frames.
+    Rider r;
+    r.speed=8;r.surface_kind="gravel";r.contact_impulse=.72;r.roughness=.9;r.crash_time=.3;
+    GripFeedback f;
+    f.update(r,1./60);
+    check(std::abs(f.vibration-.0052254645625754775)<1e-14 && std::abs(f.compression-.0154512)<1e-14,
+          "gravel pulse and edge compression");
+    r.crash_time=0;r.has_terrain_contact=true;r.terrain_contact.front=false;
+    r.terrain_contact.rear_surface="gravel";r.roughness=.2;r.landing_impulse=.81;
+    f.update(r,1./90);
+    check(std::abs(f.vibration+.000438861392054981)<1e-14 && std::abs(f.compression-.02997)<1e-14,
+          "airborne front and landing");
+    r.has_suspension=true;r.suspension.front.travel=.052;
+    f.update(r,1./90);
+    check(std::abs(f.compression-.037)<1e-14,"suspension response");
+    CameraFrame cam;
+    cam.back={-1,0,0};cam.up={0,1,0};cam.right={0,0,1};
+    cam.tan_half_fov_x=1;cam.tan_half_fov_y=.56;
+    RiderLimbsMesh mesh;
+    auto a=build_grip_mesh(mesh,nullptr,r,cam,{.43,1.052,.238},.03);
+    const auto before=mesh.vertices;
+    auto b=build_grip_mesh(mesh,nullptr,r,cam,{.43,1.052,.238},.03,{},nullptr,f);
+    check(std::abs((b.m[13]-a.m[13])-(f.compression*.64+f.vibration*.4))<1e-7 &&
+          mesh.vertices!=before,"impact heave and forearm flex");
+}
 }
 int main(int argc,char** argv) try {
+    feedback_checks();
     if(argc==2) {
         std::ifstream in(fs::path(reinterpret_cast<const char8_t*>(argv[1])),std::ios::binary);
         auto s=parse_skin(std::string(std::istreambuf_iterator<char>(in),{}));
@@ -100,7 +128,19 @@ int main(int argc,char** argv) try {
     for(int i=0;i<6;++i)ui.select("angle");
     check(!ui.frozen() && ui.angle()==-1,"resume turntable");
     for(bool trail:{false,true}){
-        auto image=render_skin_sheet(*original,trail);
+        const auto pack=load_mesh_pack(trail?"assets/vehicles/trail.fzmesh":"assets/maps/bloomsbury/scene.fzmesh");
+        const auto prefix=std::string(trail?"trail_":"bike_");
+        const auto view=project_skin(*original,trail,skin_angles[1],.7,false,200,180,&pack);
+        size_t expected=3*(original->triangles+(trail?0:184));
+        for(auto suffix:{"frame","steering","fork_lower","wheel","wheel","swing"}) {
+            if(!trail && std::string_view(suffix)=="swing")continue;
+            auto piece=pack.find(prefix+suffix);
+            check(piece && !piece->indices.empty(),"missing vehicle mesh "+prefix+suffix);
+            expected+=piece->indices.size();
+        }
+        check(view.size()==expected,"vehicle and both wheels, no stock rider");
+        for(auto v:view)check(v.x>=-.001 && v.x<=200.001 && v.y>=-.001 && v.y<=180.001,"cropped vehicle");
+        auto image=render_skin_sheet(*original,trail,&pack);
         for(int tile=0;tile<6;++tile) {
             int pixels=0;
             for(int y=0;y<skin_tile;y++)for(int x=0;x<skin_tile;x++) {

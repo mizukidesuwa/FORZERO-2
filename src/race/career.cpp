@@ -516,10 +516,12 @@ bool career_route_available(const std::string& code,const std::string& campus,co
 }
 
 std::optional<CustomRoute> resolve_career_route(const std::string& code,MapWorldQuery& world,
-                                                const std::vector<OfficialCourse>& courses) {
+                                                const std::vector<OfficialCourse>& courses,std::string* layout) {
     try {
         BudgetContext ctx{world,courses,nullptr,VehicleId::Bike,{},false,0};
-        return resolve(ctx,reference(code,world.map_revision())).route;
+        auto result=resolve(ctx,reference(code,world.map_revision()));
+        if(layout) *layout=std::move(result.layout);
+        return std::move(result.route);
     } catch (const std::exception&) { return std::nullopt; }
 }
 

@@ -131,7 +131,9 @@ public:
         PresentModeChoice present_mode = PresentModeChoice::Vsync,
         bool enable_shadow_cache = false, const SignPack* signs = nullptr, const PropPack* roadside = nullptr);
     void load_traffic_pack(const MeshPack& pack);
+    void set_arcade(const VenueSession* session);
     void set_rider_skin(SkinPtr skin) { rider_skin_ = std::move(skin); }
+    void update_grips(const Rider& rider,double dt) { grip_feedback_.update(rider,dt); }
     void set_first_person(bool enabled,BikeStyle style={}) { first_person_=enabled; grip_style_=style; }
     void shutdown();
 
@@ -342,8 +344,15 @@ private:
 
     RiderLimbsBuilder limbs_builder_;
     SkinPtr rider_skin_;
+    SDL_GPUGraphicsPipeline* arcade_pipeline_ = nullptr;
+    GpuSubmesh arcade_room_;
+    RiderLimbsMesh arcade_torso_, arcade_head_, arcade_cast_;
+    double arcade_time_ = -1;
+    bool arcade_second_ = false;
+    void draw_arcade(SDL_GPUCommandBuffer* cmd);
     RiderLimbsMesh skin_mesh_;
     RiderLimbsMesh grip_mesh_;
+    GripFeedback grip_feedback_;
     bool first_person_=false;
     BikeStyle grip_style_{};
     RiderLimbsBuilder ghost_limbs_builder_;

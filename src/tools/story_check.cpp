@@ -25,7 +25,7 @@ string pick(StoryWorkshop& story, const string& id) {
 }
 
 struct Library {
-    fs::path root = fs::path("build") / ("test-story-" +
+    fs::path root = fs::temp_directory_path() / ("test-story-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     Library() {
         fs::create_directories(root / "stories");
@@ -69,25 +69,39 @@ void journey() {
     StoryWorkshop run;
     lib.open(run);
     check(run.unread() > 0 && run.hint().find("07:30") != string::npos, "initial mail or schedule");
+    check(run.page().format==JourneyPage::Message,"instant message presentation");
     pick(run,"schedule");
+    check(run.preview("place:breakfast","whut","whut-1").has_value() &&
+          !run.preview("place:breakfast","whut","whut-2") &&
+          !run.preview("place:breakfast","yuehai","whut-1"), "map ownership");
     check(run.page().body.find("智苑食堂") != string::npos && run.back(), "schedule landmark");
     pick(run,"inbox");
     pick(run,"mail:invite");
+    check(run.preview("place","whut","whut-1").has_value(), "letter place");
     check(offered(run,"reply:pass") && run.back() && run.back(), "unanswered invitation");
     to_visit(run);
     auto dest = run.target();
     check(dest.has_value(), "visit location");
     check(!run.step(.64,*dest,0) && !run.step(.1,*dest,1.16), "speed gate");
     check(!run.step(.5,*dest,0), "stopped time reset");
+    auto bridge=*dest;
+    bridge.y+=10.01;
+    check(!run.step(4.0,bridge,0,1.23) && lib.progress().at("visit").at("heading").as_number()==1.23,
+          "three-dimensional arrival and four-second checkpoint");
     int before = lib.progress().at("count").as_int();
     run.pause();
     lib.open(run);
     check(!run.running() && lib.progress().at("node").as_string() == "visit", "restart visit");
     start(run,"visit");
     check(lib.progress().at("count").as_int() > before, "stale attempt id");
+    check(!run.restore_visit([](Vec3){return false;}),"unsafe visit restore");
+    auto restored=run.restore_visit([](Vec3){return true;});
+    check(restored && restored->pos.y==bridge.y && restored->heading==1.23 &&
+          std::abs(restored->elapsed-5.24)<1e-9,"visit did not resume");
     auto far = *dest;
     far.x += 10.01;
     check(!run.step(1,far,0) && !run.step(.64,*dest,1.15) && run.step(.02,*dest,0), "arrival hold");
+    check(lib.progress().at("timeMs").as_int()==6900 && lib.progress().at("visit").is_null(),"visit lifetime");
     check(run.parameters().at("budget").as_int() == 400, "budget");
     start(run,"time-trial");
     check(run.settle("completed",60000), "inclusive limit");

@@ -1,4 +1,6 @@
 #include "render/gpu_renderer.hpp"
+#include "race/venues.hpp"
+#include "race/arcade.hpp"
 #include "render/gate_mesh.hpp"
 #include "render/ride_font.hpp"
 #include "render/ride_transform.hpp"
@@ -871,6 +873,8 @@ void GpuRenderer::init(
     SDL_GPUShader* bloom_up_fs         = load_shader(spv("bloom_up.frag.spv"),         SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 2);
     SDL_GPUShader* tone_fs             = load_shader(spv("tone.frag.spv"),             SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 4);
     SDL_GPUShader* fxaa_fs             = load_shader(spv("fxaa.frag.spv"),             SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+    auto* arcade_vs = load_shader(spv("arcade.vert.spv"), SDL_GPU_SHADERSTAGE_VERTEX, 1, 0);
+    auto* arcade_fs = load_shader(spv("arcade.frag.spv"), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
     SDL_GPUShader* hud_vs              = load_shader(spv("hud.vert.spv"),              SDL_GPU_SHADERSTAGE_VERTEX,   0, 0);
     SDL_GPUShader* hud_fs              = load_shader(spv("hud.frag.spv"),              SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
 
@@ -1056,6 +1060,16 @@ void GpuRenderer::init(
         world_cull_pipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &pi);
         pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         world_nocull_pipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &pi);
+
+        auto stage=pi;
+        stage.vertex_shader=arcade_vs;
+        stage.fragment_shader=arcade_fs;
+        stage.vertex_input_state.num_vertex_attributes=3;
+        stage.target_info.color_target_descriptions=&ldr_desc;
+        arcade_pipeline_=SDL_CreateGPUGraphicsPipeline(device_,&stage);
+        SDL_ReleaseGPUShader(device_,arcade_vs);
+        SDL_ReleaseGPUShader(device_,arcade_fs);
+        if(!arcade_pipeline_)throw std::runtime_error(std::string("Arcade pipeline: ")+SDL_GetError());
 
         pi.target_info.color_target_descriptions = &hdr_alpha_desc;
         pi.depth_stencil_state.enable_depth_write = false;
@@ -1818,6 +1832,8 @@ void GpuRenderer::ensure_dyn_vertex_buffer(
     }
 }
 
+#include "render/arcade_pass.inl"
+
 void GpuRenderer::ensure_hud_buffers(std::uint32_t v_bytes) {
     ensure_dyn_vertex_buffer(hud_vb_, hud_tb_, hud_vb_cap_, hud_tb_cap_, v_bytes, 512u * 1024u);
 }
@@ -1875,6 +1891,30 @@ FrameGpuStats GpuRenderer::render_frame(
 
     ensure_targets(sw_w, sw_h);
 
+    // HUD upload
+    std::uint32_t hud_vert_count = 0;
+    if (hud_verts != nullptr && !hud_verts->empty()) {
+        const std::uint32_t hvb = static_cast<std::uint32_t>(hud_verts->size() * sizeof(HudVertex));
+        hud_vert_count = static_cast<std::uint32_t>(hud_verts->size());
+        ensure_hud_buffers(hvb);
+        void* mapped = SDL_MapGPUTransferBuffer(device_, hud_tb_, true);
+        std::memcpy(mapped, hud_verts->data(), hvb);
+        SDL_UnmapGPUTransferBuffer(device_, hud_tb_);
+        SDL_GPUCommandBuffer* c = per_stage ? SDL_AcquireGPUCommandBuffer(device_) : cmd;
+        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(c);
+        SDL_GPUTransferBufferLocation sv{hud_tb_, 0};
+        SDL_GPUBufferRegion dv{hud_vb_, 0, hvb};
+        SDL_UploadToGPUBuffer(copy, &sv, &dv, true);
+        SDL_EndGPUCopyPass(copy);
+        if (per_stage) submit_and_wait_ms(c);
+    }
+
+    // The arcade owns the full frame. Share the depth buffer and the final FXAA/HUD pass.
+    if (arcade_time_>=0) {
+        auto* c = per_stage ? SDL_AcquireGPUCommandBuffer(device_) : cmd;
+        draw_arcade(c);
+        if (per_stage) stats.scene_pre_wet_ms=submit_and_wait_ms(c);
+    } else {
     // Bike/rider pose
     const bool rider_is_trail = (rider.vehicle == VehicleId::Trail && has_trail_pack_);
     const Mat4 root = ride_transform(rider, rider_is_trail);
@@ -1941,7 +1981,7 @@ FrameGpuStats GpuRenderer::render_frame(
     const bool grips=first_person_ && !(street && street->hide_player);
     Mat4 grip_model;
     if(grips) grip_model=build_grip_mesh(grip_mesh_,custom?rider_skin_.get():nullptr,rider,cam,
-                                        bike_grip_,brake_pitch,grip_style_,bike_paint_rgb);
+                                        bike_grip_,brake_pitch,grip_style_,bike_paint_rgb,grip_feedback_);
     {
         const std::uint32_t body_v=std::uint32_t(limbs.vertices.size()*sizeof(float));
         const std::uint32_t body_i=std::uint32_t(limbs.indices.size()*sizeof(std::uint32_t));
@@ -2087,24 +2127,6 @@ FrameGpuStats GpuRenderer::render_frame(
             SDL_EndGPUCopyPass(copy);
             if (per_stage) submit_and_wait_ms(c);
         }
-    }
-
-    // HUD upload
-    std::uint32_t hud_vert_count = 0;
-    if (hud_verts != nullptr && !hud_verts->empty()) {
-        const std::uint32_t hvb = static_cast<std::uint32_t>(hud_verts->size() * sizeof(HudVertex));
-        hud_vert_count = static_cast<std::uint32_t>(hud_verts->size());
-        ensure_hud_buffers(hvb);
-        void* mapped = SDL_MapGPUTransferBuffer(device_, hud_tb_, true);
-        std::memcpy(mapped, hud_verts->data(), hvb);
-        SDL_UnmapGPUTransferBuffer(device_, hud_tb_);
-        SDL_GPUCommandBuffer* c = per_stage ? SDL_AcquireGPUCommandBuffer(device_) : cmd;
-        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(c);
-        SDL_GPUTransferBufferLocation sv{hud_tb_, 0};
-        SDL_GPUBufferRegion dv{hud_vb_, 0, hvb};
-        SDL_UploadToGPUBuffer(copy, &sv, &dv, true);
-        SDL_EndGPUCopyPass(copy);
-        if (per_stage) submit_and_wait_ms(c);
     }
 
     // Tire tracks, tire particles, wake lines upload
@@ -3348,6 +3370,7 @@ FrameGpuStats GpuRenderer::render_frame(
     }
 
     // -------------------------------------------------------------------------
+    } // End outdoor frame
     // Pass 4b: FXAA + HUD directly into swapchain (or color_target_ on BMP capture)
     // -------------------------------------------------------------------------
     if (per_stage) {
@@ -3488,6 +3511,8 @@ void GpuRenderer::shutdown() {
     auto rel_smp = [&](SDL_GPUSampler*& s) { if (s) { SDL_ReleaseGPUSampler(device_, s); s = nullptr; } };
     auto rel_pip = [&](SDL_GPUGraphicsPipeline*& p) { if (p) { SDL_ReleaseGPUGraphicsPipeline(device_, p); p = nullptr; } };
 
+    rel_buf(arcade_room_.vertex_buffer); rel_buf(arcade_room_.index_buffer);
+    rel_pip(arcade_pipeline_);
     rel_buf(limb_vb_); rel_buf(limb_ib_); rel_tb(limb_tb_);
     for (auto& b:peers_) { rel_buf(b.vb); rel_buf(b.ib); rel_tb(b.tb); b={}; }
     rel_buf(ghost_limb_vb_); rel_buf(ghost_limb_ib_); rel_tb(ghost_limb_tb_);

@@ -7,13 +7,28 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace forzero {
 
+// A local workshop entry retains its original forward, one-lap R1 code.
+// An invitation or recording identifies the direction and laps actually ridden.
+inline std::string route_variant_code(const CustomRoute& selected) {
+    auto code=selected.route_code;
+    if(!selected.official && code.find(".n.")!=std::string::npos) {
+        constexpr std::string_view base=".forward.1.";
+        const auto pos=code.find(base);
+        if(pos!=std::string::npos)
+            code.replace(pos,base.size(),std::string(selected.reversed?".reverse.":".forward.")+
+                         std::to_string(selected.laps)+".");
+    }
+    return code;
+}
+
 bool career_route_available(const std::string& code, const std::string& campus, const std::string& revision);
 std::optional<CustomRoute> resolve_career_route(const std::string& code, MapWorldQuery& world,
-                                                const std::vector<OfficialCourse>& courses);
+                                                const std::vector<OfficialCourse>& courses, std::string* layout=nullptr);
 
 struct BudgetContext {
     MapWorldQuery& world;

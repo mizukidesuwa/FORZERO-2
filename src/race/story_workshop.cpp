@@ -150,6 +150,9 @@ JourneyPage StoryWorkshop::page() const {
     p.subtitle+=(trial_?"    试演":"    正式游玩");
     auto append=[&](const std::string& text){ if (!p.body.empty()) p.body+="\n"; p.body+=text; };
     auto thread=[&](const J& m){return val(item(book_,"conversations",val(m,"conversation")),"title");};
+    auto location=[&](const J& message) {
+        if (message.has("place")) row("查看地点","place",label(message.at("place")));
+    };
     if (screen_==Inbox) {
         p.title="消息";
         for (const auto& m:list(state_,"mail"))
@@ -158,6 +161,7 @@ JourneyPage StoryWorkshop::page() const {
         const auto& m=notification(letter_);
         const auto& record=item(state_,"mail",letter_);
         p.title=thread(m);
+        p.format=JourneyPage::Message;
         append(val(m,"text"));
         if (m.has("place")) append(label(m.at("place")));
         if (val(record,"status")=="pending" && !running()) {
@@ -166,12 +170,23 @@ JourneyPage StoryWorkshop::page() const {
                 row(val(o,"text"),(letter_.starts_with("node:")?"choice:":"reply:")+val(o,"optionId"));
         } else if (val(record,"status")=="expired") append("邀约已过期");
         else if (record.has("reply")) append("你回复了“"+val(record,"reply")+"”");
+        location(m);
     } else if (screen_==Schedule) {
         p.title="日程";
-        for (const auto& e:list(book_,"schedule")) append(val(e,"time")+"  "+val(e,"title")+"　"+label(e.at("place")));
+        for (const auto& e:list(book_,"schedule")) {
+            append(val(e,"time")+"  "+val(e,"title")+"　"+label(e.at("place")));
+            row("查看"+label(e.at("place")),"place:"+val(e),val(e,"time")+"  "+val(e,"title"));
+        }
     } else {
         const auto& n=current();
-        p.title=val(n,"presentation")=="phone"?thread(n):n.string_or("speaker","剧情工坊");
+        const auto format=val(n,"presentation");
+        if (format=="phone") {
+            p.title=thread(n);
+            p.format=JourneyPage::Message;
+        } else {
+            p.title=n.string_or("speaker","剧情工坊");
+            if (format=="dialogue") p.format=JourneyPage::Dialogue;
+        }
         if (n.has("text")) append(val(n,"text"));
         if (n.has("place")) append(label(n.at("place")));
         if (val(n,"type")=="end") {
@@ -187,6 +202,7 @@ JourneyPage StoryWorkshop::page() const {
             if (running()) { row("继续骑行","ride"); row("放弃这次任务","cancel"); }
             else row(a=="travel"?"前往地图":a=="visit"?"骑到目的地":a=="courier"?"开始定点闪送":"开始计时","start");
         }
+        location(n);
         if (!list(state_,"mail").empty()) row("消息","inbox",std::to_string(unread())+" 条未读");
         if (!list(book_,"schedule").empty()) row("日程","schedule");
         row("保存后离开","exit");
@@ -224,6 +240,18 @@ std::string StoryWorkshop::choose(const std::string& id) {
             save();
         } else if (playing()) {
             if (id=="exit") { pause(); return "close"; }
+            if (id=="next" || id.starts_with("choice:")) {
+                const auto& n=current();
+                if (screen_==Letter && letter_!="node:"+val(n)) return "";
+                if (val(n,"presentation")=="phone") {
+                    for(auto& m:prop(state_,"mail").arr_val) if(val(m)=="node:"+val(n)) {
+                        m.set("read",J::make_bool(true));
+                        m.set("status",J::make_string("accepted"));
+                        for(auto& o:list(n,"options"))
+                            if (id=="choice:"+val(o,"optionId")) m.set("reply",o.at("text"));
+                    }
+                }
+            }
             if (id=="ride") return "close";
             if (id=="start") return "start";
             if (id=="cancel") { settle("cancelled"); return ""; }
@@ -275,12 +303,36 @@ const J& StoryWorkshop::parameters() const { return current().at("parameters"); 
 void StoryWorkshop::start() {
     if (!playing() || running() || val(current(),"type")!="activity") return;
     task_=val(current(),"action");
-    elapsed_=stopped_=0;
+    elapsed_=stopped_=saved_=0;
     const auto count=state_.number_or("count",0)+1;
     state_.set("count",J::make_number(count));
     save();
 }
+std::optional<StoryWorkshop::Visit> StoryWorkshop::restore_visit(const std::function<bool(Vec3)>& safe) {
+    const auto* row=state_.find("visit");
+    if (task_!="visit" || !row || !row->is_object() || val(*row,"node")!=val(current()))return {};
+    for(const char* key:{"x","y","z","heading","elapsed"})
+        if(!row->has(key) || !row->at(key).is_number() || !std::isfinite(row->at(key).as_number()))return {};
+    Visit v{{row->at("x").as_number(),row->at("y").as_number(),row->at("z").as_number()},
+             row->at("heading").as_number(),row->at("elapsed").as_number()};
+    if(v.elapsed<0 || std::abs(v.pos.y)>5000 || !safe(v.pos))return {};
+    elapsed_=saved_=v.elapsed;
+    return v;
+}
 std::string StoryWorkshop::map() const { return val(parameters(),"mapId"); }
+std::optional<Vec3> StoryWorkshop::preview(std::string_view id,std::string_view campus,std::string_view revision) const {
+    if (!playing()) return {};
+    const J* row=nullptr;
+    if (screen_==Schedule && id.starts_with("place:")) {
+        for(const auto& e:list(book_,"schedule")) if(val(e)==id.substr(6)) row=&e;
+    } else if (id=="place" && screen_==Letter) row=&notification(letter_);
+    else if (id=="place" && screen_==Read) row=&current();
+    if(!row || !row->has("place"))return {};
+    const auto& address=row->at("place");
+    if(val(address,"mapId")!=campus || val(address,"mapRevision")!=revision)return {};
+    if(auto site=place(address))return Vec3{site->x,site->y,site->z};
+    return {};
+}
 std::optional<Vec3> StoryWorkshop::target() const {
     if (task_!="visit") return {};
     if (auto site=place(parameters())) return Vec3{site->x,site->y,site->z};
@@ -295,7 +347,7 @@ std::string StoryWorkshop::hint() const {
     }
     return {};
 }
-bool StoryWorkshop::step(double dt,Vec3 pos,double speed) {
+bool StoryWorkshop::step(double dt,Vec3 pos,double speed,double heading) {
     if (!playing()) return false;
     if (!list(state_,"mail").empty()) {
         state_.set("clock",J::make_number(state_.number_or("clock",0)+dt));
@@ -304,8 +356,13 @@ bool StoryWorkshop::step(double dt,Vec3 pos,double speed) {
     if (!running()) return false;
     elapsed_+=dt;
     if (auto point=target()) {
-        stopped_=std::hypot(pos.x-point->x,pos.z-point->z)<=10 && std::abs(speed)<=1.15 ? stopped_+dt : 0;
-        if (stopped_>=.65) return settle("completed",elapsed_*1000);
+        const bool inside=std::hypot(pos.x-point->x,pos.y-point->y,pos.z-point->z)<=10;
+        stopped_=inside && std::abs(speed)<=1.15 ? stopped_+dt : 0;
+        if (stopped_>=.65) return settle("completed",std::round(elapsed_*1000));
+        state_.set("visit",J::make_object({{"node",current().at("id")},{"x",J::make_number(pos.x)},
+            {"y",J::make_number(pos.y)},{"z",J::make_number(pos.z)},{"heading",J::make_number(heading)},
+            {"elapsed",J::make_number(elapsed_)}}));
+        if (elapsed_-saved_>=4) { save(); saved_=elapsed_; }
     }
     return false;
 }
@@ -322,6 +379,7 @@ bool StoryWorkshop::settle(const std::string& status,double ms) {
                     : val(parameters(),fact.c_str())==val(b,"equals")))) { next=val(b,"next"); break; }
         }
     }
+    if (task_=="visit") state_.set("visit",J{});
     state_.set("last",J::make_string(std::to_string(state_.at("count").as_int())));
     state_.set("result",J::make_string(status));
     state_.set("timeMs",J::make_number(ms));

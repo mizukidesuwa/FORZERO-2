@@ -66,14 +66,18 @@ struct SkinCheck : RideUiCheck {
         case 10: check(!j.open()&&skin);key(SDL_SCANCODE_W,true);start=ms;shot("03-ride");break;
         case 11: if(ms<start+900)return; shot("04-pedal");break;
         case 12: key(SDL_SCANCODE_W);key(SDL_SCANCODE_V);shot("04-grips");break;
-        case 13: open();break;
-        case 14: if(!pick("default"))return;break;
-        case 15: check(!skin);if(!pick("wear:sunset"))return;break;
-        case 16: check(!skin&&candidate);if(!pick("apply"))return;break;
-        case 17: check(skin&&skin->id=="sunset");if(!pick("delete"))return;break;
-        case 18: check(skin&&skin->id=="sunset");if(!pick("delete"))return;break;
-        case 19: check(!skin&&!candidate);click(nav,A::JourneyClose,true,w,h);shot("05-default");break;
-        case 20:
+        case 13: key(SDL_SCANCODE_S,true);start=ms;break;
+        case 14:
+            if(ms<start+180)return;
+            shot("04-braking");key(SDL_SCANCODE_S);break;
+        case 15: open();break;
+        case 16: if(!pick("default"))return;break;
+        case 17: check(!skin);if(!pick("wear:sunset"))return;break;
+        case 18: check(!skin&&candidate);if(!pick("apply"))return;break;
+        case 19: check(skin&&skin->id=="sunset");if(!pick("delete"))return;break;
+        case 20: check(skin&&skin->id=="sunset");if(!pick("delete"))return;break;
+        case 21: check(!skin&&!candidate);click(nav,A::JourneyClose,true,w,h);shot("05-default");break;
+        case 22:
             check(!j.open()&&!skin);
             std::cout<<"[PASS] SDL QSS 2 angles, freeze, sheet, cancel, file drop, wear, export, first-person ride, switch and confirmed removal\n";
             passed=true;break;

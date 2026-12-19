@@ -8,9 +8,10 @@ namespace forzero {
 // Only the initial free-ride location is staged. All subsequent transitions
 // use SDL keys or the hit regions of the last frame, including pagination.
 struct PhoneCheck : RideUiCheck {
+    bool arcade=false;
     int step=0;
     std::string item;
-    double meters=0;
+    double meters=0,freeze=0;
     void advance(const RideNavigation& nav,const Journey& j,const RideEvents& e,const Rider& r,
                  int w,int h,const std::string& dir,double ms) {
         using A=UiAction;
@@ -36,6 +37,44 @@ struct PhoneCheck : RideUiCheck {
             return true;
         };
         capture.clear();
+        if (arcade) {
+            expect(ms<65000);
+            const auto t=j.venues.arcade_time();
+            const auto count=j.venues.count("whut");
+            switch(step) {
+            case 0: key(SDL_SCANCODE_E); shot("01-opening"); break;
+            case 1:
+                expect(j.screen==Journey::Shop && j.venues.id()=="dila-dx" && !j.venues.arcade_replay());
+                if(t<3.27)return;
+                pick("pause"); freeze=t; shot("02-pause"); break;
+            case 2: expect(t==freeze && count==0); break;
+            case 3: expect(t==freeze); pick("pause"); break;
+            case 4: if(t<6.44)return; shot("03-overhead"); break;
+            case 5: if(t<11.18)return; shot("04-reverse"); break;
+            case 6: if(t<14.2)return; expect(!page.body.empty()); shot("05-miss"); break;
+            case 7: if(t<17.7)return; expect(page.body.find("7 ")!=std::string::npos); shot("06-phone"); break;
+            case 8: if(t<20.5)return; shot("07-exit"); break;
+            case 9:
+                if(j.open())return;
+                expect(count==1);
+                key(SDL_SCANCODE_E); shot("08-replay"); break;
+            case 10: expect(j.venues.arcade_replay()); pick("leave"); break;
+            case 11: expect(!j.open() && count==1); key(SDL_SCANCODE_E); break;
+            case 12:
+                expect(j.venues.arcade_replay());
+                if(t<2.5)return;
+                shot("09-encore"); break;
+            case 13: pick("skip"); break;
+            case 14: expect(!j.open() && count==2); key(SDL_SCANCODE_I); break;
+            case 15: if(!pick("venues"))return; shot("10-ledger"); break;
+            case 16:
+                expect(count==2 && page.subtitle.find("8")!=std::string::npos);
+                passed=true;
+                std::cout<<"[PASS] SDL arcade, both cuts, pause, miss, dorm chat, cancellation and two purchases\n";
+            }
+            ++step;
+            return;
+        }
         expect(ms<45000);
         switch (step) {
         case 0:
@@ -116,9 +155,29 @@ struct PhoneCheck : RideUiCheck {
         case 25: if (!pick("start")) return; shot("14-riding"); break;
         case 26:
             expect(!j.open() && j.phone.active() && j.phone.unread()==1 && j.phone.target() && j.venues.count("whut")==1);
+            key(SDL_SCANCODE_I); break;
+        case 27: if(!pick("schedule"))return; break;
+        case 28: if(!pick("trip:sleep"))return; break;
+        case 29: if(!pick("yes"))return; shot("15-recap"); break;
+        case 30: expect(j.phone.minute()==1380); if(!pick("resume"))return; break;
+        case 31: expect(!j.open() && j.phone.minute()==1380); key(SDL_SCANCODE_I); break;
+        case 32: if(!pick("schedule"))return; shot("16-night"); break;
+        case 33: if(!pick("trip:sleep"))return; break;
+        case 34: if(!pick("next"))return; break;
+        case 35: expect(!j.open() && j.phone.minute()<480); key(SDL_SCANCODE_I); break;
+        case 36: if(!pick("schedule"))return; shot("17-tomorrow"); break;
+        case 37: {
+            Phone reloaded;
+            expect(reloaded.load(j.phone_file));
+            reloaded.open(true);
+            reloaded.page("whut",0,0);
+            expect(reloaded.select("start")=="start" && reloaded.minute()==j.phone.minute());
+            reloaded.open();
+            expect(reloaded.page("whut",0,0).subtitle==page.subtitle && reloaded.ledger()->purchases.empty());
             passed=true;
-            std::cout<<"[PASS] SDL phone venues, ledger, map return, WHUT Day, reply, schedule, ride and saved journal\n";
+            std::cout<<"[PASS] SDL phone, recap, same-night ride, next day restore, venues, ledger, map return, WHUT Day, reply, schedule, ride and saved journal\n";
             break;
+        }
         }
         ++step;
     }

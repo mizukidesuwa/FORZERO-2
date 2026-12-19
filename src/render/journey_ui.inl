@@ -20,13 +20,16 @@ std::vector<std::string_view> letter_lines(std::string_view text, float width, f
 void draw_journey(Canvas& c,const HudState& s) {
     auto& view=*s.journey;
     const auto& page=view.page;
+    if (s.arcade) { draw_arcade(c,view,*s.arcade); return; }
     const bool preview=s.skin_page && s.skin_preview;
     const float side=preview&&c.w>760?std::min(c.w-540,400.f):0;
-    const float w=std::min(c.w-20,510.f), h=std::min(c.h-24,748.f);
-    const float x=(c.w-w+side)/2, y=(c.h-h)/2, l=x+20, inner=w-40;
-    c.rect(0,0,c.w,c.h,{.01f,.025f,.05f,.52f});
+    const bool scene=page.format==JourneyPage::Dialogue;
+    const bool chat=page.format==JourneyPage::Message;
+    const float w=std::min(c.w-20,scene?820.f:510.f), h=std::min(c.h-24,scene?405.f:748.f);
+    const float x=(c.w-w+side)/2, y=scene?c.h-h-12:(c.h-h)/2, l=x+20, inner=w-40;
+    if (!scene) c.rect(0,0,c.w,c.h,{.01f,.025f,.05f,.52f});
     c.box(x,y,w,h,ink,21);
-    c.box(x+w/2-28,y+9,56,4,hair,2);
+    if (!scene) c.box(x+w/2-28,y+9,56,4,hair,2);
     c.chevron(l+7,y+43,-1,ice);
     c.hit(Action::Back,0,x,y+16,54,56);
     c.text(l+30,y+52,25,page.title,white,Face::Bold,0,inner-94);
@@ -39,14 +42,13 @@ void draw_journey(Canvas& c,const HudState& s) {
     if (above>20) draw_skin_preview(c,s,l,y+112,inner,above-8);
     const float top=y+115+above, bottom=y+h-70;
     float at=top;
-    if (s.arcade) { draw_arcade(c,*s.arcade,l,at,inner,110); at+=120; }
     struct Block { int sheet, row; float top, height; std::vector<std::string_view> lines; };
     std::vector<Block> blocks;
     int sheet=0;
     auto space=[&](float height) {
-        if (at+height>bottom) { ++sheet; at=top+(s.arcade?120:0); }
+        if (at+height>bottom) { ++sheet; at=top; }
     };
-    for (auto line:letter_lines(page.body,inner-4,17,Face::Body)) {
+    for (auto line:letter_lines(page.body,inner-(chat?40:4),17,Face::Body)) {
         space(26);
         blocks.push_back({sheet,-1,at,26,{line}});
         at+=26;
@@ -57,7 +59,8 @@ void draw_journey(Canvas& c,const HudState& s) {
         const auto& row=page.rows[i];
         auto lines=letter_lines(row.title,inner-47,17,Face::Bold);
         // Very long imported replies stay readable; only the last part is selectable.
-        while (lines.size()>10) {
+        const auto max_lines=std::max(1,std::min(10,int((bottom-top-44)/22)));
+        while (int(lines.size())>max_lines) {
             space(25);
             blocks.push_back({sheet,-1,at,25,{lines.front()}});
             lines.erase(lines.begin());
@@ -73,9 +76,14 @@ void draw_journey(Canvas& c,const HudState& s) {
     view.sheet=std::clamp(view.sheet,0,sheet);
     if (view.reveal && view.focus>=0 && view.focus<int(view.sheets.size())) view.sheet=view.sheets[view.focus];
     view.reveal=false;
+    if (chat) {
+        float end=top;
+        for (const auto& b:blocks) if (b.sheet==view.sheet && b.row<0) end=b.top+b.height;
+        if (end>top) c.box(l,top-6,inner-8,end-top+10,{.06f,.23f,.27f,1},12);
+    }
     for (const auto& b:blocks) {
         if (b.sheet!=view.sheet) continue;
-        if (b.row<0) { c.text(l+2,b.top+18,17,b.lines.front(),white); continue; }
+        if (b.row<0) { c.text(l+(chat?14:2),b.top+18,17,b.lines.front(),white); continue; }
         const auto& row=page.rows[b.row];
         const bool focus=view.focus==b.row && row.enabled;
         c.box(l,b.top,inner,b.height,focus?blue:Color{.088f,.135f,.202f,1},9);

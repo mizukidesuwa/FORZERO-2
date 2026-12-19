@@ -1115,15 +1115,21 @@ std::optional<std::string> MapWorldQuery::detail_at(double x, double z, const st
 double MapWorldQuery::rider_grade(const Vec3& pos, double heading) {
     const double a = std::cos(heading) * 0.5;
     const double b = std::sin(heading) * 0.5;
-    if (terrain_interp_ == 1u && deck_grid_.empty() && tunnels_.empty()) {
-        const double dx = std::cos(heading);
-        const double dz = std::sin(heading);
-        return (ride_elevation_inside(pos.x + dx, pos.z + dz) - ride_elevation_inside(pos.x - dx, pos.z - dz)) * 0.5;
-    }
+    // FORZERO-6 providers choose the sampling span, independently of how
+    // heights are stored. Both parks and Yuehai use a one-metre span.
     const auto deck = flyover_at(pos.x, pos.z);
+    if (id_=="bloomsbury" || id_=="gdut" || id_=="whut" || id_=="zzu") {
+        const double dx=a*2, dz=b*2;
+        // campusGeometry.tolerance in src/data/campus-survey.js
+        if (deck && pos.y>=*deck-.35)
+            return (flyover_at(pos.x+dx,pos.z+dz).value_or(*deck) -
+                    flyover_at(pos.x-dx,pos.z-dz).value_or(*deck))*.5;
+        return (ride_elevation_inside(pos.x+dx,pos.z+dz) - ride_elevation_inside(pos.x-dx,pos.z-dz))*.5;
+    }
     if (deck.has_value() && std::abs(*deck - pos.y) <= clearance_.deck_tolerance) {
-        return flyover_at(pos.x + a, pos.z + b).value_or(*deck) -
-               flyover_at(pos.x - a, pos.z - b).value_or(*deck);
+        const double edge=id_=="yuehai"?pos.y:*deck;
+        return flyover_at(pos.x + a, pos.z + b).value_or(edge) -
+               flyover_at(pos.x - a, pos.z - b).value_or(edge);
     }
     return ride_elevation_inside(pos.x + a, pos.z + b) - ride_elevation_inside(pos.x - a, pos.z - b);
 }

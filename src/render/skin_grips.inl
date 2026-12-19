@@ -80,9 +80,26 @@ void grip_arm(RiderLimbsMesh& out,const RiderSkin* skin,double side,const Mat4& 
 }
 }
 
+// ride-feedback.js createRideFeedback(true), ride-controls.js rideFeedback.
+// Advance once per presentation frame, independent of first-person visibility.
+void GripFeedback::update(const Rider& r,double dt) {
+    const auto& c=r.terrain_contact;
+    const bool center=r.surface_kind=="gravel";
+    auto gravel=[&](bool down,const auto& material) {
+        return r.has_terrain_contact ? down && (material ? *material=="gravel" : center) : center;
+    };
+    const double share=.5*(gravel(c.front,c.front_surface)+gravel(c.rear,c.rear_surface));
+    const double roughness=std::max(share,r.roughness)*clamp(std::abs(r.speed)/10,0.,1.);
+    amplitude=mix(amplitude,roughness*.007,1-std::exp(-8*dt));
+    phase=std::fmod(phase+dt*21*(2*kPi),2*kPi);
+    const double travel=r.has_suspension?r.suspension.front.travel:0;
+    compression=.037*std::max({clamp(r.landing_impulse,0.,1.),r.contact_impulse*.58,clamp(travel/.037,0.,1.)});
+    vibration=std::sin(phase)*(amplitude+(r.crash_time?r.contact_impulse*.008:0.));
+}
+
 Mat4 build_grip_mesh(RiderLimbsMesh& out,const RiderSkin* skin,const Rider& r,
                      const CameraFrame& cam,const Vec3& grip,double brake_pitch,
-                     const BikeStyle& style,const float* paint) {
+                     const BikeStyle& style,const float* paint,const GripFeedback& feedback) {
     out.vertices.clear(); out.indices.clear();
     const bool trail=r.vehicle==VehicleId::Trail;
     const double width=trail?.316:grip.z;
@@ -146,7 +163,7 @@ Mat4 build_grip_mesh(RiderLimbsMesh& out,const RiderSkin* skin,const Rider& r,
         transform_grip(out,lever,mat4_placement({0,0,z},0,side*r.brake*.29));
         const double twist=trail && side>0?-r.throttle*.33:0;
         const auto hand=mat4_placement({0,0,z},0,0,twist);
-        const auto bend=mat4_placement(palm,0,0,-brake_pitch*4.5+stroke*.72-twist);
+        const auto bend=mat4_placement(palm,0,0,-brake_pitch*4.5+feedback.compression*3+stroke*.72-twist);
         grip_arm(out,skin,side,hand,mat4_multiply(hand,mat4_multiply(bend,mat4_placement(palm*(-1)))));
     }
     transform_grip(out,hub,mat4_placement({},0,-r.steering*.27));
@@ -157,7 +174,8 @@ Mat4 build_grip_mesh(RiderLimbsMesh& out,const RiderSkin* skin,const Rider& r,
         basis.m[i]=float(p.x);basis.m[i+1]=float(p.y);basis.m[i+2]=float(p.z);
     };
     column(0,cam.back*(-scale));column(4,cam.up*scale);column(8,cam.right*scale);column(12,cam.eye);
-    const double heave=-brake_pitch*.48-stroke*.26+r.tuck*.016-r.stand*.018+r.front_lift*.12;
+    const double heave=feedback.compression*.64-brake_pitch*.48-stroke*.26+r.tuck*.016-r.stand*.018+
+                       r.front_lift*.12+feedback.vibration*.4;
     const double roll=clamp(r.lean*.17+r.chair_roll*.26,-.12,.12);
     double y=(portrait?-.174:-.247)*cam.tan_half_fov_y/.56;
     return mat4_multiply(basis,mat4_placement({.67/scale,y/scale+heave,0},roll));

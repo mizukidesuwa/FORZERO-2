@@ -1521,7 +1521,7 @@ int run_eight_maps_verify(
     bool is_rain,
     const std::string& capture_dir,
     int init_w,
-    int init_h) {
+    int init_h, int ride_frames, int loops) {
     using Clock = std::chrono::steady_clock;
     const WeatherParams& weather = params.weather_for(is_rain ? "rain" : "day");
     RideCamera camera;
@@ -1561,19 +1561,18 @@ int run_eight_maps_verify(
         return build_game_hud(hs, pw, ph);
     };
 
-    const std::vector<std::string> tour = {
+    const std::vector<std::string> circuit = {
         "tai-tam-tuk", "shunde", "shunde2", "gdut", "zzu", "whut", "bloomsbury", "yuehai", "shunde"
     };
-    const auto is_new_map = [](const std::string& id) {
-        return id == "shunde" || id == "shunde2" || id == "gdut" || id == "zzu" || id == "whut";
-    };
+    std::vector<std::string> tour;
+    for (int pass=0;pass<loops;++pass) tour.insert(tour.end(),circuit.begin(),circuit.end());
 
     double first_shunde_ws = -1.0;
     double final_shunde_ws = -1.0;
     double peak_ws_overall = 0.0;
 
     for (std::size_t hop = 0; hop < tour.size(); ++hop) {
-        if (!pump_quit()) break;
+        if (!pump_quit()) throw std::runtime_error("Eight-map verification interrupted");
         const std::string& dst_id = tour[hop];
         double read_ms = 0.0, decode_ms = 0.0, upload_ms = 0.0;
 
@@ -1629,6 +1628,7 @@ int run_eight_maps_verify(
         gas.gas = true;
         gas.gas_pressure = 1.0;
         const Vec3 p0 = rider.position;
+        const auto initial=rider;
         for (int t = 0; t < 240; ++t) {
             move_cyclist(rider, gas, params.clock.physics_step, false,
                          static_cast<double>(t) * params.clock.physics_step,
@@ -1643,7 +1643,7 @@ int run_eight_maps_verify(
 
         // 4. Optional Trail check on shunde2 and whut
         double trail_moved = -1.0;
-        if ((dst_id == "shunde2" || dst_id == "whut") && hop < 8 && renderer.has_vehicle_pack(VehicleId::Trail)) {
+        if ((dst_id == "shunde2" || dst_id == "whut") && renderer.has_vehicle_pack(VehicleId::Trail)) {
             Rider tr;
             RideCamera tc;
             spawn_rider_on_map(tr, tc, params, *active_world, "", stock_parts, {}, VehicleId::Trail);
@@ -1660,7 +1660,9 @@ int run_eight_maps_verify(
             }
         }
 
-        // 5. Render 16 settled frames & capture new-map BMPs (+ Map Selector HUD on final shunde hop)
+        // 5. Run the actual 120 Hz physics under a 60 Hz camera. The old
+        // check drew a stationary endpoint 16 times regardless of --ride-frames.
+        rider=initial;
         int pw = init_w, ph = init_h;
         SDL_GetWindowSizeInPixels(window, &pw, &ph);
         const double aspect = (ph > 0) ? (static_cast<double>(pw) / static_cast<double>(ph)) : (16.0 / 9.0);
@@ -1668,15 +1670,20 @@ int run_eight_maps_verify(
         std::vector<double> dt_ms;
         auto prev_t = Clock::now();
         int valid = 0;
-        const bool is_return_shunde = (hop == 8 && dst_id == "shunde");
-        const bool want_cap = !capture_dir.empty() && ((is_new_map(dst_id) && hop < 8) || is_return_shunde);
+        const bool is_return_shunde = (hop+1==tour.size());
+        const bool want_cap = !capture_dir.empty() && (hop<8 || is_return_shunde);
         const std::string cap_name = is_return_shunde ? "p6_map_selector.bmp" : ("p6_" + dst_id + ".bmp");
-        for (int f = 0; f < 16; ++f) {
-            if (!pump_quit()) break;
+        for (int f=0; f<ride_frames; ++f) {
+            for (int sub=0;sub<2;++sub) {
+                const double tick=2.*f+sub;
+                move_cyclist(rider,gas,params.clock.physics_step,false,tick*params.clock.physics_step,
+                              tick*params.clock.step_ms,weather,RideMode::Standard,true,*active_world,params);
+            }
+            if (!pump_quit()) throw std::runtime_error("Eight-map verification interrupted");
             const CameraFrame& cam = camera.update_third_person(rider, *active_world, aspect, 1.0 / 60.0);
             const auto hv = make_hud_verts(*active_world, rider, VehicleId::Bike, pw, ph, is_return_shunde);
             std::string cap_path;
-            if (want_cap && f == 14) {
+            if (want_cap && f==ride_frames-2) {
                 cap_path = (fs::path(capture_dir) / cap_name).string();
             }
             const FrameGpuStats st = renderer.render_frame(
@@ -1712,10 +1719,10 @@ int run_eight_maps_verify(
                   << " d=" << decode_ms
                   << " u=" << upload_ms << "ms"
                   << " | ws=" << mem.working_set_mb
-                  << " peak=" << mem.peak_working_set_mb
+                  << " private=" << mem.private_mb << " peak=" << mem.peak_working_set_mb
                   << " gpu=" << gpu_mb << "MiB"
                   << (want_cap ? (" | shot=" + cap_name) : "") << "\n";
-        if (valid < 10) {
+        if (valid < std::max(10,ride_frames-2)) {
             throw std::runtime_error("Too few valid frames rendered on " + dst_id);
         }
     }
@@ -1888,7 +1895,7 @@ int main(int argc, char** argv) {
         SkinCheck skin_check;
         bool verify_style=false,try_bedford=false;
         StyleCheck style_check;
-        bool verify_phone=false;
+        bool verify_phone=false,verify_arcade=false,try_arcade=false;
         PhoneCheck phone_check;
         bool verify_pin=false;
         PinCheck pin_check;
@@ -1908,7 +1915,7 @@ int main(int argc, char** argv) {
         int exit_after_ticks = -1;
         int exit_after_frames = -1;
         int warmup_frames = 20;
-        int ride_frames = 90;
+        int ride_frames = 90, map_loops = 1;
 
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
@@ -1928,6 +1935,7 @@ int main(int argc, char** argv) {
             else if (arg.rfind("--profile-gpu=", 0) == 0) profile_gpu_str = arg.substr(14);
             else if (arg.rfind("--camera=", 0) == 0) camera_name = arg.substr(9);
             else if (arg.rfind("--warmup-frames=", 0) == 0) warmup_frames = std::max(0, std::stoi(arg.substr(16)));
+            else if (arg.rfind("--map-loops=", 0)==0) map_loops=std::clamp(std::stoi(arg.substr(12)),1,100);
             else if (arg.rfind("--ride-frames=", 0) == 0) ride_frames = std::max(20, std::stoi(arg.substr(14)));
             else if (arg.rfind("--external-model=", 0) == 0) external_model_path = arg.substr(17);
             else if (arg.rfind("--external-pos=", 0) == 0) {
@@ -1947,6 +1955,8 @@ int main(int argc, char** argv) {
             else if (arg == "--verify-ride-ui") verify_ride_ui = true;
             else if (arg=="--verify-story") verify_story=verify_ride_ui=true;
             else if (arg=="--verify-pin") verify_pin=verify_ride_ui=true;
+            else if (arg=="--try-arcade") try_arcade=true;
+            else if (arg=="--verify-arcade") verify_arcade=verify_phone=verify_ride_ui=true;
             else if (arg=="--verify-phone") verify_phone=verify_ride_ui=true;
             else if (arg=="--try-bedford") try_bedford=true;
             else if (arg=="--verify-style") verify_style=verify_ride_ui=true;
@@ -2069,7 +2079,7 @@ int main(int argc, char** argv) {
             else shader_dir = "build/shaders";
         }
 
-        const MeshPack meshes = load_mesh_pack(mesh_path, nullptr, /*build_chunks=*/true);
+        MeshPack meshes = load_mesh_pack(mesh_path, nullptr, /*build_chunks=*/true);
         GarageModels garage_models;
         garage_models.project(VehicleId::Bike, meshes);
         StylePack style_pack;
@@ -2104,6 +2114,11 @@ int main(int argc, char** argv) {
             const auto props=load_prop_pack((file.parent_path()/"props.fzpr").string());
             renderer.init(window, shader_dir, meshes, prefer_low_power, present_mode, shadow_cache,&signs,&props);
         }
+        // After upload only the original bike meshes are needed by skin previews.
+        // Match the lifetime of the transient world data used on later map loads.
+        std::erase_if(meshes.submeshes,[](const auto& mesh){return !mesh.name.starts_with("bike_");});
+        std::vector<std::uint8_t>{}.swap(meshes.cover_pixels);
+        std::vector<Vec3>{}.swap(meshes.lamp_sites);
         const bool traffic_pack=fs::is_regular_file("assets/traffic/vehicles.fzms");
         StreetMarkers markers;
         if (traffic_pack) {
@@ -2112,9 +2127,10 @@ int main(int argc, char** argv) {
             if (fs::exists("assets/traffic/markers.json"))
                 markers.load("assets/traffic/markers.json",models.submeshes.size());
         }
+        MeshPack trail_pack;
         if (fs::exists("assets/vehicles/trail.fzmesh")) {
             try {
-                const MeshPack trail_pack = load_mesh_pack("assets/vehicles/trail.fzmesh", nullptr, false);
+                trail_pack = load_mesh_pack("assets/vehicles/trail.fzmesh", nullptr, false);
                 renderer.load_vehicle_pack(VehicleId::Trail, trail_pack);
                 garage_models.project(VehicleId::Trail, trail_pack);
             } catch (const std::exception& e) {
@@ -2135,7 +2151,7 @@ int main(int argc, char** argv) {
         if (verify_eight_maps) {
             const int rc = run_eight_maps_verify(
                 catalog, params, renderer, window, world, (weather_name == "rain"),
-                capture_dir, init_w, init_h);
+                capture_dir, init_w, init_h, ride_frames, map_loops);
             renderer.shutdown();
             SDL_DestroyWindow(window);
             SDL_Quit();
@@ -2315,7 +2331,7 @@ int main(int argc, char** argv) {
         events.progress_file=(fs::path(save_dir)/"activities.json").string();
         if (interactive_profile && fs::exists(events.progress_file) && !events.progress.load(events.progress_file))
             show_toast("未能读取本机活动纪录");
-        if (try_bedford || event_check.team || event_check.pursuit || verify_budget || verify_friends || verify_playback) {
+        if (try_bedford || event_check.team || event_check.pursuit || verify_budget || (verify_friends && friends_check.host) || verify_playback) {
             if (world->campus()!="bloomsbury") throw std::runtime_error("Use --map=bloomsbury for --verify-team");
             prep.load_editor(*world,rider.position);
             auto route=prep.editor->network.build({WorkshopCheck::from,WorkshopCheck::to})
@@ -2334,16 +2350,20 @@ int main(int argc, char** argv) {
                 break;
             }
         }
-        if (verify_phone) {
-            if (world->campus()!="whut") throw std::runtime_error("Use --map=whut for --verify-phone");
+        if (verify_phone || try_arcade) {
+            phone_check.arcade=verify_arcade;
+            bool placed=false;
+            if (world->campus()!="whut") throw std::runtime_error("Use --map=whut for the phone and arcade demo");
             for (auto& v:map_venues(world->campus())) {
                 Vec3 p{v.x,world->ride_elevation(v.x,v.z)+params.course.spawn.y,v.z};
-                if (!v.arcade && !v.items.empty() && events.bus.nearby(p)<0 && nearby_venue("whut",p,0)==&v) {
+                if (v.arcade==(verify_arcade || try_arcade) && !v.items.empty() && events.bus.nearby(p)<0 && nearby_venue("whut",p,0)==&v) {
                     relocate_rider(rider,p,0,params);
                     camera.reset();
+                    placed=true;
                     break;
                 }
             }
+            if (!placed) throw std::runtime_error("Unable to stage the venue entrance");
         }
         if (event_check.bus) {
             if (events.bus.stops().empty()) throw std::runtime_error("Use a campus with a bus stop");
@@ -2562,6 +2582,7 @@ int main(int argc, char** argv) {
                 auto bundle = map_loader.take_ready();
                 if (bundle) {
                     try {
+                        if (!journey.friends.accept_map(*bundle->world)) throw std::runtime_error("Room map revision mismatch");
                         if (!journey.phone.active() && time_trial.phase() == TrialPhase::FreeRide &&
                             world->safe_to_ride(rider.position.x, rider.position.z, false, true)) {
                             profile.map_poses[world->campus()] = {rider.position, rider.heading};
@@ -3123,7 +3144,7 @@ int main(int argc, char** argv) {
                         else journey_screen(journey.screen==Journey::Places?Journey::Handset:Journey::Closed);
                     } else if (events.map_open) {
                         events.map_open=false;
-                        if (journey.returning) journey_screen(Journey::Handset);
+                        if (journey.returning) journey_screen(journey.story_map ? Journey::Workshop : Journey::Handset);
                         journey.returning=false;
                     }
                     else if (events.panel) events.panel=false;
@@ -4272,7 +4293,7 @@ int main(int argc, char** argv) {
                             } else events.navigation.guide_to(rider,*world,events.network(prep),*events.city.destination);
                         }
                         if (story.playing() && (story.running() || free_ride()) &&
-                            story.step(params.clock.physics_step,rider.position,rider.speed)) show_story();
+                            story.step(params.clock.physics_step,rider.position,rider.speed,rider.heading)) show_story();
                         if (journey.phone.active() && (free_ride() || events.bus.active())) {
                             auto& phone=journey.phone;
                             const double dt=params.clock.physics_step;
@@ -4291,13 +4312,13 @@ int main(int argc, char** argv) {
                                 store_day();
                             }
                         }
-                        if (interactive_profile && !chasing && !events.bus.active() && story.task()!="courier") {
+                        if (interactive_profile && !events.bus.active() && story.task()!="courier") {
                             const double tick_time=(sim_ticks+1)*params.clock.physics_step;
-                            const auto& peers=journey.online_race?journey.friends.poses():events.pack.poses();
+                            const auto& peers=journey.online_race?journey.friends.replay_poses():events.pack.poses();
                             pb.record(params.clock.physics_step,rider,tick_time,traffic_racing?race_traffic_time():tick_time,
                                 time_trial,events.session,*world,paint_id,is_rain?WeatherKind::Rain:dry_weather,
                                 rider_brake_pitch,&traffic,journey.skins.active(),peers.empty()?nullptr:&peers.front(),
-                                profile.look,active_parts_ref(),peers);
+                                profile.look,active_parts_ref(),peers,chasing);
                         }
                         if (splash && rider.in_puddle) audio.play(SoundSlot::Splash);
                         accumulator -= params.clock.physics_step;
@@ -4322,6 +4343,7 @@ int main(int argc, char** argv) {
             const double aspect = (pix_h > 0) ? (static_cast<double>(pix_w) / static_cast<double>(pix_h)) : (16.0 / 9.0);
             const double cam_dt = frozen ? 0.0 : !scripted_inputs.empty() ? (1.0 / 60.0) : frame_dt;
             rider_brake_pitch = trail_brake_pitch(rider, params, rider_brake_pitch, cam_dt);
+            renderer.update_grips(rider,cam_dt);
             pb.update(frame_dt);
             const auto& shown=pb.active()?pb.rider():rider;
             const CameraFrame& cam = pb.active() && pb.roadside()
@@ -4370,6 +4392,7 @@ int main(int argc, char** argv) {
             const bool library=garage_open && gs.in_library;
             const auto skin=pb.active()?pb.skin():journey.screen==Journey::Skins?journey.skins.preview():journey.skins.active();
             renderer.set_rider_skin(skin);
+            renderer.set_arcade(journey.screen==Journey::Shop && journey.venues.id()=="dila-dx" ? &journey.venues : nullptr);
             renderer.set_first_person(active_camera_view==CameraView::First && !events.bus.onboard() && !pb.active(),profile.look);
             const BikePaint cur_paint=find_bike_paint(pb.active()?pb.paint_id():gs.styling?gs.pending_paint:
                 library?gs.selection(active_vehicle).paint_id:paint_id);
@@ -4529,11 +4552,18 @@ int main(int argc, char** argv) {
                 hs.skin_page=journey.screen==Journey::Skins;
                 hs.skin_preview=skin.get();
                 hs.skin_studio=&journey.skins;
+                if (hs.skin_page && skin) {
+                    const bool trail=skin->trail && (!skin->bike || rider.vehicle==VehicleId::Trail);
+                    const bool styled=styles_ready && !style_pack.key.empty() && rider.vehicle==VehicleId::Bike;
+                    hs.skin_vehicle=trail?&trail_pack:styled?&style_pack.model:&meshes;
+                    if (hs.skin_vehicle==&style_pack.model) hs.skin_grip=style_pack.grip;
+                }
                 hs.online_race=journey.online_race;
                 hs.advice=time_trial.advice();
                 if (journey.online_race) {
                     hs.result=nullptr;
                     hs.room_status=room.hud();
+                    hs.district_chase=room.district();
                     hs.peer_points=room.radar();
                     if (chasing) {
                         hs.gates=nullptr;

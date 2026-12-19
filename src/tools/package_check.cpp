@@ -12,7 +12,7 @@ void check(bool ok, const std::string& message) {
 }
 
 struct TempStory {
-    std::filesystem::path path = std::filesystem::path("build") /
+    std::filesystem::path path = std::filesystem::temp_directory_path() /
         ("package-check-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
     ~TempStory() {
         std::error_code ec;
@@ -35,7 +35,6 @@ struct TempStory {
 } // namespace
 
 int main() try {
-    std::filesystem::create_directories("build");
     TempStory test;
     const auto example = read_story("tools/story/example.json");
     check(example.at("chapters").as_array().size() == 2, "chapter count");

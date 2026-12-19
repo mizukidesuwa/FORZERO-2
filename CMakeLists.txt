@@ -89,11 +89,16 @@ add_content_check(package tools/story/example.json)
 add_content_check(venues src/race/venues_data.inc)
 add_content_check(rivals assets/maps/bloomsbury/rivals.fzrv)
 add_content_check(drive build/drive-v8.json)
+add_content_check(grades build/drive-grades.json)
 add_content_check(activities assets/maps/bloomsbury/rejoin.fzsp)
 add_content_check(city_map build/city-map/whut.json)
 add_content_check(traffic build/traffic-reference assets/traffic build/traffic-reference)
 add_content_check(official assets/maps/bloomsbury/official.json)
 add_content_check(official_ride build/official-courses/ride.json)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build/official-courses/R1.tai-tam-tuk.f.pumping-station-flyover.reverse.1.bike.txt")
+    add_test(NAME official_reference COMMAND forzero_official_ride_check --reference)
+    set_tests_properties(official_reference PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 add_content_check(roadside assets/maps/bloomsbury/signs.fzsg assets/maps)
 add_executable(forzero_replay src/tools/replay_main.cpp)
 add_executable(forzero_garage_check src/tools/garage_check.cpp)
@@ -152,6 +157,8 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
 
     set(SHADER_OUTPUTS "")
     foreach(SHADER_SPEC
+        "arcade.vert.glsl:vert:arcade.vert.spv:"
+        "arcade.frag.glsl:frag:arcade.frag.spv:"
         "sky.vert.glsl:vert:sky.vert.spv:"
         "sky.frag.glsl:frag:sky.frag.spv:"
         "cloud_bake.frag.glsl:frag:cloud_bake.frag.spv:"

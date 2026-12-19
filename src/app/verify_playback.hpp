@@ -130,8 +130,23 @@ struct PlaybackCheck : RideUiCheck {
         case 29: check(player.map());tap(P::Exit);break;
         case 30:
             check(!player.active() && trial.phase()==TrialPhase::FreeRide);
+            key(SDL_SCANCODE_F2);
+            break;
+        case 31: {
+            check(j.screen==Journey::PlaybackMenu);
+            SDL_Event e{}; e.type=SDL_EVENT_DROP_FILE;
+            e.drop.data="tools/playback/workshop.ghost.json";
+            push(e);break;
+        }
+        case 32: if(!pick("friend:0"))return; break;
+        case 33:
+            check(player.active() && player.duration_ms()==18000 && player.data().title.find("反向")!=std::string::npos);
+            tap(P::Next);shot("11-workshop");break;
+        case 34: check(player.time_ms()==500);tap(P::Exit);break;
+        case 35:
+            check(!player.active() && trial.phase()==TrialPhase::FreeRide);
             passed=true;
-            std::cout<<"[PASS] SDL roadside camera, pause, rate, touch and mouse seek, retry, split, map, rider switch and legacy import\n";
+            std::cout<<"[PASS] SDL roadside camera, pause, rate, touch and mouse seek, retry, split, map, rider switch, legacy and workshop imports\n";
             break;
         }
         ++step;

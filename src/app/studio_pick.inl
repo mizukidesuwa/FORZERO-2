@@ -7,7 +7,9 @@ if (journey.screen==Journey::Skins) {
         fs::create_directories(file.parent_path(),ec);
         bool ok=false;
         if(!ec && !file.empty()) {
-            auto image=render_skin_sheet(*skin,trail);
+            const bool styled=styles_ready && !style_pack.key.empty() && rider.vehicle==VehicleId::Bike && !trail;
+            auto image=render_skin_sheet(*skin,trail,trail?&trail_pack:styled?&style_pack.model:&meshes,
+                                         styled?style_pack.grip:Vec3{.43,1.052,.238});
             auto* sheet=SDL_CreateSurfaceFrom(3*skin_tile,2*skin_tile,SDL_PIXELFORMAT_RGBA32,image.data(),12*skin_tile);
             if(sheet) {
                 const auto utf8=file.u8string();

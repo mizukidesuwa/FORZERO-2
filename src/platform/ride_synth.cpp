@@ -124,6 +124,18 @@ struct Oscillator {
 
 } // namespace
 
+// Match campusClick in FORZERO-6 src/ui/audio.js, including the shared noise source.
+std::vector<float> campus_click(bool message) {
+    Biquad filter{{message?310.:1480.}, message?3.:.75};
+    const auto& source=tables();
+    std::vector<float> samples(kRate*3/10);
+    for (std::size_t i=0;i<samples.size();++i) {
+        const double t=std::min(1.,i/(kRate*(message?.28:.075)));
+        samples[i]=float(filter.process(source.noise[i],source)*.23*std::pow(.0001/.23,t));
+    }
+    return samples;
+}
+
 struct RideSynth::State {
     std::size_t cursor = 0;
     Biquad wind{{420}, 0.9}, surface{{320}}, slip{{350}, 1.4}, landing{{480}, 0.7}, motor_filter{{350}};

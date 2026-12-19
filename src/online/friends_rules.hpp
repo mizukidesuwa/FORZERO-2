@@ -1,5 +1,6 @@
 #pragma once
 #include "race/career.hpp"
+#include "online/friends_district.hpp"
 #include <algorithm>
 #include <array>
 #include <istream>
@@ -11,9 +12,9 @@ namespace forzero::room_rules {
 constexpr int capacity=4, head_start_ms=6000, duration_ms=120000;
 constexpr int cloak_ms=4500, cooldown_ms=22000, fresh_ms=650;
 enum Phase { Lobby, Race, Between, Done, Tuning };
-enum Format { Single, BestOfThree, League, Blind, Chase };
-constexpr int rounds[]={1,3,5,3,3};
-constexpr const char* formats[]={"单场决胜","三局两胜","五轮积分赛","盲盒随机","多人捉人"};
+enum Format { Single, BestOfThree, League, Blind, Chase, District };
+constexpr int rounds[]={1,3,5,3,3,2};
+constexpr const char* formats[]={"单场决胜","三局两胜","五轮积分赛","盲盒随机","多人捉人","街区捉人"};
 
 // An older POSE can end after gate progress. A partial extension is invalid.
 inline bool read_motion(std::istream& in,GhostMotion& m) {
@@ -27,7 +28,7 @@ inline bool read_motion(std::istream& in,GhostMotion& m) {
 }
 
 struct Player {
-    bool here=false,ready=false,stock=false;
+    bool here=false,ready=false,stock=false,offline=false;
     int cloak_start=-1;
     int result=0,wins=0,points=0,finishes=0,total=0;
     BikeParts parts{};
@@ -36,17 +37,26 @@ struct State {
     int version=1,phase=Lobby,format=Single,round=0,traffic=0,mode=0;
     bool rain=false,collision=false,illegal=false,random_budget=false;
     int tuning=0,cap=0,hunter=-1;
+    int minimum=300,maximum=700,custom=-1;
+    int limit() const { return random_budget?cap:custom>=0?custom:budget_class_limit(budget); }
+    bool valid_limits() const {
+        return minimum>=0 && maximum>=minimum && custom>=-1 &&
+            (!random_budget || (phase!=Tuning && phase!=Race) || (cap>=minimum && cap<=maximum));
+    }
     BudgetClass budget=BudgetClass::Open;
     VehicleId vehicle=VehicleId::Bike;
     std::array<Player,capacity> players{};
+    DistrictRound district{};
+    bool tag() const { return format==Chase || format==District; }
+    int lead() const { return format==District?district_lead:head_start_ms; }
+    int duration() const { return format==District?district_limit:duration_ms; }
     int seconds() const { return tuning?tuning:random_budget?30:0; }
     bool before_tuning() const { return seconds() && (phase==Lobby || phase==Between); }
     bool accepts(const BikeParts& parts) const {
         if (sanitize_parts(vehicle,parts)!=parts) return false;
         if (before_tuning()) return true;
         const auto cost=summarize_budget(vehicle,parts,BudgetClass::Open);
-        const int limit=random_budget?cap:budget_class_limit(budget);
-        return (illegal || !cost.illegal) && (limit<0 || cost.total_price<=limit);
+        return (illegal || !cost.illegal) && (limit()<0 || cost.total_price<=limit());
     }
     int next_hunter() const {
         for (int i=1;i<=capacity;++i)
@@ -56,8 +66,11 @@ struct State {
     int count() const {
         return int(std::count_if(players.begin(),players.end(),[](auto& p){return p.here;}));
     }
+    bool online() const {
+        return count()>=2 && std::none_of(players.begin(),players.end(),[](auto& p){return p.here && p.offline;});
+    }
     bool startable() const {
-        return (phase==Lobby || phase==Between || phase==Tuning) && count()>=2 &&
+        return (phase==Lobby || phase==Between || phase==Tuning) && online() &&
             std::all_of(players.begin(),players.end(),[](auto& p) { return !p.here || p.ready; });
     }
     void reset_ready() {
@@ -69,7 +82,11 @@ struct State {
     void begin_round() {
         ++version;
         ++round;
-        if (format==Chase) hunter=next_hunter();
+        if (tag()) hunter=next_hunter();
+        if (format==District) {
+            district={};
+            district.runner=next_hunter();
+        }
         phase=Race;
         for (auto& p:players) {
             p.result=p.here?0:(p.result?-1:0);
@@ -81,7 +98,7 @@ struct State {
     auto score(int i) const {
         auto& p=players[i];
         const bool points=format==League || format==Blind || format==Chase;
-        return std::make_tuple(points?p.points:p.wins,points?p.wins:p.points,p.finishes,-p.total);
+        return std::make_tuple(points?p.points:p.wins,points?p.wins:p.points,p.finishes,format==District?0:-p.total);
     }
 
     // FORZERO-6 server/room-rules.cjs tally and settle. Equal times share rank.
@@ -117,9 +134,26 @@ struct State {
         reset_ready();
         return true;
     }
+    // Both riders swap roles after the first leg. A split match stays tied.
+    bool settle_district(int elapsed) {
+        auto& h=players[hunter];
+        auto& r=players[district.runner];
+        if (!h.result && !r.result && elapsed<district_limit && district.exit<0) return false;
+        const int t=std::clamp(elapsed,1,district_limit);
+        district.winner=h.result<0 || district.exit>=0?district.runner:hunter;
+        if (!h.result) h.result=t;
+        if (r.result>=0) r.result=t;
+        auto& winner=players[district.winner];
+        ++winner.wins; ++winner.points; ++winner.finishes;
+        winner.total+=t;
+        phase=round==rounds[District] || count()<2?Done:Between;
+        reset_ready();
+        return true;
+    }
     bool settle(int elapsed) {
         if (phase!=Race) return false;
         if (format==Chase) return settle_chase(elapsed);
+        if (format==District) return settle_district(elapsed);
         for (auto& p:players) if (p.here && !p.result) return false;
         int roster=0;
         for (auto& p:players) if (p.here || p.result) ++roster;
@@ -153,8 +187,8 @@ struct ChaseLock {
         return id>=0 && (distance<=.85 || held>=650);
     }
 };
-inline bool clear_sight(MapWorldQuery& world,Vec3 a,Vec3 b,double distance) {
-    if (distance>3.5 || std::abs(a.y-b.y)>1.6) return false;
+inline bool clear_sight(MapWorldQuery& world,Vec3 a,Vec3 b,double distance,double reach=3.5) {
+    if (distance>reach || std::abs(a.y-b.y)>1.6) return false;
     int steps=std::max(2,int(std::ceil(distance/.7)));
     for (int i=1;i<steps;++i) {
         const double t=double(i)/steps;

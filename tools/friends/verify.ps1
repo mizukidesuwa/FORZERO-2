@@ -3,6 +3,9 @@ param(
     [int]$Height = 640,
     [string]$BuildDirectory = 'build',
     [switch]$Chase,
+    [switch]$Custom,
+    [switch]$District,
+    [switch]$SameMap,
     [switch]$IsolatedBinary
 )
 $ErrorActionPreference = 'Stop'
@@ -13,6 +16,15 @@ $case = "$BuildDirectory/friends-" + [Guid]::NewGuid().ToString('N')
 $out = Join-Path $root $case
 New-Item -ItemType Directory -Path $out | Out-Null
 if ($Chase) { Set-Content -LiteralPath "$out/scenario.txt" -Value 'chase' -Encoding ascii }
+if ($District) {
+    if ($Chase -or $Custom) { throw 'Use -District on its own.' }
+    Set-Content -LiteralPath "$out/scenario.txt" -Value 'district' -Encoding ascii
+}
+if ($Custom) {
+    if ($Chase) { throw 'Use -Custom for races or -Chase for tag.' }
+    Set-Content -LiteralPath "$out/scenario.txt" -Value 'custom' -Encoding ascii
+}
+if (!$SameMap) { Set-Content -LiteralPath "$out/cross-map.txt" -Value 'whut' -Encoding ascii }
 Write-Host "Captures and logs in $out"
 if ($IsolatedBinary) {
     Copy-Item -LiteralPath $exe -Destination "$out/friends.exe"
@@ -25,8 +37,9 @@ if ($IsolatedBinary) {
 $jobs = @{}
 try {
     foreach ($role in 'host','guest') {
+        $map = if ($role -eq 'guest' -and !$SameMap) { 'whut' } else { 'bloomsbury' }
         $arguments = @("--verify-$role","--capture-dir=$case","--save-dir=$case/$role",
-                       '--map=bloomsbury',"--width=$Width","--height=$Height",'--no-audio')
+                       "--map=$map","--width=$Width","--height=$Height",'--no-audio')
         $jobs[$role] = Start-Process -FilePath $exe -WorkingDirectory $root -WindowStyle Hidden -PassThru `
             -ArgumentList $arguments -RedirectStandardOutput "$out/$role.log" -RedirectStandardError "$out/$role.err"
     }

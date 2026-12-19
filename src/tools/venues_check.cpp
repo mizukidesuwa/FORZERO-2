@@ -1,4 +1,5 @@
 #include "race/venues.hpp"
+#include "race/arcade.hpp"
 #include "world/city_map.hpp"
 
 #include <iostream>
@@ -68,6 +69,33 @@ void catalog() {
           session.enter("whut", {-1260,0,1119}, 0) && !session.arcade_replay(), "toggle take");
 }
 
+void performance() {
+    struct Reference { double t; bool replay, partner; double fields[11]; int hits; };
+    static constexpr Reference poses[]{
+        #include "arcade_reference.inc"
+    };
+    double max_error=0;
+    for(const auto& ref:poses) {
+        auto p=arcade::pose(ref.t,ref.replay,ref.partner);
+        auto a=p.hands[0], b=p.hands[1];
+        double values[]={a.x,a.y,a.z,b.x,b.y,b.z,p.weight,p.dip,p.turn,p.look,p.phone};
+        int mask=0;
+        for(int i=0;i<p.count;i++)mask|=1<<p.hits[i].pad;
+        check(mask==ref.hits,"cabinet contact mismatch");
+        for(int i=0;i<11;i++) {
+            const double err=std::abs(values[i]-ref.fields[i]);
+            if(!(err<1e-12))throw std::runtime_error("Pose mismatch at "+std::to_string(ref.t));
+            max_error=std::max(max_error,err);
+        }
+    }
+    for(bool second:{false,true})for(double dt:{.09,.05,1./120}) {
+        int hits=0,alerts=0;
+        for(double t=0;t<21;t+=dt)arcade::cues(second,t,t+dt,[&](bool message){ ++(message?alerts:hits); });
+        check(hits==(second?49:45) && alerts==1,"missed or doubled cue");
+    }
+    std::cout<<std::size(poses)<<" arcade poses, maximum error "<<max_error<<"\n";
+}
+
 void story() {
     VenueSession session;
     VenueLedger diary;
@@ -105,6 +133,7 @@ void story() {
 } // namespace
 
 int main() try {
+    performance();
     catalog();
     story();
     std::cout << "50 venue entrances, 92 items, map tabs, story clock, diary reload and arcade checked\n";

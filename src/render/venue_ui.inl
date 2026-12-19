@@ -1,39 +1,20 @@
-// Compact two-cabinet performance. Both rings follow the original hit track.
-void draw_arcade(Canvas& c, const VenueSession& venues, float x, float y, float width, float height) {
-    struct Pad { float x, y; };
-    struct Beat { double time; int pad; bool partner; };
-    #include "race/venue_beats.inc"
-    const auto beats = venues.arcade_replay() ? std::span<const Beat>(encore) : std::span<const Beat>(opening);
-    const double t = venues.arcade_time();
-    constexpr Color mint{.34f,1,.86f,1}, pink{1,.41f,.55f,1}, gold{1,.75f,.34f,1};
-    const float mid = x+width*.5f, cy = y+height*.46f, r = std::min(width*.115f, height*.33f);
-    c.box(x,y,width,height,{.08f,.098f,.18f,1},10);
-    auto dot = [&](float u, float v, float radius, Color color) {
-        c.box(u-radius,v-radius,2*radius,2*radius,color,radius);
-    };
-    for (bool partner : {false, true}) {
-        const Color accent = partner ? pink : mint;
-        const float cx = mid + (partner ? 1 : -1)*width*.28f;
-        dot(cx,cy,r+7,{accent.r,accent.g,accent.b,.12f});
-        dot(cx,cy,r+1.6f,accent);
-        dot(cx,cy,r,{.04f,.06f,.14f,1});
-        dot(cx,cy,r*.56f,{accent.r,accent.g,accent.b,.12f});
-        for (auto p : pads) dot(cx+r*p.x,cy+r*p.y,3.4f,accent);
-        int hits = 0;
-        for (auto b : beats) {
-            if (partner != b.partner) continue;
-            const float age = float(t - b.time);
-            if (age >= 0) ++hits;
-            if (age < -.6f || age > .26f) continue;
-            const auto p = pads[b.pad];
-            const float d = r*(1+std::min(age,0.f));
-            if (age >= 0) dot(cx+d*p.x,cy+d*p.y,5+22*age,{1,.87f,.62f,.86f-age*3.2f});
-            dot(cx+d*p.x,cy+d*p.y,3.8f,age < 0 ? gold : white);
-        }
-        c.text(cx,cy+6,18,hits ? to_string(hits) : (partner ? "2P" : "1P"),white,Face::Sport,.5f);
+// The scene is rendered by the dedicated GPU pass. Keep controls outside
+// the hands and cabinets, and expose the same rows for touch and keyboard.
+void draw_arcade(Canvas& c,JourneyView& view,const VenueSession& venues) {
+    const auto& page=view.page;
+    view.sheets.assign(page.rows.size(),0);
+    view.sheet=0; view.pages=1; view.reveal=false;
+    const float w=std::min(c.w-28,480.f),x=(c.w-w)*.5f,y=c.h-72,cell=(w-16)/3;
+    c.box(14,14,180,45,panel,12);
+    c.text(28,44,22,page.title,white,Face::Bold);
+    c.text(180,43,16,fmt("%.1f s",venues.arcade_time()),ice,Face::Sport,1);
+    if(!page.body.empty()) {
+        const float width=std::min(c.w-20,c.measure(page.body,18,Face::Bold)+36);
+        c.box((c.w-width)/2,y-56,width,42,panel,10);
+        c.text(c.w/2,y-29,18,page.body,white,Face::Bold,.5f,width-24);
     }
-    c.text(mid,cy-1,21,"DX",gold,Face::Sport,.5f);
-    c.text(mid,cy+17,13,fmt("%.1f s",t),dim,Face::Body,.5f);
-    c.rect(x+12,y+height-8,width-24,3,hair);
-    c.rect(x+12,y+height-8,(width-24)*float(venues.arcade_progress()),3,mint);
+    c.rect(x,y-8,w,3,hair);
+    c.rect(x,y-8,w*float(venues.arcade_progress()),3,ice);
+    for(int i=0;i<int(page.rows.size());++i)
+        race_button(c,Action::JourneyPick,i,x+(cell+8)*i,y,cell,49,page.rows[i].title,i==view.focus);
 }

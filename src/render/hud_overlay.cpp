@@ -674,7 +674,7 @@ void race_info(Canvas& c, const HudState& s) {
                 fmt("第 %d 门",s.gate_index-s.first_timed_gate+1);
     if (s.team && s.laps==1)
         label=fmt("车队赛    第 %d 门，共 %d 门",s.gate_index-s.first_timed_gate+1,s.gate_total);
-    if (s.online_race && s.gate_total==0) label="多人捉人";
+    if (s.online_race && s.gate_total==0) label=s.district_chase?"街区捉人":"多人捉人";
     if (finish)
         label = best ? "刷新个人最佳" : practice ? "练习完成" : "完赛";
     c.text(x + 17, y + 26, 15, label, ice, Face::Bold, 0, w - (s.team?166:145));

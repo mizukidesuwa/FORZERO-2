@@ -248,6 +248,68 @@ void check_archive(MapWorldQuery& world,Playback& player,const fs::path& dir) {
     player.import_file(path,world);
     check(player.menu().body.find("未找到")!=std::string::npos && player.open("friend:0"),"invalid height retains previous");
     player.stop();
+    auto workshop=parse_json_file("tools/playback/workshop.ghost.json");
+    auto route=workshop.at("course");
+    const auto reverse=to_json_string(workshop);
+    route.set("routeCode",J::make_string("R1.bloomsbury.n.bloomsbury-network-v1.forward.1.e1332r~1"));
+    auto variant=route.at("variant");
+    variant.set("direction",J::make_string("forward"));
+    route.set("variant",variant);
+    workshop.set("course",route);
+    auto invalid=to_json_string(workshop);
+    route.set("layout",J::make_string("1df22863"));
+    workshop.set("course",route);
+    archive.set("friends",J::make_array({entry(reverse),entry(invalid),entry(to_json_string(workshop))}));
+    std::ofstream(path,std::ios::binary)<<to_json_string(archive);
+    player.import_file(path,world);
+    check(player.menu().body.find("跳过 1")!=std::string::npos && player.open("friend:0") &&
+          player.data().title.find("反向")!=std::string::npos,"workshop reverse and mismatched geometry");
+    player.stop();
+    check(player.open("friend:1") && player.duration_ms()==18000,"workshop forward");
+    player.stop();
+}
+
+void check_chase(MapWorldQuery& world,Playback& p,const std::string& root) {
+    Rider r;
+    ActivitySession event;
+    TimeTrialSession trial;
+    CustomRoute route;
+    route.id="chase";route.name="捉人测试";route.campus=world.campus();route.map_revision=world.map_revision();
+    for(double x:{0.,4.,8.})route.gates.push_back(make_gate_from_pose({x,0,0},0));
+    RivalPose peer;
+    peer.seat=1;peer.name="一号";
+    for(int round:{1,2,3,0,4,5}) {
+        trial.start_route(route,BudgetClass::Open,"day",{},1,false,true);
+        for(int i=0;i<=101;++i) {
+            auto prev=r.position;
+            r.position.x=i;
+            peer.position.x=i+1;
+            trial.step(prev,r,world,100,true);
+            p.record(.1,r,i*.1,i*.1,trial,event,world,"classic",{},0,nullptr,{},
+                     i>=30 && i<=40?nullptr:&peer,{},{},{},true);
+        }
+        if(round>3)p.finish_chase(round-3,1,0,{85000,85000,0,0},"逃脱");
+        else p.finish_chase(round,0,0,{10000,10000,6900,-1});
+    }
+    p.bind(root,world);
+    for(int i=1;i<=3;++i){
+        check(p.open("chase:"+std::to_string(i)) && p.comparing() && p.duration_ms()==10000,"round archive");
+        p.seek(.35);
+        check(!p.ghost(),"cloak gap");
+        p.command(PlaybackCommand::Next);
+        check(p.time_ms()==6900,"catch time");
+        p.command(PlaybackCommand::Switch);
+        check(p.switched() && p.peer_name().find("逃跑")!=std::string::npos,"escapee viewpoint");
+        p.seek(1);
+        near(p.rider().position.x,102,"last opponent sample");
+        p.stop();
+    }
+    check(!p.open("chase:0"),"unsettled round");
+    for(auto slot:{"district:1","district:2"}){
+        check(p.open(slot) && p.duration_ms()==85000 && p.data().title.find("逃脱")!=std::string::npos,
+              "district archive separate from three chase rounds");
+        p.stop();
+    }
 }
 
 void delivery(MapWorldQuery& world,Playback& player) {
@@ -286,6 +348,7 @@ int main() try {
     Playback p;
     p.bind(dir.string(),world);
     check_archive(world,p,dir);
+    check_chase(world,p,dir.string());
     check_clip(world,p,fixture);
     check_timed(world,p,dir.string(),fixture);
     delivery(world,p);
@@ -332,7 +395,7 @@ int main() try {
     check(!p.open("timed") && !p.menu().body.empty() && p.open("delivery"),"damaged file isolation");
     fs::remove_all(dir);
     std::cout<<"[PASS] 1440 ride ticks, max JS difference "<<worst
-             <<", roadside cameras, previous PB, 3 opponents, delivery, legacy archives, restart and bad saves\n";
+             <<", roadside cameras, previous PB, 3 opponents, delivery, chase rounds, workshop and legacy archives, restart and bad saves\n";
     return 0;
 } catch(const std::exception& error) {
     std::cerr<<error.what()<<'\n';
