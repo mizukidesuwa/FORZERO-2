@@ -1,0 +1,1 @@
+[miniz 3.1.2](https://github.com/richgel999/miniz/releases/tag/3.1.2) is built statically for offline profile archives. The C sources, public headers and LICENSE are unmodified upstream blobs verified against Git tree 77d0dce8627735138c51770d1799a1ef48f2117d. The local miniz_export.h provides the static export macro.

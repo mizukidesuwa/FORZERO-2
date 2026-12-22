@@ -1,0 +1,105 @@
+"""Make a clean Windows x64 UCRT64 build, then test an actual extraction."""
+from __future__ import annotations
+import argparse
+from release_version import WINDOWS, VERSION, BUILD
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from zipfile import ZipFile, ZIP_DEFLATED
+from prepare_content import prepare as restore_content
+from runtime_content import ROOT, content, checked, digest
+from verify import FLAGS, evidence_dir, profile_exit, workshop_save
+from check_client_launch import check_launch
+
+
+def portable_env():
+    # The build machine has SDL3 and MinGW on PATH. Exclude both for this smoke test.
+    env = os.environ.copy()
+    env["PATH"] = os.pathsep.join([str(Path(env["SYSTEMROOT"])/"System32"),env["SYSTEMROOT"]])
+    return env
+
+
+def run_game(exe: Path, report: Path, label: str, *args: str):
+    capture = report/label
+    capture.mkdir(parents=True, exist_ok=True)
+    with (report/f"{label}.log").open("wb") as output:
+        result = subprocess.run([exe, "--no-audio", "--save-dir="+(capture/"profile").as_posix(),
+                                 "--capture-dir="+capture.as_posix(), *args],
+                                 cwd=report, stdout=output, stderr=subprocess.STDOUT, env=portable_env(),
+                                 timeout=240,creationflags=FLAGS)
+    if result.returncode:
+        raise RuntimeError(f"{label} exited {result.returncode}. See {report}/{label}.log")
+    print(label, "OK", flush=True)
+
+
+def package(build: Path, output: Path, jobs: int):
+    compiler=shutil.which("g++.exe")
+    if not compiler: raise RuntimeError("Place MSYS2 UCRT64 on PATH")
+    gcc = Path(compiler).parent
+    extra=["-G","Ninja"] if shutil.which("ninja") else []
+    local=ROOT/"build/local-gcc"
+    if (local/"cc1plus.exe").is_file():
+        extra+=[f"-DCMAKE_{language}_FLAGS=-B{local.as_posix()}/" for language in ("C","CXX")]
+    subprocess.run(["cmake","-S",ROOT,"-B",build,*extra,"-DFORZERO_REQUIRE_GAME=ON",
+                    "-DFORZERO_WINDOWS_GUI=ON","-DCMAKE_BUILD_TYPE=Release"], cwd=ROOT, check=True)
+    subprocess.run(["cmake","--build",build,"--target","forzero_app","--parallel",str(jobs)],
+                   cwd=ROOT, check=True)
+    files = content(build)
+    files["FORZERO 2.exe"] = checked(build/"FORZERO 2.exe")
+    for dll in ("SDL3.dll", "libgcc_s_seh-1.dll", "libiconv-2.dll","libwinpthread-1.dll", "libstdc++-6.dll"):
+        files[dll] = checked(gcc/dll)
+    for f in ("SDL3/LICENSE.txt","libgcc/COPYING.RUNTIME","libgcc/COPYING3",
+              "libiconv/COPYING.LIB","libiconv/COPYING","libwinpthread/COPYING"):
+        files["licenses/"+f] = checked(gcc.parent/"share/licenses"/f)
+    files["licenses/miniz.txt"]=checked(ROOT/"third_party/miniz/LICENSE")
+    files["开始骑行.txt"] = checked(ROOT/"docs/PLAY.txt")
+    output.mkdir(parents=True,exist_ok=True)
+    stamp = WINDOWS
+    target = output/(stamp+".zip")
+    report = evidence_dir("portable-check")
+    with tempfile.TemporaryDirectory(dir=build, prefix="解压测试 -") as tmp:
+        tmp = Path(tmp)
+        staged = tmp / target.name
+        with ZipFile(staged, "w", compression=ZIP_DEFLATED, compresslevel=6) as z:
+            for name, src in files.items():
+                z.write(src, f"{stamp}/{name}")
+            z.writestr(stamp+"/licenses/stb.txt",(ROOT/"third_party/stb/stb_truetype.h").read_text().split("ALTERNATIVE A - ")[-1].split("ALTERNATIVE B - ")[0])
+        with ZipFile(staged) as z:
+            z.extractall(tmp)
+        exe = tmp/stamp/"FORZERO 2.exe"
+        identity = subprocess.check_output([exe,"--version"],cwd=tmp,env=portable_env(),creationflags=FLAGS,text=True).strip()
+        if identity!=f"FORZERO 2 {VERSION} (build {BUILD})":
+            raise RuntimeError("Wrong Windows version: "+identity)
+        print(identity)
+        check_launch(exe,tmp,portable_env())
+        subprocess.run(profile_exit(exe,report),cwd=tmp,env=portable_env(),check=True,creationflags=FLAGS,timeout=300)
+        run_game(exe,report,"travel","--verify-eight-maps","--ride-frames=32","--weather=rain")
+        run_game(exe,report,"settings","--verify-environment","--sky=showers","--time=20:00")
+        run_game(exe,report,"ride","--verify-ride-ui")
+        run_game(exe,report,"controller","--verify-controller")
+        run_game(exe,report,"storage","--verify-storage")
+        run_game(exe,report,"scenery","--verify-scenery")
+        run_game(exe,report,"traffic-stop","--verify-traffic-stop")
+        run_game(exe,report,"water","--verify-hazard","--map=tai-tam-tuk")
+        run_game(exe,report,"mountain","--verify-hazard","--map=shunde")
+        run_game(exe,report,"london-bus","--verify-bus","--map=bloomsbury")
+        run_game(exe,report,"phone","--verify-phone","--map=whut")
+        run_game(exe,report,"bike","--verify-bike-lab","--map=bloomsbury")
+        run_game(exe,report,"motorcycle","--verify-trail-lab","--map=bloomsbury")
+        run_game(exe,report,"story","--verify-story","--map=whut")
+        run_game(exe,report,"skin","--verify-skin","--map=bloomsbury")
+        run_game(exe,report,"workshop","--verify-workshop","--map=bloomsbury")
+        saved=workshop_save(report/"workshop.log",report/"workshop/profile")
+        run_game(exe,report,"reopen","--verify-workshop-reopen="+saved,"--map=bloomsbury")
+        staged.replace(target)
+    print(f"{target} ({target.stat().st_size:,} bytes) SHA256 {digest(target)}")
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("-j",type=int,default=8)
+    args=parser.parse_args()
+    restore_content(runtime_only=True)
+    package(ROOT/"build/portable-obj",ROOT/"build/delivery",args.j)

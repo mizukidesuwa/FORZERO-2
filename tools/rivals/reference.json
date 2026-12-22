@@ -1,0 +1,44 @@
+{
+  "source": "FORZERO-6",
+  "commit": "48fdbd1eebbae2706d7e0d0629a9205b3e0a0a09",
+  "rules": "ride-controls-v8",
+  "step": "1/120",
+  "node": "v22.23.3",
+  "difficulty": "strong",
+  "weather": "day",
+  "collision": true,
+  "traffic": "off",
+  "observer": "event.spawn",
+  "count": 3,
+  "sourceSha256": {
+    "race/rivals.js": "87c1d6afeccc62b04820fde7d8f0bc9ea067dd1e863f7d46f556613e3bea65a7",
+    "race/rival-pace.js": "591f8ab2eb75f7da1d11162744efbc59b36508a9ae46da56e542231216a87c55",
+    "race/course-benchmarks.js": "1dc4edf15c88e1910ee20861701e0c8c1d598d83a193c6b611c987cfaa556d3f",
+    "ride/rider-contact.js": "01ab41901816c9959249de8ecdb143847f18377a2157d6d3a5c174ce65afd55d",
+    "ride/rival-contact.js": "fc3f05d942646795e78ab48efa70e0f8e1b1a37204c17e995e179adf37561a33",
+    "ride/drafting.js": "e06eb40de53568e3c2092d3a26900cbf2c36e58a4219441b94324597db03c126",
+    "ride/physics.js": "a87c6ec21dcc98c52e23c7bb006b6e341058b472a8f7626b8ff516c9bbb3eecb",
+    "data/race.js": "c28fd6a6176ff6f1d21e95adb11cbb9e458786ec8fb0c013942f9f0f69036c37",
+    "data/traffic.js": "bbcaff285a4e1c7dce319c7203e8cdb8ac231ba1d87721df395fbd9ddae5178b",
+    "data/campus-events.js": "9d38d4ba3d1cedcb76a2a3704b594dfba3892089453b3635de6d27b0b7b0ae3b",
+    "world/maps/bloomsbury-line.js": "bb72805900336e084bc79e69268058509a545bf2a78031a2319d811fff9ccba0"
+  },
+  "references": {
+    "bloomsbury-bike": {
+      "steps": 9620,
+      "sha256": "20c71a89a5ceee221b24d800a8718fdd6dc18afd4dde67144c6343eac78fd927"
+    },
+    "bloomsbury-trail": {
+      "steps": 7664,
+      "sha256": "3b0c10cda92aef87d5fd649bd05728411080edf48690a3c8a2d770e646af4797"
+    },
+    "tai-tam-tuk-bike": {
+      "steps": 24000,
+      "sha256": "74291d5a8b2b32590fa56f8a18fee243b30e1ea31158db6664debd09e33a1d2a"
+    },
+    "tai-tam-tuk-trail": {
+      "steps": 24000,
+      "sha256": "e40c7b08901b3128d78846b5899c5acffa8f8c404cdb4fce1b2bfe203cc1fd65"
+    }
+  }
+}

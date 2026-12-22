@@ -1,0 +1,71 @@
+#pragma once
+#include "core/graphics_settings.hpp"
+#include <cstdint>
+
+namespace forzero {
+
+struct RenderBudget {
+    std::uint32_t near_shadow,far_shadow;
+    double mirror_scale,mirror_edge,mirror_interval;
+    float fade_start,fade_end;
+    int ao_step;
+    bool volume,full_bloom,far_focus;
+};
+
+// Full placement density, common ride geometry and the same light transport
+// model. Only sampling, refresh cadence and distant decoration change.
+constexpr RenderBudget render_budget(GraphicsMode mode) {
+    switch(mode) {
+    case GraphicsMode::Economy: return {640,896,.33,384,1./20,46,62,0,false,false,false};
+    case GraphicsMode::Standard:return {1024,1536,.44,640,1./30,64,84,3,true,false,false};
+    case GraphicsMode::Ultra:   return {2560,3072,.875,1600,1./120,142,182,2,true,true,false};
+    default:                   return {2048,1536,.5,960,1./30,96,128,2,true,true,false};
+    }
+}
+
+struct RenderChoice {
+    GraphicsMode quality=GraphicsMode::Clear;
+    int scale=100;
+    bool operator==(const RenderChoice&) const = default;
+};
+
+// A single long frame, a paused menu or an asset upload must not be enough
+// to downshift. Raise quality more slowly than lowering it so near-budget
+// displays do not churn their render targets.
+class AutoGraphics {
+    GraphicsSettings settings_;
+    RenderChoice current_;
+    double slow_=0,spare_=0,cooldown_=0;
+public:
+    explicit AutoGraphics(GraphicsSettings settings={}) { configure(settings); }
+    void configure(GraphicsSettings settings) {
+        settings_=settings;
+        current_={settings.mode==GraphicsMode::Auto?GraphicsMode::Clear:settings.mode,settings.scale};
+        slow_=spare_=0;
+        cooldown_=1.;
+    }
+    RenderChoice choice() const {return current_;}
+    void sample(double interval,double work,double target,bool riding) {
+        if(settings_.mode!=GraphicsMode::Auto || !riding || !(interval>0 && interval<.2 && target>0)) return;
+        if(cooldown_>0) {cooldown_-=interval;return;}
+        const bool late=interval>target*1.15;
+        slow_=std::max(0.,slow_+interval*(late?1:-.6));
+        spare_=std::max(0.,spare_+interval*(!late && work<target*.7?1:-4));
+        if(slow_>.7) {
+            if(current_.quality==GraphicsMode::Clear) current_.quality=GraphicsMode::Standard;
+            else if(current_.scale>std::max(80,settings_.scale-15)) current_.scale-=5;
+            else if(current_.quality==GraphicsMode::Standard) current_.quality=GraphicsMode::Economy;
+            else if(current_.scale>65) current_.scale-=5;
+            else return;
+            cooldown_=1.5;
+        } else if(spare_>10.) {
+            if(current_.scale<settings_.scale) current_.scale+=5;
+            else if(current_.quality==GraphicsMode::Economy) current_.quality=GraphicsMode::Standard;
+            else if(current_.quality==GraphicsMode::Standard) current_.quality=GraphicsMode::Clear;
+            else return;
+            cooldown_=3.;
+        } else return;
+        spare_=slow_=0;
+    }
+};
+} // namespace forzero

@@ -1,0 +1,11 @@
+{
+  "format":"litchi-ghost",
+  "version":1,
+  "course":{"campus":"bloomsbury","id":"quad","mapRevision":"bloomsbury-p6","layout":"1ee95fd5","seed":null},
+  "rider":{"name":"样本骑手","vehicle":"bike","paint":"classic","look":{"category":"climb","trim":"brown"}},
+  "run":{
+    "time":9000.4,
+    "splits":[1000,2000,3000,4000,5000,6000,7000,8000,9000],
+    "samples":[[0,-40,0.041,-194,2.62,3,0,0],[5000,-53,0.041,-186,2.62,3,15,0.1],[9001,-63,0.041,-180,2.62,3,27,0]]
+  }
+}

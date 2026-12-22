@@ -1,0 +1,909 @@
+#version 450
+#ifdef OPAQUE_PASS
+// Only static, opaque world geometry. No alpha tests or transparent LOD.
+layout(early_fragment_tests) in;
+#endif
+
+layout(location = 0) in vec3 vWorld;
+layout(location = 1) in vec3 vNormal;
+layout(location = 2) in vec3 vColor;
+layout(location = 3) in vec2 vUv;
+layout(location = 4) in vec4 vFarShadow;
+layout(location = 5) in vec4 vNearShadow;
+layout(location = 6) in vec4 vIndirect;
+layout(location = 7) flat in float vWallSeed;
+layout(location = 8) flat in vec2 vPropInfo;
+#ifdef LABEL_PASS
+layout(location = 9) flat in vec4 vLabel;
+#endif
+
+layout(location = 0) out vec4 outColor;
+
+layout(set = 2, binding = 0) uniform sampler2DShadow uFarShadow;
+layout(set = 2, binding = 1) uniform sampler2DShadow uNearShadow;
+layout(set = 2, binding = 2) uniform sampler2D uWetScene;
+layout(set = 2, binding = 3) uniform sampler2D uReflection;
+layout(set = 2, binding = 4) uniform sampler2D uGroundNoise;
+layout(set = 2, binding = 5) uniform sampler2D uCover;
+layout(set = 2, binding = 6) uniform sampler2D uCanopy;
+layout(set = 2, binding = 7) uniform sampler2D uIrradiance;
+layout(set = 2, binding = 8) uniform sampler2D uFloor;
+#ifdef LABEL_PASS
+layout(set = 2, binding = 9) uniform sampler2DArray uLabels;
+#endif
+
+layout(set = 3, binding = 0) uniform FragUBO {
+    mat4 uVp;
+    vec4 uEye;          // xyz = eye pos, w = timeSec
+    vec4 uSun;          // xyz = normalized sun dir, w = daylight weight
+    vec4 uSunColor;     // rgb = direct sun light, w = cloudShadow
+    vec4 uFillLow;      // rgb = lower hemisphere fill, w = headlight
+    vec4 uFillHigh;     // rgb = upper hemisphere fill, w = mirrorLevel
+    vec4 uFogColor;     // rgb = fog base color, w = fogHeight
+    vec4 uSunScatter;   // rgb = forward fog scatter, w = hasWetScene (1 or 0)
+    vec4 uParams;       // x = fogDensity, y = wetness, z = flags (bit0=isMirror, bit1=hasReflect, bit2=farOnly), w = materialId
+    vec4 uRiderPos;     // xyz = rider pos, w = contactShadowStrength
+    vec4 uRiderFwd;     // xyz = rider forward / head dir, w = 0
+    vec4 uHeadPos;      // xyz = headlight world pos, w = 0
+    vec4 uScreenSize;   // xy = target width, height
+    vec4 uCoverDomain;  // x = originX, y = originZ, z = invSize (0 if disabled), w = 0
+    vec4 uMatProps;     // x = roughness, y = metallic, z = wide PCF, w = shadowStrength
+    vec4 uLightSite[6]; // xyz = local light world pos
+    vec4 uLightRgb[6];  // rgb = local light HDR radiance
+    vec4 uStreetBounds; // xy = minXZ, zw = maxXZ
+    vec4 uLightMeta;    // x = streetCount, y = precipitation
+    vec4 uPaintTint;    // xyz = sRGB target paint, w = strength. For ghost/traffic, x = coverage.
+    vec4 uCanopyDomain; // xyz = origin, w = invSpan (0 if disabled)
+};
+
+// Material IDs:
+//  0 = solid (masonry / scenery / urban / frontage / props)
+//  1 = terrain
+//  2 = road
+//  3 = foliage
+//  4 = water
+//  5 = vehicle / rider
+//  6 = external PBR GLB
+//  7 = distant ridgelines
+//  8 = translucent ghost rider/vehicle
+//  9 = emissive 3D route gates
+// 10 = tiled pavement
+// 11 = road/building signs (label texture array)
+
+vec3 toLinear(vec3 c) {
+    return pow(max(c, vec3(0.0)), vec3(2.2));
+}
+
+float hash(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+float ign(vec2 xy) {
+    return fract(52.9829189 * fract(dot(xy, vec2(0.06711056, 0.00583715))));
+}
+
+vec4 indirectAt(vec3 p) {
+    if (uCanopyDomain.w <= 0.0001) return vec4(0.0);
+    vec3 rel = p - uCanopyDomain.xyz;
+    vec2 offset = rel.xz * uCanopyDomain.w;
+    if (max(abs(offset.x), abs(offset.y)) >= 0.29) return vec4(0.0);
+    vec2 uv = offset + 0.5;
+    float ground = textureLod(uFloor, uv, 0.0).a;
+    float h = rel.y - ((ground > 0.0 ? ground : 0.375) - 0.5) * 128.0;
+    float falloff = (1.0 - smoothstep(0.18, 0.29, max(abs(offset.x), abs(offset.y))))
+                  * (1.0 - smoothstep(1.6, 8.0, abs(h)));
+    vec4 e = textureLod(uIrradiance, uv, 0.0);
+    return vec4(e.rgb * e.rgb, e.a) * falloff;
+}
+
+vec4 localSky(vec3 pos, float blur) {
+    if (uCanopyDomain.w <= 0.0001) return vec4(0.0);
+    vec3 rel = pos - uCanopyDomain.xyz;
+    vec2 uv = rel.xz * uCanopyDomain.w;
+    if (max(abs(uv.x), abs(uv.y)) >= 0.29) return vec4(0.0);
+    float influence = 1.0 - smoothstep(0.19, 0.29, max(abs(uv.x), abs(uv.y)));
+    float lod = blur + log2(max(float(textureSize(uCanopy, 0).x), 1.0) / 512.0);
+    vec4 sampleField = textureLod(uCanopy, 0.5 + uv, lod);
+    float ceiling = (sampleField.a - 0.5) * 128.0 - rel.y;
+    return vec4(sampleField.rgb, influence * smoothstep(0.35, 3.5, ceiling));
+}
+
+// Exact FORZERO-6 terrain-field.js ground noise & cached terrain field evaluation
+float noise(vec2 p) {
+    vec2 f = fract(p);
+    vec2 s = f * f * (3.0 - 2.0 * f);
+    return texture(uGroundNoise, (floor(p) + s + 0.5) / 512.0).r;
+}
+
+vec4 terrainFieldAt(vec2 p) {
+    float h = noise(p * 0.055);
+    vec2 relief = h - vec2(
+        noise((p + vec2(1.6, 0.0)) * 0.055),
+        noise((p + vec2(0.0, 1.6)) * 0.055));
+    float macro = noise(p * 0.030) * 0.65 + noise(p * 0.072 + vec2(17.3, 9.1)) * 0.35;
+    return vec4(relief, macro, noise(p * 0.14));
+}
+
+// FORZERO-6 frontage-material.js facade layout with a recessed interior.
+float insetRect(vec2 p, vec2 halfSize, vec2 aa) {
+    vec2 inside = 1.0 - smoothstep(halfSize - aa, halfSize + aa, abs(p));
+    return inside.x * inside.y;
+}
+
+vec3 frontageColor(vec3 wall, vec3 baseVColor, vec3 n, vec3 viewDir, float wallSeed, vec2 footprint, float daylight, float wetness) {
+    float family = floor((vUv.x + 0.0001) / 128.0);
+    vec2 uv = vec2(vUv.x - family * 128.0, -vUv.y - 32.0);
+    vec2 aa = clamp(footprint * 0.55, vec2(0.0006), vec2(0.22));
+    float pitch = max(footprint.x, footprint.y);
+    if (daylight > .001) {
+        pitch = max(pitch, daylight * 0.27 * smoothstep(108.0, 370.0, length(uEye.xyz - vWorld)));
+    }
+    vec2 p = fract(uv) - 0.5;
+    bool curtain = (family == 11.0);
+    bool metal = curtain || (family == 2.0) || (family == 5.0);
+    bool shop = (family == 3.0);
+    bool base = (family == 4.0);
+    bool residence = (family == 12.0);
+    bool classroom = residence || (family == 10.0);
+    bool arcade = (family == 9.0);
+    bool arch = arcade || (family == 8.0);
+    bool stone = base || arcade || (family == 1.0);
+    bool brickwork = (family == 6.0);
+    vec3 distant = wall * (metal ? vec3(0.74, 0.83, 0.87) : vec3(0.89, 0.90, 0.90));
+    if (pitch >= 0.72) return brickwork ? wall : distant;
+    float close = 1.0 - smoothstep(0.16, 0.70, pitch * (stone ? 6.0 : 24.0));
+    if (!metal && !shop && !classroom && close > 0.0) {
+        vec2 brickUV = uv * (stone ? vec2(3.0, 6.0) : vec2(10.0, 24.0));
+        brickUV.x += 0.5 * mod(floor(brickUV.y), 2.0);
+        vec2 mortar = abs(fract(brickUV) - 0.5);
+        float joint = smoothstep(0.43, 0.49, max(mortar.x, mortar.y));
+        wall *= 1.0 + close * (0.096 * joint + 0.09 * (hash(floor(brickUV)) - 0.5));
+    }
+    if (brickwork) return wall;
+
+    vec2 size = curtain ? vec2(0.478, 0.406) : metal ? vec2(0.435, 0.345) : shop ? vec2(0.433, 0.361) :
+                classroom ? vec2(0.354, 0.312) : arch ? vec2(0.30, 0.353) : base ? vec2(0.248, 0.32) :
+                stone ? vec2(0.275, 0.328) : vec2(0.265, 0.34);
+    if (family == 7.0) size = vec2(0.31, 0.29);
+    vec3 trim = curtain ? wall * 0.81 : metal ? vec3(0.51, 0.55, 0.54) : shop ? wall * 0.72 :
+                mix(wall, vec3(0.90, 0.85, 0.74), 0.69);
+    if (family == 7.0) trim = wall * 0.76;
+
+    float facing = abs(dot(viewDir, n));
+    vec2 tangent = vec2(dot(viewDir.xz, vec2(n.z, -n.x)), viewDir.y);
+    vec2 recess = tangent * ((curtain ? 0.010 : 0.038) / max(0.32, facing));
+    vec2 gap = abs(p) - size;
+    if (arch) {
+        float sc = arcade ? 0.78 : 0.50;
+        vec2 crown = vec2(p.x * sc, max(0.0, p.y - size.y + size.x * sc));
+        gap.y = max(-p.y - size.y, length(crown) - size.x * sc);
+    }
+    float outside = max(gap.x, gap.y);
+    float edge = max(aa.x, aa.y);
+    if (!curtain) {
+        float sill = insetRect(p + vec2(0.0, size.y + 0.045), vec2(size.x + 0.052, 0.027), aa);
+        wall = mix(wall, trim * 0.78, sill);
+        float moulding = arch ? 0.045 : 0.029;
+        wall = mix(wall, trim, 1.0 - smoothstep(moulding - edge, moulding + edge, outside));
+    }
+    float pane = 1.0 - smoothstep(-edge, edge, outside);
+    vec2 q = p - recess;
+    float interior = insetRect(q, size - vec2(0.009), aa);
+    float seed = hash(floor(uv) + vec2(wallSeed, floor(baseVColor.r * 255.0 + 0.5)));
+    float sky = smoothstep(-0.16, 0.32, -viewDir.y);
+    vec3 glass = mix(vec3(0.135, 0.209, 0.22), vec3(0.39, 0.51, 0.55), seed * 0.53 + sky * 0.32 + 0.12);
+    if (curtain) glass = mix(glass, wall, 0.40);
+    float blind = smoothstep(0.56, 0.78, seed) * smoothstep(0.18 - aa.y, 0.20 + aa.y, q.y + (seed - 0.74) * 0.8);
+    glass = mix(glass, vec3(0.61, 0.57, 0.49), blind * 0.72);
+    glass += vec3(0.10, 0.13, 0.16) * (1.0 - facing) * (1.0 - facing);
+
+    float headlight = uFillLow.w;
+    float occupied = smoothstep(0.58, 0.82, seed) * headlight;
+    if (residence) {
+        occupied = smoothstep(0.27, 0.61, seed) * headlight;
+    }
+    float office = smoothstep(0.69, 0.86, seed) * smoothstep(0.32, 0.63, hash(floor(uv * vec2(0.25, 1.0)) + wallSeed));
+    occupied = max(occupied, office * (0.58 + 0.42 * hash(floor(uv) + 2.0)) * wetness);
+    if (curtain) glass += vec3(0.03, 0.095, 0.14) * smoothstep(-0.08, 0.24, -viewDir.y);
+
+    glass = mix(glass, vec3(1.89, 1.26, 0.62) * (1.0 + q.y * 0.34), occupied);
+    if(pane*interior>.001 && pitch<.072) {
+        // Trace one analytic room in window coordinates. The walls and ceiling
+        // move behind the frame as the rider passes. Fade before subpixel size.
+        float detail=1.-smoothstep(.012,.072,pitch);
+        vec2 ray=-tangent*(.63/max(.10,facing));
+        vec2 hit=(vec2(.49)-sign(ray)*q)/max(abs(ray),vec2(.0001));
+        float depth=clamp(min(hit.x,hit.y),0.,1.);
+        vec2 room=q+ray*depth;
+        float side=smoothstep(.46,.49,abs(room.x));
+        float ceiling=smoothstep(.46,.49,room.y);
+        float floorShade=smoothstep(.29,.49,-room.y);
+        float cornice=1.-smoothstep(.025,.04+aa.y,abs(depth-.54));
+        float light=ceiling*cornice*(1.-smoothstep(.23,.28+aa.x,abs(room.x)));
+        float shade=.83+.18*depth-.18*side-.23*floorShade+.13*ceiling;
+        vec3 roomColor=glass*shade+light*vec3(.31,.25,.16)*(.3+occupied);
+        vec3 reflected=reflect(-viewDir,n);
+        vec4 street=localSky(vWorld+reflected*17.,1.4);
+        vec3 reflection=mix(vec3(.22,.26,.32),vec3(.57,.69,.81),smoothstep(-.12,.32,reflected.y));
+        reflection=mix(reflection,street.rgb*.69,street.a*.81);
+        float glare=(.115+.31*(1.-facing))*(1.-.85*occupied);
+        roomColor=mix(roomColor,reflection,glare);
+        glass=mix(glass,roomColor,detail*(1.-.68*blind));
+    }
+    glass *= 1.0 - 0.24 * smoothstep(size.y - 0.10 - aa.y, size.y + aa.y, p.y);
+    vec2 bars = abs(q - vec2(0.0, shop ? 0.19 : arch ? size.y - (arcade ? 0.78 : 0.50) * size.x : 0.034));
+    if (family == 0.0 || arch) {
+        bars.x = abs(bars.x - size.x / 3.0);
+        if (!arch) bars.y = min(abs(q.y), abs(abs(q.y) - size.y * 0.50));
+    }
+    vec2 rails = 1.0 - smoothstep(vec2(0.007, 0.010) - aa, vec2(0.007, 0.010) + aa, bars);
+    glass = mix(glass, trim * 0.90, max(rails.x, rails.y) * (1.0 - smoothstep(0.02, 0.105, pitch)));
+    vec3 jamb = trim * (0.53 + 0.25 * step(0.0, p.x * recess.x));
+    wall = mix(wall, mix(jamb, glass, interior), pane);
+    if (family == 5.0) {
+        float fin = 1.0 - smoothstep(0.026 - aa.x * 3.0, 0.026 + aa.x * 3.0, abs(fract(uv.x * 3.0) - 0.5));
+        wall = mix(wall, vec3(0.62, 0.36, 0.24), fin * (1.0 - smoothstep(0.04, 0.17, pitch)));
+    }
+    return mix(wall, distant, smoothstep(0.15, 0.72, pitch));
+}
+
+// 2-cascade hardware PCF shadow sampling (Vulkan Z in [0, 1], Y-down shadow UV)
+float shadow1(sampler2DShadow depth, vec4 light, float bias) {
+    vec3 ndc = light.xyz / max(light.w, 1e-5);
+    vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    float z = ndc.z;
+    if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || z > 1.0 || z < 0.0) {
+        return 1.0;
+    }
+    float edge = max(abs(ndc.x), abs(ndc.y));
+    return mix(texture(depth, vec3(uv, z - bias)), 1.0, smoothstep(0.84, 0.996, edge));
+}
+
+float shadowsTent(sampler2DShadow depth, vec4 light, float bias, float spread) {
+    vec3 ndc = light.xyz / max(light.w, 1e-5);
+    vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    float z = ndc.z;
+    if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || z > 1.0 || z < 0.0) {
+        return 1.0;
+    }
+    vec2 size = vec2(textureSize(depth, 0));
+    if (uMatProps.z < 0.5) {
+        // Separable 1:2:1 tent. Fold adjacent weights into the hardware
+        // comparison filter, retaining the fractional offset of the receiver.
+        vec2 phase = fract(uv * size - 0.5);
+        vec2 lo = 3.0 - 2.0 * phase;
+        vec2 hi = 1.0 + 2.0 * phase;
+        vec2 a = (-1.0 + (2.0 - phase)/lo - phase);
+        vec2 b = ( 1.0 + phase/hi - phase);
+        vec2 radius = vec2(mix(1.0,1.66,smoothstep(2.1,5.88,spread))) / size;
+        vec4 xy = vec4(uv,uv) + vec4(a,b)*radius.xyxy;
+        float ref = z - bias;
+        float top = lo.x * texture(depth,vec3(xy.xy,ref)) + hi.x * texture(depth,vec3(xy.zy,ref));
+        float bottom = lo.x * texture(depth,vec3(xy.xw,ref)) + hi.x * texture(depth,vec3(xy.zw,ref));
+        return (lo.y*top + hi.y*bottom) * .0625;
+    }
+    vec2 tap = (spread / size) * 0.62;
+    float lit = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
+            lit += w * texture(depth, vec3(uv + vec2(float(x), float(y)) * tap, z - bias));
+        }
+    }
+    return lit * 0.0625;
+}
+
+float sampleCascadeShadow(float sunDot, bool isMirror, bool farOnly, float wetness) {
+    float rainBlur = mix(1.0, 2.8, wetness);
+    float biasFar = 0.00038 + 0.00032 * (1.0 - sunDot);
+    if (isMirror || farOnly) {
+        return mix(shadow1(uFarShadow, vFarShadow, biasFar), 0.78, 0.78 * wetness);
+    }
+    vec3 nearNdc = vNearShadow.xyz / max(vNearShadow.w, 1e-5);
+    vec2 nearAbs = abs(nearNdc.xy);
+    float nearEdge = max(nearAbs.x, nearAbs.y);
+    float farShadow = 1.0;
+    if (nearEdge >= 0.78 || nearNdc.z < 0.0 || nearNdc.z > 1.0) {
+        farShadow = shadow1(uFarShadow, vFarShadow, biasFar);
+    }
+    float res = farShadow;
+    if (nearEdge < 0.98 && nearNdc.z >= 0.0 && nearNdc.z <= 1.0) {
+        float biasNear = (0.00022 + 0.00020 * (1.0 - sunDot)) * (144.9 / 352.9);
+        float nearShadow = shadowsTent(uNearShadow, vNearShadow, biasNear, 2.1 * rainBlur);
+        float blend = smoothstep(0.78, 0.98, nearEdge);
+        res = mix(nearShadow, farShadow, blend);
+    }
+    return mix(res, 0.76, 0.78 * wetness);
+}
+
+float ggxSpec(vec3 n, vec3 v, vec3 l, float rough, float f0) {
+    vec3 h = normalize(l + v);
+    float NdotL = max(dot(n, l), 0.0);
+    float NdotV = max(dot(n, v), 0.001);
+    float NdotH = max(dot(n, h), 0.0);
+    float VdotH = max(dot(v, h), 0.0);
+    float a = max(rough * rough, 0.01);
+    float a2 = a * a;
+    float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+    float D = a2 / (3.14159265 * denom * denom);
+    float k = (rough + 1.0);
+    k = (k * k) * 0.125;
+    float G = (NdotV / (NdotV * (1.0 - k) + k)) * (NdotL / (NdotL * (1.0 - k) + k));
+    float F = f0 + (1.0 - f0) * pow(1.0 - VdotH, 5.0);
+    return min((D * G * F) / max(4.0 * NdotV * NdotL, 0.001), 3.0) * NdotL;
+}
+
+vec3 streetLightAt(vec3 world, vec3 normal) {
+    int count = int(uLightMeta.x + 0.5);
+    if (count <= 0) return vec3(0.0);
+    if (any(lessThan(world.xz, uStreetBounds.xy)) || any(greaterThan(world.xz, uStreetBounds.zw))) {
+        return vec3(0.0);
+    }
+    const float radiusSquared = 90.25; // 9.5^2
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < count; ++i) {
+        vec3 delta = uLightSite[i].xyz - world;
+        float d2 = dot(delta, delta);
+        if (d2 >= radiusSquared) continue;
+        float facing = max(dot(normal, delta) * inversesqrt(max(d2, 0.01)), 0.0);
+        float fall = 1.0 - d2 / radiusSquared;
+        acc += uLightRgb[i].rgb * (0.18 + 0.82 * facing) * fall * fall / (1.0 + 0.075 * d2);
+    }
+    return acc;
+}
+
+// Exact FORZERO-6 fog() with LOCAL_SKY
+vec3 applyFog(vec3 color, vec3 viewDir, vec3 sunDir) {
+    vec3 delta = vWorld - uEye.xyz;
+    float d = length(delta.xz) + abs(delta.y) * 0.20;
+    float wetness = uParams.y;
+    float air = exp2(-max(0.0, vWorld.y + uEye.y - 3.0) * (0.34 * uFogColor.w));
+    float optical = max(0.0, d - mix(24.0, 16.0, wetness)) * uParams.x;
+    float haze = min(0.943, 1.0 - exp2(-optical * (0.85 + 1.11 * air)));
+    float forward = max(dot(-viewDir, sunDir), 0.0);
+    float beam = forward * forward;
+    float sunAlign = beam * beam * forward;
+    vec3 fogColor = mix(uFogColor.rgb, uSunScatter.rgb, sunAlign * 0.54);
+    fogColor *= 0.92 + 0.18 * air;
+
+    float band = exp2(-abs(delta.y) * 0.061);
+    haze = min(0.94, haze * (0.73 + 0.23 * band));
+    fogColor *= mix(vec3(0.66, 0.82, 1.04), vec3(1.19, 1.07, 0.99), band);
+    float farHaze = smoothstep(160.0, 610.0, d);
+    float mist = exp2(-abs(delta.y + 3.0) * mix(0.125, 0.017, farHaze));
+    fogColor += wetness * mist * mix(1.0, 0.56, farHaze) * vec3(0.25, 0.146, 0.079);
+    haze *= mix(1.0, 0.76 + 0.24 * mist, wetness);
+
+    if (uSun.w > .001) {
+        float distanceAir = 1.0 - exp2(-max(0.0, d - 38.0) * 0.0034);
+        haze = mix(haze,min(0.86, max(haze, distanceAir)),uSun.w);
+        vec3 clearFog = mix(
+            vec3(0.164, 0.317, 0.531),
+            uFogColor.rgb + 0.09 * uSunScatter.rgb,
+            smoothstep(58.0, 320.0, d) * 0.44 + sunAlign * 0.42);
+        fogColor = mix(fogColor,clearFog,uSun.w);
+    }
+    return mix(color, fogColor, haze);
+}
+
+void main() {
+    int flags = int(uParams.z + 0.5);
+    bool isMirror = (flags & 1) != 0;
+    bool hasReflect = (flags & 2) != 0;
+    bool farOnly = (flags & 4) != 0;
+
+#ifndef OPAQUE_PASS
+    if (isMirror && vWorld.y < uFillHigh.w + 0.007) discard;
+
+    // Complementary IGN dither fade for roadside props & avenue canopy transitions
+    if (vPropInfo.x < 1.0) {
+        float rDither = ign(gl_FragCoord.xy);
+        if (vPropInfo.x < 0.0 ? rDither < 1.0 + vPropInfo.x : rDither >= vPropInfo.x) discard;
+    }
+#endif
+
+    vec3 n = normalize(vNormal);
+    vec3 sunDir = normalize(uSun.xyz);
+    vec3 viewVec = uEye.xyz - vWorld;
+    float dist = length(viewVec);
+    vec3 viewDir = viewVec / max(dist, 1e-4);
+
+    int matId = int(uParams.w + 0.5);
+#ifndef OPAQUE_PASS
+    // Traffic uses complementary coverage for the two meshes during LOD transitions.
+    if (matId == 13) {
+        float d = ign(gl_FragCoord.xy);
+        float coverage = uPaintTint.x;
+        float detail = uPaintTint.y;
+        if (d >= coverage || (detail < 0.0 ? d < coverage * (1.0 + detail) : d >= coverage * detail)) discard;
+        matId = 5;
+    }
+#endif
+    float wetness = uParams.y;
+    float timeSec = uEye.w;
+    float daylight = uSun.w;
+    float surfaceMix = max(daylight, smoothstep(0.0, .12, wetness));
+    bool cleanSurface = surfaceMix > .001;
+    float cloudShadow = uSunColor.w;
+    float headlight = uFillLow.w;
+
+    // Translucent holographic ghost rider/bike (matId == 8)
+    if (matId == 8) {
+        float rimG = pow(1.0 - max(abs(dot(n, viewDir)), 0.0), 2.2);
+        vec3 ghostCol = mix(vec3(0.18, 0.78, 0.96), vec3(0.62, 1.0, 1.0), rimG) * 1.35;
+        outColor = vec4(applyFog(ghostCol, viewDir, sunDir), uPaintTint.x * mix(0.28, 0.72, rimG));
+        return;
+    }
+
+    // Emissive 3D route checkpoint gates (matId == 9)
+    if (matId == 9) {
+        float shadeG = 0.80 + 0.20 * max(n.y, 0.0);
+        vec3 gateCol = vColor * 1.55 * shadeG;
+        outColor = vec4(applyFog(gateCol, viewDir, sunDir), 0.74);
+        return;
+    }
+
+    vec2 uvFootprint = fwidth(vUv);
+    vec3 baseColor = vColor;
+    bool isFrontage = (matId == 0 && vUv.y <= -32.0);
+    if (isFrontage) {
+        baseColor = frontageColor(baseColor, vColor, n, viewDir, vWallSeed, uvFootprint, daylight, wetness);
+    }
+    vec3 color = toLinear(baseColor);
+
+    if (matId == 5 && uParams.w < 6.0 && uPaintTint.w > 0.5) {
+        float dTeal = length(vColor - vec3(0.161, 0.455, 0.427));
+        float paintMask = 1.0 - smoothstep(0.14, 0.32, dTeal);
+        if (paintMask > 0.001) {
+            float baseLuma = max(dot(vColor, vec3(0.299, 0.587, 0.114)), 0.05);
+            float refLuma = dot(vec3(0.161, 0.455, 0.427), vec3(0.299, 0.587, 0.114));
+            float shadeRatio = clamp(baseLuma / refLuma, 0.65, 1.35);
+            vec3 repainted = toLinear(clamp(uPaintTint.rgb * shadeRatio, 0.0, 1.0));
+            color = mix(color, repainted, paintMask);
+        }
+    }
+
+    // Distant ridgelines (matId == 7) - unshadowed horizon silhouettes melted into fog
+    if (matId == 7) {
+        float ndlR = max(dot(n, sunDir), 0.0);
+        vec3 hemiR = mix(uFillLow.rgb, uFillHigh.rgb, n.y * 0.5 + 0.5);
+        vec3 litR = color * (hemiR + uSunColor.rgb * ndlR);
+        outColor = vec4(applyFog(litR, viewDir, sunDir), 1.0);
+        return;
+    }
+
+    bool isFoliageMat = (matId == 3) || (vPropInfo.y > 0.5);
+
+    // FORZERO-6 applies plane alignment only in FOLIAGE_PASS. Instanced
+    // plants share foliage lighting but keep their authored normals.
+    if (matId == 3) {
+        vec3 plane = cross(dFdx(vWorld), dFdy(vWorld));
+        plane *= inversesqrt(max(1e-12, dot(plane, plane)));
+        n = normalize(n + plane * (dot(n, plane) < 0.0 ? -0.52 : 0.52));
+        if (cleanSurface) {
+            n = normalize(n + plane * (dot(n, plane) < 0.0 ? -0.47 : 0.47) * surfaceMix);
+        }
+    }
+
+    vec4 field = vec4(0.0, 0.0, 0.5, 0.5);
+    float aggregate = 0.5;
+    float asphalt = 0.5;
+    float roadFootprint = 0.0;
+
+    if (matId == 1) {
+        field = terrainFieldAt(vWorld.xz);
+        if (n.y > 0.60) {
+            vec3 rawFace = cross(dFdx(vWorld), dFdy(vWorld));
+            float faceLen = length(rawFace);
+            vec3 faceN = faceLen > 1e-6 ? (rawFace / faceLen) : n;
+            if (faceN.y < 0.0) faceN = -faceN;
+            n = normalize(mix(n, faceN, 0.42));
+            float relief = smoothstep(0.65, 0.94, n.y) * 0.68;
+            if (cleanSurface) {
+                n = normalize(mix(n, faceN, 0.50 * surfaceMix));
+                relief *= mix(1.,.21,surfaceMix);
+            }
+            n = normalize(n + vec3(field.x * relief, 0.0, field.y * relief));
+        }
+    } else if (matId == 2) {
+        vec2 footprint = fwidth(vWorld.xz);
+        roadFootprint = max(footprint.x, footprint.y);
+        float grainWeight = 1.0 - smoothstep(0.024, 0.084, roadFootprint);
+        // World-locked, filtered aggregate fades before individual grains
+        // become subpixel. Recovering pavement should not keep splashing.
+        float g = (textureLod(uGroundNoise, vWorld.xz * (23.0/512.0),0.0).r - 0.5) * grainWeight;
+        float g2 = (textureLod(uGroundNoise, vWorld.zx * (23.0/512.0),0.0).r - 0.5) * grainWeight;
+        aggregate += g;
+        asphalt = noise(vWorld.xz * 0.55);
+        float micro = mix(.049,.025,wetness);
+        n = normalize(n + vec3(g * micro, 0.0, g2 * micro));
+        if (uLightMeta.y > 0.01 && grainWeight > 0.0) {
+            float wetFilm = smoothstep(0.42, 0.72, asphalt * 0.6 + noise(vWorld.xz * 1.6) * 0.4)
+                          * uLightMeta.y * wetness * grainWeight;
+            vec2 rc = floor(vWorld.xz * 2.8);
+            vec2 rl = fract(vWorld.xz * 2.8) - 0.5;
+            float rp = fract(timeSec * 1.65 + hash(rc));
+            float rd = length(rl);
+            float ring = sin((rd - rp * 0.45) * 44.0) * exp(-rd * 9.0) * (1.0 - rp) * wetFilm;
+            n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.28 * wetFilm) + vec3(rl.x * ring * 0.16, 0.0, rl.y * ring * 0.16));
+        }
+    }
+
+    float sunDot = max(dot(n, sunDir), 0.0);
+    float wrapSun = isFoliageMat ? max((dot(n, sunDir) + 0.18) / 1.18, 0.0) : sunDot;
+    float shadow = 1.0;
+    if (wrapSun > 0.0 && uMatProps.w > 0.001) {
+        shadow = sampleCascadeShadow(sunDot, isMirror, farOnly, wetness);
+        shadow = mix(1.0, shadow, uMatProps.w);
+    }
+    // Daylight drifting cloud shadow (FORZERO-6 shaders.js:403-424)
+    if (!isMirror && cloudShadow > 0.001 && wetness < 0.1 && daylight>.001) {
+        vec2 cp = vWorld.xz - sunDir.xz * vWorld.y / max(sunDir.y, 0.05);
+        float skyCover = noise(cp * 0.047 + vec2(0.014, 0.009) * timeSec);
+        shadow *= 1.0 - daylight * (1.-smoothstep(0.,.1,wetness)) * cloudShadow * smoothstep(0.34, 0.71, skyCover);
+    }
+
+    // Water surface with planar reflection (matId == 4, FORZERO-6 shaders.js:426-457)
+    if (matId == 4) {
+        float ripple = sin(dot(vWorld.xz, vec2(2.35, 3.85)) - 2.4 * timeSec);
+        float ripple2 = sin(dot(vWorld.xz, vec2(-0.72, 5.95)) + 1.75 * timeSec);
+        float broad = sin(dot(vWorld.xz, vec2(0.37, 0.79)) - 0.55 * timeSec);
+        vec3 surface = normalize(vec3(0.013 * ripple + 0.008 * broad, 1.0, 0.014 * ripple2 - 0.009 * ripple));
+        float bank = length(vUv);
+        float shore = smoothstep(0.46, 0.98, bank + 0.028 * broad);
+        vec3 deep = vec3(0.016, 0.174, 0.288);
+        vec3 shallow = vec3(0.078, 0.40, 0.318);
+        vec3 waterBase = mix(deep, shallow, shore);
+        vec2 screen = gl_FragCoord.xy / max(uScreenSize.xy, vec2(1.0));
+        vec2 rippleShift = vec2(ripple * 0.0012 + broad * 0.0020, ripple2 * 0.0018 + ripple * 0.0010);
+        vec3 reflected = hasReflect
+            ? texture(uReflection, clamp(screen + rippleShift, 0.002, 0.998)).rgb
+            : mix(uFillLow.rgb, uFillHigh.rgb, 0.78);
+        float NdotV = max(dot(surface, viewDir), 0.0);
+        float fresnel = 0.08 + 0.36 * pow(1.0 - NdotV, 3.6);
+        float shimmer = pow(max(dot(reflect(-sunDir, surface), viewDir), 0.0), 150.0);
+        float wash = bank + (ripple2 + broad) * 0.015;
+        float foamLine = smoothstep(0.945, 0.998, wash) * (0.62 + 0.38 * ripple);
+        float shelf = smoothstep(0.80, 0.93, wash) * (1.0 - smoothstep(0.93, 0.99, wash));
+        waterBase += shelf * vec3(0.04, 0.09, 0.055);
+        float ambient = clamp(uFillHigh.g * 1.55 + uSunColor.g * 0.23, 0.14, 1.0);
+        float lakeTone = ambient * mix(1.0, 0.85, wetness);
+        vec3 lake = mix(waterBase * lakeTone, reflected * vec3(0.76, 0.92, 0.98) * mix(1.0, 0.76, wetness), fresnel)
+                  + uSunColor.rgb * shimmer * 1.10 * (0.35 + 0.65 * shadow)
+                  + vec3(0.88, 0.94, 0.95) * foamLine * 0.55 * lakeTone;
+        lake *= 0.85 + 0.15 * shadow;
+        outColor = vec4(applyFog(lake, viewDir, sunDir), 1.0);
+        return;
+    }
+
+    float rough = 0.72;
+    float f0 = 0.03;
+    float metallic = 0.0;
+    bool allowSpec = false;
+    vec3 specLight = vec3(0.0);
+
+    // Rock strata & granite planes (FORZERO-6 shaders.js:466-489)
+    bool markedRock = (matId == 0 && abs(vUv.x - 2.0) < 0.001 && abs(vUv.y) < 0.001);
+    if (markedRock || (matId == 1 && n.y < 0.78)) {
+        float grain = markedRock ? noise(vWorld.xz * 0.29 + vWorld.y * 0.1) : field.w;
+        float fold = markedRock ? grain * 0.38 : dot(field.xy, vec2(2.1, -1.7)) + field.z * 1.3 + grain * 0.68;
+        float bed = vWorld.y * 0.24 + dot(vWorld.xz, vec2(0.032, -0.056)) + fold;
+        float layer = abs(fract(bed) * 2.0 - 1.0);
+        float nearMix = 1.0 - smoothstep(46.0, 164.0, dist);
+        float exposure = markedRock ? 1.0 : smoothstep(0.18, 0.82, 0.6 * grain + 0.4 * field.z);
+        float seam = (1.0 - smoothstep(0.015, 0.11, layer)) * nearMix * exposure;
+        float stone = mix(grain, smoothstep(0.18, 0.86, layer), 0.47 * exposure);
+        vec3 rock = mix(vec3(0.103, 0.125, 0.131), vec3(0.292, 0.230, 0.175), stone);
+        rock *= 1.0 - 0.32 * seam;
+        if (cleanSurface) {
+            float altitude = smoothstep(0.0, 90.0, vWorld.y);
+            vec3 plane = mix(vec3(0.155, 0.155, 0.176), vec3(0.304, 0.289, 0.273), altitude * 0.55 + 0.45 * max(0.0, n.y));
+            rock = mix(rock,plane,(0.79-0.32*nearMix)*surfaceMix);
+        }
+        if (markedRock) color = mix(color, rock, 0.67);
+        else color = mix(color, rock, 1.0 - smoothstep(0.56, 0.78, n.y));
+    }
+
+    if (matId == 1) {
+        // Meadow & turf palette + groundCover canopy shade / verge shoulder (FORZERO-6 shaders.js:490-521)
+        float slope = 1.0 - smoothstep(0.56, 0.78, n.y);
+        float zone = field.z + 0.28 * (field.w - 0.5) + 0.32 * field.x;
+        float sunMeadow = smoothstep(0.38, 0.64, zone);
+        vec3 coolSage = vec3(0.51, 0.86, 0.99);
+        vec3 warmMeadow = vec3(1.19, 1.11, 0.64);
+        float drift = smoothstep(0.43, 0.57, field.w + 0.14 * field.y);
+        color *= mix(mix(coolSage, warmMeadow, sunMeadow) * (0.84 + 0.14 * drift + 0.12 * field.w), vec3(1.0), slope);
+        if (cleanSurface && n.y > 0.60) {
+            vec3 turf = mix(vec3(0.061,0.143,0.049),vec3(0.179,0.255,0.065),
+                smoothstep(.22,.74,.84*field.z+.16*field.w));
+            float tuft = noise(vWorld.xz*vec2(1.32,1.07));
+            float turfVariation = .13*(field.w-.5)+.18*(tuft-.5);
+            turf *= 1.0+turfVariation*(1.0-smoothstep(36.0,106.0,dist));
+            color = mix(color,turf,.77*(1.0-slope)*surfaceMix);
+        }
+        if (uCoverDomain.z > 0.0 && n.y > 0.60) {
+            vec2 covUv = (vWorld.xz - uCoverDomain.xy) * uCoverDomain.z;
+            if (all(greaterThan(covUv, vec2(0.0))) && all(lessThan(covUv, vec2(1.0)))) {
+                float cover = (textureLod(uCover, covUv, 0.0).r * 255.0 - 128.0) / 127.0;
+                float canopy = max(0.0, -cover);
+                color *= 1.0 - vec3(0.55, 0.44, 0.31) * canopy;
+                if (cover > 0.0) {
+                    float roughEdge = 0.32 * (noise(vWorld.xz * 1.86) - 0.5) * (1.0-smoothstep(26.,86.,dist));
+                    float compacted = smoothstep(0.09, 0.83, cover + roughEdge);
+                    color = mix(color,vec3(0.196,0.146,0.091)*(0.74+0.43*field.w+roughEdge),compacted*.89);
+                }
+            }
+        }
+    } else if (matId == 2) {
+        // Follow the authored road UVs for wear, drainage and lane markings.
+        float du = clamp(fwidth(vUv.x), 0.0025, 0.06);
+        float dv = clamp(fwidth(vUv.y), 0.02, 0.35);
+        float isEarth = smoothstep(0.02, 0.10, baseColor.r - baseColor.b);
+        float grain = aggregate;
+        float cloud = asphalt;
+        float trackN = noise(vWorld.xz * 1.4);
+        color *= mix(0.76, 0.90, isEarth) + 0.085 * grain + 0.090 * cloud + 0.035 * trackN;
+        if (daylight > .001) {
+            float roadMask = (1.0 - isEarth) * (1.0 - smoothstep(0.51, 0.72, baseColor.r));
+            vec3 pavement = toLinear(baseColor) * vec3(0.707,0.662,0.676);
+            color = mix(color,pavement,roadMask*daylight);
+            color *= mix(vec3(1.0), vec3(0.68, 0.69, 0.77), isEarth * daylight);
+        }
+        color *= 1.0 + .11*(grain-.5) + .052*(cloud-.5) + .044*(trackN-.5);
+        bool markedPaved = vUv.y > 1.0001;
+        bool hasRoadUv = markedPaved || vUv.y < -0.5;
+        float absU = abs(vUv.x);
+        float trackOffset = (absU - 0.42) / 0.18;
+        float trackBand = exp(-trackOffset * trackOffset);
+        if (hasRoadUv) {
+            float roadEdge = smoothstep(0.89, 1.01, absU + 0.045 * (trackN - 0.5));
+            float wheelPath = trackBand * (0.58 + 0.72 * cloud);
+            color *= 1.0 - wheelPath * mix(0.105, 0.235, isEarth);
+            vec3 shoulder = mix(vec3(0.212, 0.17, 0.115), color * 1.18, isEarth);
+            color = mix(color, shoulder, roadEdge * (0.39 + 0.36 * grain));
+            if (markedPaved) {
+                float seam = abs(fract(vUv.y / 1.35) - 0.5);
+                float joint = (1.0 - smoothstep(0.012, 0.012 + dv, seam)) * (1.0 - smoothstep(0.035, 0.12, roadFootprint));
+                color *= 1.0 + smoothstep(0.93, 0.98, absU) * (0.23 - joint * 0.57);
+            }
+        }
+        if (wetness > 0.01) {
+            float shoulder = hasRoadUv ? smoothstep(0.60, 0.95, absU) : 0.0;
+            float wetTrack = hasRoadUv ? (0.30 + 0.38 * trackBand + 0.24 * shoulder) : 0.53;
+            float dampVar = .93 + .08*cloud;
+            color *= mix(1.0, mix(0.46, 0.72, isEarth) * dampVar, wetness);
+            rough = mix(0.74, mix(0.24, 0.62, isEarth), wetness * (0.35 + 0.65 * wetTrack));
+            f0 = mix(0.025, 0.048, (1.0 - isEarth) * wetness);
+            allowSpec = isEarth < 0.5;
+            float NdotV = max(dot(n, viewDir), 0.0);
+            float fres = 0.03 + 0.34 * pow(1.0 - NdotV, 3.8);
+            vec3 wetSky = mix(uFillLow.rgb * 1.2, uFillHigh.rgb * 1.38, smoothstep(0.15, 0.85, 1.0 - NdotV));
+            vec3 ray = reflect(-viewDir, n);
+            vec3 horizon = wetSky * vec3(1.43, 1.57, 1.78);
+            color *= mix(1.0, mix(0.72 - 0.26 * wetTrack, 0.85 - 0.09 * wetTrack, isEarth), wetness);
+            if (uSunScatter.w > 0.5) {
+                vec4 clip = uVp * vec4(ray, 0.0);
+                vec2 st = vec2(clip.x / max(0.001, clip.w) * 0.5 + 0.5, 0.5 - clip.y / max(0.001, clip.w) * 0.5);
+                vec2 edge = min(st, 1.0 - st);
+                vec2 smear = vec2(0.0, 0.009 + 0.012 * (1.0 - wetTrack));
+                vec3 env = textureLod(uWetScene, st, 0.0).rgb * 0.5
+                         + 0.25 * (textureLod(uWetScene, st - smear, 0.0).rgb
+                                 + textureLod(uWetScene, st + smear, 0.0).rgb);
+                float mask = smoothstep(0.0, 0.10, min(edge.x, edge.y));
+                horizon = mix(horizon, env * 1.46, mask * 0.82);
+                fres += 0.09 * wetTrack * (1.0 - NdotV);
+                fres *= 1.0 - 0.35 * smoothstep(0.24, 0.60, NdotV);
+            } else {
+                float width = 1.86 - 0.84 * wetTrack;
+                for (int i = 3; i >= 0; --i) {
+                    float travel = 3.5 + float(i * i) * 3.6;
+                    vec4 hit = localSky(vWorld + ray * travel, width + 0.27 * float(i));
+                    vec3 tint = hit.rgb * hit.rgb * (uFillHigh.rgb + 0.18 * uSunColor.rgb);
+                    horizon = mix(horizon, tint, hit.a * 0.84);
+                }
+            }
+            float nearFilm = 1.0 - smoothstep(14.0, 52.0, dist);
+            wetSky = mix(wetSky, horizon, 0.40 + 0.50 * nearFilm);
+            fres *= 0.56 + 0.40 * nearFilm;
+            float rut = 0.0;
+            if (hasRoadUv && isEarth > 0.0) {
+                float level = 0.52 + 0.29 * sin(dot(vWorld.xz, vec2(0.47, 0.62)))
+                            + 0.24 * sin(dot(vWorld.xz, vec2(0.73, -0.37)) + vUv.x * 2.6);
+                float pooled = smoothstep(0.19, 0.78, level);
+                float margin = abs(absU - 0.42 + 0.035 * (level - 0.5));
+                rut = pooled * (1.0 - smoothstep(0.015, 0.115 + 0.113 * pooled, margin));
+            }
+            float clayFilm = (0.054 + 0.066 * wetTrack + 0.113 * rut) * (0.42 + 0.58 * nearFilm);
+            specLight += mix(uFillHigh.rgb, wetSky, 0.45) * isEarth * clayFilm * wetness * (1.0 - NdotV);
+            specLight += wetSky * fres * (0.35 + 0.65 * wetTrack) * (1.0 - isEarth) * wetness;
+        }
+        if (markedPaved && isEarth < 0.5) {
+            float edgeDist = abs(absU - 0.875);
+            float edgeMask = 1.0 - smoothstep(0.022, 0.022 + du * 1.4, edgeDist);
+            float centerW = 1.0 - smoothstep(0.022, 0.022 + du * 1.4, absU);
+            float dashP = fract(vUv.y / 5.6);
+            float dashLen = smoothstep(0.0, 0.02 + dv * 0.25, dashP) * (1.0 - smoothstep(0.39, 0.41 + dv * 0.25, dashP));
+            float dashDistFade = 1.0 - smoothstep(48.0, 96.0, dist);
+            float centerMask = centerW * dashLen * dashDistFade;
+            float wear = 0.86 + 0.14 * grain;
+            float dampStripe = mix(1.0, 0.72, wetness);
+            color = mix(color, vec3(0.74, 0.78, 0.75) * wear * dampStripe, edgeMask * 0.88);
+            color = mix(color, vec3(0.76, 0.72, 0.58) * wear * dampStripe, centerMask * 0.90);
+        }
+    } else if (matId == 10) {
+        // Exact FORZERO-6 tiled pavement shader (shaders.js:642-653)
+        vec2 tiles = vec2(vWorld.x * 2.22 + floor(vWorld.z * 3.32) * 0.5, vWorld.z * 3.32);
+        vec2 grout = min(fract(tiles), 1.0 - fract(tiles));
+        vec2 tileFootprint = fwidth(vWorld.xz) * vec2(2.22, 3.32);
+        float aa = max(tileFootprint.x, tileFootprint.y);
+        float joints = 1.0 - smoothstep(0.008, 0.04 + aa * 0.45, min(grout.x, grout.y));
+        float variation = (1.-surfaceMix) * 0.09 * (hash(floor(tiles)) - 0.5);
+        color *= 1.02 + (variation - 0.23 * joints) * (1.0 - smoothstep(0.13, 0.68, aa));
+        if (wetness > 0.01) color *= mix(1.0, 0.68, wetness);
+#ifdef LABEL_PASS
+    } else if (matId == 11) {
+        vec4 texel = texture(uLabels, vec3(vUv, vLabel.w));
+        if (vLabel.x < 0.0) {
+            if (texel.a < 0.24) discard;
+            color = toLinear(texel.rgb);
+        } else {
+            color = toLinear(mix(vLabel.xyz, vColor, texel.r));
+        }
+#endif
+    } else if (matId == 6) {
+        rough = clamp(uMatProps.x, 0.06, 0.98);
+        metallic = clamp(uMatProps.y, 0.0, 1.0);
+        f0 = mix(0.04, 0.85, metallic);
+        allowSpec = true;
+    } else if (!isFoliageMat) {
+        rough = isFrontage ? 0.48 : 0.44;
+        f0 = isFrontage ? 0.05 : 0.04;
+        allowSpec = true;
+    }
+
+    // Rain desaturation on non-road surfaces (FORZERO-6 shaders.js:672-676)
+    if (wetness > 0.01 && matId != 2) {
+        float lumC = dot(color, vec3(0.2126, 0.7152, 0.0722));
+        color = mix(color, vec3(lumC), wetness * 0.12) * mix(1.0, 0.82, wetness);
+    }
+
+    float sky = n.y * 0.5 + 0.5;
+    vec3 fill = mix(uFillLow.rgb, uFillHigh.rgb, sky);
+    vec4 shelter = localSky(vWorld + n * 0.33, 1.55);
+    vec4 irradiance = indirectAt(vWorld + n * 0.4);
+    float canopyShade = shelter.a * (isFoliageMat ? 0.26 : 0.78);
+    float occ = max(canopyShade, irradiance.a);
+    fill *= mix(vec3(1.035), vec3(0.24, 0.34, 0.51), occ);
+    fill += irradiance.rgb * (1.24 - 0.64 * max(n.y, 0.0));
+    fill *= 1.0 - 0.32 * max(0.0, vIndirect.a - occ);
+    fill += max(vec3(0.0), vIndirect.rgb - 0.58 * irradiance.rgb) * (0.90 - 0.26 * n.y);
+    shadow *= 1.0 - occ * (0.18 + 0.30 * wetness);
+    if ((matId == 0 && !isFrontage) || matId == 5) {
+        float gloss = smoothstep(0.02, 0.68, max(color.r, max(color.g, color.b)));
+        rough = mix(0.53, 0.29, gloss);
+        f0 = mix(0.034, 0.073, gloss);
+        specLight += uFillHigh.rgb * pow(1.0 - abs(dot(n, viewDir)), 3.0) * 0.125 * gloss;
+    }
+
+    vec3 light = fill + (uSunColor.rgb * wrapSun * shadow) + streetLightAt(vWorld, n);
+
+    // Warm vertical streetlamp reflection streaks on wet asphalt (FORZERO-6 shaders.js:705-714)
+    if (matId == 2 && wetness > 0.1) {
+        vec3 reflected = reflect(-viewDir, n);
+        int sCount = int(uLightMeta.x + 0.5);
+        for (int i = 0; i < sCount; ++i) {
+            vec3 delta = uLightSite[i].xyz - vWorld;
+            float d2 = dot(delta, delta);
+            vec3 err = reflected - delta * inversesqrt(max(0.01, d2));
+            float line = dot(err.xz, err.xz) * 720.0 + err.y * err.y * 32.0;
+            specLight += uLightRgb[i].rgb * (0.38 * exp2(-line) / (1.0 + 0.022 * d2));
+        }
+    }
+
+    if (isFoliageMat) {
+        float sss = pow(clamp(dot(viewDir, -sunDir), 0.0, 1.0), 3.0) * (0.30 + 0.70 * shadow);
+        float leafEdge = 1.0 - abs(dot(n, viewDir));
+        light += uSunColor.rgb * vec3(1.22, 1.08, 0.58) * sss * (0.12 + 0.40 * leafEdge);
+        light += uFillHigh.rgb * leafEdge * leafEdge * 0.19;
+        float crown = max(n.y, 0.0);
+        float rimSun = max(dot(n, sunDir) * 0.72 + 0.28, 0.0) * leafEdge;
+        light += vec3(1.0, 0.84, 0.33) * uSunColor.rgb * (0.12 * crown + 0.35 * rimSun * rimSun) * shadow;
+        light *= mix(vec3(0.84, 0.94, 1.05), vec3(1.06, 1.0, 0.91), crown);
+    }
+
+    // Elliptical bicycle/motorcycle + tyre contact occlusion (FORZERO-6 shaders.js:729-751)
+    if ((matId == 1 || matId == 2 || matId == 10) && uRiderPos.w > 0.0) {
+        vec2 rel = vWorld.xz - uRiderPos.xz;
+        float dy = abs(vWorld.y - uRiderPos.y);
+        if (dot(rel, rel) < 4.5 && dy < 1.0) {
+            vec2 fwd = normalize(length(uRiderFwd.xz) > 1e-4 ? uRiderFwd.xz : vec2(1.0, 0.0));
+            vec2 right = vec2(-fwd.y, fwd.x);
+            float ax = dot(rel, fwd);
+            float az = dot(rel, right);
+            float bikeOcc = exp(-(ax * ax) / (0.68 * 0.68) - (az * az) / (0.28 * 0.28));
+            float tireOcc = exp(-(ax * ax) / (0.54 * 0.54) - (az * az) / (0.11 * 0.11));
+            float axle = abs(ax) - 0.54;
+            tireOcc = max(tireOcc, exp(-axle * axle * 21.0 - az * az * 74.0));
+            float contact = clamp(bikeOcc * 0.45 + tireOcc * 0.55, 0.0, 1.0) * (1.0 - smoothstep(0.35, 0.95, dy));
+            float contactStrength = mix(mix(0.40, 0.78, wetness),0.70,daylight);
+            light *= 1.0 - clamp(contact * contactStrength, 0.0, 0.72);
+            specLight *= 1.0 - clamp(contact * 0.88, 0.0, 0.88);
+        }
+    }
+
+    // Headlight cone (FORZERO-6 shaders.js:753-762)
+    if (headlight > 0.01) {
+        vec3 toFrag = vWorld - uHeadPos.xyz;
+        float hDist = length(toFrag);
+        if (hDist < 32.0) {
+            vec3 dir = toFrag / max(hDist, 0.001);
+            float cone = smoothstep(0.76, 0.96, dot(dir, normalize(uRiderFwd.xyz)));
+            float atten = 1.0 / (1.0 + 0.015 * hDist * hDist);
+            light += vec3(1.55, 1.38, 1.05) * (cone * atten * headlight);
+        }
+    }
+
+    float specAmt = allowSpec ? ggxSpec(n, viewDir, sunDir, rough, f0) * shadow : 0.0;
+    vec3 diffColor = color * (1.0 - metallic * 0.82);
+    vec3 specTint = (matId == 6) ? mix(vec3(1.0), color, metallic) : vec3(1.0);
+    if (matId == 6 && metallic > 0.05) {
+        vec3 refl = reflect(-viewDir, n);
+        vec3 envCol = mix(uFillLow.rgb, uFillHigh.rgb, clamp(refl.y * 0.5 + 0.5, 0.0, 1.0)) * 2.2;
+        float fres = mix(0.25, 1.0, pow(1.0 - max(dot(n, viewDir), 0.0), 3.0));
+        specLight += envCol * color * metallic * (1.0 - rough) * fres;
+    }
+
+    float rim = (!isFoliageMat && (matId == 0 || matId == 5)) ? pow(1.0 - max(dot(n, viewDir), 0.0), 3.8) * 0.11 : 0.0;
+    if (isFoliageMat) {
+        light *= mix(vec3(0.64, 0.79, 0.90), vec3(1.26, 1.23, 0.94), smoothstep(-0.33, 0.9, n.y));
+        light += uFillHigh.rgb * vec3(0.29, 0.36, 0.09) * smoothstep(0.1, 1.0, n.y);
+    }
+
+    vec3 shaded = diffColor * light + uSunColor.rgb * specTint * specAmt + specLight + uFillHigh.rgb * rim;
+
+    if (isFrontage) {
+        shaded += max(baseColor.r - 1.0, 0.0) * vec3(1.93, 0.82, 0.20);
+    }
+    if (matId == 1 || isFoliageMat) {
+        shaded *= mix(vec3(1.0), vec3(0.52, 0.69, 0.94), wetness);
+    }
+    if (cleanSurface && isFoliageMat && vColor.g > vColor.r * 0.92) {
+        float planeLight = smoothstep(-0.48, 0.70, n.y * 0.60 + dot(sunDir, n) * 0.40);
+        vec3 tint=mix(vec3(0.65, 0.91, 1.44), vec3(0.70, 0.94, 0.74), planeLight);
+        shaded *= mix(vec3(1.),tint,surfaceMix);
+        shaded += vec3(0.010, 0.018, 0.03) * (1.0 - planeLight) * (1.0 - 0.68 * occ) * surfaceMix;
+    }
+    // Low sun reveals clumps and blade grain. As in 6.x, reuse the same
+    // world-space noise. Fade subpixel detail before it shimmers in motion.
+    if (!isMirror && surfaceMix < .999) {
+        float detail=1.-surfaceMix;
+        if (isFoliageMat) {
+            float edge=1.-abs(dot(n,viewDir));
+            if (dist<48.) {
+                vec2 leafUv=vWorld.xz+vec2(.82,-.32)*vWorld.y;
+                float patches=noise(leafUv*2.1);
+                shaded*=1.+.23*detail*(1.-smoothstep(16.,48.,dist))*(smoothstep(.42,.58,patches)-.5);
+            }
+            shaded+=vec3(.67,.83,.59)*uFillHigh.rgb*.12*edge*edge*detail;
+        } else if (matId==1 && n.y>.52 && dist<135.) {
+            float bank=noise(vWorld.xz*.64);
+            vec2 footprint=fwidth(vWorld.xz)*vec2(8.2,4.5);
+            float fine=1.-smoothstep(.31,1.,max(footprint.x,footprint.y));
+            float blade=noise(vWorld.xz*vec2(8.2,4.5));
+            float turf=.865+.33*smoothstep(.15,.85,bank)+.25*fine*(blade-.5);
+            shaded*=mix(1.,turf,detail*smoothstep(.52,.72,n.y)*(1.-smoothstep(64.,135.,dist)));
+        }
+    }
+
+#ifndef OPAQUE_PASS
+    // QSS 2 marks in the moving rider's untextured UV channel.
+    if (matId == 5 && vUv.x < -16.5 && vUv.y > 0.0 && vUv.y <= 1.001) {
+        if (abs(vUv.x + 17.0) < 0.01) shaded += toLinear(vColor) * (0.58 * min(1.0, vUv.y));
+        if (abs(vUv.x + 18.0) < 0.01 && ign(gl_FragCoord.xy) < 0.32) discard;
+        if (abs(vUv.x + 19.0) < 0.01) shaded += vec3(0.38) * pow(max(0.0, dot(n, normalize(viewDir + sunDir))), 22.0);
+    }
+#endif
+    outColor = vec4(applyFog(shaded, viewDir, sunDir), 1.0);
+}

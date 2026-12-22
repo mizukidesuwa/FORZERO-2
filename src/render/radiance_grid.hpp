@@ -1,0 +1,68 @@
+#pragma once
+
+#include "core/math.hpp"
+
+#include <atomic>
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+namespace forzero {
+
+struct MeshPack;
+
+// Exact pure-C++ port of FORZERO-6 src/render/radiance-grid.js (zero SDL3 dependency).
+class RadianceGrid {
+public:
+    static constexpr int kCell = 4;
+    static constexpr int kWidth = 64;
+    static constexpr int kSlices = 16;
+    static constexpr int kColumns = 4;
+    static constexpr int kBrick = 8;
+    static constexpr int kMaxBricks = 8192;
+    static constexpr int kHeightSnap = 16;
+    static constexpr int kMaxSamples = 4000000;
+    static constexpr int kMaxEdgeSteps = 64;
+    static constexpr int kAtlasEdge = kWidth * kColumns; // 256
+
+    static RadianceGrid prepare(const MeshPack& pack,const std::atomic_bool* cancelled=nullptr);
+    void clear();
+    void rasterize(
+        const float* vertices,
+        std::uint32_t vertex_count,
+        const std::uint32_t* indices,
+        std::uint32_t index_count,
+        std::uint32_t material_id);
+    void add_lamps(const std::vector<Vec3>& sites);
+    void finish();
+
+    // origin_x/y/z must be aligned to brick*cell on XZ and cell on Y.
+    // out_rgba must hold kAtlasEdge * kAtlasEdge * 4 bytes (256x256 RGBA8).
+    void extract(int origin_x, int origin_y, int origin_z, std::uint8_t* out_rgba) const;
+
+    bool valid() const { return !overflow_ && !pages_.empty(); }
+
+private:
+    static constexpr int kVolume = kBrick * kBrick * kBrick; // 512
+    static constexpr int kSlice = kBrick * kBrick;           // 64
+    static constexpr int kMasks = (kSlice + 31) / 32;        // 2
+    static constexpr int kHeader = kBrick * (1 + kMasks);    // 24
+    static constexpr int kBatch = kWidth;                    // 64
+    static constexpr int kRowsPerBlock = kBatch * kSlice;    // 4096
+
+    static std::uint64_t pack_key(int x, int y, int z);
+    void put(int x, int y, int z, std::uint32_t word);
+    void discard();
+
+    std::unordered_map<std::uint64_t, std::uint32_t> pages_;
+    std::vector<std::vector<std::uint32_t>> offsets_;
+    std::vector<std::vector<std::uint32_t>> blocks_;
+    std::vector<std::uint32_t> packed_;
+    std::uint32_t rows_ = 0;
+    int samples_ = 0;
+    std::uint32_t occupied_ = 0;
+    bool overflow_ = false;
+    bool finished_ = false;
+};
+
+} // namespace forzero

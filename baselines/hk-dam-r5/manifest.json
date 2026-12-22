@@ -1,0 +1,240 @@
+{
+  "schema": "forzero-hk-dam-baseline-v1",
+  "createdAt": "2026-12-18T12:41:22.092Z",
+  "provenance": {
+    "forzero6Root": "../FORZERO-6",
+    "gitBranch": "dev/6.0",
+    "gitCommit": "48fdbd1eebbae2706d7e0d0629a9205b3e0a0a09",
+    "dirtyWorktreeCount": 396,
+    "dirtyFilesSampleNote": "FORZERO-6 has uncommitted 6.0.5+ working-tree changes; exact fileHashes below uniquely identify the referenced source state.",
+    "fileHashes": {
+      "src/core/clock.js": "99e3cdbe859212ca9cd6c7c2d6dc22e82da02969572b680d4ca0856f819b5638",
+      "src/data/ride-controls.js": "ff2bf4dfdc05cf4c528ec3b7257251904c3fc8a29cc496d4a878ff288496cb5f",
+      "src/data/dynamics.js": "c77c98848fc8f892efd0fa88557f3b4f01275278a4e37ea26bf7283d23fbe14f",
+      "src/data/vehicles.js": "1e9b95038106a07a91c88ade72269ac03b7b253620e318781c3d2ce25476d8e6",
+      "src/data/parts.js": "e7c5130e782de59add7f8b72cdefedc517b93c785fc53473c62f9f7b5b1378a2",
+      "src/data/surfaces.js": "c50ae49640f34fe24c31d7431e232adbfa750e136c504645101ab97bd1126faa",
+      "src/data/weather.js": "b9ed2db3e8ad6803d7173eabd49c0575fa2e96e51504274efd6a58bd8fe98de9",
+      "src/data/vehicle-skills.js": "bf77ce6c6c8322fb703b1497035079bb30a1effd375a58bf24fd78084cbc0610",
+      "src/ride/vehicles.js": "c8b0e926a022a50be7a09f170b2cee3bc3f3571b65b3eef5a01ada9317d07a1a",
+      "src/ride/control-state.js": "f57044988ad46db00a802afb345c71ba973c497669cdc29aaee519a4a3ba678a",
+      "src/ride/physics.js": "a87c6ec21dcc98c52e23c7bb006b6e341058b472a8f7626b8ff516c9bbb3eecb",
+      "src/ride/dynamics.js": "ea34ab6bb0fdf2b6e10bed591e7cdce6b12b91a961213b98e06c49f26c50db28",
+      "src/ride/terrain-contact.js": "c2e43c33232028906aadf1b5b5495d2ac09c6b75a83ad99cb8149db70be164ce",
+      "src/ride/wheel-contact.js": "69793e94c6054a81f60678607d382ab83122e5dab4093d80490ffd4f02aeb503",
+      "src/simulation/step.js": "73957b1c22d41e4b9725361227579ded0ec1fc7438be6423454260b409c09f45",
+      "src/simulation/ride.js": "d08a90d706e30e26db4a3f8907769837da9b0b45c1d6d3df508ad0cd65c7db46",
+      "src/world/query.js": "2cb3e957d3c5ada9a616c0ba813d87577bba4f6a4befde551e06dcbdeae80a8f",
+      "src/world/maps/packs/tai-tam-tuk.json": "8e1ba126c3c3be0f92434a8cfffb47b0b722b3af13a2cc723af21300ab61aa1e"
+    }
+  },
+  "reference": {
+    "campus": "tai-tam-tuk",
+    "courseId": "tai-tam-endurance",
+    "courseName": "大潭山海综合耐力赛",
+    "mapRevision": "5",
+    "section": "大潭 · 花岗岩坝",
+    "startDistance": 0,
+    "vehicle": "bike",
+    "parts": {},
+    "rideRulesRevision": "ride-controls-v8",
+    "physicsStepSec": 0.008333333333333333,
+    "stepMs": 8.333333333333334,
+    "environment": {
+      "traffic": "off",
+      "windSpeed": 0,
+      "collision": true,
+      "weathers": [
+        "day",
+        "rain"
+      ]
+    }
+  },
+  "inputLayerSpec": {
+    "layerA": "device_events.json / device_events-advanced.json (time zero at simulation start tMs=0, deterministic ordering by tMs then seq, deadzoneApplied=false, keyboardRampApplied=false, brakePressureFilterApplied=false)",
+    "layerB": "drive_inputs.jsonl / drive_inputs-advanced.jsonl (120 Hz sampled DriveInput, deadzoneApplied=true, keyboardRampApplied=true, brakePressureFilterApplied=false; brakePress counter increments on false->true rising edge)"
+  },
+  "queryRecordingNotes": [
+    "world.query calls are logged per tick (tick -1 = makeCyclist initialization).",
+    "rainPuddleAt(campus, x, z, weather.rain) in FORZERO-6/src/world/environment.js is pure campus course-station math outside world.query and must be replicated separately in P0."
+  ],
+  "queryCapabilities": [
+    "inBounds",
+    "safeToRide",
+    "surfaceAt",
+    "surfaceKindAt",
+    "detailAt",
+    "courseSurfaceKind",
+    "buildingAt",
+    "cityWallAt",
+    "treeBlocks",
+    "rideElevation",
+    "trafficElevation",
+    "terrainMeshHeight",
+    "onCampusGround",
+    "riderGrade",
+    "waterHazardAt",
+    "nearestSafeRoad",
+    "flyoverAt",
+    "cliffHazardAt",
+    "courseGround"
+  ],
+  "landmarks": {
+    "spawn": {
+      "s": 0,
+      "p": [
+        -70.20842888112685,
+        0.041,
+        116.66043727046285
+      ],
+      "heading": 0.09078166799256228
+    },
+    "damEast": {
+      "s": 100,
+      "p": [
+        28.817499454784794,
+        0.041,
+        148.4087497273924
+      ]
+    },
+    "bendEntry": {
+      "tick": 1625,
+      "p": [
+        44.01181980057087,
+        8.043,
+        155.92305033593516
+      ]
+    },
+    "bendApex": {
+      "tick": 1950,
+      "p": [
+        51.47647708199234,
+        7.648217070654772,
+        170.014177006364
+      ]
+    },
+    "bendExit": {
+      "tick": 2355,
+      "p": [
+        60.35496528445214,
+        6.629862021452412,
+        186.0315211704542
+      ]
+    },
+    "brakeStopDay": {
+      "tick": 2631,
+      "p": [
+        67.30858212070828,
+        6.047070779912018,
+        193.69174943087597
+      ]
+    },
+    "brakeStopRain": {
+      "tick": 2690,
+      "p": [
+        87.81302465219986,
+        4.709591549803619,
+        206.4072256844845
+      ]
+    }
+  },
+  "segmentsStandard": {
+    "launch": {
+      "startTick": 0,
+      "endTick": 1301
+    },
+    "corner": {
+      "startTick": 1625,
+      "endTick": 2355
+    },
+    "brake_to_stop": {
+      "startTick": 2556,
+      "endTickDay": 2631,
+      "endTickRain": 2690
+    },
+    "u_turn": {
+      "startTick": 2721,
+      "endTick": 3107
+    }
+  },
+  "summaries": {
+    "standardDay": {
+      "weather": "day",
+      "totalTicks": 3108,
+      "durationSec": 25.9,
+      "maxSpeed": 11.85,
+      "minCornerSpeed": 4.707539839372269,
+      "peakSlip": 0.18154715491651757,
+      "offroadTicks": 0,
+      "puddleTicks": 0,
+      "hazardTicks": 0,
+      "crashTicks": 0,
+      "damExitTick": 1301,
+      "bendEntryTick": 1625,
+      "bendApexTick": 1950,
+      "bendExitTick": 2355,
+      "stopTick": 2631,
+      "stopHeadingRad": 0.7447675381293386,
+      "uturnDeltaRad": 3.015071837675306,
+      "uturnDeltaDeg": 172.75,
+      "finalPosition": [
+        65.15910590832067,
+        6.390785792471448,
+        187.5985748095
+      ],
+      "finalSpeed": 5.759803411813382,
+      "finalHeadingRad": -2.523345931374942,
+      "finalTravel": 178.32306904456675
+    },
+    "standardRain": {
+      "weather": "rain",
+      "totalTicks": 3108,
+      "durationSec": 25.9,
+      "maxSpeed": 11.85,
+      "minCornerSpeed": 6.8685532556351365,
+      "peakSlip": 0.5871524986096792,
+      "offroadTicks": 0,
+      "puddleTicks": 0,
+      "hazardTicks": 0,
+      "crashTicks": 0,
+      "damExitTick": 1284,
+      "bendEntryTick": 1557,
+      "bendApexTick": 1885,
+      "bendExitTick": 2184,
+      "stopTick": 2690,
+      "stopHeadingRad": 0.6446562710345031,
+      "uturnDeltaRad": 3.0254340740461703,
+      "uturnDeltaDeg": 173.34,
+      "finalPosition": [
+        84.85456845289326,
+        5.000178090273251,
+        200.16061205330826
+      ],
+      "finalSpeed": 5.990630056166896,
+      "finalHeadingRad": -2.6130949620989132,
+      "finalTravel": 201.99357891037093
+    },
+    "dryVsRainComparison": {
+      "peakSlipDelta": 0.4056,
+      "stopTickDelta": 59,
+      "finalPositionDeltaMeters": 23.4019
+    },
+    "advancedDay": {
+      "totalTicks": 2357,
+      "maxSpeed": 11.85,
+      "peakSlip": 0.7260723231194333,
+      "finalSpeed": 0
+    },
+    "advancedRain": {
+      "totalTicks": 2357,
+      "maxSpeed": 11.85,
+      "peakSlip": 0.7424732861305497,
+      "finalSpeed": 0
+    }
+  },
+  "unverifiedItems": [
+    "Human-operated real input trace on Hong Kong dam (current baseline uses scripted deterministic Layer-A keyboard events)",
+    "P0 C++ headless replay parity against this baseline",
+    "Real Windows GPU / iOS / Android hardware rendering and frame-pacing parity"
+  ]
+}

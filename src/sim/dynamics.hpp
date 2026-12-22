@@ -1,0 +1,63 @@
+#pragma once
+
+#include "sim/params.hpp"
+#include "sim/terrain_contact.hpp"
+
+#include <string>
+
+namespace forzero {
+
+struct Rider;
+
+struct AxleState {
+    double travel = 0.0;
+    double rate = 0.0;
+    double contact = 1.0;
+    double brake_use = 0.0;
+};
+
+struct SuspensionState {
+    AxleState front;
+    AxleState rear;
+};
+
+struct WheelDynamicsStep {
+    double yaw = 0.0;
+    double steer = 0.0;
+    double dt = 0.0;
+    double velocity = 0.0;
+    bool grounded = true;
+    RideMode ride_mode = RideMode::Standard;
+    double front = 0.0;
+    double rear = 0.0;
+    double previous_speed = 0.0;
+    double asymmetry = 0.0;
+    bool brake = false;
+    bool gas = false;
+    bool loose = false;
+    double grass = 0.0;
+    bool gravity = false;
+    double wheel_load = 1.0;
+    bool boosting = false;
+};
+
+double transmission(Rider& rider, double dt, const SimParams& params);
+void begin_flight(Rider& rider, bool gas, bool brake, double steer);
+void recover_impact(Rider& rider, double retained, const SimParams& params);
+void clear_motion(Rider& rider, const SimParams& params);
+SuspensionState& update_suspension(Rider& rider, double dt, const std::string& spring_type, const TerrainContact* contact, const SimParams& params);
+double axle_braking(
+    const Rider& rider,
+    SuspensionState& state,
+    RideMode mode,
+    double front_demand,
+    double rear_demand,
+    double front_grip,
+    double rear_grip,
+    bool front_loaded,
+    bool rear_loaded,
+    const SimParams& params);
+void wheel_dynamics(Rider& rider, const WheelDynamicsStep& s, const SimParams& params);
+void settle_flight(Rider& rider, double stability, double impact, const SimParams& params);
+
+} // namespace forzero

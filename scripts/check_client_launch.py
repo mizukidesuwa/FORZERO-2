@@ -1,0 +1,44 @@
+"""Exercise launch decisions on both the developer and extracted Windows client."""
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+def check_launch(exe: Path, cwd: Path, env=None):
+    with TemporaryDirectory(prefix="forzero-launch-") as tmp:
+        root=Path(tmp)
+        def run(*args, error=None):
+            result=subprocess.run([exe, "--no-audio", "--save-dir="+root.as_posix(), *args],
+                                  cwd=cwd, env=env, timeout=30, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            log=result.stdout.decode("utf-8",errors="replace")
+            marker="[FAIL] "+error if error else "[OK] External GLB material+collision verified"
+            if result.returncode!=int(bool(error)) or marker not in log:
+                raise RuntimeError(f"{args}: wanted {marker}, got exit {result.returncode} {log[-500:]}")
+
+        collision="--verify-collision"
+        run(collision)
+        run(collision,collision,error="Choose one --verify- task")
+        for first,second in [(collision,"--verify-storage"),("--verify-p4","--verify-eight-maps"),
+                             ("--verify-phone","--verify-arcade"),("--verify-street","--verify-ride-ui")]:
+            for pair in [(first,second),(second,first)]:
+                run(*pair,error="Choose one --verify- task")
+        for other in ["--script-inputs=absent","--endurance-seconds=1","--version"]:
+            run(other,collision,error="Choose one of")
+        for flag in ["--verify-route=", "--verify-workshop-reopen="]:
+            run(flag,error="Missing verification source")
+        for flag in ["--world=", "--mesh=", "--script-inputs="]:
+            run(collision,flag,error="Missing input path")
+        run(collision,"--map=",error="Missing map id")
+        if list(root.iterdir()):
+            raise RuntimeError("Rejected verification touched the profile directory")
+        run(collision,"--map=unknown-audit-map",error="Unknown map id")
+        run(collision,"--mesh=assets/maps/absent/scene.fzmesh",error="Incomplete map package")
+        run(collision,"--mesh=assets/maps/bloomsbury/scene.fzmesh",error="Map package mismatch")
+        run(collision,"--world=assets/maps/bloomsbury/world.fzwq",error="Map world mismatch")
+    print("[PASS] Verification conflicts, profile isolation and map identity")
+
+
+if __name__=="__main__":
+    check_launch(Path(sys.argv[1]).resolve(),Path.cwd())

@@ -1,0 +1,153 @@
+#pragma once
+#include "race/tuning_io.hpp"
+#include "app/race_prep.hpp"
+#include "race/activities.hpp"
+#include "race/rivals.hpp"
+#include "render/gpu_renderer.hpp"
+#include "world/city_map.hpp"
+
+namespace forzero {
+struct RideEvents {
+    ActivityProgress progress;
+    ActivitySession session, navigation;
+    RivalRace pack;
+    BusRide bus;
+    CityMap city;
+    bool panel = false, map_open = false, strong = false;
+    int pack_difficulty = 0;
+    int tab = 0, site = 0;
+    std::string progress_file;
+    bool busy() const { return session.active() || bus.active(); }
+    bool overlay() const { return panel || map_open || bus.choosing(); }
+    bool ended() const { return session.active() && !session.running(); }
+    void leave() {
+        pack.clear();
+        session.stop();
+        panel = map_open = false;
+    }
+
+    static std::string win_id(const CustomRoute& r, VehicleId v, int level) {
+        return r.campus+":"+r.id+(r.reversed?":r:":":f:")+std::to_string(r.laps)+(v==VehicleId::Bike?":bike:":":trail:")+std::to_string(level);
+    }
+    static const WorkshopNetwork* network(const RacePrep& prep) {
+        return prep.editor ? &prep.editor->network : nullptr;
+    }
+    void cycle(const std::vector<RouteLibraryEntry>& entries, int& cursor, int step, const MapWorldQuery& world) {
+        if (tab==2) {
+            const int n=int(roadside_landmarks(world.campus(),world.map_revision()).size())+1;
+            site=(site+step+n)%n;
+        } else {
+            const int n=int(entries.size());
+            for(int i=0;i<n;++i) {
+                cursor=(cursor+n+step)%n;
+                if (entries[cursor].route.official || entries[cursor].route.waypoints.size()>=2) break;
+                if (!step) step=1;
+            }
+        }
+    }
+    void decorate(HudState& s, const MapWorldQuery& world, const Rider& player,
+                  const PlayerProfile& profile, const TimeTrialSession& trial,
+                  const std::vector<RouteLibraryEntry>& entries, int cursor) const {
+        if (map_open) s.city_map=&city;
+        s.can_navigate=trial.phase()==TrialPhase::FreeRide && s.practice_phase==PracticePhase::Off && !busy();
+        if (s.can_navigate && city.destination) {
+            s.marker=city.destination;
+            s.guide_path=&navigation.guide().line;
+            s.destination_name=city.destination_name;
+            s.navigation=&navigation;
+        }
+        if (trial.phase()==TrialPhase::FreeRide && s.practice_phase==PracticePhase::Off && !session.active())
+            s.bus=&bus;
+        s.activities=panel;
+        s.event_tab=tab;
+        s.progress=&progress;
+        s.strong=strong;
+        s.team_size=profile.team_size;
+        s.difficulty=profile.team_difficulty;
+        const auto wins=[&](const CustomRoute& route, int level) {
+            auto it=profile.team_wins.find(win_id(route,player.vehicle,level));
+            if (it!=profile.team_wins.end()) s.team_wins=it->second;
+        };
+        if (panel) {
+            if (tab==2) {
+                s.event_title="连续接单";
+                s.event_note="同时接三单，沿途补单";
+                const auto stops=roadside_landmarks(world.campus(),world.map_revision());
+                if (site>0 && site<=int(stops.size())) {
+                    const auto& p=stops[site-1];
+                    s.event_title=p.name;
+                    s.event_note="指定地点，直线距离 "+std::to_string(int(std::hypot(p.x-player.position.x,p.z-player.position.z)))+" 米";
+                }
+            } else if (cursor>=0 && cursor<int(entries.size())) {
+                const auto& route=entries[cursor].route;
+                s.event_title=route.name;
+                s.event_note=std::string(player.vehicle==VehicleId::Bike?"自行车":"摩托车")+
+                    (route.reversed?"    反向":"    正向")+"    "+std::to_string(route.laps)+" 圈";
+                wins(route,profile.team_difficulty);
+            }
+        }
+        if (!panel && trial.team() && !pack.poses().empty()) {
+            s.team=true;
+            s.team_size=int(pack.poses().size());
+            s.team_rank=pack.rank(player,trial.next_gate(),trial.phase()==TrialPhase::Finished,trial.elapsed_ms());
+            s.wake=player.draft_charge;
+            s.burst=player.draft_burst;
+            s.team_unranked=build_cost(trial.active_vehicle(),trial.active_parts(),trial.active_budget(),trial.active_tuning()).illegal;
+            wins(trial.active_route(),pack_difficulty);
+            for (auto& peer:pack.poses()) if (!peer.finished_ms) s.peer_points.push_back(peer.position);
+        }
+        if (session.active()) {
+            s.event=&session;
+            if (session.chase()) {
+                if (const auto ping=session.ping()) s.marker=ping->position;
+            } else if (auto target=session.target()) {
+                s.marker=Vec3{target->x,target->y,target->z};
+                s.guide_path=&session.guide().line;
+                for (auto* stop:session.orders()) if (stop!=target) s.peer_points.push_back({stop->x,stop->y,stop->z});
+            }
+        }
+    }
+    StreetActors actors(MapWorldQuery& world, const Rider& rider, WakePair& wake, double clock,
+                        const std::vector<RivalPose>& peers={}, bool playback=false) const {
+        StreetActors result;
+        result.hide_player=!playback && bus.onboard();
+        auto add=[&](const RivalPose& pose, const BikePaint* paint) {
+            // The room also applies the shorter visibility radius for each role.
+            const double range=pose.seat>=0?85.:65.;
+            const double separation=std::hypot(pose.position.x-rider.position.x,pose.position.z-rider.position.z);
+            if (separation>range) return;
+            // A district round shares a single start. Keep both recorded tracks
+            // and the original catch distance, but don't draw two riders in one
+            // place while the runner and hunter are still stationary.
+            if (separation<.2 && std::abs(pose.position.y-rider.position.y)<.2 &&
+                std::abs(pose.speed)<.01 && std::abs(rider.speed)<.01 &&
+                std::cos(pose.heading-rider.heading)>.999) return;
+            auto& p=result.riders.emplace_back();
+            static_cast<GhostPose&>(p)=pose;
+            p.skin=pose.skin;
+            const double shake=pose.contact_shake*std::sin(clock*42)*(pose.vehicle==VehicleId::Bike?.16:.14);
+            if (!playback && pose.seat<0) {
+                // AI opponents supply a path, not a measured body pose.
+                p.motion.lean=p.steering*clamp(std::abs(p.speed)*.026,0,.216)+shake;
+                p.motion.pitch=std::atan(world.rider_grade(p.position,p.heading));
+            }
+            if (paint) {
+                p.paint[0]=paint->r; p.paint[1]=paint->g; p.paint[2]=paint->b;
+            }
+        };
+        if (!playback) for (auto& p:pack.poses()) if (!p.finished_ms) {
+            auto paint=find_bike_paint(p.paint);
+            add(p,&paint);
+        }
+        for (auto& p:peers) {
+            auto paint=find_bike_paint(p.paint);
+            add(p,&paint);
+        }
+        if (!playback && pack.draft().leader>=0) {
+            const auto p=rider.position;
+            wake={{p.x+.63*std::cos(rider.heading),p.y+.47,p.z+.63*std::sin(rider.heading)},pack.draft().rear,true};
+        }
+        return result;
+    }
+};
+} // namespace forzero

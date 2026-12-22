@@ -1,0 +1,27 @@
+{
+  "format": "forzero-story",
+  "schemaVersion": 2,
+  "id": "morning-ride",
+  "version": "V2_1",
+  "requires": ["messages", "schedule", "map", "ride", "venues"],
+  "contacts": [{"id":"peng","name":"小鹏"}],
+  "conversations": [{"id":"club","title":"骑行社","contact":"peng"}],
+  "schedule": [{"id":"breakfast","title":"早饭","time":"07:30","place":{"mapId":"whut","mapRevision":"whut-1","landmarkId":"canteen"}}],
+  "chapters": [
+    {"id":"first","entry":"wake","nodes":[
+      {"id":"wake","type":"dialogue","text":"食堂碰头？","speaker":"小鹏","status":"breakfast","presentation":"phone","conversation":"club","next":"reply",
+       "notifications":[{"id":"invite","conversation":"club","text":"你来吗？","expiresAfter":90,
+          "place":{"mapId":"whut","mapRevision":"whut-1","landmarkId":"dorm"},
+          "options":[{"optionId":"pass","text":"下次吧","next":"done","decline":true}]}]},
+      {"id":"reply","type":"choice","text":"要出门吗？","options":[
+        {"optionId":"yes","text":"出发","next":"go"},{"optionId":"no","text":"再睡会儿","next":"done"}]},
+      {"id":"go","type":"activity","action":"travel","parameters":{"mapId":"whut","mapRevision":"whut-1"},"next":"visit"},
+      {"id":"visit","type":"activity","action":"visit","parameters":{"mapId":"whut","mapRevision":"whut-1","landmarkId":"canteen"},"next":"race"},
+      {"id":"race","type":"activity","action":"time-trial","parameters":{"mapId":"whut","mapRevision":"whut-1","routeCode":"R1.whut.f.morning.forward.1","budget":400},
+       "branches":[{"status":"completed","fact":"timeMs","atMost":60000,"next":"order"},{"status":"cancelled","next":"done"}],"fallback":"done"},
+      {"id":"order","type":"activity","action":"courier","parameters":{"mapId":"whut","mapRevision":"whut-1","landmarkId":"dorm"},"next":"done"},
+      {"id":"done","type":"end","nextChapter":"later","rewards":[{"id":"early","scope":"chapter"}]}
+    ]},
+    {"id":"later","entry":"finish","nodes":[{"id":"finish","type":"end"}]}
+  ]
+}

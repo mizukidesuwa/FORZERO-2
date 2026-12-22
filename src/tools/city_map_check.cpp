@@ -1,0 +1,330 @@
+#include "core/json.hpp"
+#include "render/hud_overlay.hpp"
+#include "world/city_map.hpp"
+#if __has_include(<SDL3/SDL.h>)
+#include "world/city_map_input.hpp"
+#endif
+
+#include <cmath>
+#include <iostream>
+#include <set>
+#include <stdexcept>
+
+namespace {
+using namespace forzero;
+std::string context;
+int samples=0, trips=0;
+double peak=0;
+void check(bool ok, const std::string& message) {
+    if (!ok) throw std::runtime_error(context + " " + message);
+}
+
+void compare(std::optional<BusPose> pose, const JsonValue& row, int offset=0) {
+    check(pose.has_value(), "missing pose");
+    const auto& r=row.as_array();
+    double error=std::max({std::abs(pose->position.x-r.at(offset).as_number()),
+        std::abs(pose->position.y-r.at(offset+1).as_number()),
+        std::abs(pose->position.z-r.at(offset+2).as_number()),
+        std::abs(wrap_angle(pose->heading-r.at(offset+3).as_number()))});
+    peak=std::max(peak,error);
+    if (!(error<1e-8)) {
+        std::cerr << "First divergence at sample " << samples << " error " << error
+                  << " actual " << pose->position.x << ' ' << pose->position.y << ' ' << pose->position.z
+                  << ' ' << pose->heading << " expected " << to_json_string(row) << '\n';
+        check(false,"pose mismatch");
+    }
+    ++samples;
+}
+
+void test_bus(MapWorldQuery& world, BusRide& b) {
+    const auto& id=world.campus();
+    b.reset(world);
+    if (id=="bloomsbury") {
+        check(b.stops().size()==3 && b.model && b.half_length>0,"390 model and stops");
+        const Vec3 opposite[]={{.74,0,-271.61},{429.84,0,-526.74},{582.38,0,-624.36}};
+        for (int i=0;i<3;++i) for (int j=0;j<3;++j) if (i!=j) {
+            auto p=opposite[i];
+            check(b.nearby(b.stops()[i].position)==i && b.nearby(p)==i,"both sides of 390");
+            check(b.command(BusRide::Action,p) && !b.command(BusRide::Select+i,p),"390 selection");
+            check(b.command(BusRide::Select+j,p) && b.onboard() && b.vehicle(),"390 depart");
+            const auto start=b.vehicle()->position;
+            b.tick(3);
+            check(b.vehicle() && std::hypot(start.x-b.vehicle()->position.x,start.z-b.vehicle()->position.z)>1,"390 movement");
+            b.tick(b.seconds_left()+.001);
+            const auto drop=b.take_pose();
+            check(!b.active() && drop && b.nearby(drop->position)==j &&
+                  world.safe_to_ride(drop->position.x,drop->position.z,true,false),"390 safe arrival");
+            ++trips;
+        }
+        return;
+    }
+    if (id!="whut" && id!="yuehai") {
+        check(!b.active() && !b.choosing() && !b.vehicle() && b.stops().empty(), "old network retained");
+        return;
+    }
+    const auto ref=parse_json_file("build/city-map/"+id+".json");
+    check(ref.as_array().size()==(id=="whut"?12:42), "trip count");
+    for (const auto& trip:ref.as_array()) {
+        const int start=trip.at("start").as_int(), end=trip.at("end").as_int();
+        const auto p=b.stops().at(start).position;
+        const double wait=trip.at("wait").as_number();
+        context=id+" "+std::to_string(start)+"->"+std::to_string(end);
+        auto start_trip=[&] {
+            check(b.nearby(p)==start && b.command(BusRide::Action,p) && b.choosing(), "start");
+            check(!b.command(BusRide::Select+start,p), "same stop");
+            check(b.command(BusRide::Select+end,p) && b.active(), "choose");
+            if (wait) {
+                check(b.waiting() && !b.onboard() && !b.command(BusRide::Action,p), "early boarding");
+                const auto& refs=trip.at("approach").as_array();
+                for(size_t i=0;i<refs.size();++i) {
+                    if (i) b.tick(wait/4);
+                    compare(b.vehicle(),refs[i]);
+                }
+                check(b.command(BusRide::Action,p),"board");
+            }
+            check(b.onboard(),"not aboard");
+        };
+        start_trip();
+        double last=0;
+        for (const auto& sample : trip.at("samples").as_array()) {
+            double t=sample.as_array()[0].as_number();
+            b.tick(t-last);
+            last=t;
+            if (&sample==&trip.at("samples").as_array().back()) {
+                if (b.active()) b.tick(1e-10);
+                check(!b.active() && !b.vehicle(), "arrival");
+                compare(b.take_pose(),trip.at("drop"));
+            } else {
+                compare(b.take_pose(),sample,1);
+                compare(b.vehicle(),sample,1);
+                check(!b.hint().empty(),"missing live hint");
+            }
+        }
+        start_trip();
+        check(b.command(BusRide::Action,p) && !b.active(), "skip");
+        compare(b.take_pose(),trip.at("drop"));
+        for (const auto& stop:trip.at("stops").as_array()) {
+            start_trip();
+            b.tick(stop.as_array().front().as_number());
+            check(b.primary()=="下车" && b.command(BusRide::Action,p), "intermediate alighting");
+            compare(b.take_pose(),stop,1);
+        }
+        start_trip();
+        check(b.command(BusRide::Cancel,p) && !b.active() && !b.vehicle(), "cancel");
+        auto pose=b.take_pose();
+        check(pose && b.nearby(pose->position)==start,"cancellation drop");
+        ++trips;
+    }
+}
+
+void test_pin(MapWorldQuery& world,int w,int h) {
+    CityMap map;
+    map.open(world,{});
+    const auto scale=hud_scale(w,h);
+    auto view=map.canvas_view(w/scale,h/scale);
+    HudState state;
+    state.world=&world;
+    state.city_map=&map;
+    state.can_navigate=true;
+    state.touch_ui=w<900;
+    build_game_hud(state,w,h);
+    // Only captions which survived the renderer's overlap checks are clickable.
+    if (!map.captions.empty()) {
+        auto box=map.captions.back();
+        map.tap(view,{box.x,box.y},12,10);
+        check(map.selected==box.label && map.can_route() && !map.ready_to_navigate(500000000),"caption hit");
+        map.command(CityMap::Navigate,&world);
+        check(map.destination && map.destination_name==map.labels[box.label].name,"caption navigation");
+        map.clear_destination();
+#if __has_include(<SDL3/SDL.h>)
+        auto click_name=[&](Uint64 held){
+            SDL_Event e{};
+            e.type=SDL_EVENT_FINGER_DOWN;
+            e.tfinger.fingerID=7;
+            e.tfinger.timestamp=900000000;
+            e.tfinger.x=box.x/view.w;
+            e.tfinger.y=box.y/view.h;
+            city_map_event(map,e,w,h);
+            e.type=SDL_EVENT_FINGER_UP;
+            e.tfinger.timestamp+=held;
+            city_map_event(map,e,w,h);
+        };
+        map.command(CityMap::Overview);
+        build_game_hud(state,w,h);
+        click_name(500000000);
+        check(map.selected==box.label && !map.ready_to_navigate(2000000000),"long press should only show details");
+        click_name(50000000);
+        check(map.selected==box.label && map.ready_to_navigate(2000000000),"tap label should navigate");
+#endif
+    }
+    map.command(CityMap::Overview);
+    build_game_hud(state,w,h);
+    CityMap::Point pixel{};
+    for (float x=-.4f;x<.4f && !map.pin;x+=.1f)
+        for (float y=-.4f;y<.4f && !map.pin;y+=.1f) {
+            pixel=view.pixel({map.center.x+x*(map.hi.x-map.lo.x),map.center.y+y*(map.hi.y-map.lo.y)});
+            map.last_tap_ns=0;
+            map.tap(view,pixel,22,100);
+        }
+    check(map.pin && map.selected<0 && map.can_route(),"empty map pick");
+    const auto point=view.unproject(pixel);
+    check(!map.ready_to_navigate(100+CityMap::double_tap_ns-1),"single tap too early");
+    check(map.ready_to_navigate(100+CityMap::double_tap_ns) && !map.ready_to_navigate(900000000),"single tap not consumed");
+    map.command(CityMap::Navigate,&world);
+    check(map.destination && map.destination_index==-1 && map.destination->x==point.x && map.destination->z==point.y &&
+          std::abs(map.destination->y-world.ride_elevation(point.x,point.y)-kRoadY)<1e-6,"unprojection and height");
+    auto goal=*map.destination;
+    check(map.arrived(goal,1.15) && !map.arrived(goal,1.16),"coordinate arrival");
+    map.open(world,{});
+    check(map.cancel_selected() && map.destination->x==point.x,"resume map pin");
+    map.tap(view,pixel,22,100);
+    check(!map.cancel_selected(),"new coordinate cancels old goal");
+    map.tap(view,pixel,22,200);
+    check(!map.pin && map.zoom==2 && !map.ready_to_navigate(500000000),"double tap started navigation");
+    map.command(CityMap::Navigate,&world);
+    check(!map.destination,"coordinate navigation cancel");
+#if __has_include(<SDL3/SDL.h>)
+    map.command(CityMap::Overview);
+    auto touch=[&](Uint32 type,SDL_FingerID id,float dx) {
+        SDL_Event e{};
+        e.type=type;
+        e.tfinger.timestamp=100;
+        e.tfinger.fingerID=id;
+        e.tfinger.x=(pixel.x+dx)/view.w;
+        e.tfinger.y=pixel.y/view.h;
+        city_map_event(map,e,w,h);
+    };
+    touch(SDL_EVENT_FINGER_DOWN,1,0);
+    touch(SDL_EVENT_FINGER_MOTION,1,20);
+    touch(SDL_EVENT_FINGER_UP,1,0);
+    check(!map.pin && !map.ready_to_navigate(500000000),"drag created a pin");
+    touch(SDL_EVENT_FINGER_DOWN,1,0);
+    touch(SDL_EVENT_FINGER_DOWN,2,24);
+    touch(SDL_EVENT_FINGER_MOTION,2,48);
+    touch(SDL_EVENT_FINGER_UP,2,48);
+    touch(SDL_EVENT_FINGER_UP,1,0);
+    check(map.zoom>1 && !map.pin && !map.ready_to_navigate(500000000),"pinch created a pin");
+    map.command(CityMap::Overview);
+    touch(SDL_EVENT_FINGER_DOWN,1,0);
+    touch(SDL_EVENT_FINGER_CANCELED,1,0);
+    check(!map.pin,"canceled touch created a pin");
+    touch(SDL_EVENT_FINGER_DOWN,1,0);
+    touch(SDL_EVENT_FINGER_UP,1,0);
+    check(map.ready_to_navigate(500000000),"touch release did not navigate");
+    touch(SDL_EVENT_FINGER_DOWN,1,0);
+    touch(SDL_EVENT_FINGER_UP,1,0);
+    SDL_Event lost{};
+    lost.type=SDL_EVENT_WINDOW_FOCUS_LOST;
+    city_map_event(map,lost,w,h);
+    check(!map.ready_to_navigate(500000000) && !map.pin && map.fingers.empty(),"stale destination after focus loss");
+#endif
+}
+
+void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, int& roads) {
+    CityMap map;
+    map.open(world,{});
+    check(!map.labels.empty() && !map.roads.empty(),"no labels or roads");
+    std::set<std::string_view> names;
+    for (const auto& l : map.labels) {
+        check(!l.name.empty() && std::isfinite(l.x) && std::isfinite(l.z),"invalid label");
+        if (l.kind <= CityLabel::Landmark) {
+            map.selected = int(&l - map.labels.data());
+            check(map.can_route(),"missing entrance");
+            map.command(CityMap::Navigate);
+            check(map.destination && map.destination_name == l.name,"destination");
+            auto p = *map.destination;
+            check(std::abs(p.y-world.ride_elevation(p.x,p.z)-kRoadY)<1e-6 || l.kind==CityLabel::Landmark,
+                  "entrance elevation");
+            check(map.arrived(p,1.15) && !map.arrived(p,1.16),"stop speed");
+            p.x += l.radius+.001;
+            check(!map.arrived(p,0),"outside radius");
+            map.command(CityMap::Navigate);
+            check(!map.destination && map.destination_name.empty(),"cancel destination");
+        }
+        if (l.kind==CityLabel::Venue) ++venues;
+        if (l.kind==CityLabel::Station) ++stations;
+        if (l.kind==CityLabel::Landmark) ++landmarks;
+        if (l.kind==CityLabel::Road) names.insert(l.name);
+    }
+    roads+=int(names.size());
+    auto view=map.canvas_view(1280,720);
+    auto pivot=view.pixel(map.center);
+    pivot.x+=11;
+    auto anchor=map.center;
+    anchor.x+=11/view.scale;
+    map.move_view(view,pivot,pivot,2);
+    check(std::abs(map.canvas_view(1280,720).pixel(anchor).x-pivot.x)<.001f,"zoom pivot");
+    for (int i=0;i<9;++i) map.command(CityMap::ZoomIn);
+    check(map.zoom==12,"zoom cap");
+    map.command(CityMap::Overview);
+    check(map.zoom==1 && map.selected==-1,"overview");
+    map.command(CityMap::Next);
+    check(map.selected>=0 && map.zoom==4,"cycle");
+    map.command(CityMap::Navigate);
+    const auto selected=map.selected;
+    map.open(world,{});
+    check(map.destination && map.selected==selected,"resume navigation");
+    map.clear_destination();
+    map.command(CityMap::Focus);
+    view=map.canvas_view(1280,720);
+    map.tap(view,view.mid(),12,100);
+    check(map.selected>=0,"tap");
+    map.tap(view,view.mid(),12,200);
+    check(map.zoom==8,"double tap");
+    for(int i=0;i<6;++i) {
+        map.command(CityMap::Filter);
+        map.command(CityMap::Next);
+        check(map.selected>=0 && map.visible(map.labels[map.selected]),"category");
+    }
+    map.open(world,{});
+    HudState h;
+    h.world=&world;
+    h.map_label=world.campus();
+    map.command(CityMap::Next);
+    for (auto size : {std::pair{390,844},std::pair{1600,900},std::pair{844,390}}) {
+        test_pin(world,size.first,size.second);
+        h.touch_ui=size.first<900;
+        for (bool big : {false,true}) {
+            h.city_map=big ? &map : nullptr;
+            h.can_navigate = true;
+            std::vector<UiButton> buttons;
+            auto mesh=build_game_hud(h,size.first,size.second,&buttons);
+            check(!mesh.empty(),"empty map HUD");
+            for (auto& v:mesh) check(std::isfinite(v.x) && std::isfinite(v.y),"invalid HUD vertex");
+            check(std::any_of(buttons.begin(),buttons.end(),[&](const auto& button){
+                return button.action==(big?UiAction::CityMapCommand:UiAction::CityMapOpen);
+            }),"missing map control");
+            if (big) for (auto& button:buttons)
+                check(button.x>=0 && button.y>=0 && button.x+button.w<=1.001 && button.y+button.h<=1.001,
+                      "map control outside viewport");
+            if (big) {
+                auto nav=[](const auto& b) { return b.action==UiAction::CityMapCommand && b.index==CityMap::Navigate; };
+                check(std::any_of(buttons.begin(),buttons.end(),nav),"missing navigation control");
+                h.can_navigate=false;
+                buttons.clear();
+                build_game_hud(h,size.first,size.second,&buttons);
+                check(std::none_of(buttons.begin(),buttons.end(),nav),"event navigation leaked");
+            }
+        }
+    }
+}
+} // namespace
+
+int main() try {
+    int landmarks=0,venues=0,stations=0,roads=0;
+    BusRide bus;
+    for (std::string id : {"whut","yuehai","bloomsbury","shunde","shunde2","gdut","zzu","tai-tam-tuk"}) {
+        context=id;
+        MapWorldQuery world("assets/maps/"+id+"/world.fzwq");
+        test_map(world,landmarks,venues,stations,roads);
+        test_bus(world,bus);
+    }
+    check(landmarks==101 && venues==50 && stations==24+3 && roads==766,"label coverage");
+    check(trips==54+6,"trip coverage");
+    std::cout<<"8 maps, 3 viewport sizes, "<<landmarks<<" landmarks, "<<venues<<" venues, "<<stations
+             <<" stations, "<<roads<<" road names, "<<trips<<" trips, "<<samples<<" pose checks, max error "<<peak<<'\n';
+    return 0;
+} catch(const std::exception& e) {
+    std::cerr<<e.what()<<'\n';
+    return 1;
+}

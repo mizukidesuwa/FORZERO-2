@@ -1,0 +1,76 @@
+#include "app/client_checks.hpp"
+#include <chrono>
+#include <filesystem>
+#include <stdexcept>
+
+namespace forzero {
+
+bool CheckRequest::parse(std::string_view arg) {
+    constexpr std::string_view prefix="--verify-";
+    if (!arg.starts_with(prefix)) return false;
+    if (task_!=ClientCheck::None)
+        throw std::runtime_error("Choose one --verify- task per launch");
+    arg.remove_prefix(prefix.size());
+    const auto eq=arg.find('=');
+    const auto name=arg.substr(0,eq);
+    using C=ClientCheck;
+    using enum Mode;
+    struct Spec { std::string_view name; C task; Mode mode; };
+    static constexpr Spec checks[]{
+        {"collision",C::Collision,Direct}, {"street",C::Street,Direct},
+        {"three-maps",C::ThreeMaps,Standalone}, {"eight-maps",C::EightMaps,Standalone},
+        {"p4",C::TimeTrial,Standalone}, {"p5-practice",C::Practice,Standalone},
+        {"p5-trail",C::Trail,Standalone}, {"visual-parity",C::Framing,Standalone}, {"ride-ui",C::Ride,Ui},
+        {"route",C::Route,Ui}, {"traffic-stop",C::TrafficStop,Ui}, {"hazard",C::Hazard,Ui},
+        {"controller",C::Controller,Ui}, {"pin",C::Pin,Ui}, {"courses",C::Courses,Ui},
+        {"designed",C::Designed,Ui}, {"story",C::Story,ProfileUi}, {"phone",C::Phone,ProfileUi},
+        {"arcade",C::Arcade,ProfileUi}, {"storage",C::Storage,ProfileUi}, {"scenery",C::Scenery,ProfileUi},
+        {"environment",C::Environment,ProfileUi}, {"assembly",C::Assembly,ProfileUi},
+        {"bike-lab",C::BikeLab,ProfileUi}, {"trail-lab",C::TrailLab,ProfileUi}, {"style",C::Style,ProfileUi},
+        {"skin",C::Skin,ProfileUi}, {"playback",C::Playback,ProfileUi}, {"host",C::Host,ProfileUi},
+        {"guest",C::Guest,ProfileUi}, {"budget",C::Budget,ProfileUi}, {"events",C::Events,ProfileUi},
+        {"chase",C::Chase,ProfileUi}, {"team",C::Team,ProfileUi}, {"bus",C::Bus,ProfileUi},
+        {"delivery",C::Delivery,ProfileUi}, {"workshop",C::Workshop,ProfileUi},
+        {"workshop-reopen",C::Reopen,ProfileUi},
+    };
+    for (const auto& spec : checks) {
+        if (spec.name!=name) continue;
+        if (spec.task==C::Route || spec.task==C::Reopen) {
+            if (eq==arg.npos || eq+1==arg.size()) throw std::runtime_error("Missing verification source");
+            source_=arg.substr(eq+1);
+        } else if (eq!=arg.npos) throw std::runtime_error("Unexpected verification value");
+        task_=spec.task;
+        mode_=spec.mode;
+        return true;
+    }
+    throw std::runtime_error("Unknown verification task: "+std::string(name));
+}
+
+void CheckRequest::validate(bool version, bool endurance, bool scripted) const {
+    if (int(version)+int(endurance)+int(scripted)+int(task_!=ClientCheck::None)>1)
+        throw std::runtime_error("Choose one of --verify-, --version, --endurance-seconds or --script-inputs");
+}
+
+std::string CheckRequest::scratch(const std::string& save_dir) const {
+    namespace fs=std::filesystem;
+    if (task_==ClientCheck::None || task_==ClientCheck::Collision) return save_dir;
+    const auto root=save_dir=="saves" ? fs::path("build")/"checks" : fs::path(save_dir);
+    fs::create_directories(root);
+    // Never reuse an existing directory, even for simultaneous checks on the same clock tick.
+    const auto name="verify-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    auto dir=root/name;
+    for (std::size_t i=1; !fs::create_directory(dir); ++i) dir=root/(name+"-"+std::to_string(i));
+    if (task_==ClientCheck::Reopen) {
+        const fs::path source=source_;
+        fs::copy_file(source/"profile.json",dir/"profile.json");
+        for (const auto* folder : {"routes","records"}) {
+            fs::create_directories(dir/folder);
+            for (const auto& entry : fs::directory_iterator(source/folder)) {
+                if (entry.is_regular_file() && entry.path().extension()==".json")
+                    fs::copy_file(entry.path(),dir/folder/entry.path().filename());
+            }
+        }
+    }
+    return dir.string();
+}
+} // namespace forzero

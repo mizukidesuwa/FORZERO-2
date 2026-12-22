@@ -1,0 +1,93 @@
+"""Cross-compile the same shaders, preserve resource slots, and stage an offline Xcode source kit."""
+from __future__ import annotations
+
+import argparse
+import plistlib
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED
+from prepare_content import prepare as restore_content
+from release_version import APPLE
+from runtime_content import ROOT, checked, content, digest
+from mobile_tools import TOOLS,SDL,obtain,prepare_cross
+
+SDL_SHA="9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3"
+
+
+def transform(build: Path, cross: Path):
+    shaders=build/"shaders"
+    names=(build/"forzero-shaders.txt").read_text().splitlines()
+    for filename in names:
+        if Path(filename).name!=filename or not filename.endswith(".spv"):
+            raise ValueError(filename)
+        src=checked(shaders/filename)
+        dst=src.with_suffix(".msl")
+        if shutil.which("spirv-val"):
+            subprocess.run(["spirv-val",src],check=True)
+        subprocess.run([cross,src,"--msl","--msl-ios","--msl-version","20100","--msl-decoration-binding",
+                        "--output",dst],check=True)
+        text=dst.read_text(encoding="utf-8")
+        if not re.search(r"\bmain0\(",text):
+            raise RuntimeError(f"{filename} missing Metal entry point")
+        # SDL binds this game's UBOs at buffer(0); sampler slots mirror
+        # GLSL binding numbers. The translator otherwise remaps by usage order.
+        reflection=subprocess.check_output([cross,src,"--reflect"])
+        import json
+        data=json.loads(reflection)
+        for key,slot in (("textures","texture"),("textures","sampler"),("ubos","buffer")):
+            for obj in data.get(key,[]):
+                if f"[[{slot}({obj['binding']})]]" not in text:
+                    raise RuntimeError(f"{filename} missing {slot} {obj['binding']}")
+    print(f"Converted {len(names)} Metal shaders. Source and binding checks only.")
+
+
+def package(build: Path, cross: Path, sdl: Path):
+    if digest(sdl)!=SDL_SHA:
+        raise ValueError("Expected the official SDL3-3.4.18.tar.gz release")
+    subprocess.run(["cmake","--build",build,"--target","forzero_shaders"],cwd=ROOT,check=True)
+    transform(build,cross)
+    plistlib.loads((ROOT/"platform/ios/Info.plist.in").read_bytes())
+    files=content(build,metal=True)
+    files["licenses/miniz.txt"]=checked(ROOT/"third_party/miniz/LICENSE")
+    target=ROOT/"build/delivery"/APPLE
+    target.parent.mkdir(exist_ok=True,parents=True)
+    with ZipFile(target.with_suffix(".tmp"),"w",compression=ZIP_DEFLATED,compresslevel=6) as z:
+        for file in [ROOT/"version.json",ROOT/"CMakeLists.txt",ROOT/"third_party/stb/stb_truetype.h",ROOT/"scripts/check-ui-copy.cmake"]:
+            z.write(checked(file),file.relative_to(ROOT).as_posix())
+        for file in sorted((ROOT/"third_party/miniz").iterdir()):
+            if file.name=="LICENSE" or file.suffix in {".c",".h",".md"}:
+                z.write(checked(file),file.relative_to(ROOT).as_posix())
+        for folder in ("src","platform/ios"):
+            for f in (ROOT/folder).rglob("*"):
+                if f.is_file() and not f.is_symlink() and f.suffix in {".cpp",".hpp",".h",".inc",".inl",".in",".cmake",".sh",".md"}:
+                    z.write(f,f.relative_to(ROOT).as_posix())
+        for icon in ("Contents.json","AppIcon.appiconset/Contents.json","AppIcon.appiconset/Ride.png"):
+            name="platform/ios/Icons.xcassets/"+icon
+            z.write(checked(ROOT/name),name)
+        z.write(sdl,"vendor/SDL3-3.4.18.tar.gz")
+        for name,src in files.items():
+            z.write(src,"content/"+name)
+        z.writestr("content/index.txt","\n".join(files)+"\n")
+    with ZipFile(target.with_suffix(".tmp")) as z:
+        if bad:=z.testzip():
+            raise RuntimeError("Invalid source kit entry "+bad)
+    target.with_suffix(".tmp").replace(target)
+    print(target,target.stat().st_size,digest(target))
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--prepare",action="store_true",help="Obtain the pinned SDL source and build SPIRV-Cross locally")
+    parser.add_argument("-j",type=int,default=6)
+    parser.add_argument("--cross",type=Path)
+    parser.add_argument("--sdl",type=Path,default=TOOLS/"SDL3-3.4.18.tar.gz")
+    parser.add_argument("--build",type=Path,default=ROOT/"build")
+    args=parser.parse_args()
+    restore_content(runtime_only=True)
+    if args.prepare:
+        obtain(SDL+"SDL3-3.4.18.tar.gz",args.sdl,SDL_SHA)
+        if not args.cross: args.cross=prepare_cross(args.j)
+    cross=args.cross or shutil.which("spirv-cross") or TOOLS/"spirv-cross/obj/spirv-cross.exe"
+    package(args.build,Path(cross),args.sdl)

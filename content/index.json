@@ -1,0 +1,556 @@
+{
+  "bloomsbury": {
+    "files": {
+      "assets/maps/bloomsbury/designed.json": [
+        27092,
+        "29f46b65b32c9246439a63686ee51c6dc1199372fc2ee76917883231aee0f485"
+      ],
+      "assets/maps/bloomsbury/official.json": [
+        200709,
+        "780d3a64f0d370ea933ecc06f346edbec1a8e1f20f26daeb67a64811155f3123"
+      ],
+      "assets/maps/bloomsbury/props.fzpr": [
+        47640,
+        "3090cfc806bd250d871e5ac37522d5966f0c190dd0f8560486963a907cb650fe"
+      ],
+      "assets/maps/bloomsbury/rejoin.fzsp": [
+        365039,
+        "9ec9abd365dbd7a2ca3da87658e25f2df9cc6f8bf72315a33320d7def2329749"
+      ],
+      "assets/maps/bloomsbury/rivals.fzrv": [
+        4811818,
+        "fce5614c659f7c46c2e27809277e9b611966f5ba8b955ee45e2fae674fd2ea0a"
+      ],
+      "assets/maps/bloomsbury/scene.fzmesh": [
+        72623500,
+        "f4d93c0130d36ab5d793ba381b9bdcc42d88e25c3b00da4042f561d016a73142"
+      ],
+      "assets/maps/bloomsbury/signs.fzsg": [
+        8360834,
+        "7975d21caa100717b7d42b2a8445ab8814ae5ad6fed7fd6ab8b8bd7098ce8a37"
+      ],
+      "assets/maps/bloomsbury/workshop.json": [
+        4155231,
+        "b9c3de8148df68e5ced1dfff1e34eddc8d0b3cc926303df2e6fa7f6d2e9fc6c5"
+      ],
+      "assets/maps/bloomsbury/world.fzwq": [
+        1585888,
+        "5abc867538d1a9ff6f7ad725a90a7f64630969c96d51f10abbf29fb4888cc8b5"
+      ]
+    },
+    "sha256": "c7b5311f33f560e45135033a6d551a3b5c9c844e5526f1eedbf0d476f4e13c8f"
+  },
+  "common": {
+    "files": {
+      "assets/city-map/bloomsbury.json": [
+        35992,
+        "d64084cba0d2c852e82e596f28bc69607db2a82d3c640b5554d6b662f525f0e4"
+      ],
+      "assets/city-map/whut.json": [
+        2414588,
+        "4663aa88fa25e778c9edddd99b81b93f49a58d8c1cb28bea757749554cf74202"
+      ],
+      "assets/city-map/yuehai.json": [
+        878260,
+        "474db861fb7059b694f5dc1629297441f896bde04e3a025d7af8b046d6597d45"
+      ],
+      "assets/garage/amethyst.fzms": [
+        10723188,
+        "5e424a2c7038f4e5e8f2e768cdad0edfe5bbb44887db0b0eb2b173a7093cb95a"
+      ],
+      "assets/garage/amethyst.json": [
+        7500,
+        "f8852144ddab17723302de69aae67a4dd61877d1145cb61c216c1630ca1bb77b"
+      ],
+      "assets/garage/bay.fzms": [
+        10723188,
+        "4e3cf4d80ac4f7981b7ee0ac02b91190289d894ea9364d834c96e03aa8e2e910"
+      ],
+      "assets/garage/bay.json": [
+        7500,
+        "22d81892aa46466ee1c20cef3ca53f03e9610f8abe3d025ada1711e32ccf5b77"
+      ],
+      "assets/garage/classic.fzms": [
+        10723188,
+        "b4fa46175e49a2ebb84928a454d574c236b0c7d74b16f3058067f908c3391705"
+      ],
+      "assets/garage/classic.json": [
+        7499,
+        "09a62b4f62392d66e1ab1e370175e5fc52313967cee5c5f0a35aeb86d9b28e1a"
+      ],
+      "assets/garage/obsidian.fzms": [
+        10723188,
+        "cb5579b0803c39b06214463b34f8fbd42951927b855ec86c3e0172bf190640ae"
+      ],
+      "assets/garage/obsidian.json": [
+        7500,
+        "9771d8bfe3a736a90842ebc9a06cab4954e2a544c2c47fa83c129ecb5cd9df3c"
+      ],
+      "assets/garage/red.fzms": [
+        10723188,
+        "08f5fc739d138160e3cd89ddf666898fc4b183569540c444ec078a6a167d5efd"
+      ],
+      "assets/garage/red.json": [
+        7499,
+        "21c8edcd1c6b64f97276a3c5644d0b1322c7fa0a8a70d31a97bd9586cc96dff3"
+      ],
+      "assets/garage/shared.fzms": [
+        12351572,
+        "6b70c2b65019bc6d792e54210502682f57e5f7bf3fa716505dc20ed5190d0d97"
+      ],
+      "assets/garage/shared.json": [
+        7659,
+        "e6221bd681ea8c913325449a834317293bead2ab5f7045a7b16e4cc5f6dedca3"
+      ],
+      "assets/garage/white.fzms": [
+        10723188,
+        "3d936113d657d07ff4d103da99eb8bf8d84cdefb383ca13f1d10f9b424140d6b"
+      ],
+      "assets/garage/white.json": [
+        7500,
+        "17933b4e4cfa1a66e2bc5210cad3d5b8c951dc1d6c0f5e3208d49b5b54a0e985"
+      ],
+      "assets/traffic/bloomsbury.json": [
+        447034,
+        "d421c36e5004a6f5f0ad1feab820bd1f6b8df71456ba6947c09375dbe0187c14"
+      ],
+      "assets/traffic/gdut.json": [
+        2334519,
+        "8e41596aa4507ee2e098be92517e0f478da1dca7fdb805909e1928b101ff46c4"
+      ],
+      "assets/traffic/markers.json": [
+        1683,
+        "a7ce51c5325ae3bd48b008b50f7ddfeead2cae5566711c4c4f6b87b342533eeb"
+      ],
+      "assets/traffic/shunde.json": [
+        61049,
+        "edd34eaaccdffe23dbd7317de4d09118c5356293a9f3ddd43ff56702ea33678e"
+      ],
+      "assets/traffic/shunde2.json": [
+        121791,
+        "edab789fdc7f83599e77f58e3217b2e8423c5a570d3430303e9b10be4b99ec43"
+      ],
+      "assets/traffic/tai-tam-tuk.json": [
+        60,
+        "4c4a8733072c3809fadc2dbc31fb49dd7ae1a08aee69679fee1494771b3f5241"
+      ],
+      "assets/traffic/vehicles.fzms": [
+        1775108,
+        "eb754a7cb5c4a7bca3ba41920461edc8d9cbac55ccca69238af099835c460c73"
+      ],
+      "assets/traffic/whut.json": [
+        2628154,
+        "cac359f4c3294f0ff20cbf8d48cd07d7ed2f093fe601455212a9b748de3b7400"
+      ],
+      "assets/traffic/yuehai.json": [
+        1731713,
+        "366f19487974ae40622318fe630f5891bed6d2bab7b411ddb5602888409708de"
+      ],
+      "assets/traffic/zzu.json": [
+        3715066,
+        "832541a87d7c4f8446bfc4b5e932165ca3ebb4d13d3c2bb4dd613ec07806dd31"
+      ],
+      "assets/vehicles/trail.fzmesh": [
+        781632,
+        "62222ae6df8e059dfce05ea16528f077d4ca7c9c624a4058067f898232dc5165"
+      ]
+    },
+    "sha256": "4ec6d53700a16d49981f4e30e6598390949e5510bd321555e5b4abfbcdf8b3ba"
+  },
+  "gdut": {
+    "files": {
+      "assets/maps/gdut/official.json": [
+        128915,
+        "43fff1c7f72d035736487976d6784f65bec93c668e107feb65806f45eb8b7d60"
+      ],
+      "assets/maps/gdut/props.fzpr": [
+        342280,
+        "e51b9dc24fd4a0981fca4da4b3b5d8168918b23e0582161361d5df1e99d4825c"
+      ],
+      "assets/maps/gdut/rejoin.fzsp": [
+        11938,
+        "26e14398696f69ed67b8cabb3a1759816d2cf41777f869cb0d51e585e425da20"
+      ],
+      "assets/maps/gdut/rivals.fzrv": [
+        2030951,
+        "051756cc5d3b78eeff1bccc99d6653909104619799731144689eb7f8195e2420"
+      ],
+      "assets/maps/gdut/scene.fzmesh": [
+        31794904,
+        "d87ed3d29fac957f0e8e071ced6015479ee6abeed8072349ed81b680ed07cff4"
+      ],
+      "assets/maps/gdut/signs.fzsg": [
+        2586496,
+        "0f64993293ead5b036da763beb48da611d6bd4996d0c39e0b77c4ef77ade20d1"
+      ],
+      "assets/maps/gdut/workshop.json": [
+        115602,
+        "25b4f8d21b2c528303099cd85763cdc02422b76ef79bf0c7ee402c24214be123"
+      ],
+      "assets/maps/gdut/world.fzwq": [
+        233208,
+        "f415f1490a0000e27692f7b9f52907eedec246cb03b2f08fcebefb9c079f9a50"
+      ]
+    },
+    "sha256": "c19dd51e1dee2308bdbc74c3917aea4bc477d6407a539cec449c5785f66aec6c"
+  },
+  "references": {
+    "files": {
+      "build/city-map/whut.json": [
+        102361,
+        "ca4fa1b9c56fb08dd9a64bf0cba7d30b50f68d8be690e3d311bb31cf6876347e"
+      ],
+      "build/city-map/yuehai.json": [
+        436721,
+        "bbecbadf9d44e482f8063df6f4b64142bb7372f9b6e8e5489a0783acb16ad473"
+      ],
+      "build/drive-grades.json": [
+        226708,
+        "476ed922d99ec8e6409fb6520687af4c3763cbdbc4bddae4cb0751e7adaa6d0a"
+      ],
+      "build/drive-v8-sources.json": [
+        1511,
+        "fa39a39ccd2cb38ba6e80593ff6f1fbc0b8a8f55b83444e683d5e8111cbd2147"
+      ],
+      "build/drive-v8.json": [
+        1891073,
+        "a0c2dc808ccd73cc0b333d4962cde4833f56b6f87290bd153f42d95d4ab51178"
+      ],
+      "build/official-courses/R1.tai-tam-tuk.f.pumping-station-flyover.forward.1.bike.txt": [
+        207957,
+        "736fb7a3630895eb743e5899b58421d8bd6df50ef8bc184b68584bd4541f180d"
+      ],
+      "build/official-courses/R1.tai-tam-tuk.f.pumping-station-flyover.forward.1.trail.txt": [
+        200261,
+        "66d0d285ce21970c0e13154df8927ecb317870db4729bc9a64503c70603e9172"
+      ],
+      "build/official-courses/R1.tai-tam-tuk.f.pumping-station-flyover.reverse.1.bike.txt": [
+        207382,
+        "922edbb332f0d9c636a0c84d3c302611326ab97220df4b174a2b64fb9ffdf1fc"
+      ],
+      "build/official-courses/R1.tai-tam-tuk.f.pumping-station-flyover.reverse.1.trail.txt": [
+        199699,
+        "e0528ee5d479adf76bcbfc5aab44bba35cb4cd7d68a00dace3dcf482ce99977a"
+      ],
+      "build/official-courses/R1.zzu.f.meihu.forward.2.bike.txt": [
+        1345158,
+        "b579946e3fb2bea1b509e6bdf37192e8224f946ad9a001ae492ff01ad4613638"
+      ],
+      "build/official-courses/R1.zzu.f.meihu.forward.2.trail.txt": [
+        1330893,
+        "4ca9b924aea8fdb39f07066ccba2e11c81fc59969e107af041a1984c43163ff3"
+      ],
+      "build/official-courses/R1.zzu.f.meihu.reverse.3.bike.txt": [
+        2006559,
+        "03cc33c08eabcfb71dd98e955b5fef5f24e67e329b370533c37a4265d6f5f917"
+      ],
+      "build/official-courses/R1.zzu.f.meihu.reverse.3.trail.txt": [
+        1989004,
+        "cd1432aef7aaf64b37a48a9cb270a216c07dc9e05bb730356be1330f7c2b0d3e"
+      ],
+      "build/official-courses/ride.json": [
+        4354008,
+        "50b39ba7a6639d9fd2164f86d7158dd95e7e10987c144070ba1fc6e58a2ba216"
+      ],
+      "build/rivals/bloomsbury-bike.bin": [
+        1616160,
+        "20c71a89a5ceee221b24d800a8718fdd6dc18afd4dde67144c6343eac78fd927"
+      ],
+      "build/rivals/bloomsbury-trail.bin": [
+        1287552,
+        "3b0c10cda92aef87d5fd649bd05728411080edf48690a3c8a2d770e646af4797"
+      ],
+      "build/rivals/tai-tam-tuk-bike.bin": [
+        4032000,
+        "74291d5a8b2b32590fa56f8a18fee243b30e1ea31158db6664debd09e33a1d2a"
+      ],
+      "build/rivals/tai-tam-tuk-trail.bin": [
+        4032000,
+        "e40c7b08901b3128d78846b5899c5acffa8f8c404cdb4fce1b2bfe203cc1fd65"
+      ],
+      "build/route-workshop/bloomsbury.json": [
+        4495442,
+        "0eeced9f9d413f4e67d40a2429dab240512fdbc46f08d1a9ed5dd7b0bf4373e4"
+      ],
+      "build/route-workshop/gdut.json": [
+        193196,
+        "904332a38b6505431747af738bb5ce20635116597bf6360de95905592b18722f"
+      ],
+      "build/route-workshop/shunde2.json": [
+        343970,
+        "0bc498beb5295c3fe6fe8f954f1bbc9aa61c5b7b7c38d65ed0f5883560c9d6a9"
+      ],
+      "build/route-workshop/whut.json": [
+        220691,
+        "2f093c26f79b1d372af31d60ed311539d0324b05221fc0ac0859545ab33b8a89"
+      ],
+      "build/route-workshop/yuehai.json": [
+        1577172,
+        "93150380495c46e3dd599650f4bbb3fe85b7a6dd54145f80984212cfc71cb9c6"
+      ],
+      "build/route-workshop/zzu.json": [
+        337292,
+        "3cb22cb794311f63426c40e6b5b71afbd297a5c81b9dfd8704a66ec9c6caffb0"
+      ],
+      "build/traffic-reference/bloomsbury.json": [
+        1000726,
+        "488ae0f24169bc5e77daa98201075f0ac09b4432419954ad1a4206e4c22b5481"
+      ],
+      "build/traffic-reference/gdut.json": [
+        1204322,
+        "44784e89f61aaf3ba096fa043a92729fd430f1e977f25a4d95ed919bb73935ec"
+      ],
+      "build/traffic-reference/impacts.json": [
+        3304,
+        "d45df0ca73b686aa52dff0dcf09ccd124be35a9472e2376e7a34009eba7c58f1"
+      ],
+      "build/traffic-reference/shunde.json": [
+        153376,
+        "e998cf86a61fcceaeff53cfaaaf7f4ece60bc67f8310e9415b43543b68fcc286"
+      ],
+      "build/traffic-reference/shunde2.json": [
+        195425,
+        "350c5d28ca4a5d695eda05bb4714c13ff451822525dc649f1547c1ab45435ba0"
+      ],
+      "build/traffic-reference/tai-tam-tuk.json": [
+        3184,
+        "c2b090be9103abdad9e9983e35363afd4c34812661f6a99512ba36f532898ddb"
+      ],
+      "build/traffic-reference/whut.json": [
+        1036761,
+        "7eb56e7dc9ab24d541d02c9be730e100e3009ea470a40630b4aa9bf41ffe739f"
+      ],
+      "build/traffic-reference/yuehai.json": [
+        1657286,
+        "ede6c874acbf33fdc17705fe85f529ac71cc17c01b24bf6ebeda3b4e7d3141ef"
+      ],
+      "build/traffic-reference/zzu.json": [
+        1870672,
+        "2a4c18e1664efba74c99c3942b953aaec1d1b26ce022d310e84856a3729c439f"
+      ]
+    },
+    "sha256": "aeed468a5e2f5e0c989de4dc1bf06d401eb8971368e64951f255bfb539c3a5e8"
+  },
+  "shunde": {
+    "files": {
+      "assets/maps/shunde/official.json": [
+        97657,
+        "ab3b015aa9f51a1e49dc1c196241e7dd192bd1ff518279514d1047e6eeb2b232"
+      ],
+      "assets/maps/shunde/props.fzpr": [
+        26072,
+        "cc8ae29a3c6434a34fba7588218d9f1f8b71b8ddcc9b3caacda455a3b15cd741"
+      ],
+      "assets/maps/shunde/rejoin.fzsp": [
+        56195,
+        "956ccb34a9a1f7e16ba714b4c8014d290f2a23fd37321f4fae2dae310e9a93b9"
+      ],
+      "assets/maps/shunde/rivals.fzrv": [
+        2460563,
+        "0fe5c4db7855dae30fd2b7e8ada34992809dfc2857c3c475ee1a481309477ff1"
+      ],
+      "assets/maps/shunde/scene.fzmesh": [
+        10478368,
+        "f42ee430620e004f095939cbf8438b0a3a600dd6bc402b7b79dbe26157cc0cc1"
+      ],
+      "assets/maps/shunde/signs.fzsg": [
+        1911184,
+        "c3723ea5866e6c4aa153825640f5f9c4cc3efcbbb095aef52cb4ff1fedbabf17"
+      ],
+      "assets/maps/shunde/world.fzwq": [
+        7262992,
+        "506b585eaea8bf477681b6546b1f2fa086973466b73cc4b4c87306cb4d4a3a87"
+      ]
+    },
+    "sha256": "dfab238a5b049eacd63a34c4a8f728bba00e60bca0c8756849d2aed605b996c0"
+  },
+  "shunde2": {
+    "files": {
+      "assets/maps/shunde2/official.json": [
+        196295,
+        "106c202b6ec405c495df53a8182c8c3e1deeded76e90d5bd2704f8cd1d01a239"
+      ],
+      "assets/maps/shunde2/props.fzpr": [
+        77336,
+        "78f7a79b58e97c44eb9176f387da85aa4fc95b232dba335ef9e21b7f4639f1e0"
+      ],
+      "assets/maps/shunde2/rejoin.fzsp": [
+        136811,
+        "efa75b1f2a5c83841176f4e041af538b9e84dad096c9d6872979ca07cb646662"
+      ],
+      "assets/maps/shunde2/rivals.fzrv": [
+        4970747,
+        "f8aadd6e4bb0d5cbd499658bdb2443f9bdd00da52313cb5bcb049b2ae3e7f8cc"
+      ],
+      "assets/maps/shunde2/scene.fzmesh": [
+        27715664,
+        "1b0874d709dd16ea70d3a3005275a38369ab33e717d5b70025760f31490f804f"
+      ],
+      "assets/maps/shunde2/signs.fzsg": [
+        1724968,
+        "27e782711fc91ead6165b415b263e319b1b1f767b43a531df0fd764ce6e0af07"
+      ],
+      "assets/maps/shunde2/workshop.json": [
+        262057,
+        "8d669c275ce3dbc3ea0771693ff6f91150f5d92cac8ee51b316f6072a933295f"
+      ],
+      "assets/maps/shunde2/world.fzwq": [
+        15490400,
+        "f010d8e4b03d9781e3e68c6c4ed64db19d5f14f676d40d70b6b3bdf1327fb720"
+      ]
+    },
+    "sha256": "895b5a834651e8374f21cf9380cffcfdb8fd1520e949e8c0310a0aa5ebe28f02"
+  },
+  "tai-tam-tuk": {
+    "files": {
+      "assets/maps/tai-tam-tuk/official.json": [
+        145835,
+        "6cb0e0196bbb3e2271682fb4e869808667450fa20965c725104c0b7c4f2e6111"
+      ],
+      "assets/maps/tai-tam-tuk/props.fzpr": [
+        34968,
+        "e78b8f81dac034599ef56c3559f2bc531414f019580142b39f358a98f16b8c31"
+      ],
+      "assets/maps/tai-tam-tuk/rejoin.fzsp": [
+        138724,
+        "6e40167c55575c398d831840d55b5ab6abdc6bde6ae23b85d1e0d0eacb0496ec"
+      ],
+      "assets/maps/tai-tam-tuk/rivals.fzrv": [
+        3117411,
+        "ebefd2c4b4ed76aa46aa0b1a038a0d1b4e19e1c0d11a1fe28bea68f55a5c2ec3"
+      ],
+      "assets/maps/tai-tam-tuk/scene.fzmesh": [
+        19250556,
+        "0d9518c9961fd3eba589730444c29e0361a6b4ba0815e5051261ccd14fca7a52"
+      ],
+      "assets/maps/tai-tam-tuk/signs.fzsg": [
+        16,
+        "6a634431f40554554c1a4ffdc397eee73cf5fdbf11b4e57d776bfa1988e9422d"
+      ],
+      "assets/maps/tai-tam-tuk/world.fzwq": [
+        123600,
+        "e6b68d4cb4f32db854a8d0533dcdc1a5da0f398761a08587aedf14e61a210ebd"
+      ]
+    },
+    "sha256": "f36cf8268a3d93f5299fd02b39e60b8db9e16036a75c614c8ae73742299b370d"
+  },
+  "whut": {
+    "files": {
+      "assets/maps/whut/designed.json": [
+        52318,
+        "03484c448f029f6c808c6faf40c13be1236496008b1479eff98a0e094cbf96f2"
+      ],
+      "assets/maps/whut/official.json": [
+        157600,
+        "b901492fb55375a5e1798670dde6bc9e0f655f9c650d730bca36dcbf3a47ab33"
+      ],
+      "assets/maps/whut/props.fzpr": [
+        1346172,
+        "5fa8f1d5057446d588499f097b1a0e43fe202b8c0cd678489ffa69dd8042a1c8"
+      ],
+      "assets/maps/whut/rejoin.fzsp": [
+        12994,
+        "b4c96145b321c20f4f6b4d9df5ee717708f6d5e4fc719eaa2479edbe366da928"
+      ],
+      "assets/maps/whut/rivals.fzrv": [
+        3114590,
+        "a78e3c60bc6a61fbe62389abce28c8f1d120621ccecf7a28988c4d15c9f9f30e"
+      ],
+      "assets/maps/whut/scene.fzmesh": [
+        19425856,
+        "04203138f29e963db3aee9d294dcdf7031d3774c657039911610198cc7c93ccb"
+      ],
+      "assets/maps/whut/signs.fzsg": [
+        16384672,
+        "ab192a358edc857b8b9f69e0c1e91a36a69d292575ace9cd1ec960bd36c58dac"
+      ],
+      "assets/maps/whut/workshop.json": [
+        144044,
+        "9b3590a668e555332eacccafc8057446131ab3191428366a32406635a6dc4580"
+      ],
+      "assets/maps/whut/world.fzwq": [
+        334804,
+        "3095277a469f5497bd6d42912587280beeb9465df29ff92e3a59cae624b1c793"
+      ]
+    },
+    "sha256": "5330f3638c05178f10ab81a2ca39dc5cd3d5e8ce000a9f227c4e0b034bd67075"
+  },
+  "yuehai": {
+    "files": {
+      "assets/maps/yuehai/official.json": [
+        294900,
+        "90015383138b8c4213564f4d362085728b4a37e2c9f61e59a296bc785eccdf65"
+      ],
+      "assets/maps/yuehai/props.fzpr": [
+        531928,
+        "c92f04b476c2fb1d651517a22d67a1d9269f6d29eb0f948db815abed7a67c899"
+      ],
+      "assets/maps/yuehai/rejoin.fzsp": [
+        464807,
+        "c20ae05eb16cbf1ff6a4898848381e14d2369351937efcfc24b926f2888d6bf8"
+      ],
+      "assets/maps/yuehai/rivals.fzrv": [
+        6677313,
+        "f25e1990c16946375fdf46c64764344665b6434aded6565a05d9c28934a6fc0d"
+      ],
+      "assets/maps/yuehai/scene.fzmesh": [
+        132052268,
+        "edb5b2c1428fe95df24c4b3c05f3aef868267ab98ff2c2935e4dc776ad68c487"
+      ],
+      "assets/maps/yuehai/signs.fzsg": [
+        18580910,
+        "03cec5abe04c37020f04b21c8f4b5056c65f74f6a267b008a1f382c7cb0c1247"
+      ],
+      "assets/maps/yuehai/workshop.json": [
+        1515798,
+        "8f20481124d52f34bda2549b64d7e06bc43b44fc4ac5e53634441af6e55bd9ed"
+      ],
+      "assets/maps/yuehai/world.fzwq": [
+        1331080,
+        "a4723d1b569d85717dc041ec9a4bd02ee7f724ba8d1f30d0eeda6c67cb538252"
+      ]
+    },
+    "sha256": "c9e0ca4ddff70b5cf7a5229f7c06a07002c44de4002d7b09fa6cd5c6999e4c7d"
+  },
+  "zzu": {
+    "files": {
+      "assets/maps/zzu/designed.json": [
+        56053,
+        "68ec07cf11b80f71354232abf36c2355add2ec2c075364d121ce06255664a534"
+      ],
+      "assets/maps/zzu/official.json": [
+        154255,
+        "25fb4edabcaedb03ea20483fa8dbb3c420e1c30d3f33234d330f08ef55153bf8"
+      ],
+      "assets/maps/zzu/props.fzpr": [
+        422872,
+        "9716f90bba73e70e485538055ab6d8b3840c4f20e40a139ddbe4164d0b6d40b8"
+      ],
+      "assets/maps/zzu/rejoin.fzsp": [
+        15936,
+        "9f05e404cbddfd7ec7001e4a11a9ddb17b6c4f037cbbbe572c1c9c38e66a2017"
+      ],
+      "assets/maps/zzu/rivals.fzrv": [
+        3913265,
+        "8d197920701695370af00d9c7ce93f216c4323fd5fa2bb6a26b20885353e4624"
+      ],
+      "assets/maps/zzu/scene.fzmesh": [
+        30600520,
+        "0a9e476088b8e6b6fcfbe9382a7f4c839c49a45e549358b0ea8dc2ba2298ff02"
+      ],
+      "assets/maps/zzu/signs.fzsg": [
+        2586496,
+        "1bc9183a8d3c402992e6d940a7a1b4772fea25c1060a4c18ae85d21d4d65c961"
+      ],
+      "assets/maps/zzu/workshop.json": [
+        152493,
+        "83760f0d22fe67e45723e765d247c05b8157d916f0d65194d02868e9a466c78a"
+      ],
+      "assets/maps/zzu/world.fzwq": [
+        263388,
+        "4817da1ecf903525f997647e7183b6e24367ee92015418824f4a15002d7db584"
+      ]
+    },
+    "sha256": "4c84b6c8e35341d1cab0f1bd61e74183e863622f291a4ca969c436e671377355"
+  }
+}

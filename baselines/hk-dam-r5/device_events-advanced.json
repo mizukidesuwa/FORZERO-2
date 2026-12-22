@@ -1,0 +1,909 @@
+{
+  "schema": "forzero-device-events-v1",
+  "source": "scripted",
+  "rideMode": "advanced",
+  "tickHz": 120,
+  "stepMs": 8.333333333333334,
+  "deadzoneApplied": false,
+  "keyboardRampApplied": false,
+  "brakePressureFilterApplied": false,
+  "totalTicks": 2357,
+  "note": "Scripted advanced-mode keyboard timeline exercising digitalBrake ramp & axleBraking through damEast corner and full stop.",
+  "events": [
+    {
+      "seq": 0,
+      "tMs": 0,
+      "type": "key_down",
+      "code": "KeyW",
+      "note": "Launch in advanced mode"
+    },
+    {
+      "seq": 1,
+      "tMs": 3308,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 2,
+      "tMs": 3400,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 3,
+      "tMs": 3667,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 4,
+      "tMs": 3758,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 5,
+      "tMs": 4025,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 6,
+      "tMs": 4117,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 7,
+      "tMs": 4383,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 8,
+      "tMs": 4525,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 9,
+      "tMs": 4792,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 10,
+      "tMs": 4975,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 11,
+      "tMs": 5242,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 12,
+      "tMs": 5417,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 13,
+      "tMs": 5683,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 14,
+      "tMs": 5833,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 15,
+      "tMs": 6100,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 16,
+      "tMs": 6208,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 17,
+      "tMs": 6475,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 18,
+      "tMs": 6567,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 19,
+      "tMs": 6833,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 20,
+      "tMs": 6925,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 21,
+      "tMs": 7192,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 22,
+      "tMs": 7283,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 23,
+      "tMs": 7550,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 24,
+      "tMs": 7642,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 25,
+      "tMs": 8883,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 26,
+      "tMs": 8975,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 27,
+      "tMs": 8992,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 28,
+      "tMs": 8992,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 29,
+      "tMs": 9242,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 30,
+      "tMs": 9333,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 31,
+      "tMs": 9708,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 32,
+      "tMs": 9708,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 33,
+      "tMs": 10000,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 34,
+      "tMs": 10000,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 35,
+      "tMs": 10175,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 36,
+      "tMs": 10175,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 37,
+      "tMs": 10442,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 38,
+      "tMs": 10442,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 39,
+      "tMs": 10633,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 40,
+      "tMs": 10633,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 41,
+      "tMs": 10900,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 42,
+      "tMs": 10900,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 43,
+      "tMs": 11075,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 44,
+      "tMs": 11075,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 45,
+      "tMs": 11250,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 46,
+      "tMs": 11333,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 47,
+      "tMs": 11333,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 48,
+      "tMs": 11342,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 49,
+      "tMs": 11508,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 50,
+      "tMs": 11508,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 51,
+      "tMs": 11642,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 52,
+      "tMs": 11733,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 53,
+      "tMs": 11775,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 54,
+      "tMs": 11775,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 55,
+      "tMs": 11950,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 56,
+      "tMs": 11950,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 57,
+      "tMs": 12000,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 58,
+      "tMs": 12100,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 59,
+      "tMs": 12208,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 60,
+      "tMs": 12208,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 61,
+      "tMs": 12367,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 62,
+      "tMs": 12383,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 63,
+      "tMs": 12383,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 64,
+      "tMs": 12458,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 65,
+      "tMs": 12650,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 66,
+      "tMs": 12650,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 67,
+      "tMs": 12725,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 68,
+      "tMs": 12817,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 69,
+      "tMs": 12825,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 70,
+      "tMs": 12825,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 71,
+      "tMs": 13083,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 72,
+      "tMs": 13083,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 73,
+      "tMs": 13083,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 74,
+      "tMs": 13242,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 75,
+      "tMs": 13258,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 76,
+      "tMs": 13258,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 77,
+      "tMs": 13508,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 78,
+      "tMs": 13525,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 79,
+      "tMs": 13525,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 80,
+      "tMs": 13700,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 81,
+      "tMs": 13700,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 82,
+      "tMs": 13758,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 83,
+      "tMs": 13958,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 84,
+      "tMs": 13958,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 85,
+      "tMs": 14025,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 86,
+      "tMs": 14142,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 87,
+      "tMs": 14142,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 88,
+      "tMs": 14275,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 89,
+      "tMs": 14433,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 90,
+      "tMs": 14433,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 91,
+      "tMs": 14542,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 92,
+      "tMs": 14617,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 93,
+      "tMs": 14617,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 94,
+      "tMs": 14725,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 95,
+      "tMs": 14900,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 96,
+      "tMs": 14900,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 97,
+      "tMs": 14992,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 98,
+      "tMs": 15092,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 99,
+      "tMs": 15092,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 100,
+      "tMs": 15133,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 101,
+      "tMs": 15358,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 102,
+      "tMs": 15358,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 103,
+      "tMs": 15400,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 104,
+      "tMs": 15508,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 105,
+      "tMs": 15542,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 106,
+      "tMs": 15542,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 107,
+      "tMs": 15775,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 108,
+      "tMs": 15800,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 109,
+      "tMs": 15800,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 110,
+      "tMs": 15867,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 111,
+      "tMs": 15992,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 112,
+      "tMs": 15992,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 113,
+      "tMs": 16133,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 114,
+      "tMs": 16225,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 115,
+      "tMs": 16250,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 116,
+      "tMs": 16250,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 117,
+      "tMs": 16442,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 118,
+      "tMs": 16442,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 119,
+      "tMs": 16492,
+      "type": "key_down",
+      "code": "KeyD"
+    },
+    {
+      "seq": 120,
+      "tMs": 16583,
+      "type": "key_up",
+      "code": "KeyD"
+    },
+    {
+      "seq": 121,
+      "tMs": 16700,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 122,
+      "tMs": 16700,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 123,
+      "tMs": 16892,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 124,
+      "tMs": 16892,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 125,
+      "tMs": 17142,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 126,
+      "tMs": 17150,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 127,
+      "tMs": 17150,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 128,
+      "tMs": 17233,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 129,
+      "tMs": 17342,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 130,
+      "tMs": 17342,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 131,
+      "tMs": 17500,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 132,
+      "tMs": 17592,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 133,
+      "tMs": 17600,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 134,
+      "tMs": 17600,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 135,
+      "tMs": 17792,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 136,
+      "tMs": 17792,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 137,
+      "tMs": 17858,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 138,
+      "tMs": 17950,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 139,
+      "tMs": 18050,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 140,
+      "tMs": 18050,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 141,
+      "tMs": 18217,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 142,
+      "tMs": 18242,
+      "type": "key_up",
+      "code": "KeyS"
+    },
+    {
+      "seq": 143,
+      "tMs": 18242,
+      "type": "key_down",
+      "code": "KeyW"
+    },
+    {
+      "seq": 144,
+      "tMs": 18308,
+      "type": "key_up",
+      "code": "KeyA"
+    },
+    {
+      "seq": 145,
+      "tMs": 18500,
+      "type": "key_up",
+      "code": "KeyW"
+    },
+    {
+      "seq": 146,
+      "tMs": 18500,
+      "type": "key_down",
+      "code": "KeyS"
+    },
+    {
+      "seq": 147,
+      "tMs": 18575,
+      "type": "key_down",
+      "code": "KeyA"
+    },
+    {
+      "seq": 148,
+      "tMs": 18658,
+      "type": "key_up",
+      "code": "KeyA"
+    }
+  ]
+}

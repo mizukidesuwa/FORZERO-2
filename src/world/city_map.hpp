@@ -1,0 +1,71 @@
+#pragma once
+
+#include "world/bus_ride.hpp"
+#include "world/map_world_query.hpp"
+#include "core/touch_layout.hpp"
+
+#include <span>
+#include <string_view>
+
+namespace forzero {
+
+struct CityLabel {
+    enum Kind { Station, Venue, Landmark, Place, Road } kind;
+    std::string_view id, name;
+    double x, z;
+    double y = 0, radius = 0;
+    std::string_view category = {};
+};
+std::span<const CityLabel> city_labels(const MapWorldQuery&);
+
+struct CityMap {
+    enum Command { ZoomIn, ZoomOut, Locate, Overview, Left, Right, Up, Down, Previous, Next, Focus, Filter, Navigate };
+    struct Point { float x, y; };
+    struct View {
+        float w, h, top, bottom, scale;
+        Point center;
+        Point mid() const { return {w / 2, (top + bottom) / 2}; }
+        Point pixel(Point p) const {
+            return {mid().x + (p.x - center.x) * scale, mid().y + (p.y - center.y) * scale};
+        }
+        Point unproject(Point p) const {
+            return {center.x + (p.x - mid().x) / scale, center.y + (p.y - mid().y) / scale};
+        }
+        bool contains(Point p, float margin = 0) const {
+            return p.x >= margin && p.x < w - margin && p.y >= top + margin && p.y < bottom - margin;
+        }
+    };
+    struct Pointer { std::uint64_t id; Point p; std::uint64_t down_ns=0; };
+    struct Caption { int label; float x, y, half_width; };
+    // The renderer decides which captions fit. Pick their drawn rectangles,
+    // never hidden road names underneath an empty area of the map.
+    mutable std::vector<Caption> captions;
+    std::vector<Pointer> fingers;
+    bool dragged = false, route_selection = false;
+    std::uint64_t last_tap_ns = 0;
+    Point last_tap{}, rider{}, center{}, lo{}, hi{};
+    std::optional<Point> pin;
+    static constexpr std::uint64_t double_tap_ns = 310000000;
+    int selected = -1, filter = 0;
+    float zoom = 1;
+    std::span<const CityLabel> labels;
+    std::vector<MapWorldQuery::RoadLine> roads;
+    std::optional<Vec3> destination;
+    std::string destination_name;
+    double destination_radius = 0;
+    int destination_index = -1;
+
+    bool arrived(Vec3 position, double speed) const;
+    bool can_route() const { return selected >= 0 || pin.has_value(); }
+    bool cancel_selected() const { return destination && !pin && (selected < 0 || selected == destination_index); }
+    bool ready_to_navigate(std::uint64_t now);
+    void clear_destination();
+    void open(const MapWorldQuery&, Vec3 position);
+    View canvas_view(float w, float h) const;
+    void command(int index, MapWorldQuery* world = nullptr);
+    void move_view(const View&, Point from, Point to, float factor);
+    void tap(const View&, Point p, float radius, std::uint64_t time);
+    bool visible(const CityLabel&) const;
+    static Point at(const CityLabel& label) { return {float(label.x), float(label.z)}; }
+};
+} // namespace forzero
