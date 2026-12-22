@@ -2,6 +2,68 @@
 
 namespace forzero {
 
+std::vector<RoadArrow> road_arrows(const CustomRoute& route,int next,Vec3 rider,MapWorldQuery& world) {
+    const auto& line=route.preview;
+    if(line.size()<2 || next<0 || size_t(next)>=route.gates.size()) return {};
+    // Limit matching to the current leg at crossings. Preview covers one lap.
+    const int stride=int(route.gates.size()-1)/std::max(1,route.laps);
+    if(!stride) return {};
+    const int leg=next ? (next-1)%stride+1 : 0;
+    auto nearest=[&](Vec3 p,size_t begin,size_t end) {
+        double best=1e30;
+        size_t result=begin;
+        for(size_t i=begin;i<=end;++i) {
+            const double x=line[i].x-p.x,z=line[i].z-p.z,d=x*x+z*z;
+            if(d<best) {best=d;result=i;}
+        }
+        return result;
+    };
+    const size_t last=line.size()-1;
+    const size_t start=leg<=1?0:nearest(route.gates[next-1].pos,0,last);
+    const size_t end=!leg?0:leg==stride?last:nearest(route.gates[next].pos,start,last);
+    const size_t here=nearest(rider,start,end);
+    std::vector<RoadArrow> out;
+    // Anchor spacing to the course so the markings stay still as the bike moves.
+    double distance=0,mark=2;
+    const bool raised=route.gates[next].rise>0 || (next && route.gates[next-1].rise>0);
+    for(size_t i=1;i<=last && out.size()<16;++i) {
+        const auto a=line[i-1],b=line[i];
+        const double len=std::hypot(b.x-a.x,b.z-a.z);
+        if(len<.001) continue;
+        if(i+1<here) {
+            distance+=len;
+            mark=2+4*std::ceil((distance-2)/4);
+            continue;
+        }
+        const double dx=(b.x-a.x)/len,dz=(b.z-a.z)/len;
+        for(;mark<distance+len && out.size()<16;mark+=4) {
+            const double x=a.x+dx*(mark-distance),z=a.z+dz*(mark-distance);
+            if(std::hypot(x-rider.x,z-rider.z)>75) return out;
+            auto height=[&](double px,double pz) {
+                if(raised) if(auto deck=world.course_deck_at(px,pz,{dx,0,dz})) return *deck;
+                return world.ride_elevation(px,pz)+kRoadY;
+            };
+            const double slope=height(x+.5*dx,z+.5*dz)-height(x-.5*dx,z-.5*dz);
+            const double cross=height(x-.5*dz,z+.5*dx)-height(x+.5*dz,z-.5*dx);
+            out.push_back({x,z,dx,dz,height(x,z)+.045,slope,cross});
+        }
+        distance+=len;
+    }
+    return out;
+}
+
+void append_road_arrow(const RoadArrow& a,std::vector<float>& vertices,std::vector<std::uint32_t>& indices) {
+    auto point=[&](double forward,double side) {
+        for(double v:{a.x+a.dx*forward-a.dz*side,a.y+a.slope*forward+a.cross*side,
+                      a.z+a.dz*forward+a.dx*side,0.,1.,0.,.035,.88,1.,0.,0.})
+            vertices.push_back(float(v));
+    };
+    const auto i=std::uint32_t(vertices.size()/11);
+    point(.72,0); point(-.22,-.83); point(-.72,-.83);
+    point(.22,0); point(-.72,.83); point(-.22,.83);
+    indices.insert(indices.end(),{i,i+1,i+2,i,i+2,i+3,i,i+3,i+4,i,i+4,i+5});
+}
+
 void append_gate_mesh(const RouteGate& gate, bool terminal, bool active, bool workshop,
                       std::vector<float>& vertices, std::vector<std::uint32_t>& indices) {
     // FORZERO-6 world/geometry.js trackBanner measures heights from terrain,

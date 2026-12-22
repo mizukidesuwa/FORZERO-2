@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <stdexcept>
 
 namespace forzero {
 
@@ -32,7 +33,8 @@ std::uint64_t RadianceGrid::pack_key(int x, int y, int z) {
     return (uy << 32) | (uz << 16) | ux;
 }
 
-RadianceGrid RadianceGrid::prepare(const MeshPack& pack,const std::atomic_bool* cancelled) {
+RadianceGrid RadianceGrid::prepare(const MeshPack& pack,const std::atomic_bool* cancelled,bool for_export) {
+    if (pack.baked) throw std::logic_error("Baked map requires its paired light grid");
     RadianceGrid grid;
     for(const auto& sm:pack.submeshes) {
         if(sm.name.starts_with("bike_") || (sm.material_id!=0 && sm.material_id!=3)) continue;
@@ -46,7 +48,34 @@ RadianceGrid RadianceGrid::prepare(const MeshPack& pack,const std::atomic_bool* 
         }
     }
     grid.add_lamps(pack.lamp_sites);
-    grid.finish();
+    grid.finish(for_export);
+    return grid;
+}
+
+std::vector<std::uint64_t> RadianceGrid::page_keys() const {
+    std::vector<std::uint64_t> result(pages_.size());
+    for (auto [key,index]:pages_) result[index]=key;
+    return result;
+}
+
+RadianceGrid RadianceGrid::from_packed(const std::vector<std::uint64_t>& keys,std::vector<std::uint32_t> words) {
+    RadianceGrid grid;
+    std::size_t cursor=keys.size()*kHeader;
+    if(keys.size()>kMaxBricks || words.size()<cursor || words.size()>cursor+keys.size()*kVolume)
+        throw std::runtime_error("Invalid baked grid size");
+    grid.pages_.reserve(keys.size());
+    for (std::size_t page=0;page<keys.size();++page) {
+        if ((keys[page]>>48)!=0 || !grid.pages_.emplace(keys[page],std::uint32_t(page)).second)
+            throw std::runtime_error("Invalid baked grid key");
+        for(int layer=0;layer<kBrick;++layer) {
+            const auto at=page*kHeader+layer*(1+kMasks);
+            if(words[at]!=cursor) throw std::runtime_error("Invalid baked grid row");
+            for(int i=1;i<=kMasks;++i) cursor+=std::popcount(words[at+i]);
+        }
+    }
+    if(cursor!=words.size()) throw std::runtime_error("Invalid baked grid mask");
+    grid.packed_=std::move(words);
+    grid.finished_=true;
     return grid;
 }
 
@@ -227,13 +256,13 @@ void RadianceGrid::add_lamps(const std::vector<Vec3>& sites) {
     }
 }
 
-void RadianceGrid::finish() {
+void RadianceGrid::finish(bool for_export) {
     if (finished_ || overflow_ || pages_.empty()) return;
     finished_ = true;
     const std::size_t staging_words = offsets_.size() * static_cast<std::size_t>(kRowsPerBlock) +
                                       blocks_.size() * static_cast<std::size_t>(kBatch) * kVolume;
     const std::size_t used_words = pages_.size() * static_cast<std::size_t>(kHeader) + occupied_;
-    if (used_words >= staging_words) return;
+    if (!for_export && used_words >= staging_words) return;
 
     packed_.assign(used_words, 0u);
     std::uint32_t cursor = static_cast<std::uint32_t>(pages_.size() * kHeader);

@@ -70,12 +70,18 @@ struct GarageState {
     // A result preview uses the fitted bike. Leave an unrelated saved draft
     // alone for this visit, even when the suggestion is discarded or installed.
     bool keep_saved_draft=false;
+    const GarageLoadout* preview_style(VehicleId v) const {
+        if (in_library) return &selection(v);
+        return donor && pending<0 ? &*donor : nullptr;
+    }
     bool save_draft(PlayerProfile& profile,VehicleId v,const BikeParts& installed,const DrivingTuning& current) const {
         if (keep_saved_draft || in_library || pending>=0 || styling) return false;
         auto& saved=profile.draft_for(v);
         std::optional<GarageLoadout> next;
-        if ((assembly && *assembly!=installed) || (draft && *draft!=current))
-            next=GarageLoadout{"预选",assembly.value_or(installed),profile.paint_id,profile.look,draft.value_or(current)};
+        if ((assembly && *assembly!=installed) || (draft && *draft!=current) ||
+            (donor && (donor->paint_id!=profile.paint_for(v) || donor->look!=profile.look_for(v))))
+            next=GarageLoadout{"预选",assembly.value_or(installed),donor?donor->paint_id:profile.paint_for(v),
+                               donor?donor->look:profile.look_for(v),draft.value_or(current)};
         if (next==saved) return false;
         saved=std::move(next);
         return true;
@@ -85,6 +91,7 @@ struct GarageState {
         if (const auto& item=profile.draft_for(v)) {
             assembly=item->parts;
             draft=item->tuning;
+            if (item->paint_id!=profile.paint_for(v) || item->look!=profile.look_for(v)) donor=*item;
         }
     }
     DrivingTuning candidate_tuning(VehicleId v,const DrivingTuning& active) const {
@@ -147,28 +154,35 @@ struct GarageState {
         if (tip.tuning.assembly) {
             draft=tip.tuning;
             AssemblyEditor::remember(editor.past,current);
-            editor.page=tip.slot==0 ? 0 : 2;
-            editor.focus=tip.slot==0 ? 1 : 0;
+            if(tip.tuning.assembly->vehicle==VehicleId::Trail) editor.focus_motor(tip.slot==0?1:7);
+            else {
+                editor.page=tip.slot==0 ? 0 : 2;
+                editor.focus=tip.slot==0 ? 1 : 0;
+            }
         } else {
             remember(staged_undo,{"",equipped,"",{},current});
         }
     }
 
     enum StyleAction { open_style=0, rotate_left=10, rotate_right, apply_style, cancel_style, color_start=20 };
-    bool edit_style(int code,PlayerProfile& profile,std::string& paint) {
+    bool edit_style(int code,PlayerProfile& profile,std::string& paint,VehicleId vehicle=VehicleId::Bike) {
         if (code==open_style) {
-            reset();
+            if(naming) return false;
+            const auto* source=preview_style(vehicle);
             styling=true;
-            pending_style=profile.look;
-            pending_paint=paint;
+            pending_style=source?source->look:profile.look_for(vehicle);
+            pending_paint=source?source->paint_id:paint;
             style_row=0;
         } else if (!styling) return false;
         else if (code==apply_style) {
-            profile.look=pending_style;
+            profile.look_for(vehicle)=pending_style;
             if (awards.allowed(pending_paint)) paint=pending_paint;
-            reset();
+            donor.reset();
+            in_library=false;
+            pending=-1;
+            styling=false;
             return true;
-        } else if (code==cancel_style) reset();
+        } else if (code==cancel_style) styling=false;
         else if (code==rotate_left || code==rotate_right) {
             angle=std::remainder(angle+(code==rotate_left?-.5235988f:.5235988f),6.2831853f);
         } else if (code>=color_start) {
@@ -177,7 +191,7 @@ struct GarageState {
         } else if (std::abs(code)<=5) {
             style_row=std::abs(code)-1;
             auto& k=pending_style[style_row];
-            const int n=styles[style_row].count;
+            const int n=style_menu(vehicle)[style_row].count;
             k=(k+n+(code<0?-1:1))%n;
         }
         return false;
@@ -233,7 +247,7 @@ struct GarageState {
     }
 
     GarageResult command(int code, VehicleId vehicle, int &row, const BikeParts &equipped, BudgetClass budget,
-                         std::string &paint_id, PlayerProfile &profile) {
+                         std::string &paint_id, PlayerProfile &profile,int room_cap=-1) {
         library = &profile.loadouts;
         auto &slots = profile.loadouts.slots(vehicle);
         if (selected<0 || selected>=int(slots.size())) selected=0;
@@ -242,7 +256,7 @@ struct GarageState {
         auto snapshot=[&](){
             GarageLoadout item{"",equipped};
             item.tuning=current;
-            if (vehicle==VehicleId::Bike) { item.paint_id=paint_id; item.look=profile.look; }
+            item.paint_id=paint_id; item.look=profile.look_for(vehicle);
             return item;
         };
         if (code==spin_left || code==spin_right) {
@@ -252,7 +266,13 @@ struct GarageState {
         if (code==toggle_bench) { show_bench=!show_bench; detail=false; return {}; }
         if (code==details) { detail=!detail; return {}; }
         using E=AssemblyEditor;
-        if(vehicle==VehicleId::Bike && !naming && code>=E::open && code<E::end) {
+        // Once installed, the same buttons walk the whole-build history.
+        // A live draft always owns undo/redo, even at its oldest edit.
+        if(editing(current) && !draft) {
+            if(code==E::undo) code=undo_setup;
+            if(code==E::redo) code=redo_setup;
+        }
+        if(!naming && code>=E::open && code<E::end) {
             if(code==E::discard) {reset();return {};}
             auto t=candidate_tuning(vehicle,current);
             if(code==E::open) {
@@ -261,7 +281,7 @@ struct GarageState {
                 if(in_library) copy=chosen;
                 reset();
                 donor=copy;
-                t.assembly=split_bike(p,t);
+                if(!t.assembly) t.assembly=vehicle==VehicleId::Trail?trail::split(p):split_bike(p,t);
                 assembly=project_assembly(t);
                 draft=t;
                 return {};
@@ -278,13 +298,14 @@ struct GarageState {
             }
             if(code!=E::install) {
                 auto message=editor.edit(code,t);
+                if(!draft && t==current) return {{},message};
                 assembly=project_assembly(t);
                 draft=t;
                 return {{},message};
             }
             code=confirm;
         }
-        if(vehicle==VehicleId::Bike && editing(current) &&
+        if(editing(current) &&
            (mechanics(code) || code==prev || code==next || (code>=part && code<loadout))) return {};
         auto staged=[&](){
             auto item=snapshot();
@@ -321,7 +342,7 @@ struct GarageState {
             auto item=from.back();
             if(!build_cost(vehicle,item.parts,budget,item.tuning).valid) return {{},"请先切换到合适的预算"};
             from.pop_back(); remember(to,snapshot());
-            if(vehicle==VehicleId::Bike){ paint_id=item.paint_id; profile.look=item.look; }
+            paint_id=item.paint_id; profile.look_for(vehicle)=item.look;
             reset();
             return {item.parts,code==undo_setup?"已撤销改装":"已重做改装",true,item.tuning};
         }
@@ -339,7 +360,8 @@ struct GarageState {
         }
         if (code == cancel || code == library_page) {
             const bool open = code == library_page && !in_library;
-            reset();
+            if (!draft || !draft->assembly) reset();
+            pending=-1;
             in_library = open;
             return {};
         }
@@ -356,7 +378,8 @@ struct GarageState {
             return {};
         }
         if (code >= loadout && code < loadout + 4) {
-            reset();
+            if (!draft || !draft->assembly) reset();
+            pending=-1;
             in_library = true;
             selected = std::min(int(slots.size())-1,page_first()+code-loadout);
             return {};
@@ -365,7 +388,8 @@ struct GarageState {
         if (code == personal_best || code == stock || code==opponent) {
             if (code == personal_best && !best)
                 return {{}, "这条路线在本组还没有最佳成绩"};
-            reset();
+            if(!draft || !draft->assembly) reset();
+            in_library=false;
             pending = code;
             return {};
         }
@@ -411,10 +435,8 @@ struct GarageState {
                 if (overwrite) {
                     chosen.parts = equipped;
                     chosen.tuning = current;
-                    if (vehicle == VehicleId::Bike) {
-                        chosen.paint_id = paint_id;
-                        chosen.look = profile.look;
-                    }
+                    chosen.paint_id=paint_id;
+                    chosen.look=profile.look_for(vehicle);
                 } else {
                     chosen = default_loadouts().slots(vehicle)[selected];
                 }
@@ -445,8 +467,8 @@ struct GarageState {
         auto candidate = preview(vehicle, equipped, slot);
         auto setup=candidate_tuning(vehicle,current);
         if(setup.assembly) {
-            if(!valid_assembly(*setup.assembly) || !resolve_assembly(*setup.assembly).rideable)
-                return {{},"还需要车架、前轮和后轮才能上路"};
+            if(vehicle!=setup.assembly->vehicle || !valid_assembly(*setup.assembly) || !resolve_assembly(*setup.assembly).rideable)
+                return {{},vehicle==VehicleId::Trail?"请补齐车架、双轮、前叉和后减震":"还需要车架、前轮和后轮才能上路"};
             candidate=project_assembly(setup);
         }
         const auto summary = build_cost(vehicle,candidate,budget,setup);
@@ -460,11 +482,12 @@ struct GarageState {
                 return {{}, "没有符合预算的换件方案"};
             candidate = *revised;
         }
+        if(room_cap>=0 && setup.assembly && summary.total_price>room_cap)
+            return {{},"超出房间预算 "+std::to_string(summary.total_price-room_cap)+" 元"};
         remember(undo,snapshot()); redo.clear();
-        if ((in_library || donor) && vehicle == VehicleId::Bike) {
-            const auto& style=donor?*donor:chosen;
-            if (awards.allowed(style.paint_id)) paint_id = style.paint_id;
-            profile.look = style.look;
+        if (const auto* style=preview_style(vehicle)) {
+            if (awards.allowed(style->paint_id)) paint_id = style->paint_id;
+            profile.look_for(vehicle) = style->look;
         }
         reset();
         return {candidate, "已装上并保存", true, setup};

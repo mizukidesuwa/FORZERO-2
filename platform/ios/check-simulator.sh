@@ -11,7 +11,8 @@ cmake --build "$build" --target forzero_app --config Release --parallel
 app="$build/Release-iphonesimulator/FORZERO 2.app"
 test -d "$app"
 test -f "$app/content/shaders/world.frag.msl"
-test -f "$app/content/assets/maps/tai-tam-tuk/scene.fzmesh"
+test -f "$app/content/assets/maps/tai-tam-tuk/scene.fzmb"
+test -f "$app/content/assets/garage/red.fzpt"
 xcrun simctl install "$device" "$app"
 data=$(xcrun simctl get_app_container "$device" "$bundle" data)
 report=$(mktemp -d "$PWD/$build/report.XXXXXXXX")
@@ -52,6 +53,7 @@ run_check storage --verify-storage
 run_check maps --verify-eight-maps --weather=rain --ride-frames=32
 run_check scenery --verify-scenery
 run_check lab --verify-trail-lab --map=bloomsbury
+run_check trail-assembly --verify-trail-assembly --map=bloomsbury
 run_check workshop --verify-workshop --map=bloomsbury
 run_check story --verify-story --map=whut
 run_check skin --verify-skin --map=bloomsbury

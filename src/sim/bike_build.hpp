@@ -58,9 +58,18 @@ struct BikeComponent {
     int teeth=0;
     bool operator==(const BikeComponent&) const = default;
 };
+// Percent offsets from the fitted spring. Zero leaves the part unchanged.
+struct SpringTrim {
+    int stiffness=0,damping=0;
+    bool operator==(const SpringTrim&) const = default;
+};
 struct BikeAssembly {
     std::vector<BikeComponent> items;
+    // Bicycle sprocket teeth. For a trail gearbox 0 selects automatic,
+    // 1..5 select manual and the gear to start in. Live shifts belong to Rider.
     int engaged=0;
+    VehicleId vehicle=VehicleId::Bike;
+    std::array<SpringTrim,2> suspension{}; // trail front fork, rear shock
     bool operator==(const BikeAssembly&) const = default;
 };
 
@@ -119,6 +128,11 @@ const char* tuning_param_label(int index);
 
 std::vector<BikePaint> bike_paints();
 BikePaint find_bike_paint(const std::string& id);
+inline BikePaint vehicle_paint(VehicleId v,const std::string& id) {
+    auto paint=find_bike_paint(id);
+    if(v==VehicleId::Trail && paint.id=="classic") return {"classic","原厂橙",207.f/255,98.f/255,58.f/255};
+    return paint;
+}
 std::string cycle_bike_paint(const std::string& current_id, int dir);
 
 } // namespace forzero

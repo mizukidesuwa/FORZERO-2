@@ -41,6 +41,9 @@ struct WheelDynamicsStep {
     bool boosting = false;
 };
 
+// A manual request is accepted once per shift, before the next fixed step.
+bool shift_trail(Rider& rider, int direction, const SimParams& params);
+double trail_gear_speed(const BikeTuning& bike, int gear, const SimParams& params);
 double transmission(Rider& rider, double dt, const SimParams& params);
 void begin_flight(Rider& rider, bool gas, bool brake, double steer);
 void recover_impact(Rider& rider, double retained, const SimParams& params);

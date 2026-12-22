@@ -1,5 +1,6 @@
 // @ts-check
 import assert from 'node:assert/strict';
+import {bakeContent} from './bake-content.mjs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {clearAthletics,pruneDecks} from './roadside/clearance.mjs';
@@ -1491,10 +1492,15 @@ async function main() {
   const arg = process.argv.find(a => a.startsWith('--map='))?.slice(6) ?? 'all';
   const allMaps = ['tai-tam-tuk', 'bloomsbury', 'yuehai', 'shunde', 'shunde2', 'gdut', 'zzu', 'whut'];
   const targets = arg === 'all' ? allMaps : arg.split(',').map(s => s.trim()).filter(Boolean);
+  const check = process.argv.includes('--check-map');
+  if (check && ['--world-only', '--scene-only', '--props-only', '--check-props'].some(k => process.argv.includes(k)))
+    throw new Error('Use --check-map on a complete map');
   const rig = makeRider();
   for (const id of targets) {
     await exportMap(id, rig);
   }
+  if (!process.argv.includes('--check-props'))
+    bakeContent('bake_content.py', check, ['--map=' + (arg === 'all' ? arg : targets.join(','))]);
 }
 
 main().catch(err => {

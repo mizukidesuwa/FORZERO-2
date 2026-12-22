@@ -24,8 +24,16 @@ public:
     static constexpr int kMaxSamples = 4000000;
     static constexpr int kMaxEdgeSteps = 64;
     static constexpr int kAtlasEdge = kWidth * kColumns; // 256
+    static constexpr int kSlice = kBrick * kBrick;
+    static constexpr int kMasks = (kSlice + 31) / 32;
+    static constexpr int kHeader = kBrick * (1 + kMasks);
+    static constexpr int kVolume = kBrick * kSlice;
 
-    static RadianceGrid prepare(const MeshPack& pack,const std::atomic_bool* cancelled=nullptr);
+    static RadianceGrid prepare(const MeshPack& pack,const std::atomic_bool* cancelled=nullptr,bool for_export=false);
+    // Pages are serialized in insertion order, never hash iteration order.
+    std::vector<std::uint64_t> page_keys() const;
+    const std::vector<std::uint32_t>& words() const { return packed_; }
+    static RadianceGrid from_packed(const std::vector<std::uint64_t>& keys,std::vector<std::uint32_t> words);
     void clear();
     void rasterize(
         const float* vertices,
@@ -34,7 +42,7 @@ public:
         std::uint32_t index_count,
         std::uint32_t material_id);
     void add_lamps(const std::vector<Vec3>& sites);
-    void finish();
+    void finish(bool for_export=false);
 
     // origin_x/y/z must be aligned to brick*cell on XZ and cell on Y.
     // out_rgba must hold kAtlasEdge * kAtlasEdge * 4 bytes (256x256 RGBA8).
@@ -43,10 +51,6 @@ public:
     bool valid() const { return !overflow_ && !pages_.empty(); }
 
 private:
-    static constexpr int kVolume = kBrick * kBrick * kBrick; // 512
-    static constexpr int kSlice = kBrick * kBrick;           // 64
-    static constexpr int kMasks = (kSlice + 31) / 32;        // 2
-    static constexpr int kHeader = kBrick * (1 + kMasks);    // 24
     static constexpr int kBatch = kWidth;                    // 64
     static constexpr int kRowsPerBlock = kBatch * kSlice;    // 4096
 

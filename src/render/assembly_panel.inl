@@ -8,11 +8,14 @@ void assembly_panel(Canvas& c,const G& g,const DrivingTuning& t,float x,float y,
     const auto& e=g.editor;
     const float third=(w-12)/3;
     auto action=[](bool b){return b?Action::GarageCommand:Action::None;};
+    const bool motor=kit.vehicle==VehicleId::Trail;
     const char* tabs[]={"车架与轮组","前后制动","链条与齿轮"};
-    for(int i=0;i<3;i++) {
-        auto xx=x+(third+6)*i;
-        button(c,E::road+i,xx,y,third,43,tabs[i],e.page==i?selected:slate);
-        if(e.page==i)c.rect(xx+10,y+40,third-20,3,ice);
+    constexpr std::array<const char*,E::trail_pages> motor_tabs{"车架轮组","动力传动","五挡齿比","前后制动","悬挂调校"};
+    const float tab=motor?(w-6*(E::trail_pages-1))/E::trail_pages:third;
+    for(int i=0;i<(motor?E::trail_pages:3);i++) {
+        auto xx=x+(tab+6)*i;
+        button(c,(motor?E::trail_page:E::road)+i,xx,y,tab,43,motor?motor_tabs[i]:tabs[i],e.page==i?selected:slate);
+        if(e.page==i)c.rect(xx+10,y+40,tab-20,3,ice);
     }
     const float top=y+54, foot=bottom-157, step=(foot-top-6)/5;
     const float right=x+w;
@@ -42,12 +45,85 @@ void assembly_panel(Canvas& c,const G& g,const DrivingTuning& t,float x,float y,
         c.text(x+6,yy+4,15,label,dim);
         c.text(right-5,yy+4,15,value,ice,Face::Bold,1,w-115);
     };
-    if(e.page==0) {
+    auto motor_mount=[&](int i) {
+        const auto key=E::motor_mounts[i];
+        const auto* item=find(key);
+        string name="空",price;
+        if(item) {
+            if(i==0 && item->key=="stock") name="原厂车架";
+            else if(i==5) name=trail::engine(item->key).name;
+            else if(i==8) name="传动链条";
+            else if(i==9) name=fmt("后链轮 %d 齿",item->teeth);
+            else name=part_name(VehicleId::Trail,trail::slot(key),item->key);
+            price=(part_is_illegal(item->key)?string("派对限定  "):string())+fmt("¥%d",trail::price(*item));
+        }
+        if(i==8) {
+            const float yy=top+3*step;
+            c.box(x,yy,w,step-6,e.focus==3?selected:worktop);
+            c.text(x+11,yy+step/2+2,16,"链条",e.focus==3?ice:dim,Face::Bold);
+            c.text(x+w*.46f,yy+step/2+2,16,item?"已连接    ¥0":"已拆下",item?white:dim,Face::Bold,.5f);
+            button(c,item?E::trail_detach+i:E::trail_next+i,right-79,yy,79,step-6,item?"拆下":"装上",item?ink:selected);
+            return;
+        }
+        row(i%5,E::motor_titles[i],name,price,E::trail_back+i,E::trail_next+i,
+            item?E::trail_detach+i:E::trail_next+i,item?"拆下":"装上",item);
+    };
+    if(motor && e.page<2) {
+        for(int i=0;i<5;++i) motor_mount(5*e.page+i);
+    } else if(motor && e.page==4) {
+        constexpr const char* labels[]={"前硬度","前阻尼","后硬度","后阻尼"};
+        for(int i=0;i<4;++i) {
+            const auto& trim=kit.suspension[i/2];
+            const auto& spring=i<2?m.motor.fork:m.motor.shock;
+            if(spring.empty()) {
+                hint(i,labels[i],i<2?"请先装上前叉":"请先装上后减震");
+                continue;
+            }
+            const int offset=i%2?trim.damping:trim.stiffness;
+            const auto desc=spring=="soft"?"长行程越野":spring=="stiff"?"竞技硬避震":"原厂悬挂";
+            row(i,labels[i],offset?fmt("%+d%%",offset):"标准",desc,
+                E::spring_less+i,E::spring_more+i,E::spring_reset+i,"复原",true);
+        }
+        if(m.motor.fork.empty() || m.motor.shock.empty())
+            primary_button(c,E::trail_page,x,top+4*step,w,step-6,"安装前叉和后减震");
+        else hint(4,"调节范围",fmt("±%d%%    每格 %d%%    调校免费",trail::trim_limit,trail::trim_step));
+    } else if(motor && e.page==2) {
+        if(m.motor.gearbox.empty()) {
+            hint(0,"变速箱","未安装");
+            primary_button(c,E::trail_page+1,x,top+step,w,step-6,"前往动力传动页");
+        } else {
+            row(0,"换挡",kit.engaged?fmt("手动  %d 挡起步",kit.engaged):"自动五速","",
+                E::mode_less,E::mode_more,E::automatic,"自动",true);
+            const float cell=(w-24)/5;
+            const auto& drive=m.motor;
+            const int gear=e.gear;
+            for(int i=0;i<5;i++) {
+                const float xx=x+i*(cell+6),yy=top+step;
+                const bool active=i==gear;
+                c.box(xx,yy,cell,step-6,active?selected:slate);
+                c.text(xx+cell/2,yy+step*.5f-6,16,fmt("%d 挡",i+1),active?ice:white,Face::Bold,.5f);
+                c.text(xx+cell/2,yy+step*.5f+14,14,fmt("%d 齿",drive.teeth[i]),dim,Face::Body,.5f);
+                if(active) c.rect(xx+9,yy+step-10,cell-18,3,e.focus==1?accent:ice);
+                c.hit(Action::GarageCommand,E::select_gear+i,xx,yy,cell,step-6);
+            }
+            const int stock=trail::stock_teeth[gear];
+            row(2,fmt("%d 挡",gear+1),fmt("从动轮 %d 齿",drive.teeth[gear]),
+                fmt("原厂 %d 齿    ¥%d",stock,stock==drive.teeth[gear]?0:trail::gear_price),
+                E::tooth_less,E::tooth_more,E::tooth_reset,"复原",true);
+            if(drive.final_teeth && g.params) {
+                const double scale=drive.reduction(gear);
+                const double speed=g.params->traction.stock_redline_speed(gear)/scale;
+                hint(3,"当前挡",fmt("传动比 ×%.3f    红线 %.1f km/h",scale,speed*3.6));
+            } else hint(3,"终传","未安装后链轮");
+            hint(4,"换挡方式",kit.engaged?(touch?"仪表旁点减挡或加挡":"逗号、句号键或手柄左右肩键"):"根据车速自动升降挡");
+        }
+    } else if(!motor && e.page==0) {
         for(int i=0;i<4;++i)mount(i);
         hint(4,fmt("已装 %d 件",int(kit.items.size())),m.rideable && m.chain && !m.sprint?
              "没有冲刺组件，仍可正常踩踏":"前后轮可混装，箭头切换型号");
-    } else if(e.page==1) {
-        mount(4); mount(5);
+    } else if(motor || e.page==1) {
+        if(motor) { motor_mount(10); motor_mount(11); }
+        else { mount(4); mount(5); }
         const bool front=!m.front_brake.empty(), rear=!m.rear_brake.empty();
         if(front && rear)
             row(2,"分配",t.front_brake_share?fmt("前 %.0f%%   后 %.0f%%",100*t.front_brake_share,100*(1-t.front_brake_share)):"自动",
@@ -56,6 +132,8 @@ void assembly_panel(Canvas& c,const G& g,const DrivingTuning& t,float x,float y,
         if(g.tested && g.tested->brake_30_m>=0) {
             hint(3,"干地刹停",fmt("%.2f 米",g.tested->brake_30_m));
             hint(4,"雨天刹停",g.tested->wet_brake_30_m>=0?fmt("%.2f 米",g.tested->wet_brake_30_m):"未刹停");
+        } else if(!g.show_bench && motor) {
+            button(c,G::toggle_bench,x,top+step*3,w,step-6,"整车实测   查看干湿地刹停距离",selected);
         } else hint(3,"刹停测试",g.tested?"未完成":"测试中");
     } else {
         auto ring=find("ring");
@@ -82,17 +160,24 @@ void assembly_panel(Canvas& c,const G& g,const DrivingTuning& t,float x,float y,
     }
     float unit=(w-18)/4;
     button(c,E::blank,x,foot,unit,40,"全部拆下");
-    button(c,E::undo,x+unit+6,foot,unit,40,"撤销",slate,action(!e.past.empty()));
-    button(c,E::redo,x+unit*2+12,foot,unit,40,"重做",slate,action(!e.future.empty()));
+    button(c,E::undo,x+unit+6,foot,unit,40,"撤销",slate,action(g.draft?!e.past.empty():!g.undo.empty()));
+    button(c,E::redo,x+unit*2+12,foot,unit,40,"重做",slate,action(g.draft?!e.future.empty():!g.redo.empty()));
     button(c,E::save_copy,right-unit,foot,unit,40,m.rideable?"另存配装":"保存草稿",selected);
     string missing;
     if(!m.frame)missing+="车架 ";
     if(!m.front_wheel)missing+="前轮 ";
     if(!m.rear_wheel)missing+="后轮 ";
-    string note=!missing.empty()?"上路还缺 "+missing:!m.chain?"只能滑行，请装好牙盘、飞轮和链条。":"";
+    if(motor && m.motor.fork.empty())missing+="前叉 ";
+    if(motor && m.motor.shock.empty())missing+="后减震 ";
+    string note=!missing.empty()?"上路还缺 "+missing:!m.chain?(motor?
+        "只能滑行，请装好引擎、变速箱、链条和终传。":"只能滑行，请装好牙盘、飞轮和链条。"):"";
     if(m.rideable && m.front_brake.empty() && m.rear_brake.empty())note+=" 没有刹车。";
     if(note.empty() && !allowed)note=party?"这组零件只能在派对组使用。":"超出预算，可以先另存配装。";
-    const auto why=room?"房间会重新核算整车价格和组装合法性。":e.page==2?(touch?"点选飞轮设定起步挡，后齿越大越省力。":"点选起步挡，上路后用逗号和句号键换挡。"):
+    const char* motor_notes[]={"前胎管转向，后胎管驱动。软悬挂增加行程，硬悬挂提升支撑。",
+        "低转适合起步，高转适合直道。后链轮越大，起步推力越强。",
+        "增加齿数可提高轮上推力，红线车速随之降低。","制动分配决定前后轮各自承担的制动力。",
+        "硬度提高会缩短行程。增大阻尼能减小震荡，也会减慢回弹。"};
+    const auto why=motor?motor_notes[e.page]:room?"房间会重新核算整车价格和组装合法性。":e.page==2?(touch?"点选飞轮设定起步挡，后齿越大越省力。":"点选起步挡，上路后用逗号和句号键换挡。"):
         bench_note(g,change,e.page?2:0);
     c.text(x,foot+(feedback?61:73),15,note.empty()?why:note,note.empty()?dim:warning,Face::Body,0,w);
     button(c,E::discard,x,bottom-49,third,49,"放弃更改");

@@ -10,6 +10,6 @@ if not exist "build\route-workshop\play\routes\" (
 exit /b %errorlevel%
 
 :missing
-echo Build FORZERO 2 and export the workshop maps first. See docs\VERIFY.md.
+echo Build FORZERO 2 and export the workshop maps first. See plans\REWORK.md.
 pause
 exit /b 1

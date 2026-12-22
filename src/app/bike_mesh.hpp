@@ -83,6 +83,7 @@ inline void wheel(SubmeshData& mesh,bool tyre,const std::string& brake,bool cass
 // two side faces and an outer edge so it remains visible when viewed end-on.
 struct Metal {
     SubmeshData& mesh;
+    explicit Metal(SubmeshData& part):mesh(part) { mesh.flags=0; }
     explicit Metal(MeshPack& pack,const char* name):mesh(pack.submeshes.emplace_back()) {
         mesh.name=name;
         mesh.material_id=5;

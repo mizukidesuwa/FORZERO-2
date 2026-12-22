@@ -1,4 +1,5 @@
 #include "race/career.hpp"
+#include "race/tuning_io.hpp"
 #include "race/workshop_network.hpp"
 #include "sim/part_labels.hpp"
 
@@ -261,9 +262,14 @@ Verified verify(J& c, const BudgetContext& ctx, bool create=false) {
     throw Rejected("无法还原挑战单上的天气、车流或碰撞设置");
 }
 
-int cost(VehicleId vehicle, const BikeParts& parts, double limit) {
+int cost(VehicleId vehicle, const BikeParts& parts, double limit,const DrivingTuning& tuning) {
     require(sanitize_parts(vehicle,parts)==parts, "有配件不属于这辆车");
-    const auto budget = summarize_budget(vehicle,parts,BudgetClass::Open);
+    if(tuning.assembly) {
+        const auto kit=resolve_assembly(*tuning.assembly);
+        require(kit.rideable && kit.parts==parts && tuning.assembly->vehicle==vehicle && valid_assembly(*tuning.assembly),
+                "请检查装车清单");
+    }
+    const auto budget = build_cost(vehicle,parts,BudgetClass::Open,tuning);
     require(!budget.illegal, "请在车库换下违规配件");
     require(budget.total_price<=limit, "已超预算，请在车库调整配装");
     return budget.total_price;
@@ -314,7 +320,10 @@ int validate_result(const J& entry, const J& row) {
         previous=split.as_number();
     }
     auto vehicle=parse_vehicle_id(text(c,"vehicle"));
-    return cost(vehicle,decode_parts(vehicle,snapshot.at("parts")),c.at("budgetLimit").as_number());
+    const auto tuning=read_tuning(snapshot,vehicle);
+    if(const auto* saved=snapshot.find("tuning"))
+        require(same(*saved,write_tuning(tuning)),"成绩中的调校或组装清单无效");
+    return cost(vehicle,decode_parts(vehicle,snapshot.at("parts")),c.at("budgetLimit").as_number(),tuning);
 }
 
 const J* find_entry(const J& archive, const std::string& id) {
@@ -374,8 +383,8 @@ std::string summary(const J& entry) {
         + " 元  " + (entry.at("rain").as_bool()?"雨天":"晴天") + "  " + traffic_labels.at(static_cast<size_t>(traffic));
 }
 
-std::optional<BikeParts> leaderboard(JourneyPage& page,const J& entry,const BudgetContext& ctx,const std::string& compare) {
-    std::optional<BikeParts> comparison;
+std::optional<BudgetComparison> leaderboard(JourneyPage& page,const J& entry,const BudgetContext& ctx,const std::string& compare) {
+    std::optional<BudgetComparison> comparison;
     struct Rank { const J* row; double time; int total; };
     std::vector<Rank> ranks;
     int rejected=0;
@@ -398,8 +407,15 @@ std::optional<BikeParts> leaderboard(JourneyPage& page,const J& entry,const Budg
             const auto parts=decode_parts(v,snapshot.at("parts"));
             auto& body=page.body;
             const bool mine=ctx.vehicle==v;
-            if (mine) comparison=parts;
+            const auto tuning=read_tuning(snapshot,v);
+            if (mine) comparison=BudgetComparison{parts,tuning};
             body+="\n第 "+std::to_string(place)+" 名  "+minutes(rank.time)+(mine?"    我的配装 → 榜单配装":"    榜单配装");
+            if (tuning.assembly || (mine && ctx.tuning.assembly)) {
+                if (mine) body+="\n"+price(build_cost(v,ctx.parts,BudgetClass::Open,ctx.tuning).total_price)+" → ";
+                else body+="\n";
+                body+=price(rank.total)+"    进入车库查看完整配装";
+                continue;
+            }
             for (int slot=0;slot<5;++slot) {
                 auto label=[&](const std::string& k){return part_labels::part_name(v,slot,k)+" "+price(part_price(v,slot,k));};
                 body+="\n";
@@ -413,7 +429,7 @@ std::optional<BikeParts> leaderboard(JourneyPage& page,const J& entry,const Budg
 }
 } // namespace
 
-std::optional<BikeParts> BudgetChallenges::comparison(const BudgetContext& ctx) const {
+std::optional<BudgetComparison> BudgetChallenges::comparison(const BudgetContext& ctx) const {
     JourneyPage page;
     const auto* entry=find_entry(archive_,selected_id_);
     if (!entry || compare_id_.empty()) return {};
@@ -472,11 +488,11 @@ JourneyPage BudgetChallenges::page(const BudgetContext& ctx) const {
         if (text(ref,"campus")!=ctx.world.campus()) reason="请先前往 "+text(ref,"campus");
         else if (v!=ctx.vehicle) reason="请在车库换成"+vehicle_name(v);
         else {
-            try { cost(v,ctx.parts,c.at("budgetLimit").as_number()); }
+            try { cost(v,ctx.parts,c.at("budgetLimit").as_number(),ctx.tuning); }
             catch (const Rejected& e) { reason=e.what(); }
         }
         p.subtitle=text(*entry,"name")+"    "+summary(*entry);
-        const int total = summarize_budget(ctx.vehicle,ctx.parts,BudgetClass::Open).total_price;
+        const int total = build_cost(ctx.vehicle,ctx.parts,BudgetClass::Open,ctx.tuning).total_price;
         p.body+="当前配装 "+price(total);
         if (v==ctx.vehicle) {
             double left=c.at("budgetLimit").as_number()-total;
@@ -619,13 +635,13 @@ std::optional<BudgetLaunch> BudgetChallenges::select(const std::string& id,const
             auto verified=verify(c,ctx);
             require(ctx.vehicle==verified.vehicle,"请在车库选择"+vehicle_name(verified.vehicle));
             const auto limit=c.at("budgetLimit").as_number();
-            cost(ctx.vehicle,ctx.parts,limit);
+            cost(ctx.vehicle,ctx.parts,limit,ctx.tuning);
             auto budget=limit==400?BudgetClass::Cap400:limit==700?BudgetClass::Cap700:BudgetClass::Open;
             course_id_=verified.course.id;
             traffic_suffix_=verified.course.suffix;
             running_id_=selected_id_;
             verified.course.route.name=text(*entry,"name");
-            launch_=BudgetLaunch{std::move(verified.course.route),ctx.vehicle,ctx.parts,verified.rain,verified.traffic,budget};
+            launch_=BudgetLaunch{std::move(verified.course.route),ctx.vehicle,ctx.parts,verified.rain,verified.traffic,budget,ctx.tuning};
             activate_retry();
             return launch_;
         }
@@ -653,7 +669,7 @@ std::string BudgetChallenges::finish(const RunRecord& run) {
     try {
         const auto& frozen=*launch_;
         require(run.route_id==frozen.route.id && run.campus==frozen.route.campus && run.vehicle==frozen.vehicle
-            && run.parts==frozen.parts && run.weather==(frozen.rain?"rain":"day")
+            && run.parts==frozen.parts && run.tuning==frozen.tuning.value_or(DrivingTuning{}) && run.weather==(frozen.rain?"rain":"day")
             && run.budget_class==budget_class_name(frozen.budget),"发车条件已改变，本次成绩未计入挑战");
         const auto* entry=find_entry(archive_,running_id_);
         require(entry,"未找到本次挑战");
@@ -662,6 +678,7 @@ std::string BudgetChallenges::finish(const RunRecord& run) {
         snapshot.set("participantId",str(participant_));
         snapshot.set("gameVersion",str("FORZERO 2"));
         snapshot.set("parts",encode_parts(frozen.vehicle,frozen.parts));
+        if(frozen.tuning && !frozen.tuning->is_neutral()) snapshot.set("tuning",write_tuning(*frozen.tuning));
         auto result=envelope("ChallengeResult");
         result.set("snapshot",std::move(snapshot));
         result.set("timeMs",num(run.time_ms));

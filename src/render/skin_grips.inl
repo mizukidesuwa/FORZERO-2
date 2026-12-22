@@ -105,8 +105,9 @@ Mat4 build_grip_mesh(RiderLimbsMesh& out,const RiderSkin* skin,const Rider& r,
     const double width=trail?.316:grip.z;
     const double stroke=r.has_suspension?clamp(r.suspension.front.travel-r.suspension.rear.travel,-.08,.08):0;
     const V rim=rgb(0x293235),metal=rgb(0x99a9ab),rubber=rgb(0x20262b);
-    const V color=trail?rgb(0xcc5a34):paint?V{paint[0],paint[1],paint[2]}:rgb(0x29746d);
-    const V trim=trail?rubber:rgb(style[4]==2?0xe28532:style[4]==1?0x925c38:0x242d2b);
+    const V color=paint?V{paint[0],paint[1],paint[2]}:rgb(trail?0xcc5a34:0x29746d);
+    const V trim=trail?(style[4]?rgb(trail_trim_color(style[4])):rubber):
+                       rgb(style[4]==2?0xe28532:style[4]==1?0x925c38:0x242d2b);
     Part base;
     Emit e{out,base};
     e.tube({-.18,-.2,0},{0,-.036,0},.039,.028,color,12);

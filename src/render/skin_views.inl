@@ -31,8 +31,8 @@ std::vector<SkinViewPoint> project_skin(const RiderSkin& skin,bool trail,double 
         const double spin=-pose.travel/vehicle->tyre_radius;
         const auto front=mat4_transform_point(steer,vec(vehicle->front));
         if (trail) {
-            append("wheel",mat4_placement(vec(vehicle->rear),0,0,spin));
-            append("wheel",mat4_placement(front,0,turn,spin));
+            append(vehicle->find("trail_wheel")?"wheel":"rear_wheel",mat4_placement(vec(vehicle->rear),0,0,spin));
+            append(vehicle->find("trail_wheel")?"wheel":"front_wheel",mat4_placement(front,0,turn,spin));
         } else visit_bike_hardware([&](const char* name){return vehicle->find(name);},
             [&](const SubmeshData& sub,Vec3 p,double yaw,double phase){draw(sub,mat4_placement(p,0,yaw,phase));},
             vec(vehicle->rear),front,turn,spin,pose.pedal_phase);

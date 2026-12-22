@@ -11,6 +11,6 @@ if not exist "%demo%\stories\morning-ride.json" (
 exit /b %errorlevel%
 
 :missing
-echo Build FORZERO 2 and prepare WHUT first. See docs\VERIFY.md.
+echo Build FORZERO 2 and prepare WHUT first. See plans\REWORK.md.
 pause
 exit /b 1

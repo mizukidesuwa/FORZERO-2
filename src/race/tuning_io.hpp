@@ -21,8 +21,18 @@ inline JsonValue write_tuning(const DrivingTuning& t) {
                 {"mount",JsonValue::make_string(i.mount)},{"id",JsonValue::make_string(i.key)},
                 {"teeth",JsonValue::make_number(i.teeth)}}));
         }
-        out.set("assembly",JsonValue::make_object({
-            {"items",std::move(items)},{"engaged",JsonValue::make_number(t.assembly->engaged)}}));
+        auto saved=JsonValue::make_object({
+            {"items",std::move(items)},{"engaged",JsonValue::make_number(t.assembly->engaged)}});
+        if(t.assembly->vehicle==VehicleId::Trail) {
+            saved.set("vehicle",JsonValue::make_string("trail"));
+            for(int i=0;i<2;++i) {
+                const auto& trim=t.assembly->suspension[i];
+                if(trim==SpringTrim{}) continue;
+                saved.set(i?"shockTrim":"forkTrim",JsonValue::make_object({
+                    {"stiffness",JsonValue::make_number(trim.stiffness)},{"damping",JsonValue::make_number(trim.damping)}}));
+            }
+        }
+        out.set("assembly",std::move(saved));
     }
     return out;
 }
@@ -33,20 +43,35 @@ inline DrivingTuning read_tuning(const JsonValue& obj, VehicleId vehicle,
     auto normalized=[&](const char* name) { return std::clamp(value->number_or(name,0.),-1.,1.); };
     DrivingTuning t{normalized("tyrePressure"),normalized("brakeBias"),
                     normalized("steerResponse"),normalized("gearTrim")};
-    if (vehicle==VehicleId::Bike) {
+    // Old profiles used one shared tuning field. Only the four trims carry
+    // across vehicles. A motorcycle bill of materials is explicitly tagged.
+    const auto* saved=value->find("assembly");
+    const bool motor=saved && saved->is_object() && saved->string_or("vehicle","")=="trail";
+    if (vehicle==VehicleId::Bike || motor) {
         const auto rear=value->string_or("rearTyre","");
-        const auto keys=slot_option_keys(0);
+        const auto keys=slot_option_keys(vehicle,0);
         if (std::find(keys.begin(),keys.end(),rear)!=keys.end()) t.rear_tyre=rear;
         const double share=value->number_or("frontBrakeShare",0.);
         if (share>=.3 && share<=.9) t.front_brake_share=share;
         const double ratio=value->number_or("driveRatio",0.);
-        if (ratio>=1.8832 && ratio<=2.3968) t.drive_ratio=ratio;
-        if(const auto* saved=value->find("assembly")) {
-            if(!saved->is_object()) return fallback;
+        if (vehicle==VehicleId::Bike && ratio>=1.8832 && ratio<=2.3968) t.drive_ratio=ratio;
+        if(saved) {
+            if(!saved->is_object() || motor!=(vehicle==VehicleId::Trail)) return fallback;
             const auto* items=saved->find("items");
             if(!items || !items->is_array() || items->as_array().size()>8+max_sprockets) return fallback;
             auto teeth=[](double n){return n>=0 && n<=max_ring && n==std::floor(n)?int(n):-1;};
             BikeAssembly kit;
+            kit.vehicle=vehicle;
+            for(int i=0;i<2;++i) {
+                const auto* trim=saved->find(i?"shockTrim":"forkTrim");
+                if(!trim) continue;
+                if(!motor || !trim->is_object()) return fallback;
+                auto offset=[&](const char* name) {
+                    double n=trim->number_or(name,100.);
+                    return n>=-trail::trim_limit && n<=trail::trim_limit && n==std::floor(n)?int(n):100;
+                };
+                kit.suspension[i]={offset("stiffness"),offset("damping")};
+            }
             kit.engaged=teeth(saved->number_or("engaged",-1));
             for(const auto& value:items->as_array()) {
                 if(!value.is_object()) return fallback;
@@ -61,6 +86,7 @@ inline DrivingTuning read_tuning(const JsonValue& obj, VehicleId vehicle,
     return t;
 }
 inline BudgetSummary build_cost(VehicleId v,const BikeParts& parts,BudgetClass budget,const DrivingTuning& t) {
-    return v==VehicleId::Bike?summarize_build(parts,budget,t):summarize_budget(v,parts,budget);
+    if(t.assembly && t.assembly->vehicle!=v) return {0,-1,0,true,false,"WRONG VEHICLE"};
+    return v==VehicleId::Bike || t.assembly?summarize_build(parts,budget,t):summarize_budget(v,parts,budget);
 }
 }

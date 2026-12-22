@@ -58,7 +58,7 @@ struct State {
     bool accepts(const BikeParts& parts,const DrivingTuning& setup={}) const {
         if (sanitize_parts(vehicle,parts)!=parts) return false;
         if (setup.assembly) {
-            if (vehicle!=VehicleId::Bike || !valid_assembly(*setup.assembly)) return false;
+            if (vehicle!=setup.assembly->vehicle || !valid_assembly(*setup.assembly)) return false;
             const auto resolved=resolve_assembly(*setup.assembly);
             if (!resolved.rideable || resolved.parts!=parts || setup.rear_tyre!=resolved.rear_tyre || setup.drive_ratio!=0) return false;
         }

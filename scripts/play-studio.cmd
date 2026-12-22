@@ -13,6 +13,6 @@ if /i "%~1"=="guest" set "save=build/studio-guest"
 exit /b %errorlevel%
 
 :missing
-echo Build FORZERO 2 and export London and garage assets first. See docs\VERIFY.md.
+echo Build FORZERO 2 and export London and garage assets first. See plans\REWORK.md.
 pause
 exit /b 1

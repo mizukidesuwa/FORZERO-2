@@ -5,7 +5,7 @@
 namespace forzero {
 
 class EnvironmentCheck : public RideUiCheck {
-    int stage = 0;
+    int stage = 0, graphics_step = 0;
     bool opened=false,adjusted=false;
     int first_tick = 0;
     double selected = 0;
@@ -89,7 +89,21 @@ public:
             save("graphics.bmp");
             break;
         }
-        case 21: key(SDL_SCANCODE_ESCAPE); break;
+        case 21: {
+            constexpr UiAction edits[]{UiAction::Fxaa,UiAction::Shadows,UiAction::Reflections,
+                UiAction::Occlusion,UiAction::VolumeLight,UiAction::Bloom,UiAction::Scenery,
+                UiAction::ShowFps,UiAction::Developer};
+            if(graphics_step<int(std::size(edits))) { tap(edits[graphics_step++]); return; }
+            PlayerProfile saved;
+            GraphicsSettings expected{GraphicsMode::Custom,95,30};
+            expected.custom.fxaa=false;
+            expected.custom.volume=false;
+            expected.show_fps=expected.developer=true;
+            if(!load_player_profile(profile,saved) || saved.graphics!=expected)
+                throw std::runtime_error("Custom graphics or performance HUD lost on disk");
+            if(graphics_step++==int(std::size(edits))) { save("graphics-custom.bmp"); return; }
+            key(SDL_SCANCODE_ESCAPE); break;
+        }
         case 22: key(SDL_SCANCODE_ESCAPE); break;
         case 23: key(SDL_SCANCODE_ESCAPE); first_tick=ticks; break;
         case 24:

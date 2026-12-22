@@ -20,6 +20,13 @@ void catalog() {
         MapWorldQuery world("assets/maps/" + campus + "/world.fzwq");
         const auto labels = city_labels(world);
         check(session.count(campus) == 0, "free ledger leaked across maps");
+        auto featured=session.places(campus,{},true).phone.offer;
+        auto shops=map_venues(campus);
+        check(!featured.item.empty() && std::any_of(shops.begin(),shops.end(),[&](const auto& shop) {
+            return shop.name==featured.shop && std::any_of(shop.items.begin(),shop.items.end(),[&](const auto& item) {
+                return item.name==featured.item && featured.price==venue_amount(campus,item.price);
+            });
+        }), "local shop and current price");
         double cost = 0;
         for (const auto& v : map_venues(campus)) {
             ++total;

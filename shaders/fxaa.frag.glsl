@@ -10,7 +10,7 @@ layout(set = 3, binding = 0) uniform FxaaUBO {
 
 void main() {
     vec4 center=texture(uTone,vUv);
-    if (uParams.z<.5) {
+    if (uParams.z<.5 && uParams.w==0.) {
         outColor=vec4(center.rgb,1.);
         return;
     }
@@ -27,7 +27,7 @@ void main() {
     vec3 detail=center.rgb-mean.rgb;
     vec3 value=center.rgb;
 
-    if (contrast>max(.024,.115*hi)) {
+    if (uParams.z>=.5 && contrast>max(.024,.115*hi)) {
         // UV increases downwards. Sample along the tangent (-dy,dx) so a
         // lane marking is not averaged with asphalt on either side.
         vec2 tangent=vec2(nw.a+ne.a-sw.a-se.a,ne.a+se.a-nw.a-sw.a);

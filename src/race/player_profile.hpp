@@ -61,7 +61,10 @@ struct PlayerProfile {
     BikeParts trail_parts;
     BudgetClass budget_class = BudgetClass::Open;
     std::string paint_id = "classic";
-    BikeStyle look{};
+    BikeStyle look{},trail_look{};
+    std::string trail_paint_id="classic";
+    auto& look_for(VehicleId v) { return v==VehicleId::Trail?trail_look:look; }
+    auto& paint_for(VehicleId v) { return v==VehicleId::Trail?trail_paint_id:paint_id; }
     GarageLibrary loadouts = default_loadouts();
     std::optional<GarageLoadout> bike_draft, trail_draft;
     auto& draft_for(VehicleId v) { return v==VehicleId::Bike?bike_draft:trail_draft; }

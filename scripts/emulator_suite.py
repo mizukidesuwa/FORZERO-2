@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 import time
 
 from mobile_tools import TOOLS, ANDROID, obtain, unpack
+from capture_retention import rotate
 from runtime_content import ROOT, checked
 from verify_emulator import ADB, APK, PACKAGE, TestDevice
 
@@ -244,6 +245,8 @@ def main(full,seconds):
         check_case("water","--verify-hazard","--map=tai-tam-tuk")
         check_case("mountain","--verify-hazard","--map=shunde")
         check_case("garage","--verify-bike-lab","--map=bloomsbury",portrait=True)
+        check_case("trail-assembly","--verify-trail-assembly","--map=bloomsbury")
+        check_case("trail-assembly-portrait","--verify-trail-assembly","--map=bloomsbury",portrait=True)
         check_case("phone","--verify-phone","--map=whut",portrait=True)
         if full:
             check_case("scenery","--verify-scenery")
@@ -265,6 +268,8 @@ def main(full,seconds):
     failures=[r["name"] for r in rows if r["status"]!="ok"]
     print(len(rows)-len(failures),"passed,",len(failures),"failed",", ".join(failures))
     print(report/"summary.json")
+    if not failures:
+        rotate(report, full=full)
     return int(bool(failures))
 
 

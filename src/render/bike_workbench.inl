@@ -18,7 +18,7 @@ void bench_panel(Canvas& c,const G& g,float x,float y,float w,float h,bool chang
     c.rect(x,y+37,w,1,hair);
     const float pitch=(h-45)/6;
     if(g.detail) {
-        const char* tips[]={"进阶模式，铺装路面，无风、无车流。",bike?"起步全力踩踏，计时到 20 km/h。":"静止起步，全油门至 20 km/h。",
+        const char* tips[]={"进阶模式，铺装路面，无风、无车流。",bike?"起步全力踩踏，计时到 20 km/h。":"全油门起步至 20 km/h，手动箱在红线升挡。",
             "干湿地都从 30 km/h 开始全力制动。","平地与上坡骑 30 秒，取末 5 秒平均速度。",
             bike?"冲刺从静止开始，记录 10 秒内最高速度。":"全油门并按住增压，取 10 秒内最高速度。","白线是对照值。条越长，单项表现越好。"};
         for(int i=0;i<6;i++) c.text(x,y+43+(i+.5f)*pitch+5,15,tips[i],dim,Face::Body,0,w);
@@ -145,16 +145,12 @@ void vehicle_workspace(Canvas& c,const HudState& s,const G& g) {
     }
     c.rect(x,y+54,w,1,hair);
     using E=AssemblyEditor;
-    const bool editing=bike && g.editing(s.tuning);
-    const float b=bike?(left-18)/4:(left-12)/3;
+    const bool editing=g.editing(s.tuning);
+    const float b=(left-18)/4;
     button(c,1,x,top,b,40,bike?"自行车  ›":"摩托车  ›",s.garage_slot==0?selected:slate,Action::Adjust);
-    if(bike) {
-        button(c,G::open_style,x+b+6,top,b,40,"外观与涂装",s.garage_slot==6?selected:slate,Action::Style);
-        button(c,E::open,x+3*b+18,top,b,40,editing?"自由组装":t.assembly?"继续组装":"自由组装",
+    button(c,G::open_style,x+b+6,top,b,40,"外观与涂装",s.garage_slot==6?selected:slate,Action::Style);
+    button(c,E::open,x+3*b+18,top,b,40,editing?"自由组装":t.assembly?"继续组装":"自由组装",
                editing?selected:slate,editing || g.naming?Action::None:Action::GarageCommand);
-    } else {
-        c.text(x+1.5f*b+6,top+26,15,"林道摩托",dim,Face::Bold,.5f);
-    }
     button(c,1,x+2*b+12,top,b,40,"预算 "+cap+"  ›",slate,Action::Budget);
     const float dh=wide?(g.show_bench?294:334):206;
     const float spin=wide?40:46;
@@ -210,9 +206,10 @@ void vehicle_workspace(Canvas& c,const HudState& s,const G& g) {
         c.text(rx+17,bottom-62,15,s.toast_text,white,Face::Bold,0,rw-27);
     }
     if(editing) {
-        assembly_panel(c,g,t,rx,ry+40,rw,bottom,budget.valid,budget.illegal,room,s.touch_ui,change,feedback);
+        assembly_panel(c,g,t,rx,ry+40,rw,bottom,affordable,budget.illegal,room,s.touch_ui,change,feedback);
         if(!s.touch_ui && wide && s.toast_text.empty())
-            c.text(x,bottom+25,14,"数字键 1 至 3 切换分组     方向键换件     S 另存     Enter 装车     T 试骑",dim);
+            c.text(x,bottom+25,14,bike?"数字键 1 至 3 切换分组     方向键换件     S 另存     Enter 装车     T 试骑":
+                "数字键 1 至 5 切换分组     方向键换件     Delete 拆下     Z 和 Y 撤销与重做     S 另存     Enter 装车     T 试骑",dim);
         c.w=old_w; c.h=old_h;
         return;
     }
@@ -226,11 +223,10 @@ void vehicle_workspace(Canvas& c,const HudState& s,const G& g) {
             const float yy=row_y+pitch*i;
             const bool active=j==g.selected;
             c.box(rx,yy,rw,pitch-4,active?selected:slate);
-            auto paint=find_bike_paint(item.paint_id);
-            if(bike) c.box(rx+13,yy+pitch/2-10,16,16,{paint.r,paint.g,paint.b,1});
-            else c.text(rx+12,yy+pitch/2+4,14,fmt("%02d",j+1),active?ice:dim);
+            auto paint=vehicle_paint(v,item.paint_id);
+            c.box(rx+13,yy+pitch/2-10,16,16,{paint.r,paint.g,paint.b,1});
             const bool fitted=item.parts==s.parts && item.tuning==s.tuning &&
-                (!bike || (item.look==g.equipped_style && paint.name==s.paint_name));
+                (item.look==g.equipped_style && paint.name==s.paint_name);
             c.text(rx+40,yy+pitch/2+4,16,item.name,white,Face::Bold,0,rw-171);
             if(fitted)c.text(rx+rw-89,yy+pitch/2+4,14,"已装",ice,Face::Body,1);
             c.text(rx+rw-13,yy+pitch/2+4,16,fmt("¥%d",cost.total_price),cost.valid?ice:warning,Face::Bold,1);
@@ -292,7 +288,7 @@ void vehicle_workspace(Canvas& c,const HudState& s,const G& g) {
         }
     }
     const bool complete=!t.assembly || resolve_assembly(*t.assembly).rideable;
-    if(bike) {
+    if(bike || t.assembly) {
         string rear=t.rear_tyre.empty()?"跟随前轮":part_name(v,0,t.rear_tyre)+fmt("  ¥%d",(part_price(0,t.rear_tyre)+1)/2);
         auto adjust=[&](int row,const string& label,const string& value,int code,bool changed) {
             float yy=line+step*row+(g.in_library?step:0.f);
@@ -311,7 +307,14 @@ void vehicle_workspace(Canvas& c,const HudState& s,const G& g) {
                 }
             }
         };
-        if(t.assembly) {
+        if(!bike && t.assembly) {
+            const auto m=resolve_trail(*t.assembly);
+            const auto& motor=m.motor;
+            adjust(0,"发动机",motor.engine.empty()?"未装":trail::engine(motor.engine).name,0,true);
+            adjust(1,"变速箱",!m.chain?"动力未接通":t.assembly->engaged?fmt("手动五速    %d 挡起步",t.assembly->engaged):"自动五速",0,true);
+            adjust(2,"前叉与后减震",(motor.fork.empty()?string("未装"):part_name(v,2,motor.fork))+"    "+
+                (motor.shock.empty()?string("未装"):part_name(v,2,motor.shock)),0,true);
+        } else if(t.assembly) {
             auto m=resolve_assembly(*t.assembly);
             auto brake=[&](const string& key){return key.empty()?string("无"):part_name(v,2,key);};
             adjust(0,"前刹与后刹",brake(m.front_brake)+"    "+brake(m.rear_brake),0,true);
@@ -334,7 +337,7 @@ void vehicle_workspace(Canvas& c,const HudState& s,const G& g) {
             c.text(rx+16,my+29,16,change?"准备换上":"当前配装",ice,Face::Bold);
             c.text(rx+16,my+65,22,part_name(v,slot,p.slot(slot)),white,Face::Bold,0,rw-32);
             c.text(rx+16,my+97,15,bench_note(g,change,slot,false),dim,Face::Body,0,rw-32);
-            if(slot==0 && end-my>141)c.text(rx+16,my+130,14,"摩托车前后轮使用同一款轮胎",dim,Face::Body,0,rw-32);
+            if(slot==0 && end-my>141)c.text(rx+16,my+130,14,"自由组装可独立更换前后胎与制动",dim,Face::Body,0,rw-32);
         }
     }
 
@@ -345,7 +348,7 @@ void vehicle_workspace(Canvas& c,const HudState& s,const G& g) {
         g.pending==G::save?"确认覆盖":!complete?"待组装":budget.illegal?"派对限定":rebalance?"退回部分零件":!budget.valid?"超出预算":
         full?"应用配装":change?"确认装上":"已装上";
     const string note=g.naming?(g.name.empty()?"输入名称，回车保存":g.name+"_"):writing?"正在编辑  "+g.selection(v).name:rebalance?"保留选中部件，其余部分零件将换回原厂。":
-        !complete?"点击继续组装，补齐车架和两个车轮。":g.in_library && !change?
+        !complete?(bike?"点击继续组装，补齐车架和两个车轮。":"点击继续组装，补齐车架、车轮与悬挂。"):g.in_library && !change?
         "选择另一套方案即可对比。":!summary.empty()?summary:bench_note(g,change,slot,bike);
     if(g.in_library || (!feedback && (writing || change || g.show_bench || !complete)))
         c.text(rx,bottom-66,15,note,writing?warning:dim,Face::Body,0,rw);

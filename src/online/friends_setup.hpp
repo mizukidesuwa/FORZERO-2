@@ -35,6 +35,11 @@ inline void write_build(std::ostream& out,const BikeParts& parts,const DrivingTu
     out<<' '<<(t.rear_tyre.empty()?"-":t.rear_tyre)<<' '<<t.front_brake_share<<' '<<t.drive_ratio;
     if(!t.assembly) { out<<" 0"; return; }
     out<<' '<<t.assembly->items.size()<<' '<<t.assembly->engaged;
+    const auto& springs=t.assembly->suspension;
+    if(springs[0]!=SpringTrim{} || springs[1]!=SpringTrim{}) {
+        out<<" springs";
+        for(auto trim:springs) out<<' '<<trim.stiffness<<' '<<trim.damping;
+    }
     for (const auto& item:t.assembly->items) out<<' '<<item.mount<<' '<<item.key<<' '<<item.teeth;
 }
 
@@ -49,19 +54,25 @@ inline bool read_build(std::istream& in,const State& room,BikeParts& parts,Drivi
         count<0 || count>8+max_sprockets) return false;
     if(t.rear_tyre=="-") t.rear_tyre.clear();
     if (!t.rear_tyre.empty()) {
-        auto keys=slot_option_keys(0);
+        auto keys=slot_option_keys(room.vehicle,0);
         if (std::find(keys.begin(),keys.end(),t.rear_tyre)==keys.end()) return false;
     }
     if (t.front_brake_share!=0 && !(t.front_brake_share>=.3 && t.front_brake_share<=.9)) return false;
     if (t.drive_ratio!=0 && !(t.drive_ratio>=1.8832 && t.drive_ratio<=2.3968)) return false;
-    if (room.vehicle!=VehicleId::Bike && (count || !t.rear_tyre.empty() || t.front_brake_share || t.drive_ratio))
+    if (room.vehicle==VehicleId::Trail && (t.drive_ratio || (!count && (!t.rear_tyre.empty() || t.front_brake_share))))
         return false;
     if (count) {
         auto& kit=t.assembly.emplace();
+        kit.vehicle=room.vehicle;
         if (!(in>>kit.engaged)) return false;
         for (int i=0;i<count;++i) {
             auto& item=kit.items.emplace_back();
-            if (!(in>>item.mount>>item.key>>item.teeth)) return false;
+            if (!(in>>item.mount)) return false;
+            if (!i && item.mount=="springs" && room.vehicle==VehicleId::Trail) {
+                for(auto& trim:kit.suspension) if(!(in>>trim.stiffness>>trim.damping)) return false;
+                if(!(in>>item.mount)) return false;
+            }
+            if (!(in>>item.key>>item.teeth)) return false;
         }
     }
     if(!room.accepts(chosen,t)) return false;

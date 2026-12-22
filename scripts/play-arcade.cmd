@@ -8,6 +8,6 @@ if not exist "assets\maps\whut\world.fzwq" goto missing
 exit /b %errorlevel%
 
 :missing
-echo Build FORZERO 2 and prepare WHUT and arcade assets first. See docs\VERIFY.md.
+echo Build FORZERO 2 and prepare WHUT and arcade assets first. See plans\REWORK.md.
 pause
 exit /b 1

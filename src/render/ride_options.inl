@@ -49,8 +49,12 @@ void option_row(Canvas& c,const HudState& s,const MenuEntry& row,int i,float x,f
         return;
     }
     switch(action) {
+    case Action::Fxaa: case Action::VolumeLight: case Action::ShowFps: case Action::Developer:
     case Action::Fullscreen: case Action::Ghost: case Action::Mute: case Action::TrafficHints: {
-        const bool on=action==Action::Fullscreen?s.fullscreen:action==Action::Ghost?s.ghost_enabled:
+        const bool on=action==Action::Fxaa?s.actual_graphics.details().fxaa:
+                      action==Action::VolumeLight?s.actual_graphics.details().volume:
+                      action==Action::ShowFps?s.graphics.show_fps:action==Action::Developer?s.graphics.developer:
+                      action==Action::Fullscreen?s.fullscreen:action==Action::Ghost?s.ghost_enabled:
                       action==Action::TrafficHints?s.traffic_hints:!s.muted;
         const float scale=h<36?.82f:1.f;
         c.text(left,line,size,row.name,white,Face::Bold,0,right-left-44);
@@ -108,7 +112,7 @@ void menu(Canvas& c, const HudState& s) {
     const bool main=settings && s.section==SettingsPage::Root;
     const bool back=!rows.empty() && rows.back().action==Action::Back;
     const int n=int(rows.size())-int(back);
-    const bool dual=main ? c.w>=636 || c.h<763 : n>9 && (c.w>=640 || c.h<735);
+    const bool dual=main ? c.w>=636 || c.h<763 : n>9 && (c.w>=640 || c.h<(s.section==SettingsPage::Graphics?575:735));
     const float panelWidth=dual?std::min(c.h<676?866.f:790.f,c.w):c.w<570?c.w:472.f;
     const bool small=panelWidth<490,narrow=dual && panelWidth<550;
     const float pad=narrow?12:small?20:32;

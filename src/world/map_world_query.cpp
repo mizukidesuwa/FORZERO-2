@@ -43,7 +43,11 @@ class BinReader {
 public:
     explicit BinReader(const std::vector<char>& bytes) : data_(bytes.data()), size_(bytes.size()) {}
 
-    std::size_t pos() const { return pos_; }
+    std::uint32_t count(std::size_t record_bytes) {
+        const auto n=read<std::uint32_t>();
+        if (n>(size_-pos_)/record_bytes) throw std::runtime_error("FZWQ invalid record count");
+        return n;
+    }
 
     void skip(std::size_t n) {
         if (n > size_ - pos_) throw std::runtime_error("FZWQ unexpected end of file");
@@ -75,7 +79,7 @@ private:
 } // namespace
 
 std::int64_t MapWorldQuery::pack_cell(int col, int row) {
-    return (static_cast<std::int64_t>(col) << 32) | static_cast<std::uint32_t>(row);
+    return CellIndex::key(col,row);
 }
 
 std::int64_t MapWorldQuery::street_cell(double x, double z) {
@@ -193,23 +197,19 @@ MapWorldQuery::MapWorldQuery(
     if (!ifs.read(magic, 4)) throw std::runtime_error("Failed to read world header: " + world_path);
 
     if (std::memcmp(magic, "FZWQ", 4) == 0) {
-        std::vector<char> bytes(file_bytes_);
-        ifs.seekg(0, std::ios::beg);
-        if (!ifs.read(bytes.data(), sz)) throw std::runtime_error("Failed to read FZWQ file: " + world_path);
-        const auto t1 = Clock::now();
-        if (out_read_ms) *out_read_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-        if (is_cancelled(cancel_flag)) throw std::runtime_error("World load cancelled");
-
-        const auto td0 = Clock::now();
-        load_fzwq_binary(bytes, world_path, cancel_flag);
-        const auto td1 = Clock::now();
-        if (out_decode_ms) *out_decode_ms = std::chrono::duration<double, std::milli>(td1 - td0).count();
+        double read_ms=std::chrono::duration<double,std::milli>(Clock::now()-t0).count();
+        binary_=true;
+        load_fzwq_binary(ifs,read_ms,world_path,cancel_flag);
+        build_indices(cancel_flag);
+        if (out_read_ms) *out_read_ms=read_ms;
+        if (out_decode_ms) *out_decode_ms=std::chrono::duration<double,std::milli>(Clock::now()-t0).count()-read_ms;
     } else {
         ifs.close();
         const auto t1 = Clock::now();
         if (out_read_ms) *out_read_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         const auto td0 = Clock::now();
         load_legacy_json(world_path);
+        build_indices(cancel_flag);
         const auto td1 = Clock::now();
         if (out_decode_ms) *out_decode_ms = std::chrono::duration<double, std::milli>(td1 - td0).count();
     }
@@ -220,8 +220,8 @@ std::vector<MapWorldQuery::RoadLine> MapWorldQuery::nearby_roads(double x, doubl
     const auto cell = [](double pos) { return static_cast<int>(std::floor(pos / kRoadCell)); };
     for (int i = cell(x-radius); i <= cell(x+radius); ++i) {
         for (int j = cell(z-radius); j <= cell(z+radius); ++j) {
-            if (const auto it = road_grid_.find(pack_cell(i, j)); it != road_grid_.end())
-                ids.insert(ids.end(), it->second.begin(), it->second.end());
+            const auto cell=road_grid_.at(pack_cell(i,j));
+            ids.insert(ids.end(),cell.begin(),cell.end());
         }
     }
     std::sort(ids.begin(), ids.end());
@@ -235,24 +235,41 @@ std::vector<MapWorldQuery::RoadLine> MapWorldQuery::nearby_roads(double x, doubl
     return out;
 }
 
-void MapWorldQuery::index_road_segment(std::size_t idx, double edge) {
+void MapWorldQuery::build_indices(const std::atomic<bool>* cancel) {
+    if (is_cancelled(cancel)) throw std::runtime_error("World load cancelled");
+    road_grid_.build(road_segments_.size(),[&](auto i){return road_cells(i);});
+    deck_grid_.build(deck_segs_.size(),[&](auto i){return deck_cells(i);});
+    tree_grid_.build(trees_.size(),[&](auto i){return tree_cells(i);});
+    if (is_cancelled(cancel)) throw std::runtime_error("World load cancelled");
+    footprint_grid_.build(footprints_.size(),[&](auto i){return footprint_cells(i);});
+    paved_tri_grid_.build(paved_tris_.size(),[&](auto i){return paved_tri_cells(i);});
+    poly_lot_grid_.build(poly_lots_.size(),[&](auto i){return poly_lot_cells(i);});
+}
+
+namespace {
+int index_cell(double position) {
+    const auto cell=std::floor(position);
+    if(!(cell>=std::numeric_limits<int>::min() && cell<=std::numeric_limits<int>::max()))
+        throw std::runtime_error("Invalid spatial cell coordinate");
+    return static_cast<int>(cell);
+}
+} // namespace
+
+CellIndex::Bounds MapWorldQuery::road_cells(std::size_t idx) const {
     const auto& seg = road_segments_[idx];
+    const double edge = seg.half_width + 7.5;
     const double ax = seg.x;
     const double az = seg.z;
     const double bx = ax + seg.dx;
     const double bz = az + seg.dz;
-    const int left = static_cast<int>(std::floor((std::min(ax, bx) - edge) / kRoadCell));
-    const int right = static_cast<int>(std::floor((std::max(ax, bx) + edge) / kRoadCell));
-    const int top = static_cast<int>(std::floor((std::min(az, bz) - edge) / kRoadCell));
-    const int bottom = static_cast<int>(std::floor((std::max(az, bz) + edge) / kRoadCell));
-    for (int col = left; col <= right; ++col) {
-        for (int line = top; line <= bottom; ++line) {
-            road_grid_[pack_cell(col, line)].push_back(idx);
-        }
-    }
+    const int left = index_cell((std::min(ax, bx) - edge) / kRoadCell);
+    const int right = index_cell((std::max(ax, bx) + edge) / kRoadCell);
+    const int top = index_cell((std::min(az, bz) - edge) / kRoadCell);
+    const int bottom = index_cell((std::max(az, bz) + edge) / kRoadCell);
+    return {left,right,top,bottom};
 }
 
-void MapWorldQuery::index_footprint(std::size_t idx) {
+CellIndex::Bounds MapWorldQuery::footprint_cells(std::size_t idx) const {
     const Footprint& lot = footprints_[idx];
     const double pad = std::max(map_collider_margin_, 3.0);
     const double hw = lot.w * 0.5 + (terrain_interp_ == 0 ? map_collider_margin_ : pad);
@@ -261,74 +278,54 @@ void MapWorldQuery::index_footprint(std::size_t idx) {
     const double as = std::abs(lot.s);
     const double rx = ac * hw + as * hd;
     const double rz = as * hw + ac * hd;
-    const int left = static_cast<int>(std::floor((lot.x - rx) / kRoadCell));
-    const int right = static_cast<int>(std::floor((lot.x + rx) / kRoadCell));
-    const int top = static_cast<int>(std::floor((lot.z - rz) / kRoadCell));
-    const int bottom = static_cast<int>(std::floor((lot.z + rz) / kRoadCell));
-    for (int col = left; col <= right; ++col) {
-        for (int line = top; line <= bottom; ++line) {
-            footprint_grid_[pack_cell(col, line)].push_back(idx);
-        }
-    }
+    const int left = index_cell((lot.x - rx) / kRoadCell);
+    const int right = index_cell((lot.x + rx) / kRoadCell);
+    const int top = index_cell((lot.z - rz) / kRoadCell);
+    const int bottom = index_cell((lot.z + rz) / kRoadCell);
+    return {left,right,top,bottom};
 }
 
-void MapWorldQuery::index_poly_lot(std::size_t idx) {
+CellIndex::Bounds MapWorldQuery::poly_lot_cells(std::size_t idx) const {
     const PolyLot& lot = poly_lots_[idx];
     const double hw = lot.w * 0.5 + 3.0;
     const double hd = lot.depth * 0.5 + 3.0;
-    const int left = static_cast<int>(std::floor((lot.x - hw) / kRoadCell));
-    const int right = static_cast<int>(std::floor((lot.x + hw) / kRoadCell));
-    const int top = static_cast<int>(std::floor((lot.z - hd) / kRoadCell));
-    const int bottom = static_cast<int>(std::floor((lot.z + hd) / kRoadCell));
-    for (int col = left; col <= right; ++col) {
-        for (int line = top; line <= bottom; ++line) {
-            poly_lot_grid_[pack_cell(col, line)].push_back(idx);
-        }
-    }
+    const int left = index_cell((lot.x - hw) / kRoadCell);
+    const int right = index_cell((lot.x + hw) / kRoadCell);
+    const int top = index_cell((lot.z - hd) / kRoadCell);
+    const int bottom = index_cell((lot.z + hd) / kRoadCell);
+    return {left,right,top,bottom};
 }
 
-void MapWorldQuery::index_paved_tri(std::size_t idx) {
+CellIndex::Bounds MapWorldQuery::paved_tri_cells(std::size_t idx) const {
     const PavedTri& tri = paved_tris_[idx];
     const double lo_x = std::min({tri.ax, tri.bx, tri.cx});
     const double hi_x = std::max({tri.ax, tri.bx, tri.cx});
     const double lo_z = std::min({tri.az, tri.bz, tri.cz});
     const double hi_z = std::max({tri.az, tri.bz, tri.cz});
-    const int left = static_cast<int>(std::floor(lo_x / kRoadCell));
-    const int right = static_cast<int>(std::floor(hi_x / kRoadCell));
-    const int top = static_cast<int>(std::floor(lo_z / kRoadCell));
-    const int bottom = static_cast<int>(std::floor(hi_z / kRoadCell));
-    for (int col = left; col <= right; ++col) {
-        for (int line = top; line <= bottom; ++line) {
-            paved_tri_grid_[pack_cell(col, line)].push_back(idx);
-        }
-    }
+    const int left = index_cell(lo_x / kRoadCell);
+    const int right = index_cell(hi_x / kRoadCell);
+    const int top = index_cell(lo_z / kRoadCell);
+    const int bottom = index_cell(hi_z / kRoadCell);
+    return {left,right,top,bottom};
 }
 
-void MapWorldQuery::index_deck_seg(std::size_t idx) {
+CellIndex::Bounds MapWorldQuery::deck_cells(std::size_t idx) const {
     const auto& seg = deck_segs_[idx];
     const double pad = seg.half_width + 7.5;
-    const int left = static_cast<int>(std::floor((std::min(seg.ax, seg.bx) - pad) / kRoadCell));
-    const int right = static_cast<int>(std::floor((std::max(seg.ax, seg.bx) + pad) / kRoadCell));
-    const int top = static_cast<int>(std::floor((std::min(seg.az, seg.bz) - pad) / kRoadCell));
-    const int bottom = static_cast<int>(std::floor((std::max(seg.az, seg.bz) + pad) / kRoadCell));
-    for (int col = left; col <= right; ++col) {
-        for (int line = top; line <= bottom; ++line) {
-            deck_grid_[pack_cell(col, line)].push_back(idx);
-        }
-    }
+    const int left = index_cell((std::min(seg.ax, seg.bx) - pad) / kRoadCell);
+    const int right = index_cell((std::max(seg.ax, seg.bx) + pad) / kRoadCell);
+    const int top = index_cell((std::min(seg.az, seg.bz) - pad) / kRoadCell);
+    const int bottom = index_cell((std::max(seg.az, seg.bz) + pad) / kRoadCell);
+    return {left,right,top,bottom};
 }
 
-void MapWorldQuery::index_tree(std::size_t idx) {
+CellIndex::Bounds MapWorldQuery::tree_cells(std::size_t idx) const {
     const auto& t = trees_[idx];
-    const int left = static_cast<int>(std::floor((t.x - t.r) / kRoadCell));
-    const int right = static_cast<int>(std::floor((t.x + t.r) / kRoadCell));
-    const int top = static_cast<int>(std::floor((t.z - t.r) / kRoadCell));
-    const int bottom = static_cast<int>(std::floor((t.z + t.r) / kRoadCell));
-    for (int col = left; col <= right; ++col) {
-        for (int line = top; line <= bottom; ++line) {
-            tree_grid_[pack_cell(col, line)].push_back(idx);
-        }
-    }
+    const int left = index_cell((t.x - t.r) / kRoadCell);
+    const int right = index_cell((t.x + t.r) / kRoadCell);
+    const int top = index_cell((t.z - t.r) / kRoadCell);
+    const int bottom = index_cell((t.z + t.r) / kRoadCell);
+    return {left,right,top,bottom};
 }
 
 void MapWorldQuery::load_legacy_json(const std::string& world_json_path) {
@@ -399,7 +396,6 @@ void MapWorldQuery::load_legacy_json(const std::string& world_json_path) {
                               eval(a.second, b0.second, c.second, d.second));
         }
 
-        const double edge = half_width + 7.5;
         const double half_width_sq = half_width * half_width;
         for (std::size_t row = 1; row < poly.size(); ++row) {
             const double ax = poly[row - 1].first;
@@ -409,9 +405,7 @@ void MapWorldQuery::load_legacy_json(const std::string& world_json_path) {
             const double sdx = bx - ax;
             const double sdz = bz - az;
             const double ratio = 1.0 / std::max(1e-6, sdx * sdx + sdz * sdz);
-            const std::size_t seg_idx = road_segments_.size();
             road_segments_.push_back({ax, az, sdx, sdz, ratio, half_width, half_width_sq, surface});
-            index_road_segment(seg_idx, edge);
         }
     }
 
@@ -464,9 +458,7 @@ void MapWorldQuery::load_legacy_json(const std::string& world_json_path) {
         lot.c = fp.number_or("c", 1.0);
         lot.s = fp.number_or("s", 0.0);
         lot.bridge_index = fp.has("bridgeIndex") ? fp.at("bridgeIndex").as_int() : -1;
-        const std::size_t idx = footprints_.size();
         footprints_.push_back(lot);
-        index_footprint(idx);
     }
     static_footprint_count_ = footprints_.size();
 
@@ -480,22 +472,44 @@ void MapWorldQuery::load_legacy_json(const std::string& world_json_path) {
 }
 
 void MapWorldQuery::load_fzwq_binary(
-    const std::vector<char>& bytes,
+    std::istream& input,
+    double& read_ms,
     const std::string& path,
     const std::atomic<bool>* cancel_flag) {
-    if (bytes.size() < 164u) throw std::runtime_error("FZWQ header truncated: " + path);
-    BinReader r(bytes);
-    r.skip(4); // "FZWQ"
-    const std::uint32_t version = r.read<std::uint32_t>();
+    // V1 and V2 have the same prefix. Only the small variable-length tables
+    // need a scratch buffer. Read doubles directly into their final storage.
+    if (file_bytes_ < 168u) throw std::runtime_error("FZWQ header truncated: " + path);
+    std::size_t remaining=file_bytes_-4; // magic was read by the dispatch above
+    std::uint32_t crc=0xffffffffu;
+    auto fetch=[&](void* dst,std::size_t len,bool checksum=true) {
+        if (len>remaining) throw std::runtime_error("FZWQ unexpected end of file: "+path);
+        remaining-=len;
+        auto* p=static_cast<char*>(dst);
+        while (len) {
+            if (is_cancelled(cancel_flag)) throw std::runtime_error("World load cancelled");
+            const auto bytes=std::min<std::size_t>(len,256*1024);
+            const auto t=std::chrono::steady_clock::now();
+            if (!input.read(p,bytes)) throw std::runtime_error("Failed to read FZWQ file: "+path);
+            read_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count();
+            if (checksum) crc=crc32_update(crc,p,bytes);
+            p+=bytes;
+            len-=bytes;
+        }
+    };
+    std::uint32_t version{};
+    fetch(&version,4,false);
+    fetch(&crc32_,4,false);
     if (version != 1u && version != 2u) {
         throw std::runtime_error("Unsupported FZWQ version: " + std::to_string(version));
     }
-    crc32_ = r.read<std::uint32_t>();
-    const std::uint32_t actual_crc = crc32_bytes(bytes.data() + 12u, bytes.size() - 12u);
-    if (actual_crc != crc32_) {
-        throw std::runtime_error("FZWQ CRC32 mismatch: " + path);
-    }
-    if (is_cancelled(cancel_flag)) throw std::runtime_error("World load cancelled");
+    std::vector<char> scratch;
+    auto table=[&](std::size_t len) {
+        if (len>remaining) throw std::runtime_error("FZWQ truncated table: "+path);
+        scratch.resize(len);
+        fetch(scratch.data(),len);
+        return BinReader(scratch);
+    };
+    auto r=table(168-12);
 
     id_ = r.read_cstr(32);
     map_revision_ = r.read_cstr(32);
@@ -518,6 +532,10 @@ void MapWorldQuery::load_fzwq_binary(
 
     // 1. Spawns
     const std::uint32_t spawn_count = r.read<std::uint32_t>();
+    constexpr std::size_t spawn_bytes=32+64+3*sizeof(double);
+    if (remaining<4 || spawn_count>(remaining-4)/spawn_bytes)
+        throw std::runtime_error("FZWQ invalid spawn count: "+path);
+    r=table(spawn_count*spawn_bytes+4);
     spawns_.reserve(spawn_count);
     for (std::uint32_t i = 0; i < spawn_count; ++i) {
         MapSpawnPoint sp;
@@ -531,30 +549,27 @@ void MapWorldQuery::load_fzwq_binary(
 
     // 2. Terrain heights
     const std::uint32_t h_count = r.read<std::uint32_t>();
-    const std::size_t expected_h = (terrain_interp_ == 0u)
-        ? static_cast<std::size_t>(columns_) * static_cast<std::size_t>(rows_)
-        : static_cast<std::size_t>(columns_ + 1) * static_cast<std::size_t>(rows_ + 1);
-    if (h_count != expected_h) {
+    const auto expected_h=(std::uint64_t(columns_)+terrain_interp_)*(std::uint64_t(rows_)+terrain_interp_);
+    if (h_count != expected_h || h_count>remaining/sizeof(double)) {
         throw std::runtime_error("FZWQ terrain height count mismatch: " + path);
     }
     heights_.resize(h_count);
+    fetch(heights_.data(),heights_.size()*sizeof(double));
+    r=table(remaining);
+    if ((crc^0xffffffffu)!=crc32_) throw std::runtime_error("FZWQ CRC32 mismatch: "+path);
     double min_h = std::numeric_limits<double>::infinity();
-    for (std::uint32_t i = 0; i < h_count; ++i) {
-        const double h = r.read<double>();
-        heights_[i] = h;
-        if (h < min_h) min_h = h;
-    }
+    for (double h:heights_) if (h < min_h) min_h = h;
     below_boundary_ = min_h - kRoadY;
     if (is_cancelled(cancel_flag)) throw std::runtime_error("World load cancelled");
 
     // 3. Roads
-    const std::uint32_t road_count = r.read<std::uint32_t>();
+    const std::uint32_t road_count = r.count(16);
     for (std::uint32_t i = 0; i < road_count; ++i) {
         const std::uint8_t mode = r.read<std::uint8_t>();
         const std::uint8_t surface_code = r.read<std::uint8_t>();
         const auto cliff_margin = r.read<std::uint16_t>() * .01;
         const double half_width = r.read<double>();
-        const std::uint32_t pt_count = r.read<std::uint32_t>();
+        const std::uint32_t pt_count = r.count(16);
         std::vector<std::pair<double, double>> nodes;
         nodes.reserve(pt_count);
         for (std::uint32_t p = 0; p < pt_count; ++p) {
@@ -565,7 +580,6 @@ void MapWorldQuery::load_fzwq_binary(
         if (nodes.size() < 2) continue;
 
         const std::string surface = surface_name_from_code(surface_code);
-        const double edge = half_width + 7.5;
         const double half_width_sq = half_width * half_width;
         if (mode == 0u) {
             auto node_at = [&](int idx) -> const std::pair<double, double>& {
@@ -596,9 +610,7 @@ void MapWorldQuery::load_fzwq_binary(
                 const double bx = poly[row].first, bz = poly[row].second;
                 const double sdx = bx - ax, sdz = bz - az;
                 const double ratio = 1.0 / std::max(1e-6, sdx * sdx + sdz * sdz);
-                const std::size_t seg_idx = road_segments_.size();
                 road_segments_.push_back({ax, az, sdx, sdz, ratio, half_width, half_width_sq, surface, cliff_margin});
-                index_road_segment(seg_idx, edge);
             }
         } else {
             for (std::size_t row = 1; row < nodes.size(); ++row) {
@@ -606,15 +618,13 @@ void MapWorldQuery::load_fzwq_binary(
                 const double bx = nodes[row].first, bz = nodes[row].second;
                 const double sdx = bx - ax, sdz = bz - az;
                 const double ratio = 1.0 / std::max(1e-6, sdx * sdx + sdz * sdz);
-                const std::size_t seg_idx = road_segments_.size();
                 road_segments_.push_back({ax, az, sdx, sdz, ratio, half_width, half_width_sq, surface, cliff_margin});
-                index_road_segment(seg_idx, edge);
             }
         }
     }
 
     auto read_rings = [&](std::vector<PolyRing>& out) {
-        const std::uint32_t cnt = r.read<std::uint32_t>();
+        const std::uint32_t cnt = r.count(36);
         out.reserve(cnt);
         for (std::uint32_t i = 0; i < cnt; ++i) {
             PolyRing pr;
@@ -622,7 +632,7 @@ void MapWorldQuery::load_fzwq_binary(
             pr.x1 = r.read<double>();
             pr.z0 = r.read<double>();
             pr.z1 = r.read<double>();
-            const std::uint32_t pc = r.read<std::uint32_t>();
+            const std::uint32_t pc = r.count(16);
             pr.pts.reserve(pc);
             for (std::uint32_t p = 0; p < pc; ++p) {
                 const double px = r.read<double>();
@@ -634,7 +644,7 @@ void MapWorldQuery::load_fzwq_binary(
     };
 
     // 4. Water boxes (HK)
-    const std::uint32_t wb_count = r.read<std::uint32_t>();
+    const std::uint32_t wb_count = r.count(40);
     water_.reserve(wb_count);
     for (std::uint32_t i = 0; i < wb_count; ++i) {
         const double x0 = r.read<double>(), x1 = r.read<double>();
@@ -651,20 +661,18 @@ void MapWorldQuery::load_fzwq_binary(
     read_rings(grass_polys_);
 
     // 7. Paved triangles (Yuehai plazas)
-    const std::uint32_t pt_tri_count = r.read<std::uint32_t>();
+    const std::uint32_t pt_tri_count = r.count(48);
     paved_tris_.reserve(pt_tri_count);
     for (std::uint32_t i = 0; i < pt_tri_count; ++i) {
         PavedTri tri;
         tri.ax = r.read<double>(); tri.az = r.read<double>();
         tri.bx = r.read<double>(); tri.bz = r.read<double>();
         tri.cx = r.read<double>(); tri.cz = r.read<double>();
-        const std::size_t idx = paved_tris_.size();
         paved_tris_.push_back(tri);
-        index_paved_tri(idx);
     }
 
     // 8. Cliff boxes (HK)
-    const std::uint32_t cl_count = r.read<std::uint32_t>();
+    const std::uint32_t cl_count = r.count(40);
     cliffs_.reserve(cl_count);
     for (std::uint32_t i = 0; i < cl_count; ++i) {
         const double x0 = r.read<double>(), x1 = r.read<double>();
@@ -674,7 +682,7 @@ void MapWorldQuery::load_fzwq_binary(
     }
 
     // 9. HK Bridges
-    const std::uint32_t br_count = r.read<std::uint32_t>();
+    const std::uint32_t br_count = r.count(72);
     bridges_.reserve(br_count);
     for (std::uint32_t i = 0; i < br_count; ++i) {
         Bridge br;
@@ -693,7 +701,7 @@ void MapWorldQuery::load_fzwq_binary(
     }
 
     // 10. Flyover deck segments (Yuehai)
-    const std::uint32_t dk_count = r.read<std::uint32_t>();
+    const std::uint32_t dk_count = r.count(136);
     deck_segs_.reserve(dk_count);
     for (std::uint32_t i = 0; i < dk_count; ++i) {
         FlyoverDeckSeg seg;
@@ -710,14 +718,12 @@ void MapWorldQuery::load_fzwq_binary(
         seg.fx1 = r.read<double>(); seg.fz1 = r.read<double>();
         seg.flags = r.read<std::uint8_t>();
         r.skip(7);
-        const std::size_t idx = deck_segs_.size();
         deck_segs_.push_back(seg);
-        index_deck_seg(idx);
     }
     if (is_cancelled(cancel_flag)) throw std::runtime_error("World load cancelled");
 
     // 11. Rectangular footprints
-    const std::uint32_t fp_count = r.read<std::uint32_t>();
+    const std::uint32_t fp_count = r.count(80);
     footprints_.reserve(fp_count);
     for (std::uint32_t i = 0; i < fp_count; ++i) {
         Footprint fp;
@@ -732,14 +738,12 @@ void MapWorldQuery::load_fzwq_binary(
         fp.s = r.read<double>();
         fp.bridge_index = r.read<std::int32_t>();
         fp.round = (r.read<std::uint32_t>() & 1u) != 0;
-        const std::size_t idx = footprints_.size();
         footprints_.push_back(fp);
-        index_footprint(idx);
     }
     static_footprint_count_ = footprints_.size();
 
     // 12. Polygon building lots (Bloomsbury/Yuehai)
-    const std::uint32_t lot_count = r.read<std::uint32_t>();
+    const std::uint32_t lot_count = r.count(52);
     poly_lots_.reserve(lot_count);
     for (std::uint32_t i = 0; i < lot_count; ++i) {
         if ((i & 511u) == 0u && is_cancelled(cancel_flag)) {
@@ -752,10 +756,10 @@ void MapWorldQuery::load_fzwq_binary(
         lot.depth = r.read<double>();
         lot.low = r.read<double>();
         lot.roof = r.read<double>();
-        const std::uint32_t rc = r.read<std::uint32_t>();
+        const std::uint32_t rc = r.count(4);
         lot.rings.reserve(rc);
         for (std::uint32_t k = 0; k < rc; ++k) {
-            const std::uint32_t pc = r.read<std::uint32_t>();
+            const std::uint32_t pc = r.count(16);
             std::vector<Point2D> ring;
             ring.reserve(pc);
             for (std::uint32_t p = 0; p < pc; ++p) {
@@ -765,13 +769,11 @@ void MapWorldQuery::load_fzwq_binary(
             }
             lot.rings.push_back(std::move(ring));
         }
-        const std::size_t idx = poly_lots_.size();
         poly_lots_.push_back(std::move(lot));
-        index_poly_lot(idx);
     }
 
     // 13. Tree trunks
-    const std::uint32_t tr_count = r.read<std::uint32_t>();
+    const std::uint32_t tr_count = r.count(24);
     trees_.reserve(tr_count);
     for (std::uint32_t i = 0; i < tr_count; ++i) {
         TreeTrunk tr;
@@ -781,13 +783,11 @@ void MapWorldQuery::load_fzwq_binary(
         if (!std::isfinite(tr.x) || !std::isfinite(tr.z) || !std::isfinite(tr.r) ||
             std::abs(tr.x)>1e7 || std::abs(tr.z)>1e7 || tr.r<=0 || tr.r>10)
             throw std::runtime_error("Invalid tree position or extent in " + id_);
-        const std::size_t idx = trees_.size();
         trees_.push_back(tr);
-        index_tree(idx);
     }
 
     // 14. Puddles
-    const std::uint32_t pd_count = r.read<std::uint32_t>();
+    const std::uint32_t pd_count = r.count(24);
     puddles_.reserve(pd_count);
     for (std::uint32_t i = 0; i < pd_count; ++i) {
         const double px = r.read<double>();
@@ -798,7 +798,7 @@ void MapWorldQuery::load_fzwq_binary(
 
     // 15. Optional underpass tunnels (FZWQ v2)
     if (version >= 2u) {
-        const std::uint32_t tn_count = r.read<std::uint32_t>();
+        const std::uint32_t tn_count = r.count(80);
         tunnels_.reserve(tn_count);
         for (std::uint32_t i = 0; i < tn_count; ++i) {
             UnderpassTunnel t;
@@ -843,17 +843,14 @@ std::size_t MapWorldQuery::add_obstacle_footprint(double x, double z, double wid
     lot.bridge_index = -1;
     const std::size_t idx = footprints_.size();
     footprints_.push_back(lot);
-    index_footprint(idx);
+    footprint_grid_.append(footprint_cells(idx),idx);
     return idx;
 }
 
 void MapWorldQuery::clear_dynamic_obstacles() {
     if (footprints_.size() == static_footprint_count_) return;
     footprints_.resize(static_footprint_count_);
-    footprint_grid_.clear();
-    for (std::size_t i = 0; i < static_footprint_count_; ++i) {
-        index_footprint(i);
-    }
+    footprint_grid_.clear_appended(static_footprint_count_);
 }
 
 double MapWorldQuery::height_at_grid(int col, int row) const {
@@ -906,11 +903,9 @@ std::optional<double> MapWorldQuery::terrain_mesh_height(double x, double z) {
 }
 
 std::optional<double> MapWorldQuery::sample_flyover_deck(double x, double z, const Vec3* forward) const {
-    const auto it = deck_grid_.find(street_cell(x, z));
-    if (it == deck_grid_.end()) return std::nullopt;
     double best = std::numeric_limits<double>::infinity();
     std::optional<double> height = std::nullopt;
-    for (std::size_t idx : it->second) {
+    for (std::size_t idx : deck_grid_.at(street_cell(x,z))) {
         const auto& seg = deck_segs_[idx];
         const double u = x - seg.ax;
         const double v = z - seg.az;
@@ -975,9 +970,7 @@ std::optional<double> MapWorldQuery::flyover_at(double x, double z) {
 }
 
 bool MapWorldQuery::is_paved(double x, double z, double extra) const {
-    const auto it = road_grid_.find(street_cell(x, z));
-    if (it == road_grid_.end()) return false;
-    for (std::size_t idx : it->second) {
+    for (std::size_t idx : road_grid_.at(street_cell(x,z))) {
         const auto& seg = road_segments_[idx];
         if (seg.surface != "paved") continue;
         const double dx = x - seg.x;
@@ -992,9 +985,7 @@ bool MapWorldQuery::is_paved(double x, double z, double extra) const {
 }
 
 bool MapWorldQuery::on_plaza(double x, double z) const {
-    const auto it = paved_tri_grid_.find(street_cell(x, z));
-    if (it == paved_tri_grid_.end()) return false;
-    for (std::size_t idx : it->second) {
+    for (std::size_t idx : paved_tri_grid_.at(street_cell(x,z))) {
         if (point_in_tri(x, z, paved_tris_[idx])) return true;
     }
     return false;
@@ -1018,9 +1009,7 @@ bool MapWorldQuery::submerged(double x, double z) const {
 }
 
 bool MapWorldQuery::tree_blocks(double x, double z) const {
-    const auto it = tree_grid_.find(street_cell(x, z));
-    if (it == tree_grid_.end()) return false;
-    for (std::size_t idx : it->second) {
+    for (std::size_t idx : tree_grid_.at(street_cell(x,z))) {
         const auto& t = trees_[idx];
         const double dx = x - t.x;
         const double dz = z - t.z;
@@ -1051,16 +1040,12 @@ bool MapWorldQuery::hits_trunk(const Vec3& from, const Vec3& to, double fx, doub
         for (int j=std::min(az,bz); j<=std::max(az,bz); ++j) {
             const auto key=pack_cell(i,j);
             if (id_=="shunde2") {
-                const auto it=footprint_grid_.find(key);
-                if (it==footprint_grid_.end()) continue;
-                for (auto idx:it->second) {
+                for (auto idx:footprint_grid_.at(key)) {
                     const auto& f=footprints_[idx];
                     if (f.round && to.y>=f.low && to.y<=f.height+.2 && hits(f.x,f.z,f.w*.5)) return true;
                 }
             } else {
-                const auto it=tree_grid_.find(key);
-                if (it==tree_grid_.end()) continue;
-                for (auto idx:it->second) {
+                for (auto idx:tree_grid_.at(key)) {
                     const auto& t=trees_[idx];
                     if (hits(t.x,t.z,t.r)) return true;
                 }
@@ -1075,10 +1060,8 @@ bool MapWorldQuery::is_camera_blocked(double x, double z, double margin, double 
 }
 
 bool MapWorldQuery::is_tree_blocked(double x, double z, double margin) const {
-    const auto it = tree_grid_.find(street_cell(x, z));
-    if (it == tree_grid_.end()) return false;
     const double r_sq = margin * margin;
-    for (std::size_t idx : it->second) {
+    for (std::size_t idx : tree_grid_.at(street_cell(x,z))) {
         const auto& t = trees_[idx];
         const double dx = x - t.x;
         const double dz = z - t.z;
@@ -1104,31 +1087,9 @@ std::string MapWorldQuery::surface_kind_at(double x, double z, bool exploring, b
         if (is_paved(x, z, 0.15) || on_plaza(x, z)) return "paved";
         double closest = std::numeric_limits<double>::infinity();
         std::string surface = "grass";
-        const auto it = road_grid_.find(street_cell(x, z));
-        if (it != road_grid_.end()) {
-            for (std::size_t idx : it->second) {
-                const auto& seg = road_segments_[idx];
-                if (seg.surface == "paved") continue;
-                const double dx = x - seg.x;
-                const double dz = z - seg.z;
-                const double t = clamp((dx * seg.dx + dz * seg.dz) * seg.ratio, 0.0, 1.0);
-                const double rx = dx - seg.dx * t;
-                const double rz = dz - seg.dz * t;
-                const double dist2 = rx * rx + rz * rz;
-                if (dist2 > seg.half_width_sq || dist2 >= closest) continue;
-                closest = dist2;
-                surface = seg.surface;
-            }
-        }
-        return surface;
-    }
-
-    double closest = std::numeric_limits<double>::infinity();
-    std::string surface = "grass";
-    const auto it = road_grid_.find(street_cell(x, z));
-    if (it != road_grid_.end()) {
-        for (std::size_t idx : it->second) {
+        for (std::size_t idx : road_grid_.at(street_cell(x,z))) {
             const auto& seg = road_segments_[idx];
+            if (seg.surface == "paved") continue;
             const double dx = x - seg.x;
             const double dz = z - seg.z;
             const double t = clamp((dx * seg.dx + dz * seg.dz) * seg.ratio, 0.0, 1.0);
@@ -1139,6 +1100,22 @@ std::string MapWorldQuery::surface_kind_at(double x, double z, bool exploring, b
             closest = dist2;
             surface = seg.surface;
         }
+        return surface;
+    }
+
+    double closest = std::numeric_limits<double>::infinity();
+    std::string surface = "grass";
+    for (std::size_t idx : road_grid_.at(street_cell(x,z))) {
+        const auto& seg = road_segments_[idx];
+        const double dx = x - seg.x;
+        const double dz = z - seg.z;
+        const double t = clamp((dx * seg.dx + dz * seg.dz) * seg.ratio, 0.0, 1.0);
+        const double rx = dx - seg.dx * t;
+        const double rz = dz - seg.dz * t;
+        const double dist2 = rx * rx + rz * rz;
+        if (dist2 > seg.half_width_sq || dist2 >= closest) continue;
+        closest = dist2;
+        surface = seg.surface;
     }
     if (surface == "grass") {
         for (const auto& br : bridges_) {
@@ -1205,14 +1182,12 @@ bool MapWorldQuery::cliff_hazard_at(double x, double z, double from_y, std::opti
         return from_y-ride_elevation_inside(x,z)>=1.6 && surface_kind_at(x,z,true,false)=="grass";
     if (id_=="shunde") {
         if (std::max(from_y,ride_elevation_inside(x,z))<=2.4 || on_plaza(x,z) || is_paved(x,z,-.5)) return false;
-        if (auto it=road_grid_.find(street_cell(x,z)); it!=road_grid_.end()) {
-            for (auto index:it->second) {
-                const auto& seg=road_segments_[index];
-                if (!seg.cliff_margin) continue;
-                const double dx=x-seg.x, dz=z-seg.z;
-                const double u=clamp((dx*seg.dx+dz*seg.dz)*seg.ratio,0.,1.);
-                if (std::hypot(dx-u*seg.dx,dz-u*seg.dz)<=seg.half_width+seg.cliff_margin) return false;
-            }
+        for (auto index:road_grid_.at(street_cell(x,z))) {
+            const auto& seg=road_segments_[index];
+            if (!seg.cliff_margin) continue;
+            const double dx=x-seg.x, dz=z-seg.z;
+            const double u=clamp((dx*seg.dx+dz*seg.dz)*seg.ratio,0.,1.);
+            if (std::hypot(dx-u*seg.dx,dz-u*seg.dz)<=seg.half_width+seg.cliff_margin) return false;
         }
         return true;
     }
@@ -1263,15 +1238,11 @@ bool MapWorldQuery::building_at(double x, double z, double margin, double y) con
     const bool use_grid = (terrain_interp_ == 0u) ? (margin <= map_collider_margin_) : (margin <= 3.0);
     if (use_grid) {
         const auto cell = street_cell(x, z);
-        if (const auto it = footprint_grid_.find(cell); it != footprint_grid_.end()) {
-            for (std::size_t idx : it->second) {
-                if (test_fp(footprints_[idx])) return true;
-            }
+        for (std::size_t idx : footprint_grid_.at(cell)) {
+            if (test_fp(footprints_[idx])) return true;
         }
-        if (const auto it = poly_lot_grid_.find(cell); it != poly_lot_grid_.end()) {
-            for (std::size_t idx : it->second) {
-                if (test_poly_lot(poly_lots_[idx])) return true;
-            }
+        for (std::size_t idx : poly_lot_grid_.at(cell)) {
+            if (test_poly_lot(poly_lots_[idx])) return true;
         }
         return false;
     }

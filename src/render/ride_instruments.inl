@@ -139,11 +139,11 @@ void touch_controls(Canvas& c, const HudState& s, bool moto) {
         c.text(x,y+(d>=46?size*.86f:size*.36f),size,label,text,Face::Bold,.5f,d*.78f);
     };
     const auto& skill=layout.skill;
-    const bool boosting=s.touch_sprint || s.sprinting;
-    const auto tone=s.boost_locked?warning:ice;
+    const bool boosting=s.boost_available && (s.touch_sprint || s.sprinting);
+    const auto tone=!s.boost_available?dim:s.boost_locked?warning:ice;
     const float sw=skill.w*.78f,sh=std::min(skill.h*.76f,sw*.61f);
     c.box(skill.cx()-sw/2,skill.cy()-sh/2,sw,sh,boosting?tone:Color{.021f,.073f,.097f,.65f},sh*.25f);
-    c.text(skill.cx(),skill.cy()+sh*.15f,std::min(19.f,sh*.43f),moto?"增压":"冲刺",
+    c.text(skill.cx(),skill.cy()+sh*.15f,std::min(19.f,sh*.43f),!s.boost_available?"未装":moto?"增压":"冲刺",
            boosting?key_ink:tone,Face::Bold,.5f,sw-6);
     if (!s.touch_joystick) {
         pedal(layout.gas,s.touch_gas,accent,"加速",true);
@@ -187,6 +187,23 @@ void touch_controls(Canvas& c, const HudState& s, bool moto) {
     c.disc(tx,ty,knob,s.touching_stick?color:white);
 }
 
+struct Shifter {
+    string label;
+    bool down,up;
+};
+std::optional<Shifter> ride_shifter(const HudState& s) {
+    if(!s.can_shift || !s.tuning.assembly) return {};
+    if(s.vehicle==VehicleId::Trail) return Shifter{fmt("M%d",s.gear+1),s.gear>0,s.gear<4};
+    const auto m=resolve_assembly(*s.tuning.assembly);
+    if(!m.chain || m.cogs.size()<2) return {};
+    return Shifter{fmt("%d 齿",m.cog),m.cog!=m.cogs.back(),m.cog!=m.cogs.front()};
+}
+void tachometer(Canvas& c,const HudState& s,float x,float y,float w,float u) {
+    if(s.vehicle!=VehicleId::Trail) return;
+    const float fill=float(clamp((s.rpm-TrailDrive::idle_rpm)/(TrailDrive::redline_rpm-TrailDrive::idle_rpm),0,1));
+    c.box(x,y,w,3*u,hair,u);
+    c.box(x,y,w*fill,3*u,fill>=.94f?warning:ice,u);
+}
 // The map, camera and bell stay directly tappable. In the automatic view
 // the road takes priority over the route title and static setup information.
 void touch_dashboard(Canvas& c,const HudState& s) {
@@ -229,29 +246,27 @@ void touch_dashboard(Canvas& c,const HudState& s) {
     const float w=f.wide?164*u:bell-gap-x;
     const float left=x+11*u,right=x+w-11*u;
     c.box(x,pad,w,row,surface,10*u);
-    const float energy=std::clamp(float(s.energy01),0.f,1.f);
+    const float energy=s.boost_available?std::clamp(float(s.energy01),0.f,1.f):0.f;
     const bool minimal=s.detail==1;
     const bool gear=moto && !minimal;
     const float dial=right-left-36*u;
     c.text(left,pad+30*u,31*u,fmt(minimal?"%.0f":"%.1f",std::abs(s.speed_kmh)),white,Face::Sport,0,dial);
     c.text(right,pad+(gear?15:28)*u,(gear?11:13)*u,"km/h",dim,Face::Bold,1,34*u);
-    if(gear) c.text(right,pad+30*u,14*u,fmt("%d 挡",s.gear+1),white,Face::Bold,1,34*u);
+    if(gear) c.text(right,pad+30*u,14*u,s.drive_available?fmt("%d 挡",s.gear+1):"滑行",white,Face::Bold,1,34*u);
     c.box(left,pad+35*u,right-left,3*u,hair,u*1.5f);
     c.box(left,pad+35*u,(right-left)*energy,3*u,s.boost_locked?warning:s.sprinting?accent:ice,u*1.5f);
     c.hit(Action::Detail,0,x,pad,w,row);
-    if(s.can_shift && s.tuning.assembly) {
-        const auto m=resolve_assembly(*s.tuning.assembly);
-        if(m.chain && m.cogs.size()>1) {
-            const float y=f.tools_y;
-            const float a=pad+row+gap;
-            c.box(a,y,153*u,row,surface,9);
-            c.text(a+76.5f*u,y+27*u,15*u,fmt("%d 齿",m.cog),white,Face::Bold,.5f,56*u);
-            for(int i=0;i<2;++i) {
-                const bool enabled=m.cog!=(i?m.cogs.front():m.cogs.back());
-                const float b=a+i*109*u;
-                c.text(b+22*u,y+29*u,24*u,i?"+":"−",enabled?ice:dim,Face::Bold,.5f);
-                if(enabled)c.hit(Action::ShiftCog,i+1,b,y,row,row);
-            }
+    if(const auto shift=ride_shifter(s)) {
+        const float y=f.tools_y;
+        const float a=pad+row+gap;
+        c.box(a,y,153*u,row,surface,9);
+        tachometer(c,s,a+51*u,y+row-8*u,51*u,u);
+        c.text(a+76.5f*u,y+27*u,15*u,shift->label,white,Face::Bold,.5f,56*u);
+        for(int i=0;i<2;++i) {
+            const bool enabled=i?shift->up:shift->down;
+            const float b=a+i*109*u;
+            c.text(b+22*u,y+29*u,24*u,i?"+":"−",enabled?ice:dim,Face::Bold,.5f);
+            if(enabled)c.hit(Action::ShiftCog,i+1,b,y,row,row);
         }
     }
 }
@@ -321,6 +336,38 @@ void touch_timer(Canvas& c,const HudState& s) {
     }
 }
 
+void performance_hud(Canvas& c,const HudState& s) {
+    const bool dev=s.graphics.developer;
+    if(!dev && !s.graphics.show_fps) return;
+    const TouchDashboard f(c,s);
+    const RideFrame ride(c,s);
+    const bool touch=TouchDashboard::shown(s);
+    const float x=touch?f.pad:ride.pad;
+    const float w=dev?std::min(256.f,c.w-2*x):78.f;
+    float y=ride.pad+52;
+    if(touch) {
+        const bool spare=!s.can_shift && !s.navigation && !s.event &&
+            s.trial_phase==TrialPhase::FreeRide && s.practice_phase==PracticePhase::Off;
+        if(!dev && spare) {
+            const float left=f.pad+f.row+f.gap;
+            c.box(left,f.tools_y,w,27,ink,7);
+            c.text(left+w/2,f.tools_y+19,14,fmt("%d FPS",s.frame_rate),ice,Face::Bold,.5f);
+            return;
+        }
+        y=f.wide?f.pad+f.map_size+f.gap:f.notice_y;
+        if(!f.wide && (s.first_ride || !s.toast_text.empty() || !s.story_hint.empty() ||
+                       !s.venue_prompt.empty() || s.navigation || s.event)) y+=50;
+    } else if(ride.top) y=ride.dial_y+192;
+    c.box(x,y,w,dev?84:27,{.018f,.04f,.057f,.84f},7);
+    c.text(x+10,y+19,14,fmt("%d FPS",s.frame_rate),ice,Face::Bold);
+    if(!dev) return;
+    c.text(x+w-10,y+19,13,fmt("%.1f ms   %d MiB",s.frame_ms,s.resident_mib),white,Face::Bold,1,w-87);
+    c.text(x+10,y+39,13,fmt("%s   %d × %d   %d%%",graphics_labels[int(s.actual_graphics.quality)],
+           s.world_width,s.world_height,s.actual_graphics.scale),white,Face::Body,0,w-20);
+    c.text(x+10,y+57,12,fmt("主场景   %d 次绘制   %.1fk 三角形",s.main_draws,s.main_triangles/1000.),white,Face::Body,0,w-20);
+    c.text(x+10,y+75,12,s.gpu_label,dim,Face::Body,0,w-20);
+}
+
 void instruments(Canvas& c, const HudState& s) {
     if(s.touch_ui) touch_controls(c,s,s.vehicle==VehicleId::Trail);
     if(TouchDashboard::shown(s)) {
@@ -347,7 +394,7 @@ void instruments(Canvas& c, const HudState& s) {
         c.stroke(x,y+meter-33,x+5,y+meter-43,5,i==2?accent:blend_tint(dial_top,accent,.28f+i*.24f));
     }
     c.text(right,y+meter-11,15,"km/h",dim,Face::Bold,1);
-    const float amount=std::clamp(float(s.energy01),0.f,1.f);
+    const float amount=s.boost_available?std::clamp(float(s.energy01),0.f,1.f):0.f;
     const Color energy=s.boost_locked?warning:s.sprinting?accent:ice;
     c.box(left,y+meter,right-left,5,hair,2.5f);
     c.box(left,y+meter,(right-left)*amount,5,energy,2.5f);
@@ -355,7 +402,7 @@ void instruments(Canvas& c, const HudState& s) {
     if(s.detail!=1) {
         const float line=y+meter+row+5;
         const float half=(right-left)*.5f;
-        const string status=moto?fmt("%d 挡  %.0f rpm",s.gear+1,s.rpm):fmt("耐力 %.0f%%",amount*100);
+        const string status=moto?(s.drive_available?fmt("%d 挡  %.0f rpm",s.gear+1,s.rpm):"无动力滑行"):fmt("耐力 %.0f%%",amount*100);
         c.text(left,line,15,status,white,Face::Bold,0,half+3);
         c.text(right,line,14,s.boost_locked?"冷却":s.skill_active?s.skill_label:fmt("坡度 %+.1f%%",100*s.grade),
                s.boost_locked?warning:ice,Face::Bold,1,half-6);
@@ -371,22 +418,20 @@ void instruments(Canvas& c, const HudState& s) {
         }
     }
     c.hit(Action::Detail,0,pad,y,w,h);
-    if(s.can_shift && s.tuning.assembly) {
-        const auto m=resolve_assembly(*s.tuning.assembly);
-        if(m.chain && m.cogs.size()>1) {
-            // Keep the shifter opposite the taller input (the stick or the two-pedal stack).
-            const bool flip=short_view && s.touch_ui && !s.navigation && !s.event &&
-                            (s.touch_swapped!=s.touch_joystick);
-            const float x=flip?c.w-pad-w:pad;
-            const float yy=flip?f.dial_y+std::max(size,h)+5:f.top?y+h+5:y-51;
-            const float key=(w-68)/2;
-            dial_panel(c,x,yy,w,46,9);
-            c.text(x+w*.5f,yy+29,15,fmt("%d 齿",m.cog),ice,Face::Bold,.5f,62);
-            for(int i=0;i<2;++i) {
-                const bool enabled=m.cog!=(i?m.cogs.front():m.cogs.back());
-                garage_ui::button(c,i+1,i?x+w-key:x,yy,key,46,i?"加挡":"减挡",
-                    enabled?garage_ui::selected:ink,enabled?Action::ShiftCog:Action::None);
-            }
+    if(const auto shift=ride_shifter(s)) {
+        // Keep the shifter opposite the taller input (the stick or the two-pedal stack).
+        const bool flip=short_view && s.touch_ui && !s.navigation && !s.event &&
+                        (s.touch_swapped!=s.touch_joystick);
+        const float x=flip?c.w-pad-w:pad;
+        const float yy=flip?f.dial_y+std::max(size,h)+5:f.top?y+h+5:y-51;
+        const float key=(w-68)/2;
+        dial_panel(c,x,yy,w,46,9);
+        tachometer(c,s,x+w*.5f-25,yy+36,50,1);
+        c.text(x+w*.5f,yy+29,15,shift->label,ice,Face::Bold,.5f,62);
+        for(int i=0;i<2;++i) {
+            const bool enabled=i?shift->up:shift->down;
+            garage_ui::button(c,i+1,i?x+w-key:x,yy,key,46,i?"加挡":"减挡",
+                enabled?garage_ui::selected:ink,enabled?Action::ShiftCog:Action::None);
         }
     }
 

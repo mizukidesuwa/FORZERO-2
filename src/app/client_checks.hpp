@@ -9,8 +9,8 @@ namespace forzero {
 enum class ClientCheck {
     None, Collision, Street, ThreeMaps, EightMaps, TimeTrial, Practice, Trail, Framing, Ride,
     Route, TrafficStop, Hazard, Controller, Pin, Courses, Designed, Story, Phone, Arcade, Storage,
-    Scenery, Environment, Assembly, BikeLab, TrailLab, Style, Skin, Playback, Host, Guest, Budget,
-    Events, Chase, Team, Bus, Delivery, Workshop, Reopen,
+    Scenery, Environment, Assembly, TrailAssembly, BikeLab, TrailLab, Style, Skin, Playback, Host, Guest, Budget,
+    Events, Chase, Team, Bus, Delivery, Workshop, Reopen, PerfRide, PerfMaps,
 };
 
 // A launch has one driver. Some UI checks need a writable, isolated profile.
@@ -44,6 +44,7 @@ struct CheckSession {
     int init_w,init_h,ride_frames,loops;
 
     int run(ClientCheck check) const;
+    void check_device_uploads() const;
 private:
     int three_maps() const;
     int eight_maps() const;

@@ -1,10 +1,12 @@
 #include "app/client_checks.hpp"
+#include "app/map_switch.hpp"
 #include "core/json.hpp"
 #include "platform/audio_engine.hpp"
 #include "platform/memory_stats.hpp"
 #include "race/player_profile.hpp"
 #include "race/practice_session.hpp"
 #include "render/ride_transform.hpp"
+#include "render/ride_font.hpp"
 #include "render/trail_pose.hpp"
 #include "sim/input.hpp"
 #include "sim/rider.hpp"
@@ -124,6 +126,27 @@ int run_external_collision_verify(
               << " minDist=" << min_dist << "m"
               << " penetrated=false\n";
     return 0;
+}
+
+void CheckSession::check_device_uploads() const {
+    RideCamera camera;
+    Rider rider;
+    spawn_rider_on_map(rider,camera,params,*active_world,"",BikeParts{});
+    int w=init_w,h=init_h;
+    SDL_GetWindowSizeInPixels(window,&w,&h);
+    const auto& cam=camera.update_third_person(rider,*active_world,double(w)/std::max(h,1),1./60.);
+    HudState state;
+    state.toast_text="计时起点";
+    const auto hud=build_game_hud(state,w,h);
+    const std::vector<RouteGate> gates{{rider.position,{0,0,1},{1,0,0}}};
+    auto draw=[&] {
+        return renderer.render_frame(cam,rider,WeatherKind::Day,0.,nullptr,"",GpuProfileMode::Off,
+                                     nullptr,&gates,0,true,&hud);
+    };
+    const auto first=draw(),again=draw();
+    if(!first.rendered || !again.rendered || first.font_bytes!=FontSheet::side*FontSheet::side ||
+       !first.gate_bytes || again.font_bytes || again.gate_bytes || !again.gates_reused)
+        throw std::runtime_error("HUD or route gate cache did not follow device lifetime");
 }
 
 int CheckSession::three_maps() const {
@@ -282,9 +305,10 @@ int CheckSession::three_maps() const {
 
     {
         const fs::path tmp_dir = fs::path(save_dir)/"tmp-corrupt";
-        const std::string bad_mesh = (tmp_dir / "bad.fzmesh").string();
+        const auto dam=select_start_map(catalog,"tai-tam-tuk","","","");
+        const std::string bad_mesh = (tmp_dir / ("bad"+fs::path(dam.mesh_path).extension().string())).string();
         const std::string bad_world = (tmp_dir / "bad.fzwq").string();
-        write_corrupted_copy("assets/maps/tai-tam-tuk/scene.fzmesh", bad_mesh, false);
+        write_corrupted_copy(dam.mesh_path, bad_mesh, false);
         write_corrupted_copy("assets/maps/tai-tam-tuk/world.fzwq", bad_world, true);
 
         auto try_bad = [&](const MapDescriptor& bad_desc, const char* label) {
@@ -299,7 +323,7 @@ int CheckSession::three_maps() const {
             std::cout << "[PASS] Recovery #2 (" << label << "): caught \"" << loader.error() << "\"\n";
         };
         try_bad({"tai-tam-tuk", "bad", bad_mesh, "assets/maps/tai-tam-tuk/world.fzwq"}, "bad-fzmesh-crc");
-        try_bad({"tai-tam-tuk", "bad", "assets/maps/tai-tam-tuk/scene.fzmesh", bad_world}, "truncated-fzwq");
+        try_bad({"tai-tam-tuk", "bad", dam.mesh_path, bad_world}, "truncated-fzwq");
 
         std::error_code ec;
         fs::remove(bad_mesh,ec);
@@ -341,6 +365,73 @@ int CheckSession::three_maps() const {
         std::cout << "[PASS] Recovery #3b: Retry upload into London succeeded cleanly\n";
     }
 
+    {
+        // Exercise the client path before and after all copies are submitted.
+        MapAsyncLoader loader;
+        const auto start=[&](const char* id,bool fail=false) {
+            loader.start(*find_map_desc(catalog,id),params.flyover_clearance,
+                         std::make_unique<RideMapSwitch>(renderer,false,true,fail));
+        };
+        const auto wait=[&] {
+            const auto end=Clock::now()+std::chrono::seconds(20);
+            while(loader.advance()==AsyncLoadState::Loading && Clock::now()<end)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            return loader.state();
+        };
+        const auto old=renderer.gpu_static_mesh_bytes();
+        struct Partial final : MapPreparation {
+            RideMapSwitch step;
+            bool& submitted;
+            Partial(GpuRenderer& renderer,bool& submitted):step(renderer,false,true),submitted(submitted) {}
+            void prepare(LoadedMapBundle& map,const std::atomic_bool& cancel) override {
+                step.prepare(map,cancel);
+            }
+            bool advance(LoadedMapBundle& map) override {
+                const bool complete=step.advance(map);
+                submitted=true;
+                return complete;
+            }
+        };
+        bool submitted=false;
+        loader.start(*find_map_desc(catalog,"yuehai"),params.flyover_clearance,
+                     std::make_unique<Partial>(renderer,submitted));
+        const auto end=Clock::now()+std::chrono::seconds(20);
+        while(!submitted && loader.advance()==AsyncLoadState::Loading && Clock::now()<end)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if(!submitted || loader.state()!=AsyncLoadState::Loading)
+            throw std::runtime_error("Missing in-flight upload: "+loader.error());
+        loader.cancel_and_wait();
+        if(loader.state()!=AsyncLoadState::Cancelled || loader.take_ready() ||
+           renderer.gpu_static_mesh_bytes()!=old || active_world->campus()!="bloomsbury")
+            throw std::runtime_error("In-flight upload was published");
+        ride_segment("10-in-flight-cancel",20,"",0.,0.,0.,0.,0.);
+        start("yuehai",true);
+        if(wait()!=AsyncLoadState::Failed || loader.error().find("Injected GPU upload failure")==std::string::npos ||
+           loader.take_ready() || renderer.gpu_static_mesh_bytes()!=old)
+            throw std::runtime_error("Partial upload published: "+loader.error());
+        start("yuehai");
+        if(wait()!=AsyncLoadState::Ready || renderer.gpu_static_mesh_bytes()!=old)
+            throw std::runtime_error("Upload touched active scene: "+loader.error());
+        loader.cancel_and_wait();
+        if(loader.state()!=AsyncLoadState::Cancelled || loader.take_ready() || active_world->campus()!="bloomsbury")
+            throw std::runtime_error("Cancelled upload still visible");
+        ride_segment("10-staged-rollback",20,"",0.,0.,0.,0.,0.);
+        start("whut");
+        start("yuehai");
+        if(wait()!=AsyncLoadState::Ready) throw std::runtime_error("Staged retry failed: "+loader.error());
+        auto bundle=loader.take_ready();
+        if(!bundle || bundle->world->campus()!="yuehai" || !bundle->preparation)
+            throw std::runtime_error("Stale map generation won");
+        auto& next=dynamic_cast<RideMapSwitch&>(*bundle->preparation);
+        next.install(*bundle);
+        loader.retire_sources(*bundle);
+        active_world=std::move(bundle->world);
+        spawn_rider_on_map(rider,camera,params,*active_world,"",stock_parts);
+        if(!next.stats.geometry_bytes || next.stats.old_bytes!=old)
+            throw std::runtime_error("Missing staged resources");
+        ride_segment("11-worker-retry",45,"",bundle->read_ms,bundle->decode_ms,next.upload_ms,0.,0.);
+        std::cout<<"[PASS] Recovery #4: staged upload failure, in-flight and ready cancel, supersession and retry\n";
+    }
     std::cout << "=== THREE-MAP VERIFICATION PASSED ===\n";
     return 0;
 }

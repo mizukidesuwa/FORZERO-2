@@ -53,12 +53,14 @@ struct BudgetLaunch {
     std::optional<DrivingTuning> tuning{};
 };
 
+struct BudgetComparison { BikeParts parts; DrivingTuning tuning; };
+
 class BudgetChallenges {
 public:
     void load(const std::string& save_root);
     JourneyPage page(const BudgetContext& ctx) const;
     std::optional<BudgetLaunch> select(const std::string& id, const BudgetContext& ctx);
-    std::optional<BikeParts> comparison(const BudgetContext& ctx) const;
+    std::optional<BudgetComparison> comparison(const BudgetContext& ctx) const;
     bool active() const { return !attempt_id_.empty(); }
     std::string finish(const RunRecord& run);
     // Restart the same frozen launch after a finish or during a run.

@@ -23,6 +23,7 @@ struct Journey {
     Screen screen=Closed;
     JourneyView view;
     VenueSession venues;
+    bool offer_hidden=false;
     Phone phone;
     StoryWorkshop story;
     ActivityProgress story_progress;
@@ -72,7 +73,10 @@ struct Journey {
         case PlaybackMenu: p=playback.menu(); break;
         case Skins: p=skins.page(); break;
         case Workshop: p=story.page(); break;
-        case Places: p=venues.places(map,rider.position,true,phone.ledger()); break;
+        case Places:
+            p=venues.places(map,rider.position,true,phone.ledger());
+            if (offer_hidden) p.phone.offer={};
+            break;
         case Shop: p=venues.page(minute(),phone.ledger()); break;
         case Challenge:
             p=budget.page(ctx);
@@ -88,11 +92,13 @@ struct Journey {
     void decorate(HudState& s, const MapWorldQuery& world, const Rider& r, const RideEvents& e) {
         if (open()) {
             s.journey=&view;
-            s.handset=screen==Handset || screen==Places;
+            s.handset=screen==Handset || screen==Places ||
+                (screen==Workshop && view.page.phone.app!=HandsetContent::None);
             if (s.handset && phone.active()) {
                 const int minutes=int(phone.minute())%1440;
                 const auto two=[](int n){return (n<10?"0":"")+std::to_string(n);};
                 s.clock_label=two(minutes/60)+":"+two(minutes%60);
+                s.clock_minute=minutes;
             }
             if (screen==Shop && venues.id()=="dila-dx") s.arcade=&venues;
         }

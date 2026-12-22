@@ -1,3 +1,4 @@
+import {bakeContent} from '../bake-content.mjs';
 // The live 6.x builder owns the geometry, colours and grip positions.
 // Store one pack per finish. Duplicate submeshes share an index within a pack.
 import {makeRider,bicycleBars} from '../../../FORZERO-6/src/ride/models.js';
@@ -62,3 +63,4 @@ for (const paint of Object.keys(bicyclePaints)) {
   await output(paint+'.json',JSON.stringify({index,grip:bicycleBars,crc:data.readUInt32LE(136)}));
   console.log(paint,meshes.length,'meshes',data.length,'bytes');
 }
+bakeContent('bake_garage.py', process.argv.includes('--check'));

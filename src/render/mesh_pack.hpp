@@ -5,10 +5,15 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace forzero {
+class ReadOnlyFile;
+
+void compute_mesh_aabb(std::span<const float> vertices,Vec3& lo,Vec3& hi,std::size_t stride);
 
 struct MeshChunk {
     std::uint32_t first_index = 0;
@@ -17,6 +22,16 @@ struct MeshChunk {
     std::uint32_t far_index_count = 0;
     Vec3 aabb_min{0.0, 0.0, 0.0};
     Vec3 aabb_max{0.0, 0.0, 0.0};
+    std::uint32_t base_vertex = 0;
+};
+
+// Immutable GPU payload in the map file. Bike and water meshes still have
+// CPU users, so they keep the ordinary float/index vectors below.
+struct MeshView {
+    std::shared_ptr<const ReadOnlyFile> owner;
+    std::span<const std::uint8_t> vertices,indices,attributes;
+    Vec3 lo{},hi{};
+    bool short_indices=false;
 };
 
 struct SubmeshData {
@@ -30,6 +45,7 @@ struct SubmeshData {
     std::vector<float> vertices;         // 11 floats per vertex: pos3, norm3, col3, uv2
     std::vector<std::uint32_t> indices;
     std::vector<MeshChunk> chunks;       // Optional precomputed spatial chunks
+    MeshView view;
 };
 
 struct MeshPack {
@@ -39,6 +55,8 @@ struct MeshPack {
     float bounds[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // minX, maxX, minZ, maxZ
     std::uint32_t crc32 = 0;
     std::size_t file_bytes = 0;
+    double check_ms = 0, chunks_ms = 0;
+    bool baked = false;
 
     float rear[3] = {0.0f, 0.0f, 0.0f};
     float front[3] = {0.0f, 0.0f, 0.0f};

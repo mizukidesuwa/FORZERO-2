@@ -373,7 +373,7 @@ void trial_result(Canvas& c,const HudState& s) {
         const auto& tip=*s.advice;
         const auto cost=build_cost(run.vehicle,tip.parts,s.budget_class,tip.tuning);
         auto name=part_labels::part_name(run.vehicle,tip.slot,tip.part);
-        if (tip.tuning.assembly && tip.slot==1) {
+        if (tip.tuning.assembly && tip.slot==1 && run.vehicle==VehicleId::Bike) {
             const auto drive=resolve_assembly(*tip.tuning.assembly);
             name=fmt("前 %d 齿、后 %d 齿",drive.ring,drive.cog);
         }

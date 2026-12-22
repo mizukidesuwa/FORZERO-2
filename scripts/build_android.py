@@ -12,6 +12,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 
+from bake_content import build_host
 from prepare_content import prepare as restore_content
 from runtime_content import ROOT, checked, content, digest
 from mobile_tools import ANDROID,SDL,TOOLS,obtain,run,unpack
@@ -66,6 +67,7 @@ def pack(build: Path, ndk: Path, sdl: Path, platform: Path, bt: Path, out: Path,
     run(bt/"aapt2.exe", "link", "-o", apk, "-I", api, "--manifest", manifest, "--version-code", BUILD, "--version-name", VERSION, tmp/"resources.zip")
     llvm = ndk / "toolchains/llvm/prebuilt/windows-x86_64/bin"
     run(llvm/"llvm-strip.exe", "--strip-unneeded", "-o", tmp/"libmain.so", build/"libmain.so")
+    build_host("forzero_scenes", "forzero_paints")
     files = content(build)
     if ABI == "x86_64":
         for name in ("tools/playback/friend.ghost.json","tools/playback/workshop.ghost.json"):
@@ -128,3 +130,9 @@ if __name__=="__main__":
     with TemporaryDirectory(prefix="package-",dir=build) as tmp:
         pack(build,ndk,sdl,TOOLS/"platform-36_r02-zip/android-36",TOOLS/"build-tools_r36_windows-zip/android-16",
              (build/EMULATOR if args.emulator else ROOT/"build/delivery"/APK_NAME),Path(tmp))
+    if args.emulator:
+        from release_retention import record_emulator
+        try:
+            record_emulator(build/EMULATOR)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            print("Skipped emulator cleanup:", error)

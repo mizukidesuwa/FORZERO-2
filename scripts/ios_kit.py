@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
+from bake_content import build_host
 from prepare_content import prepare as restore_content
 from release_version import APPLE
 from runtime_content import ROOT, checked, content, digest
@@ -26,7 +27,10 @@ def transform(build: Path, cross: Path):
         dst=src.with_suffix(".msl")
         if shutil.which("spirv-val"):
             subprocess.run(["spirv-val",src],check=True)
-        subprocess.run([cross,src,"--msl","--msl-ios","--msl-version","20100","--msl-decoration-binding",
+        # The field shader has no sampler. Its Vulkan SSBO is at set 0,
+        # binding 0, but Metal reserves buffer(0) for the field uniform.
+        mapping=[] if filename=="map_field.vert.spv" else ["--msl-decoration-binding"]
+        subprocess.run([cross,src,"--msl","--msl-ios","--msl-version","20100",*mapping,
                         "--output",dst],check=True)
         text=dst.read_text(encoding="utf-8")
         if not re.search(r"\bmain0\(",text):
@@ -36,6 +40,14 @@ def transform(build: Path, cross: Path):
         reflection=subprocess.check_output([cross,src,"--reflect"])
         import json
         data=json.loads(reflection)
+        if data.get("ssbos"):
+            # SDL GPU uses a single Metal buffer namespace. Check both types
+            # by name so a translator slot swap cannot pass unnoticed.
+            blocks=[*data.get("ubos",[]),*data["ssbos"]]
+            for index,block in enumerate(blocks):
+                name=re.escape(block["name"])
+                if not re.search(rf"\b{name}\s*&\s*\w+\s*\[\[buffer\({index}\)\]\]",text):
+                    raise RuntimeError(f"{filename} expected {name} at Metal buffer({index})")
         for key,slot in (("textures","texture"),("textures","sampler"),("ubos","buffer")):
             for obj in data.get(key,[]):
                 if f"[[{slot}({obj['binding']})]]" not in text:
@@ -46,7 +58,7 @@ def transform(build: Path, cross: Path):
 def package(build: Path, cross: Path, sdl: Path):
     if digest(sdl)!=SDL_SHA:
         raise ValueError("Expected the official SDL3-3.4.18.tar.gz release")
-    subprocess.run(["cmake","--build",build,"--target","forzero_shaders"],cwd=ROOT,check=True)
+    build_host("forzero_shaders", "forzero_scenes", "forzero_paints", build=build)
     transform(build,cross)
     plistlib.loads((ROOT/"platform/ios/Info.plist.in").read_bytes())
     files=content(build,metal=True)

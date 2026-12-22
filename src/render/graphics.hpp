@@ -26,6 +26,26 @@ constexpr RenderBudget render_budget(GraphicsMode mode) {
 struct RenderChoice {
     GraphicsMode quality=GraphicsMode::Clear;
     int scale=100;
+    GraphicsDetail custom{};
+    GraphicsDetail details() const {
+        if(quality==GraphicsMode::Custom) return custom;
+        const auto b=render_budget(quality);
+        return {quality,quality,quality,b.ao_step==0?0:b.ao_step==3?1:2,b.full_bloom?2:1,b.volume,true};
+    }
+    RenderBudget budget() const {
+        if(quality!=GraphicsMode::Custom) return render_budget(quality);
+        auto b=render_budget(custom.scenery);
+        const auto shadow=render_budget(custom.shadows), mirror=render_budget(custom.reflections);
+        b.near_shadow=shadow.near_shadow;
+        b.far_shadow=shadow.far_shadow;
+        b.mirror_scale=mirror.mirror_scale;
+        b.mirror_edge=mirror.mirror_edge;
+        b.mirror_interval=mirror.mirror_interval;
+        b.ao_step=custom.ao==0?0:render_budget(custom.ao==1?GraphicsMode::Standard:GraphicsMode::Clear).ao_step;
+        b.full_bloom=custom.bloom==2;
+        b.volume=custom.volume;
+        return b;
+    }
     bool operator==(const RenderChoice&) const = default;
 };
 
@@ -40,7 +60,7 @@ public:
     explicit AutoGraphics(GraphicsSettings settings={}) { configure(settings); }
     void configure(GraphicsSettings settings) {
         settings_=settings;
-        current_={settings.mode==GraphicsMode::Auto?GraphicsMode::Clear:settings.mode,settings.scale};
+        current_={settings.mode==GraphicsMode::Auto?GraphicsMode::Clear:settings.mode,settings.scale,settings.custom};
         slow_=spare_=0;
         cooldown_=1.;
     }

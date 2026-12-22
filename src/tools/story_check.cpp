@@ -27,12 +27,14 @@ string pick(StoryWorkshop& story, const string& id) {
 struct Library {
     fs::path root = fs::temp_directory_path() / ("test-story-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    Library() {
+    string key;
+    Library(string name="morning-ride!V2_1",const string& source={}) : key(std::move(name)) {
         fs::create_directories(root / "stories");
-        fs::copy_file("tools/story/example.json", root / "stories/example.json");
+        if (!source.empty()) std::ofstream(root / "stories/example.json",std::ios::binary)<<source;
+        else fs::copy_file("tools/story/example.json", root / "stories/example.json");
     }
     string journal(bool trial) const {
-        return (root / "stories/progress" / (trial ? "morning-ride!V2_1!trial.json" : "morning-ride!V2_1!play.json")).string();
+        return (root / "stories/progress" / (key+(trial ? "!trial.json" : "!play.json"))).string();
     }
     JsonValue progress(bool trial = false) const { return parse_json_file(journal(trial)); }
     void open(StoryWorkshop& story, bool trial = false) const {
@@ -184,9 +186,192 @@ void attempt_rewards() {
     lib.open(run,true);
     check(to_json_string(saved) == to_json_string(lib.progress(true)), "reopened attempt receipt");
 }
+void playable_sample() {
+    std::ifstream file("tools/story/letters.json",std::ios::binary);
+    if (!file) throw std::runtime_error("Missing letters sample");
+    const string source(std::istreambuf_iterator<char>(file),{});
+    Library lib("lake-letters!1",source);
+    StoryWorkshop run;
+    lib.open(run);
+    check(!offered(run,"choice:lake") && offered(run,"choice:solo"),"early meeting");
+    run.step(3,{},0);
+    pick(run,"inbox");
+    pick(run,"mail:invite");
+    pick(run,"reply:join");
+    pick(run,"choice:lake");
+    pick(run,"next");
+    check(lib.progress().at("node").as_string()=="end","meeting ending");
+    lib.open(run,true);
+    run.step(13,{},0);
+    check(!offered(run,"choice:lake"),"expired invitation");
+    pick(run,"choice:solo");
+    check(lib.progress(true).at("node").as_string()=="end","solo ending");
+}
+
+void independent_story() {
+    constexpr auto source=R"({
+      "format":"forzero-story","schemaVersion":2,"id":"letters","version":"1",
+      "requires":["messages"],"contacts":[{"id":"a","name":"Ada"}],
+      "conversations":[{"id":"group","contact":"a","title":"Team"}],
+      "chapters":[{"id":"day","entry":"intro","nodes":[
+        {"id":"intro","type":"dialogue","text":"Ride","next":"pick","setFacts":{"route":"lake"},
+         "notifications":[
+          {"id":"ask","conversation":"group","text":"Go?","afterSeconds":3,"expiresAfter":4,
+           "when":{"weather":"dry"},"options":[
+            {"optionId":"yes","text":"Go","stay":true,"setFacts":{"plan":"go"}},
+            {"optionId":"no","text":"Pass","stay":true,"when":{"route":"hill"}}]},
+          {"id":"forecast","conversation":"group","text":"Sunny","afterSeconds":2,
+           "when":{"route":"lake"},"setFacts":{"weather":"dry"}},
+          {"id":"skip","conversation":"group","text":"Rain","afterSeconds":3,"when":{"weather":"wet"}},
+          {"id":"second","conversation":"group","text":"Meet?","afterSeconds":4,
+           "options":[{"optionId":"yes","text":"OK","stay":true,"setFacts":{"meeting":"yes"}}]},
+          {"id":"later","conversation":"group","text":"Wait","afterSeconds":20}]},
+        {"id":"pick","type":"choice","options":[
+          {"optionId":"ride","text":"Ride","when":{"plan":"go"},"setFacts":{"plan":"done"},"next":"end"},
+          {"optionId":"leave","text":"Leave","next":"end"}]},
+        {"id":"end","type":"end"}]}]})";
+    Library lib("letters!1",source);
+    StoryWorkshop run;
+    lib.open(run);
+    check(!run.unread() && !offered(run,"inbox"),"premature delivery");
+    pick(run,"next");
+    run.step(1,{},0);
+    run.pause();
+    lib.open(run);
+    check(lib.progress().at("waiting").as_array().size()==5,"queue lost on reload");
+    run.step(2,{},0);
+    check(run.unread()==2 && !offered(run,"choice:ride"),"ordered delivery and condition");
+    run.choose("choice:ride");
+    pick(run,"inbox");
+    check(!offered(run,"mail:skip"),"skipped mail");
+    pick(run,"mail:ask");
+    check(!offered(run,"reply:no"),"conditional reply");
+    run.choose("reply:no");
+    pick(run,"reply:ask:yes");
+    check(offered(run,"choice:ride") && !run.unread(),"stay did not unlock option");
+    run.pause();
+    lib.open(run);
+    pick(run,"inbox");
+    pick(run,"mail:ask");
+    check(!offered(run,"reply:ask:yes") && run.page().body.find("你回复了")!=string::npos,"answered twice");
+    run.choose("reply:ask:yes");
+    check(run.back() && run.back(),"return to choice");
+    pick(run,"choice:ride");
+    run.step(30,{},0);
+    run.pause();
+    const auto saved=lib.progress();
+    check(saved.at("node").as_string()=="end" && saved.at("waiting").as_array().empty() &&
+          saved.at("mail").as_array().size()==2 && saved.at("facts").at("plan").as_string()=="done",
+          "late delivery after chapter end");
+    lib.open(run,true);
+    run.step(7,{},0);
+    pick(run,"inbox");
+    pick(run,"mail:ask");
+    check(!offered(run,"reply:ask:yes") && !lib.progress(true).at("facts").has("plan"),"exclusive timeout or trial leak");
+    check(run.back(),"back to inbox");
+    pick(run,"mail:second");
+    run.choose("reply:ask:yes");
+    check(offered(run,"reply:second:yes") && !lib.progress(true).at("facts").has("meeting"),"stale reply crossed threads");
+    run.pause();
+
+    // Invalid state and duplicate delivered events must never replace a journal.
+    for (int mode:{0,1,2}) {
+        auto corrupt=saved;
+        if (mode==0) {
+            auto mail=saved.at("mail");
+            mail.arr_val.push_back(saved.at("mail").arr_val.front());
+            corrupt.set("mail",mail);
+        } else corrupt.set("facts",parse_json(mode==1?R"({"plan":false})":R"({"plan":"invented"})"));
+        std::ofstream(lib.journal(false),std::ios::binary)<<to_json_string(corrupt);
+        run.browse(lib.root.string());
+        pick(run,"file:0");
+        pick(run,"play");
+        check(!run.playing() && to_json_string(lib.progress())==to_json_string(corrupt),"bad journal overwritten");
+    }
+
+    for (auto [from,to]:std::initializer_list<std::pair<string,string>>{
+            {"\"afterSeconds\":3","\"afterSeconds\":-1"},{"\"afterSeconds\":3","\"afterSeconds\":0.5"},
+            {"\"afterSeconds\":3","\"afterSeconds\":86401"},{"\"stay\":true","\"stay\":1"},
+            {"\"stay\":true","\"stay\":true,\"next\":\"end\""},{"\"route\":\"lake\"","\"Route\":\"lake\""},
+            {"\"weather\":\"dry\"","\"weather\":false"},{"\"plan\":\"go\"","\"plan\":\"go\",\"plan\":\"no\""}}) {
+        string invalid=source;
+        invalid.replace(invalid.find(from),from.size(),to);
+        std::ofstream(lib.root/"stories/example.json",std::ios::binary)<<invalid;
+        run.browse(lib.root.string());
+        pick(run,"file:0");
+        check(!offered(run,"play"),"accepted invalid field "+to);
+    }
+}
+
+void legacy_journal() {
+    Library lib("old!1",R"({
+      "format":"forzero-story","schemaVersion":2,"id":"old","version":"1",
+      "requires":["messages"],"contacts":[{"id":"a","name":"Ada"}],
+      "conversations":[{"id":"group","contact":"a","title":"Team"}],
+      "chapters":[{"id":"day","entry":"intro","nodes":[
+       {"id":"intro","type":"dialogue","presentation":"phone","conversation":"group","text":"Ride","next":"end",
+        "notifications":[{"id":"invite","conversation":"group","text":"Go?","expiresAfter":5,
+          "options":[{"optionId":"join","text":"OK","next":"end"}]}]},
+       {"id":"end","type":"end"}]}]})");
+    fs::create_directories(lib.root/"stories/progress");
+    StoryWorkshop run;
+    for (bool trial:{true,false}) {
+        std::ofstream(lib.journal(trial),std::ios::binary)
+            << R"({"key":"old!1!)" << (trial?"trial":"play") << R"(","chapter":"day","node":"intro",
+              "choices":{},"receipts":{},"clock":4,
+              "mail":[{"id":"invite","chapter":"day","status":"pending","until":5},
+                      {"id":"node:intro","chapter":"day","status":"pending","read":true}]})";
+        lib.open(run,trial);
+        check(run.unread()==1 && offered(run,"next"),"legacy phone journal");
+        pick(run,"inbox");
+        pick(run,"mail:invite");
+        check(offered(run,"reply:join"),"lost legacy invitation");
+        if (trial) {
+            run.step(1,{},0);
+            check(!offered(run,"reply:join"),"lost legacy deadline");
+        } else {
+            pick(run,"reply:join");
+            check(lib.progress().at("node").as_string()=="end","legacy reply did not advance");
+        }
+        run.pause();
+    }
+}
+
+void activity_reply() {
+    Library lib;
+    const auto path=lib.root/"stories/example.json";
+    std::ifstream input(path,std::ios::binary);
+    string source(std::istreambuf_iterator<char>(input),{});
+    input.close();
+    auto insert=[&](string token,string value){source.insert(source.find(token)+token.size(),value);};
+    insert("\"options\":[",R"({"optionId":"join","text":"OK","stay":true,"setFacts":{"team":"club"}},)");
+    insert("\"branches\":[",R"({"status":"completed","when":{"team":"club"},"setFacts":{"finish":"club"},"next":"order"},)");
+    std::ofstream(path,std::ios::binary)<<source;
+    StoryWorkshop run;
+    lib.open(run);
+    to_visit(run);
+    pick(run,"inbox");
+    pick(run,"mail:invite");
+    check(!offered(run,"reply:pass"),"redirect during activity");
+    run.choose("reply:pass");
+    pick(run,"reply:join");
+    check(run.task()=="visit" && offered(run,"ride"),"stay interrupted visit");
+    auto target=run.target();
+    check(target && run.step(.65,*target,0),"visit after reply");
+    start(run,"time-trial");
+    check(run.settle("completed",60001) && lib.progress().at("facts").at("finish").as_string()=="club",
+          "conditional result branch");
+    start(run,"courier");
+}
 } // namespace
 
-int main() try {
+int main(int argc,char** argv) try {
+    independent_story();
+    legacy_journal();
+    std::cout<<"Standalone story queue, conditions, replies, expiry, validation and journal isolation passed\n";
+    if (argc==2 && std::string_view(argv[1])=="--standalone") return 0;
+    if (fs::exists("tools/story/letters.json")) playable_sample();
+    activity_reply();
     journey();
     alternatives();
     attempt_rewards();

@@ -11,6 +11,7 @@ import subprocess
 import time
 
 from release_version import EMULATOR
+from capture_retention import rotate
 from runtime_content import ROOT
 
 PACKAGE = "org.forzero.ride"
@@ -138,3 +139,4 @@ if __name__=="__main__":
     if options.friends:
         cli=["--verify-guest","--map=whut"]
     device.run(cli or ["--verify-environment","--sky=showers","--time=20:00"],options.friends,options.timeout)
+    rotate(device.report)

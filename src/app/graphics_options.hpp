@@ -23,7 +23,7 @@ public:
         };
         if(arg.starts_with("--quality=")) {
             auto it=std::find(graphics_names.begin(),graphics_names.end(),arg.substr(10));
-            if(it==graphics_names.end()) throw std::runtime_error("Use --quality=auto|economy|standard|clear|ultra");
+            if(it==graphics_names.end()) throw std::runtime_error("Use --quality=auto|economy|standard|clear|ultra|custom");
             tier_=int(it-graphics_names.begin());
         } else if(arg.starts_with("--render-scale=")) {
             scale_=number(arg.substr(15));
@@ -42,8 +42,23 @@ public:
     }
 };
 
-inline void adjust_graphics(GraphicsSettings& s,UiAction action,int direction) {
+inline void adjust_graphics(GraphicsSettings& s,UiAction action,int direction,const RenderChoice& current) {
+    auto cycle=[direction](GraphicsMode m) { return GraphicsMode(1+(int(m)-1+direction+4)%4); };
+    auto& d=s.custom;
+    // The first edit freezes the actual auto-selected settings, including its current scale.
+    if(action>=UiAction::Fxaa && action<=UiAction::Scenery && s.mode!=GraphicsMode::Custom) {
+        d=current.details();
+        s.scale=current.scale;
+        s.mode=GraphicsMode::Custom;
+    }
     switch(action) {
+    case UiAction::Fxaa: d.fxaa=!d.fxaa; break;
+    case UiAction::Shadows: d.shadows=cycle(d.shadows); break;
+    case UiAction::Reflections: d.reflections=cycle(d.reflections); break;
+    case UiAction::Scenery: d.scenery=cycle(d.scenery); break;
+    case UiAction::Occlusion: d.ao=(d.ao+direction+3)%3; break;
+    case UiAction::VolumeLight: d.volume=!d.volume; break;
+    case UiAction::Bloom: d.bloom=(d.bloom+direction+3)%3; break;
     case UiAction::Quality:
         s.mode=GraphicsMode((int(s.mode)+direction+int(graphics_names.size()))%int(graphics_names.size()));
         break;

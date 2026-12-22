@@ -82,6 +82,20 @@ void add_id(Ids& ids, const J& row, string_view key = "id") {
     require(valid_id(id) && ids.insert(id).second, "标识无效或重复 " + id);
 }
 
+} // namespace
+
+career::Facts story_facts(const JsonValue& row, std::string_view field) {
+    career::Facts facts;
+    if (const auto* obj = row.find(field)) {
+        for (const auto& [key, value] : obj->as_object()) {
+            require(valid_id(key) && value.is_string() && nonempty(value.str_val) &&
+                    facts.emplace(key, value.str_val).second, "状态键或值无效 " + key);
+        }
+    }
+    return facts;
+}
+
+namespace {
 class StoryValidator {
     bool modern = false;
     Ids apps, people, threads, schedule, mail, nodes;
@@ -120,13 +134,32 @@ class StoryValidator {
         require(nodes.contains(id), "找不到本章节点 " + id);
     }
 
+    enum class Site { Other, Node, Notification, Reply, Choice, Branch };
+    void rules(const J& row, Site site) const {
+        Ids seen;
+        for (const auto& [key, value] : row.as_object()) {
+            if (key != "when" && key != "setFacts" && key != "afterSeconds" && key != "stay") continue;
+            require(modern && site != Site::Other && seen.insert(key).second, "字段位置、版本或数量无效 " + key);
+            if (key == "afterSeconds") {
+                const double delay = value.is_number() ? value.as_number() : -1;
+                require(site == Site::Notification && delay >= 0 && delay <= 86400 && std::floor(delay) == delay, "通知延时无效");
+            } else if (key == "stay") {
+                require(site == Site::Reply && value.is_bool() && value.bool_val != row.has("next"), "原地回复与后继冲突");
+            } else {
+                require((key != "when" || site != Site::Node) && value.is_object() &&
+                        !story_facts(row,key).empty(), "条件或状态无效 " + key);
+            }
+        }
+    }
+
     void options(const J& row, bool replies) const {
         Ids seen;
         for (const auto& opt : rows(row, "options", 12, true)) {
             add_id(seen, opt, "optionId");
             require(nonempty(field(opt, "text")) && (!replies || !opt.has("decline") || opt.at("decline").is_bool()),
                     "回复或选项无效");
-            next(opt);
+            rules(opt, replies ? Site::Reply : Site::Choice);
+            if (!opt.bool_or("stay",false)) next(opt);
         }
     }
 
@@ -147,6 +180,7 @@ class StoryValidator {
         if (node.has("notifications")) need("messages");
         for (const auto& message : rows(node, "notifications", 96)) {
             add_id(mail, message);
+            rules(message, Site::Notification);
             double expiry = message.number_or("expiresAfter", message.has("expiresAfter") ? 0 : 1);
             require(type != "end" && threads.contains(field(message, "conversation")) &&
                     nonempty(field(message, "text")) && mail.size() <= 96 &&
@@ -181,6 +215,7 @@ class StoryValidator {
         }
         next(node, "fallback");
         for (const auto& branch : rows(node, "branches", 16, true)) {
+            rules(branch, Site::Branch);
             auto status = field(branch, "status"), fact = field(branch, "fact");
             require(status == "completed" || status == "failed" || status == "cancelled", "结果状态无效");
             bool limit = branch.has("atMost"), equals = branch.has("equals");
@@ -195,6 +230,7 @@ class StoryValidator {
 
     void check_node(const J& node, const Ids& later) {
         auto type = field(node, "type");
+        rules(node, Site::Node);
         presentation(node, type);
         if (type == "dialogue") {
             require(nonempty(field(node, "text")) && (!node.has("speaker") || nonempty(field(node, "speaker"))),
@@ -220,6 +256,7 @@ public:
     void validate(const J& story) {
         const auto version = story.number_or("schemaVersion", 0);
         modern = version == 2;
+        rules(story, Site::Other);
         require((modern || version == 1) && valid_id(field(story, "id")) && valid_id(field(story, "version"), true) &&
                 ((!modern && !story.has("format")) || field(story, "format") == "forzero-story"), "剧情格式或版本无效");
         if (!modern)
@@ -248,6 +285,7 @@ public:
         Ids later, all;
         for (const auto& chapter : chapters) add_id(later, chapter);
         for (const auto& chapter : chapters) {
+            rules(chapter, Site::Other);
             auto chapter_id = field(chapter, "id");
             later.erase(chapter_id);
             nodes.clear();

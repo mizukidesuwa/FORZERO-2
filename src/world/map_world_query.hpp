@@ -1,15 +1,16 @@
 #pragma once
 
 #include "core/math.hpp"
+#include "world/cell_index.hpp"
 #include "sim/params.hpp"
 #include "sim/world_query.hpp"
 
 #include <atomic>
 #include <cstdint>
+#include <iosfwd>
 #include <limits>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace forzero {
@@ -62,6 +63,7 @@ public:
 
     std::size_t file_bytes() const { return file_bytes_; }
     std::uint32_t crc32() const { return crc32_; }
+    bool binary() const { return binary_; }
 
     bool rival_paved(double x, double z, double margin) const { return is_paved(x,z,-margin); }
 private:
@@ -207,6 +209,7 @@ private:
     std::uint32_t flags_ = 0;          // bit0 = default_paved_outside_grass
     std::size_t file_bytes_ = 0;
     std::uint32_t crc32_ = 0;
+    bool binary_ = false;
 
     std::vector<MapSpawnPoint> spawns_;
 
@@ -224,29 +227,29 @@ private:
     std::vector<double> heights_;
 
     std::vector<RoadSegment> road_segments_;
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> road_grid_;
+    CellIndex road_grid_;
 
     std::vector<Box2D> water_;
     std::vector<PolyRing> water_polys_;
     std::vector<PolyRing> water_islands_;
     std::vector<PolyRing> grass_polys_;
     std::vector<PavedTri> paved_tris_;
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> paved_tri_grid_;
+    CellIndex paved_tri_grid_;
 
     std::vector<Box2D> cliffs_;
     std::vector<Bridge> bridges_;
     std::vector<FlyoverDeckSeg> deck_segs_;
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> deck_grid_;
+    CellIndex deck_grid_;
 
     std::vector<Footprint> footprints_;
     std::size_t static_footprint_count_ = 0;
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> footprint_grid_;
+    CellIndex footprint_grid_;
 
     std::vector<PolyLot> poly_lots_;
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> poly_lot_grid_;
+    CellIndex poly_lot_grid_;
 
     std::vector<TreeTrunk> trees_;
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> tree_grid_;
+    CellIndex tree_grid_;
 
     std::vector<PuddleSite> puddles_;
     std::vector<UnderpassTunnel> tunnels_;
@@ -262,15 +265,17 @@ private:
 
     void load_legacy_json(const std::string& path);
     void load_fzwq_binary(
-        const std::vector<char>& bytes,
+        std::istream& input,
+        double& read_ms,
         const std::string& path,
         const std::atomic<bool>* cancel_flag);
-    void index_road_segment(std::size_t idx, double edge);
-    void index_footprint(std::size_t idx);
-    void index_poly_lot(std::size_t idx);
-    void index_paved_tri(std::size_t idx);
-    void index_deck_seg(std::size_t idx);
-    void index_tree(std::size_t idx);
+    void build_indices(const std::atomic<bool>* cancel);
+    CellIndex::Bounds road_cells(std::size_t idx) const;
+    CellIndex::Bounds footprint_cells(std::size_t idx) const;
+    CellIndex::Bounds poly_lot_cells(std::size_t idx) const;
+    CellIndex::Bounds paved_tri_cells(std::size_t idx) const;
+    CellIndex::Bounds deck_cells(std::size_t idx) const;
+    CellIndex::Bounds tree_cells(std::size_t idx) const;
 
     double height_at_grid(int col, int row) const;
     double ride_elevation_inside(double x, double z) const;

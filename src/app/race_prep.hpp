@@ -75,8 +75,33 @@ struct RacePrep {
             throw std::runtime_error("Saved route no longer matches the network");
         return layout.make_trial(world,route.id,route.name,backwards,count);
     }
+    // Starters follow the opening stretch of a local course, but carry only
+    // timing gates. Reuse its sampled bends for guidance without moving gates.
+    void guide_starter(CustomRoute& starter) const {
+        if (!starter.preview.empty() || starter.gates.size()<2) return;
+        for (const auto& course:courses) {
+            const auto& points=course.route.preview;
+            if (course.reverse || course.laps!=1 || points.size()<2) continue;
+            const auto distance=[](Vec3 a,Vec3 b){return std::hypot(a.x-b.x,a.z-b.z);};
+            if (distance(points.front(),starter.gates.front().pos)>.05) continue;
+            size_t index=0;
+            bool match=true;
+            for (size_t i=1;i<starter.gates.size();++i) {
+                const auto& gate=starter.gates[i];
+                while (index+1<points.size() && distance(points[index],gate.pos)>gate.half_width) ++index;
+                if (distance(points[index],gate.pos)>gate.half_width) { match=false;break; }
+                while (index+1<points.size() && distance(points[index+1],gate.pos)<distance(points[index],gate.pos)) ++index;
+            }
+            if (!match || index<1) continue;
+            starter.preview.assign(points.begin(),points.begin()+index+1);
+            starter.preview.back()=starter.gates.back().pos;
+            return;
+        }
+    }
     void append_courses(std::vector<RouteLibraryEntry>& entries, MapWorldQuery& world,
                         const TimeTrialSession& trial, BudgetClass budget, const std::string& weather) {
+        for(auto& e:entries)
+            if (e.builtin && !e.route.official && e.route.preview.empty()) guide_starter(e.route);
         if (reverse || laps>1) {
             for (auto& e: entries) if (e.route.id==selected_id && can_reverse(e.route)) {
                 try {

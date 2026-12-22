@@ -1,13 +1,29 @@
 #include "world/map_manager.hpp"
+#include "render/baked_scene.hpp"
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <cstring>
 
 #include <stdexcept>
 
 namespace forzero {
+namespace {
+// Shipping builds contain only the bake. When an editable source is next to
+// it, compare its stored checksum without streaming the scene a second time.
+bool matches_source(const std::filesystem::path& path,const char* magic,std::uint32_t version,
+                    std::size_t crc_offset,std::uint32_t expected) {
+    if(!std::filesystem::is_regular_file(path)) return true;
+    std::ifstream input(path,std::ios::binary);
+    std::uint32_t header[2]{},crc{};
+    return input.read(reinterpret_cast<char*>(header),sizeof(header)) &&
+           !std::memcmp(header,magic,4) && header[1]==version &&
+           input.seekg(crc_offset) && input.read(reinterpret_cast<char*>(&crc),4) && crc==expected;
+}
+} // namespace
 
 std::vector<MapDescriptor> build_map_catalog() {
-    return {
+    std::vector<MapDescriptor> maps{
         {"tai-tam-tuk", "HK Tai Tam Dam", "assets/maps/tai-tam-tuk/scene.fzmesh", "assets/maps/tai-tam-tuk/world.fzwq"},
         {"bloomsbury", "London UCL", "assets/maps/bloomsbury/scene.fzmesh", "assets/maps/bloomsbury/world.fzwq"},
         {"yuehai", "SZU Yuehai", "assets/maps/yuehai/scene.fzmesh", "assets/maps/yuehai/world.fzwq"},
@@ -17,6 +33,11 @@ std::vector<MapDescriptor> build_map_catalog() {
         {"zzu", "ZZU Main Campus", "assets/maps/zzu/scene.fzmesh", "assets/maps/zzu/world.fzwq"},
         {"whut", "WHUT Nanhu Campus", "assets/maps/whut/scene.fzmesh", "assets/maps/whut/world.fzwq"},
     };
+    for (auto& m:maps) {
+        const auto baked=std::filesystem::path(m.mesh_path).replace_extension(".fzmb");
+        if (std::filesystem::is_regular_file(baked)) m.mesh_path=baked.generic_string();
+    }
+    return maps;
 }
 
 const MapDescriptor* find_map_desc(const std::vector<MapDescriptor>& catalog, const std::string& id) {
@@ -61,11 +82,16 @@ std::unique_ptr<LoadedMapBundle> load_map_bundle(const MapDescriptor& desc, Flyo
                                                    &bundle->read_ms, &bundle->decode_ms);
     if (cancel && cancel->load(std::memory_order_relaxed)) return {};
     const auto& world = *bundle->world;
+    bundle->world_ms=bundle->read_ms+bundle->decode_ms;
     if (world.campus() != desc.id || world.map_revision().empty())
         throw std::runtime_error("Map world mismatch: requested=" + desc.id + " world=" + world.campus());
 
     double read_ms = 0, decode_ms = 0;
-    bundle->mesh = load_mesh_pack(desc.mesh_path, cancel, true, &read_ms, &decode_ms);
+    baked::Pairing pair{};
+    if (fs::path(desc.mesh_path).extension()==".fzmb")
+        bundle->mesh=baked::load(desc.mesh_path,bundle->light,bundle->signs,pair,cancel,read_ms,decode_ms,bundle->grid_ms);
+    else
+        bundle->mesh=load_mesh_pack(desc.mesh_path,cancel,true,&read_ms,&decode_ms);
     if (cancel && cancel->load(std::memory_order_relaxed)) return {};
     bundle->read_ms += read_ms;
     bundle->decode_ms += decode_ms;
@@ -79,10 +105,26 @@ std::unique_ptr<LoadedMapBundle> load_map_bundle(const MapDescriptor& desc, Flyo
         throw std::runtime_error("Missing map identity: " + desc.mesh_path);
     }
 
+    const auto start=std::chrono::steady_clock::now();
     const auto folder = fs::path(desc.mesh_path).parent_path();
     const auto signs = folder / "signs.fzsg";
-    if (fs::is_regular_file(signs)) bundle->signs = load_sign_pack(signs.string());
+    if (!mesh.baked && fs::is_regular_file(signs)) bundle->signs = load_sign_pack(signs.string());
     bundle->props = load_prop_pack((folder / "props.fzpr").string());
+    bundle->extras_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    if (mesh.baked) {
+        // Explicit comparison worlds in JSON have no binary checksum.
+        if ((world.binary() && pair.world!=world.crc32()) ||
+            pair.props!=bundle->props.crc32 ||
+            !matches_source(folder/"scene.fzmesh","FZMS",4,136,mesh.crc32) ||
+            !matches_source(signs,"FZSG",1,8,pair.signs))
+            throw std::runtime_error("Map package mismatch: stale baked scene "+desc.id);
+    } else {
+        const auto grid=std::chrono::steady_clock::now();
+        bundle->light=RadianceGrid::prepare(mesh,cancel);
+        bundle->grid_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-grid).count();
+        bundle->decode_ms+=bundle->grid_ms;
+    }
+    if(cancel && cancel->load(std::memory_order_relaxed)) return {};
     return bundle;
 }
 
@@ -113,7 +155,8 @@ void MapAsyncLoader::cancel_and_wait() {
     join_worker();
 }
 
-void MapAsyncLoader::start(const MapDescriptor& desc, FlyoverClearance clearance) {
+void MapAsyncLoader::start(const MapDescriptor& desc,FlyoverClearance clearance,
+                           std::unique_ptr<MapPreparation> preparation) {
     cancel_and_wait();
 
     std::shared_ptr<std::atomic<bool>> token = std::make_shared<std::atomic<bool>>(false);
@@ -128,21 +171,18 @@ void MapAsyncLoader::start(const MapDescriptor& desc, FlyoverClearance clearance
         state_ = AsyncLoadState::Loading;
     }
 
-    worker_ = std::thread([this, desc, clearance, token, gen]() {
+    worker_ = std::thread([this, desc, clearance, token, gen,step=std::move(preparation)]() mutable {
         try {
             auto bundle = load_map_bundle(desc, clearance, token.get());
             if (!bundle) return;
-            // The grid depends only on immutable world geometry, never SDL.
-            const auto start=std::chrono::steady_clock::now();
-            bundle->light=RadianceGrid::prepare(bundle->mesh,token.get());
-            if(token->load(std::memory_order_relaxed)) return;
-            bundle->decode_ms+=std::chrono::duration<double,std::milli>(
-                std::chrono::steady_clock::now()-start).count();
-
+            if (step) {
+                step->prepare(*bundle,*token);
+                bundle->preparation=std::move(step);
+            }
             std::lock_guard<std::mutex> lock(mutex_);
             if (gen == generation_ && !token->load(std::memory_order_relaxed)) {
                 ready_ = std::move(bundle);
-                state_ = AsyncLoadState::Ready;
+                if (!ready_->preparation) state_ = AsyncLoadState::Ready;
             }
         } catch (const std::exception& e) {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -153,6 +193,20 @@ void MapAsyncLoader::start(const MapDescriptor& desc, FlyoverClearance clearance
             }
         }
     });
+}
+
+AsyncLoadState MapAsyncLoader::advance() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (state_==AsyncLoadState::Loading && ready_) {
+        try {
+            if (ready_->preparation->advance(*ready_)) state_=AsyncLoadState::Ready;
+        } catch (const std::exception& e) {
+            error_=e.what();
+            ready_.reset();
+            state_=AsyncLoadState::Failed;
+        }
+    }
+    return state_;
 }
 
 AsyncLoadState MapAsyncLoader::state() const {
@@ -176,6 +230,19 @@ std::unique_ptr<LoadedMapBundle> MapAsyncLoader::take_ready() {
     auto out = std::move(ready_);
     state_ = AsyncLoadState::Idle;
     return out;
+}
+
+void MapAsyncLoader::retire_sources(LoadedMapBundle& bundle) {
+    // take_ready has returned the worker's result. Unmapping large files
+    // can take longer than an entire frame. Keep the cleanup bounded to
+    // this one request and join it on destruction or the next start.
+    join_worker();
+    try {
+        worker_=std::thread([](MeshPack,PropPack,SignPack){},
+                            std::move(bundle.mesh),std::move(bundle.props),std::move(bundle.signs));
+    } catch(const std::exception&) {
+        // If thread creation fails, normal local destruction frees the inputs.
+    }
 }
 
 } // namespace forzero

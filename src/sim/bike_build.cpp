@@ -455,7 +455,7 @@ double fitted_drive_ratio(const BikeParts& parts) {
 // FORZERO-6 src/ride/budget.js. Preserve the preview, then minimize replacements,
 // then minimize the cost sacrificed. Slot order breaks any remaining tie.
 std::optional<BikeParts> budget_swap(VehicleId vehicle, const BikeParts& parts, int keep, BudgetClass cls,const DrivingTuning& tuning) {
-    if (vehicle == VehicleId::Bike && tuning.assembly) return std::nullopt;
+    if (tuning.assembly) return std::nullopt;
     const auto summary = vehicle==VehicleId::Bike?summarize_build(parts,cls,tuning):summarize_budget(vehicle,parts,cls);
     if (summary.illegal || !summary.over) return std::nullopt;
     std::optional<BikeParts> best;
@@ -885,8 +885,102 @@ BikeTuning build_tuned_bike(const BikeParts& legacy, const DrivingTuning& tuning
     return bike;
 }
 
+static BikeTuning build_trail_assembly(const DrivingTuning& tuning,double cap) {
+    const auto& kit=*tuning.assembly;
+    const auto m=resolve_trail(kit);
+    const auto& motor=m.motor;
+    // Evaluate each contact with the same catalogue as the quick-install
+    // garage. A matching set must preserve the original multiplication order.
+    auto build_axle=[&](bool front) {
+        BikeParts p=m.parts;
+        if(!front) p.tyres=m.rear_tyre;
+        const auto& spring=front?motor.fork:motor.shock;
+        const bool frame=motor.chassis=="usedFrame" || motor.chassis=="gravity";
+        p.slot(2)=frame && spring=="stock"?motor.chassis:spring;
+        p.slot(3)=front?m.front_brake:m.rear_brake;
+        auto axle=build_vehicle_tuning(VehicleId::Trail,p,cap);
+        if(frame && spring!="stock") {
+            const auto& def=find_trail_def(2,motor.chassis);
+            axle.force*=def.force;
+            axle.road_grip*=def.road_grip;
+            axle.steer_scale*=def.steer_scale;
+            axle.high_steer_scale*=def.steer_scale;
+            axle.corner_pace*=std::sqrt(def.road_grip);
+            axle.side_wind=motor.chassis=="usedFrame";
+            axle.magic_gravity=motor.chassis=="gravity";
+        }
+        return apply_driving_tuning(axle,tuning);
+    };
+    auto out=build_axle(true);
+    const auto rear=build_axle(false);
+    out.illegal=m.illegal;
+    out.drive_enabled=m.rideable && m.chain;
+    out.sprint_enabled=out.drive_enabled && m.sprint;
+    if(!out.drive_enabled) out.force=out.high_force=0;
+    if(!out.sprint_enabled) {
+        out.rocket_boost=out.magic_energy=false;
+        out.traction_part.clear();
+    }
+    if(m.rear_tyre!=m.parts.tyres || motor.fork!=motor.shock) {
+        out.rear_tyre=rear;
+        out.tyre_road_scale=rear.tyre_road_scale;
+        out.road_speed=rear.road_speed;
+        out.sprint_speed=rear.sprint_speed;
+        out.grass_speed=rear.grass_speed;
+        out.gravel_speed=rear.gravel_speed;
+        out.gravel_ratio=rear.gravel_ratio;
+        out.rolling=(out.rolling+rear.rolling)*.5;
+        out.gravel_rolling=(out.gravel_rolling+rear.gravel_rolling)*.5;
+        out.grass_slowdown=(out.grass_slowdown+rear.grass_slowdown)*.5;
+        out.landing_stability=(out.landing_stability+rear.landing_stability)*.5;
+        out.offroad_recovery_scale=(out.offroad_recovery_scale+rear.offroad_recovery_scale)*.5;
+    }
+    for(int i=0;i<2;++i) {
+        // The integrator uses omega squared as the spring coefficient.
+        const auto& trim=kit.suspension[i];
+        out.trail.suspension[i]={std::sqrt(1+trim.stiffness*.01),1+trim.damping*.01};
+    }
+    if(motor.fork!=motor.shock)
+        out.trail.rear_spring=motor.shock=="soft"?TrailDrive::Soft:motor.shock=="stiff"?TrailDrive::Stiff:TrailDrive::Stock;
+    if(tuning.front_brake_share>0) out.front_brake_share=std::clamp(tuning.front_brake_share,.3,.9);
+    if(m.front_brake.empty() || m.front_brake!=m.rear_brake || motor.fork!=motor.shock) {
+        auto brake=[](const BikeTuning& axle,const std::string& id) {
+            return id.empty()?AxleBrake{}:AxleBrake{axle.brake_power,axle.wet_brake_mitigate};
+        };
+        out.independent_brakes=IndependentBrakes{brake(out,m.front_brake),brake(rear,m.rear_brake)};
+        if(m.front_brake.empty() || m.rear_brake.empty()) out.front_brake_share=m.front_brake.empty()?0:1;
+        const double share=out.front_brake_share>0 || m.front_brake.empty()?out.front_brake_share:.5;
+        out.brake_turn_loss=mix(rear.brake_turn_loss,out.brake_turn_loss,share);
+        out.brake_power=mix(out.independent_brakes->rear.power,out.independent_brakes->front.power,share);
+        if(!out.has_brakes()) {out.brakes.clear();out.brake_turn_loss=0;}
+    }
+    if(out.drive_enabled) {
+        auto& drive=out.trail;
+        const auto& engine=trail::engine(motor.engine);
+        drive.low_torque=engine.low_torque;
+        drive.high_torque=engine.high_torque;
+        drive.manual_start=kit.engaged;
+        for(int g=0;g<5;++g) {
+            drive.reduction[g]=motor.reduction(g);
+            drive.custom_ratios|=drive.reduction[g]!=1;
+        }
+        // Long gearing trades wheel torque for road speed. Keep the engine's
+        // upper speed envelope even with extreme fifth + final combinations.
+        const double speed=engine.speed*std::clamp(1/drive.reduction.back(),.75,1.12);
+        if(speed!=1) {
+            out.road_speed*=speed;
+            out.sprint_speed=out.road_speed+6./3.6;
+            out.gravel_speed*=speed;
+            out.grass_speed*=speed;
+        }
+    }
+    return out;
+}
+
 BikeTuning build_tuned_vehicle(VehicleId vehicle, const BikeParts& parts, const DrivingTuning& tuning, double landing_stability_cap) {
     if (vehicle == VehicleId::Bike) return build_tuned_bike(parts, tuning, landing_stability_cap);
+    if (tuning.assembly && tuning.assembly->vehicle==VehicleId::Trail)
+        return build_trail_assembly(tuning,landing_stability_cap);
     return apply_driving_tuning(build_vehicle_tuning(vehicle, parts, landing_stability_cap), tuning);
 }
 

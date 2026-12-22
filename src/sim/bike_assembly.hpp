@@ -1,5 +1,5 @@
 #pragma once
-#include "sim/bike_build.hpp"
+#include "sim/trail_assembly.hpp"
 #include <algorithm>
 #include <cmath>
 #include <string_view>
@@ -15,6 +15,7 @@ struct AssemblyResult {
     bool illegal=false;
     double ratio=0;
     std::vector<int> cogs;
+    trail::Equipment motor;
 };
 inline int component_slot(std::string_view mount) {
     if (mount=="frontTyre" || mount=="rearTyre") return 0;
@@ -35,7 +36,8 @@ inline int component_price(const BikeComponent& item) {
     return 0;
 }
 inline bool valid_assembly(const BikeAssembly& kit) {
-    if(kit.items.size()>8+max_sprockets) return false;
+    if(kit.vehicle==VehicleId::Trail) return trail::valid(kit);
+    if(kit.vehicle!=VehicleId::Bike || kit.items.size()>8+max_sprockets || kit.suspension[0]!=SpringTrim{} || kit.suspension[1]!=SpringTrim{}) return false;
     int n=0;
     bool found=false;
     for(const auto& item:kit.items) {
@@ -58,7 +60,36 @@ inline bool valid_assembly(const BikeAssembly& kit) {
     }
     return n?found:kit.engaged==0;
 }
+inline AssemblyResult resolve_trail(const BikeAssembly& kit) {
+    AssemblyResult m;
+    auto& motor=m.motor;
+    for (const auto& i:kit.items) {
+        if(i.mount=="chassis") {m.frame=true;motor.chassis=i.key;}
+        else if(i.mount=="frontTyre") {m.front_wheel=true;m.parts.tyres=i.key;}
+        else if(i.mount=="rearTyre") {m.rear_wheel=true;m.rear_tyre=i.key;}
+        else if(i.mount=="frontBrake") m.front_brake=i.key;
+        else if(i.mount=="rearBrake") m.rear_brake=i.key;
+        else if(i.mount=="fork") motor.fork=i.key;
+        else if(i.mount=="shock") motor.shock=i.key;
+        else if(i.mount=="engine") motor.engine=i.key;
+        else if(i.mount=="gearbox") motor.gearbox=m.parts.gears=i.key;
+        else if(i.mount=="chain") m.chain=true;
+        else if(i.mount=="final") motor.final_teeth=i.teeth;
+        else if(i.mount=="boost") {m.sprint=true;m.parts.slot(4)=i.key;}
+        else if(int g=trail::gear_index(i.mount);g>=0) motor.teeth[g]=i.teeth;
+        m.price+=trail::price(i);
+        m.illegal|=part_is_illegal(i.key);
+    }
+    if(!motor.fork.empty()) m.parts.slot(2)=motor.fork;
+    if(!motor.chassis.empty() && motor.chassis!="stock") m.parts.slot(2)=motor.chassis;
+    if(!m.front_brake.empty()) m.parts.slot(3)=m.front_brake;
+    else if(!m.rear_brake.empty()) m.parts.slot(3)=m.rear_brake;
+    m.chain=m.chain && !motor.engine.empty() && !motor.gearbox.empty() && motor.final_teeth;
+    m.rideable=m.frame && m.front_wheel && m.rear_wheel && !motor.fork.empty() && !motor.shock.empty();
+    return m;
+}
 inline AssemblyResult resolve_assembly(const BikeAssembly& kit) {
+    if(kit.vehicle==VehicleId::Trail) return resolve_trail(kit);
     AssemblyResult m;
     for(const auto& i:kit.items) {
         if(i.mount=="frame") {m.frame=true;m.parts.frame=i.key;}

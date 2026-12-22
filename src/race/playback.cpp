@@ -174,7 +174,8 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
         if (traffic) out.traffic=std::make_shared<TrafficSystem>(*traffic);
     };
     // The selected cog can change mid-clip. Only changing hardware starts a new clip.
-    if(clip_.tuning.assembly && tuning.assembly && clip_.tuning.assembly->items==tuning.assembly->items)
+    if(r.vehicle==VehicleId::Bike && clip_.vehicle==r.vehicle && clip_.tuning.assembly && tuning.assembly &&
+       clip_.tuning.assembly->items==tuning.assembly->items)
         clip_.tuning.assembly->engaged=tuning.assembly->engaged;
     // ride-clip.js counts motion only. Keep the first upright sample after a crash.
     if (!ring_.empty() && (clip_.vehicle!=r.vehicle || clip_.paint!=paint || (!sky && clip_.weather!=weather) ||
@@ -627,7 +628,7 @@ void Playback::save(const PlaybackRecord& rec,const char* type) {
             {"windX",J::make_number(rec.sky ? rec.sky->wind.x : 0)},
             {"windZ",J::make_number(rec.sky ? rec.sky->wind.z : 0)},
             {"weather",J::make_number(int(rec.weather))},{"peer",J::make_string(rec.peer)},
-            {"tuning",write_tuning(rec.tuning)},{"look",write_style(rec.look)},{"parts",parts},{"skin",J::make_string(rec.skin ? rec.skin->json:"")}
+            {"tuning",write_tuning(rec.tuning)},{"look",write_style(rec.look,rec.vehicle)},{"parts",parts},{"skin",J::make_string(rec.skin ? rec.skin->json:"")}
         });
         out<<to_json_string(header)<<'\n'<<std::setprecision(17);
         write_track(out,rec.main);
@@ -693,8 +694,9 @@ PlaybackFile read_playback(const fs::path& path) {
         require(std::hypot(wind.x,wind.z)<=20);
         rec.sky=SkySample{minute,unit("cloud"),unit("mist"),unit("rainfall"),unit("wet"),wind};
     }
-    rec.look=read_style(header);
+    rec.look=read_style(header,{},rec.vehicle);
     rec.tuning=read_tuning(header,rec.vehicle);
+    if(const auto* t=header.find("tuning");t && t->is_object() && t->has("assembly")) require(rec.tuning.assembly.has_value());
     const auto& parts=header.at("parts").as_array();
     require(parts.size()==5);
     for (int i=0;i<5;++i) {

@@ -1,9 +1,29 @@
 #include "app/client_checks.hpp"
+#include "race/phone.hpp"
+#include "race/story_day.hpp"
+#include <fstream>
 #include <chrono>
 #include <filesystem>
 #include <stdexcept>
 
 namespace forzero {
+
+// Start the same journal at the course entrance. Free ride has no inbox.
+void prepare_phone_fixture(Phone& phone,const std::string& dir,const Rider& rider) {
+    school::Day day;
+    day.begin(0,42);
+    day.pos=rider.position;
+    day.heading=rider.heading;
+    const auto file=std::filesystem::path(dir)/"inbox-start.json";
+    const auto save=JsonValue::make_object({{"schema",JsonValue::make_string("forzero-whut-4")},
+        {"personal",day.json()},{"preview",school::Day{}.json()}});
+    std::ofstream(file)<<to_json_string(save);
+    if(!phone.load(file.string())) throw std::runtime_error("Cannot load isolated journal");
+    phone.open(true);
+    phone.page("whut",0,0);
+    if(phone.select("start")!="start") throw std::runtime_error("Cannot start isolated journal");
+    phone.open();
+}
 
 bool CheckRequest::parse(std::string_view arg) {
     constexpr std::string_view prefix="--verify-";
@@ -17,6 +37,7 @@ bool CheckRequest::parse(std::string_view arg) {
     using enum Mode;
     struct Spec { std::string_view name; C task; Mode mode; };
     static constexpr Spec checks[]{
+        {"perf-ride",C::PerfRide,ProfileUi}, {"perf-maps",C::PerfMaps,ProfileUi},
         {"collision",C::Collision,Direct}, {"street",C::Street,Direct},
         {"three-maps",C::ThreeMaps,Standalone}, {"eight-maps",C::EightMaps,Standalone},
         {"p4",C::TimeTrial,Standalone}, {"p5-practice",C::Practice,Standalone},
@@ -25,7 +46,7 @@ bool CheckRequest::parse(std::string_view arg) {
         {"controller",C::Controller,Ui}, {"pin",C::Pin,Ui}, {"courses",C::Courses,Ui},
         {"designed",C::Designed,Ui}, {"story",C::Story,ProfileUi}, {"phone",C::Phone,ProfileUi},
         {"arcade",C::Arcade,ProfileUi}, {"storage",C::Storage,ProfileUi}, {"scenery",C::Scenery,ProfileUi},
-        {"environment",C::Environment,ProfileUi}, {"assembly",C::Assembly,ProfileUi},
+        {"environment",C::Environment,ProfileUi}, {"assembly",C::Assembly,ProfileUi}, {"trail-assembly",C::TrailAssembly,ProfileUi},
         {"bike-lab",C::BikeLab,ProfileUi}, {"trail-lab",C::TrailLab,ProfileUi}, {"style",C::Style,ProfileUi},
         {"skin",C::Skin,ProfileUi}, {"playback",C::Playback,ProfileUi}, {"host",C::Host,ProfileUi},
         {"guest",C::Guest,ProfileUi}, {"budget",C::Budget,ProfileUi}, {"events",C::Events,ProfileUi},

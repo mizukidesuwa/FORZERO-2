@@ -75,9 +75,9 @@ JsonValue write_loadout(VehicleId vehicle,const GarageLoadout& item) {
     auto row=JsonValue::make_object({
         {"name",JsonValue::make_string(clean_loadout_name(item.name))},
         {"parts",std::move(parts)},{"tuning",write_tuning(item.tuning)}});
-    if(vehicle==VehicleId::Bike) {
+    if(vehicle==VehicleId::Bike || item.paint_id!="classic" || item.look!=BikeStyle{}) {
         row.set("paint",JsonValue::make_string(item.paint_id));
-        row.set("look",write_style(item.look));
+        row.set("look",write_style(item.look,vehicle));
     }
     return row;
 }
@@ -86,9 +86,9 @@ GarageLoadout read_loadout(const JsonValue& entry,VehicleId vehicle,GarageLoadou
     item.tuning=read_tuning(entry,vehicle);
     auto name=clean_loadout_name(entry.string_or("name",""));
     if(!name.empty()) item.name=std::move(name);
-    if(vehicle==VehicleId::Bike) {
+    if(vehicle==VehicleId::Bike || entry.has("paint") || entry.has("look")) {
         item.paint_id=find_bike_paint(entry.string_or("paint",item.paint_id)).id;
-        item.look=read_style(entry,item.look);
+        item.look=read_style(entry,item.look,vehicle);
     }
     auto* parts=entry.find("parts");
     if(parts && parts->is_array() && parts->as_array().size()==5) {
@@ -217,6 +217,8 @@ bool ProfileFile::save(const PlayerProfile& p) const {
         << "  \"rideMode\": \"" << ride_mode_name(p.ride_mode) << "\",\n"
         << "  \"vehicle\": \"" << vehicle_id_name(p.vehicle) << "\",\n"
         << "  \"budgetClass\": \"" << budget_class_name(p.budget_class) << "\",\n"
+        << "  \"trailLook\": " << to_json_string(write_style(p.trail_look,VehicleId::Trail)) << ",\n"
+        << "  \"trailPaintId\": \"" << json_escape(p.trail_paint_id) << "\",\n"
         << "  \"look\": " << to_json_string(write_style(p.look)) << ",\n"
         << "  \"paintId\": \"" << json_escape(p.paint_id) << "\",\n";
     write_library(ofs, p.loadouts);
@@ -242,6 +244,15 @@ bool ProfileFile::save(const PlayerProfile& p) const {
         << "  \"quality\": " << int(p.graphics.mode) << ",\n"
         << "  \"renderScale\": " << p.graphics.scale << ",\n"
         << "  \"fpsLimit\": " << p.graphics.fps << ",\n"
+        << "  \"showFps\": " << (p.graphics.show_fps?"true":"false") << ",\n"
+        << "  \"developerHud\": " << (p.graphics.developer?"true":"false") << ",\n"
+        << "  \"fxaa\": " << (p.graphics.custom.fxaa?"true":"false") << ",\n"
+        << "  \"shadowQuality\": " << int(p.graphics.custom.shadows) << ",\n"
+        << "  \"reflectionQuality\": " << int(p.graphics.custom.reflections) << ",\n"
+        << "  \"sceneryQuality\": " << int(p.graphics.custom.scenery) << ",\n"
+        << "  \"aoQuality\": " << p.graphics.custom.ao << ",\n"
+        << "  \"bloomQuality\": " << p.graphics.custom.bloom << ",\n"
+        << "  \"volumeLight\": " << (p.graphics.custom.volume?"true":"false") << ",\n"
         << "  \"hudScale\": " << p.sizes.hud << ",\n"
         << "  \"rideBindings\": \"" << json_escape(p.ride_bindings) << "\",\n"
         << "  \"touchJoystick\": " << (p.touch_joystick ? "true" : "false") << ",\n"
@@ -317,6 +328,8 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
         p.vehicle = parse_vehicle_id(root.string_or("vehicle", "bike"));
         p.budget_class = parse_budget_class(root.string_or("budgetClass", "open"));
         p.look=read_style(root);
+        p.trail_look=read_style(root,{},VehicleId::Trail,"trailLook");
+        p.trail_paint_id=find_bike_paint(root.string_or("trailPaintId","classic")).id;
         p.paint_id = find_bike_paint(root.string_or("paintId", "classic")).id;
         for (auto v:{VehicleId::Bike,VehicleId::Trail}) {
             if (auto* item=root.find(v==VehicleId::Bike?"bikeDraft":"trailDraft"); item && item->is_object())
@@ -347,6 +360,10 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
             else {p.tuning={};p.parts={};}
         }
         p.trail_tuning=read_tuning(root,VehicleId::Trail,"trailTuning",read_tuning(root,VehicleId::Trail));
+        if(p.trail_tuning.assembly) {
+            if(resolve_assembly(*p.trail_tuning.assembly).rideable) p.trail_parts=project_assembly(p.trail_tuning);
+            else {p.trail_tuning={};p.trail_parts={};}
+        }
         p.traffic=int(std::clamp(root.number_or("traffic",1),0.,4.));
         p.traffic_hints=root.bool_or("trafficHints",true);
         p.team_size = int(std::clamp(root.number_or("teamSize",3),1.,3.));
@@ -356,6 +373,20 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
                 if (n.is_number() && n.as_number()>0 && n.as_number()<1e9) p.team_wins[id] = int(n.as_number());
         p.ghost_enabled = root.bool_or("ghostEnabled", true);
         p.graphics.load(root.number_or("quality",0),root.number_or("renderScale",100),root.number_or("fpsLimit",0));
+        p.graphics.show_fps=root.bool_or("showFps",false);
+        p.graphics.developer=root.bool_or("developerHud",false);
+        auto level=[&](const char* key,int low,int high,int fallback) {
+            const double v=root.number_or(key,fallback);
+            return v>=low && v<=high && v==std::floor(v)?int(v):fallback;
+        };
+        auto& detail=p.graphics.custom;
+        detail.fxaa=root.bool_or("fxaa",true);
+        detail.shadows=GraphicsMode(level("shadowQuality",1,4,3));
+        detail.reflections=GraphicsMode(level("reflectionQuality",1,4,3));
+        detail.scenery=GraphicsMode(level("sceneryQuality",1,4,3));
+        detail.ao=level("aoQuality",0,2,2);
+        detail.bloom=level("bloomQuality",0,2,2);
+        detail.volume=root.bool_or("volumeLight",true);
         p.sizes.buttons=RideSizes::percent(root.number_or("touchSize",100));
         p.sizes.stick=RideSizes::percent(root.number_or("stickSize",100),300);
         double hud=root.number_or("hudScale",0);

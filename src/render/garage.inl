@@ -37,13 +37,13 @@ void diagram(Canvas &c, const HudState &s, const G &g, const BikeParts &preview,
     const float floor=py(156);
     c.gradient(x,y+10,w,floor-y-10,{1,1,.98f,0},{1,1,.98f,.76f});
     c.gradient(x,floor,w,y+h-floor-10,{1,1,.98f,.76f},{1,1,.98f,0});
-    if (bike && g.models && g.models->bike.empty()) {
+    if (g.models && g.models->get(s.vehicle).empty()) {
         c.text(mid,py(137),18,"选择车架或车轮开始组装",ink,Face::Bold,.5f,w-24);
         return;
     }
     // A rotor or a loose cassette has no tyre contact patch.
-    const bool rear_contact=!bike || !g.models || g.models->rear_tyre;
-    const bool front_contact=!bike || !g.models || g.models->front_tyre;
+    const bool rear_contact=!g.models || (bike?g.models->rear_tyre:g.models->trail_rear);
+    const bool front_contact=!g.models || (bike?g.models->front_tyre:g.models->trail_front);
     // Mesh-pack hub mounts in model space, shared by the tyre outline and contact shadows.
     const float rear_x=bike?-.62f:-.68f, front_x=bike?.65f:.751f;
     const float radius=bike?.347f:.317f;
@@ -63,7 +63,7 @@ void diagram(Canvas &c, const HudState &s, const G &g, const BikeParts &preview,
             from=to;
         }
     };
-    if(!bike || !g.models || g.models->frame)
+    if(!g.models || (bike?g.models->frame:g.models->trail_frame))
         shadow((rear.x+front.x)/2,(rear.y+front.y)/2,(front.x-rear.x)*.5f+std::copysign(74.f,front.x-rear.x),
                18,(front.y-rear.y)*.5f,.25f);
     auto contact=[&](GarageModels::Point p) {
@@ -72,7 +72,7 @@ void diagram(Canvas &c, const HudState &s, const G &g, const BikeParts &preview,
     };
     if (rear_contact) contact(rear);
     if (front_contact) contact(front);
-    if (!bike && !g.styling && h - 306 * k > 106) {
+    if (!bike && !g.styling && !g.editing(s.tuning) && h - 306 * k > 106) {
         const float span = (w - 20) / 5;
         for (int i = 0; i < 5; ++i) {
             const float cx = x + 10 + span * (i + .5f);
@@ -96,7 +96,7 @@ void diagram(Canvas &c, const HudState &s, const G &g, const BikeParts &preview,
     }
     if (g.styling) return;
     const auto tuning=g.candidate_tuning(s.vehicle,s.tuning);
-    const bool manual=bike && tuning.assembly;
+    const bool manual=tuning.assembly.has_value();
     // Project the wheel as it turns, including the shear of the side camera.
     auto outline=[&](float hub) {
         auto at=[&](int index) {
@@ -115,6 +115,34 @@ void diagram(Canvas &c, const HudState &s, const G &g, const BikeParts &preview,
         if(g.editing(s.tuning) && !g.editor.page) {
             if(g.editor.focus==1 && front_contact) outline(front_x);
             if(g.editor.focus==2 && rear_contact) outline(rear_x);
+        }
+        if(!bike && g.editing(s.tuning)) {
+            // Map the hardware in the current tab to the same rotating model.
+            // Avoid obstructing the model when viewing it nearly end-on.
+            struct Target { float x,y; int mount; };
+            constexpr Target targets[]={{.08f,.69f,0},{.751f,.317f,1},{-.68f,.317f,2},
+                {.67f,.604f,3},{-.395f,.56f,4},{.01f,.472f,5},{-.18f,.548f,6},
+                {-.128f,.417f,7},{-.43f,.267f,8},{-.68f,.317f,9},{.751f,.317f,10},{-.68f,.317f,11}};
+            for(auto [mx,my,i]:targets) {
+                const int page=i<10?i/5:3;
+                if(page!=g.editor.page && !(g.editor.page==2 && i==7) &&
+                   !(g.editor.page==4 && (i==3 || i==4))) continue;
+                const bool active=g.editor.page==4?i==3+g.editor.focus/2:(i%5==g.editor.focus || g.editor.page==2);
+                const auto p=GarageModels::side(mx,my,0,g.angle);
+                const float u=px(p.x),v=py(p.y);
+                if(active) {
+                    c.disc(u,v,8.2f,lettering);
+                    c.disc(u,v,6.f,white);
+                    c.disc(u,v,4.2f,accent);
+                } else if(std::abs(front.x-rear.x)>130) {
+                    c.disc(u,v,4.8f,lettering);
+                    c.disc(u,v,3.2f,white);
+                }
+                if(std::abs(front.x-rear.x)>130 && g.editor.page!=2 && g.editor.page!=4) {
+                    const float span=std::clamp(52*k,28.f,46.f);
+                    c.hit(Action::GarageCommand,AssemblyEditor::trail_focus+i,u-span/2,v-span/2,span,span);
+                }
+            }
         }
         return;
     }
@@ -178,6 +206,7 @@ struct Metric {
     double before, after;
     bool lower;
     const char *suffix;
+    bool neutral=false;
     double delta() const { return (std::round(after*10)-std::round(before*10))/10; }
     bool improved() const { return (delta()<0)==lower && delta()!=0; }
 };
@@ -215,7 +244,52 @@ std::vector<Metric> compare(const HudState &s, const G &g, const BikeParts &cand
     };
     auto brake = [&] { percent("直线制动", [](const auto &a) { return a.brake_power; }); };
     auto loose = [&] { percent("碎石抓地", [](const auto &a) { return a.gravel_grip; }); };
-    if (slot < 0) {
+    const bool motor_edit=!bike && tune.assembly && g.editing(s.tuning) && g.params;
+    if(motor_edit && (g.editor.page==0 || g.editor.page==4)) {
+        const auto& axle=g.params->axle_rules;
+        auto stroke=[&](const auto& a,bool front) {
+            return 1000*g.params->trail_suspension.travel/
+                   (axle.spring_rate(a.suspension_part,front?TrailDrive::Paired:a.trail.rear_spring)*
+                    a.trail.suspension[front?0:1].frequency);
+        };
+        const auto m=resolve_trail(*tune.assembly);
+        rows.push_back({"前叉行程",stroke(before,true),m.motor.fork.empty()?0.:stroke(after,true),false," mm",true});
+        rows.push_back({"后轮行程",stroke(before,false),m.motor.shock.empty()?0.:stroke(after,false),false," mm",true});
+        if(g.editor.page==4) {
+            for(int i=0;i<2;++i) {
+                const bool mounted=!(i?m.motor.shock:m.motor.fork).empty();
+                rows.push_back({i?"后减震阻尼":"前叉阻尼",100*before.trail.suspension[i].damping,
+                                mounted?100*after.trail.suspension[i].damping:0.,false,"%",true});
+            }
+        } else {
+            percent("前轮碎石抓地",[](const auto& a){return a.gravel_grip;});
+            if(!m.front_wheel)rows.back().after=0;
+            percent("后轮碎石抓地",[](const auto& a){return a.rear_grip_profile().gravel_grip;});
+            if(!m.rear_wheel)rows.back().after=0;
+            percent("转向响应",[](const auto& a){return a.steer_scale;});
+        }
+    } else if(motor_edit && g.editor.page==2) {
+        constexpr const char* labels[]={"一挡红线","二挡红线","三挡红线","四挡红线","五挡红线"};
+        for(int i=0;i<5;++i)
+            speed(labels[i],[&](const auto& a){
+                return a.drive_enabled?g.params->traction.stock_redline_speed(i)/a.trail.reduction[i]:0.;
+            });
+        for(auto& row:rows) row.neutral=true;
+    } else if(motor_edit && g.editor.page==3) {
+        brake();
+        percent("前轮制动力",[](const auto& a){return a.independent_brakes?a.independent_brakes->front.power:a.brake_power;});
+        percent("后轮制动力",[](const auto& a){return a.independent_brakes?a.independent_brakes->rear.power:a.brake_power;});
+        rows.push_back({"带刹转向损失",100*before.brake_turn_loss,100*after.brake_turn_loss,true,"%"});
+        if(rain) percent("雨地制动",[&](const auto& a){
+            return a.brake_power*wet_brake_scale(a,g.params->weather_for("rain").brake_scale);
+        });
+    } else if (!bike && tune.assembly && slot<0) {
+        percent("低转推力",[](const auto& a){return a.force*a.trail.low_torque*a.trail.reduction.front();});
+        percent("高转推力",[](const auto& a){return a.high_force*a.trail.high_torque*a.trail.reduction.back();});
+        speed("铺装极速",[](const auto& a){return a.drive_enabled?a.road_speed:0.;});
+        percent("后轮碎石",[](const auto& a){return a.rear_grip_profile().gravel_grip;});
+        brake();
+    } else if (slot < 0) {
         road();
         gravel();
         climb();
@@ -274,7 +348,7 @@ void metrics(Canvas &c, const std::vector<Metric> &rows, float x, float y, float
     y += 24;
     for (const auto &row : rows) {
         const auto delta = row.delta();
-        const auto color = delta == 0 ? dim : row.improved() ? ice : warning;
+        const auto color = delta == 0 ? dim : row.neutral || row.improved() ? ice : warning;
         c.rect(x, y, w, 1, hair);
         const float line = y + pitch * .5f + 5;
         c.text(x, line, 15, row.label, white, Face::Body, 0, w * .31f);
@@ -283,7 +357,7 @@ void metrics(Canvas &c, const std::vector<Metric> &rows, float x, float y, float
         c.text(d, line, 15, delta ? fmt("%+.1f", delta) : "—", color, Face::Bold, 1);
         y += pitch;
     }
-    c.text(x, y + 17, 13, "极速单位 km/h，抓地、推力等以原厂为 100%", dim, Face::Body, 0, w);
+    c.text(x, y + 17, 13, "速度单位 km/h，抓地、推力等以原厂为 100%", dim, Face::Body, 0, w);
 }
 #include "render/bike_workbench.inl"
 } // namespace garage_ui
@@ -324,16 +398,17 @@ void garage_parts(Canvas &c, const HudState &s) {
     auto cmd=[&](int code,float a,float b,float width,float height,const string& title,Color bg=slate) {
         button(c,code,a,b,width,height,title,bg,Action::Style);
     };
-    c.text(x+w,y+38,19,"自行车外观",white,Face::Bold,1);
-    const auto paint=find_bike_paint(g.pending_paint);
+    const auto* menu=style_menu(s.vehicle);
+    c.text(x+w,y+38,19,s.vehicle==VehicleId::Bike?"自行车外观":"摩托车外观",white,Face::Bold,1);
+    const auto paint=vehicle_paint(s.vehicle,g.pending_paint);
     diagram(c,s,g,s.parts,{paint.r,paint.g,paint.b,1},x,top,left_w,left_h-56,-1);
     cmd(G::rotate_left,x,top+left_h-48,88,44,"向左转");
     cmd(G::rotate_right,x+left_w-88,top+left_h-48,88,44,"向右转");
-    c.text(x+left_w/2,top+left_h-20,16,styles[0].names[g.pending_style[0]],white,Face::Bold,.5f,left_w-184);
+    c.text(x+left_w/2,top+left_h-20,16,menu[0].names[g.pending_style[0]],white,Face::Bold,.5f,left_w-184);
     const float rx=right_x, rw=right_w, pitch=std::min(66.f,(right_h-215)/5);
     for (int i=0;i<5;++i) {
         float row=right_y+i*pitch;
-        const auto& item=styles[i];
+        const auto& item=menu[i];
         c.box(rx,row,rw,pitch-5,i==g.style_row?selected:slate);
         c.text(rx+16,row+pitch*.5f+3,16,item.title,dim,Face::Body,0,rw*.38f);
         c.text(rx+rw-45,row+pitch*.5f+3,17,item.names[g.pending_style[i]],white,Face::Bold,1,rw*.44f);
@@ -347,7 +422,7 @@ void garage_parts(Canvas &c, const HudState &s) {
     const auto colors=bike_paints();
     const float gap=(rw+6)/colors.size();
     for (size_t i=0;i<colors.size();++i) {
-        const auto& p=colors[i];
+        const auto p=vehicle_paint(s.vehicle,colors[i].id);
         const auto px=rx+i*gap;
         c.box(px,py+34,gap-6,52,paint.id==p.id?ice:slate);
         c.box(px+4,py+38,gap-14,44,{p.r,p.g,p.b,1},5);

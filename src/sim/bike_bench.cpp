@@ -50,6 +50,8 @@ struct Trial {
     }
 
     bool step(int tick) {
+        if (input.gas && rider.bike.trail.manual_start && rider.speed>trail_gear_speed(rider.bike,rider.gear,params))
+            shift_trail(rider,1,params);
         input.tick = tick;
         input.t_ms = tick * params.clock.step_ms;
         const double dt = params.clock.physics_step;
@@ -109,7 +111,7 @@ BikeBenchResult run_vehicle_bench(const SimParams& params, VehicleId vehicle,con
             result.wet_brake_30_m = stopping_distance(rain->second);
     }
 
-    if (vehicle==VehicleId::Bike && !bike.sprint_enabled) return result;
+    if (!bike.sprint_enabled) return result;
     Trial sprint(params,vehicle,bike,day,0);
     sprint.input.gas = sprint.input.sprint = true;
     double peak = 0;

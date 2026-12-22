@@ -1,3 +1,4 @@
+import {bakeContent} from '../bake-content.mjs';
 // npm install --prefix build/roadside --no-audit --no-fund --no-save @napi-rs/canvas@1.2.1
 // node tools/roadside/export.mjs [--check]
 import assert from 'node:assert/strict';
@@ -132,3 +133,4 @@ for (const { id, mapRevision } of mapDefinitions()) {
 }
 source.push('constexpr LandmarkMap landmark_maps[] = {', ...maps, '};', '');
 await save(join(root, 'src/world/roadside_landmarks.inc'), source.join('\n'));
+bakeContent('bake_content.py', check);

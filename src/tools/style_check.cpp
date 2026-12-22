@@ -1,6 +1,8 @@
 #include "app/garage.hpp"
 #include "render/skin_mesh.hpp"
 #include <chrono>
+#include <cstring>
+#include <fstream>
 #include <iostream>
 namespace fs=std::filesystem;
 using namespace forzero;
@@ -8,7 +10,21 @@ int main(int argc,char** argv) try {
     auto check=[](bool condition,const char* label){ if (!condition) throw std::runtime_error(label); };
     StylePack pack;
     int count=0;
+    GarageParts catalog;
+    std::size_t checked=0;
     for (const auto& finish:bike_paints()) {
+        const auto original=load_mesh_pack("assets/garage/"+finish.id+".fzms");
+        catalog.select(finish.id,original.crc32);
+        for(std::size_t i=0;i<original.submeshes.size();++i) {
+            const auto& a=original.submeshes[i];
+            const auto b=catalog.part(i);
+            check(a.name==b.name && a.flags==b.flags && a.material_id==b.material_id &&
+                  a.vertex_count==b.vertex_count && a.index_count==b.index_count &&
+                  a.indices==b.indices && a.vertices.size()==b.vertices.size() &&
+                  !std::memcmp(a.vertices.data(),b.vertices.data(),a.vertices.size()*sizeof(float)),
+                  "part reconstruction differs from full FZMS");
+            ++checked;
+        }
         for (auto& item:default_loadouts().bike) {
             check(pack.select(item.look,item.parts,finish.id),"loadout");
             check(!pack.select(item.look,item.parts,finish.id),"cache");
@@ -126,6 +142,27 @@ int main(int argc,char** argv) try {
           mesh("bike_wheel").vertices==wheel,"restore untouched legacy mesh");
     const auto root=fs::absolute(argv[0]).parent_path()/("award-check-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     check(fs::create_directories(root/"records"),"isolated medal save");
+    if(fs::is_regular_file("assets/garage/red.fzpt")) {
+        const auto crc=parse_json_file("assets/garage/red.json").at("crc").as_number();
+        fs::copy_file("assets/garage/classic.fzms",root/"classic.fzms");
+        fs::copy_file("assets/garage/red.fzpt",root/"red.fzpt");
+        GarageParts staged;
+        staged.select("red",crc,root);
+        check(!staged.part(0).vertices.empty(),"standalone palette");
+        auto reject=[&](double expected) {
+            try { staged.select("red",expected,root); }
+            catch(const std::runtime_error&) { return; }
+            throw std::runtime_error("Bad paint table accepted");
+        };
+        reject(crc+1);
+        fs::resize_file(root/"red.fzpt",52);
+        reject(crc);
+        fs::remove(root/"red.fzpt");
+        fs::copy_file("assets/garage/red.fzms",root/"red.fzms");
+        GarageParts legacy;
+        legacy.select("red",crc,root);
+        check(staged.part(0).vertices==legacy.part(0).vertices,"legacy full paint library");
+    }
     const auto map=parse_json_file("assets/maps/bloomsbury/official.json");
     const auto& base=map.at("courses").as_array().front();
     RunRecord run;
@@ -193,6 +230,7 @@ int main(int argc,char** argv) try {
     awards.refresh(root.string());
     check(!awards.gold && !awards.author,"removed record");
     fs::remove_all(root);
-    std::cout<<"[PASS] "<<count<<" bike styles, grips, independent wheels and brakes, chain, cassette, skin export, cache, medal unlocks\n";
+    std::cout<<"[PASS] "<<checked<<" bit-exact parts, "<<count
+             <<" bike styles, grips, independent wheels and brakes, chain, cassette, skin export, cache, medal unlocks\n";
     return 0;
 } catch(const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; }

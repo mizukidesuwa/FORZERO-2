@@ -57,6 +57,7 @@ void spawn_rider_on_map(
         rider.travel = 0.0;
     }
     rider.bike = build_tuned_vehicle(vehicle, parts, tuning, params.cornering.landing_stability_cap);
+    rider.gear = std::max(0,rider.bike.trail.manual_start-1);
     camera.reset();
 }
 
@@ -77,6 +78,7 @@ void place_rider_at_route_start(
     rider.speed = 0.0;
     rider.travel = 0.0;
     rider.bike = build_tuned_vehicle(vehicle, parts, tuning, params.cornering.landing_stability_cap);
+    rider.gear = std::max(0,rider.bike.trail.manual_start-1);
     camera.reset();
 }
 

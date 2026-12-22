@@ -66,7 +66,7 @@ enum class UiAction {
     Maps,
     Options, Bindings, Device, Bind, ResetBindings, Guide, RideTools, Create, Community,
     Skins, Style, Friends, Playback, PlaybackCommand, PlaybackSeek,
-    Phone, Story, Challenges, Venue, JourneyPick, JourneyTurn, JourneyClose,
+    Phone, Story, Challenges, Venue, JourneyPick, JourneyTurn, JourneyClose, PhoneDesktop, PhoneNotice, HideOffer,
     Activities, EventTab, EventChoice, EventOption, EventStart, EventRecover,
     CityMapOpen, CityMapCommand, BusCommand,
     Retry,
@@ -83,6 +83,7 @@ enum class UiAction {
     TouchSide,
     Sizes, ButtonSize, StickSize, InstrumentSize, ResetSizes,
     Graphics, Quality, RenderScale, FrameLimit, ResetGraphics,
+    Fxaa, Shadows, Reflections, Occlusion, VolumeLight, Bloom, Scenery, ShowFps, Developer,
     Storage, ProfileCycle, ProfileNew, Backup, Restore, StoryImport,
     Bell,
     Fullscreen,
@@ -128,6 +129,7 @@ constexpr bool menu_adjustable(UiAction action) {
     case A::Weather: case A::Hour: case A::Minute: case A::DayLength:
     case A::WindSpeed: case A::WindDirection: case A::Gusts:
     case A::ProfileCycle: case A::Quality: case A::RenderScale: case A::FrameLimit:
+    case A::Shadows: case A::Reflections: case A::Occlusion: case A::Bloom: case A::Scenery:
     case A::ButtonSize: case A::StickSize: case A::InstrumentSize: return true;
     default: return false;
     }
@@ -189,12 +191,16 @@ struct HudState {
     bool fullscreen = false;
     float reveal = 1.f;
     std::string weather_label, clock_label, cycle_label;
+    int clock_minute=720;
     std::string wind_speed,wind_direction;
     SettingsPage section=SettingsPage::Root;
     RideSizes sizes{};
     GraphicsSettings graphics{};
     RenderChoice actual_graphics{};
     int world_width=0,world_height=0,frame_rate=0;
+    std::string gpu_label;
+    double frame_ms=0;
+    int resident_mib=0, main_draws=0, main_triangles=0;
     bool weather_locked=false,gusts=false;
     std::string current_profile,next_profile;
     bool transfer_busy=false;
@@ -224,6 +230,7 @@ struct HudState {
     double speed_kmh = 0.0, trip_km = 0.0;
     double energy01 = 1.0;
     bool sprinting = false;
+    bool boost_available=true, drive_available=true;
     VehicleId vehicle = VehicleId::Bike;
     int gear = 0;
     double rpm = 1300.0;

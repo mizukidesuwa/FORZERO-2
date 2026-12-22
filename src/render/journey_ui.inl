@@ -1,5 +1,5 @@
 // Split by glyph boundaries, including ordinary paragraph breaks in letters.
-std::vector<std::string_view> letter_lines(std::string_view text, float width, float size, Face face) {
+std::vector<std::string_view> letter_lines(std::string_view text, float width, float size, Face face, bool keep_punctuation=false) {
     std::vector<std::string_view> lines;
     while (!text.empty()) {
         auto start=text;
@@ -7,7 +7,17 @@ std::vector<std::string_view> letter_lines(std::string_view text, float width, f
         while (!text.empty() && text.front()!='\n') {
             auto part=text;
             const float advance=ride_glyph(next_character(part),face).advance*size;
-            if (used && used+advance>width) break;
+            float need=advance;
+            if (keep_punctuation && used) {
+                auto tail=part;
+                while (!tail.empty()) {
+                    auto next=next_character(tail);
+                    if (std::u32string_view(U"，。！？、：；）》」』”…,!?").find(next)==std::u32string_view::npos) break;
+                    need+=ride_glyph(next,face).advance*size;
+                    if (used+need>width) break;
+                }
+            }
+            if (used && used+need>width) break;
             used+=advance;
             text=part;
         }
@@ -18,30 +28,23 @@ std::vector<std::string_view> letter_lines(std::string_view text, float width, f
 }
 
 #include "render/phone_home.inl"
+#include "render/phone_apps.inl"
 
 void draw_journey(Canvas& c,const HudState& s) {
     auto& view=*s.journey;
     const auto& page=view.page;
-    if (page.format==JourneyPage::Home) return handset_home(c,s,view);
+    if (page.format==JourneyPage::Home) return handset::home(c,s,view);
     if (s.arcade) { draw_arcade(c,view,*s.arcade); return; }
     const bool preview=s.skin_page && s.skin_preview;
     const float side=preview&&c.w>760?std::min(c.w-540,400.f):0;
     const bool scene=page.format==JourneyPage::Dialogue;
     const bool chat=page.format==JourneyPage::Message;
-    const bool phone=s.handset && !scene;
+    if (s.handset && !scene) return handset::app(c,s,view);
     float w=std::min(c.w-20,scene?820.f:510.f), h=std::min(c.h-24,scene?405.f:748.f);
     float x=(c.w-w+side)/2, y=scene?c.h-h-12:(c.h-h)/2;
-    if (phone) {
-        auto frame=handset_frame(c);
-        x=frame.x; y=frame.y; w=frame.w; h=frame.h;
-        c.box(x,y,w,h,ink,34);
-        handset_status(c,s,x,y,w);
-        y+=24; h-=24;
-    } else {
-        if (!scene) c.rect(0,0,c.w,c.h,{.01f,.025f,.05f,.52f});
-        c.box(x,y,w,h,ink,21);
-        if (!scene) c.box(x+w/2-28,y+9,56,4,hair,2);
-    }
+    if (!scene) c.rect(0,0,c.w,c.h,{.01f,.025f,.05f,.52f});
+    c.box(x,y,w,h,ink,21);
+    if (!scene) c.box(x+w/2-28,y+9,56,4,hair,2);
     const float l=x+20, inner=w-40;
     c.chevron(l+7,y+43,-1,ice);
     c.hit(Action::Back,0,x,y+16,54,56);
@@ -116,13 +119,10 @@ void draw_journey(Canvas& c,const HudState& s) {
         if (view.sheet<sheet) race_button(c,Action::JourneyTurn,1,l+inner-86,bottom+10,86,44,"下一页");
         c.text(x+w/2,bottom+37,15,fmt("%d/%d",view.sheet+1,view.pages),dim,Face::Bold,.5f);
     } else {
-        if(!phone)c.box(x+w/2-48,y+h-14,96,4,hair,2);
+        c.box(x+w/2-48,y+h-14,96,4,hair,2);
         if (!s.touch_ui) c.text(x+w/2,bottom+34,14,"上下选择    Enter 确认    Esc 返回",dim,Face::Body,.5f);
     }
-    if(phone) {
-        c.box(x+w/2-48,y+h-14,96,4,white,2);
-        c.hit(Action::JourneyClose,0,x+w/2-64,y+h-28,128,28);
-    }
+
 }
 
 void journey_prompt(Canvas& c,const HudState& s,bool bus_stop) {

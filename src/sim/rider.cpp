@@ -19,6 +19,7 @@ Rider make_vehicle_rider(VehicleId vehicle, const BikeTuning& tuning, const SimP
     Rider r;
     r.vehicle = vehicle;
     r.bike = tuning;
+    r.gear = std::max(0,tuning.trail.manual_start-1);
     r.position = query.course_ground(params.course, params.course.spawn);
     r.surface_kind = query.course_surface_kind(params.course, r.position);
     r.heading = params.course.heading;
@@ -40,7 +41,7 @@ void relocate_rider(Rider& rider, const Vec3& position, double heading, const Si
     rider.wheel_materials.clear();
     rider.drop_origin = std::nullopt;
     rider.recovery_origin = std::nullopt;
-    rider.gear = 0;
+    rider.gear = std::max(0,rider.bike.trail.manual_start-1);
     rider.shift = 0.0;
     rider.rpm = 1300.0;
     rider.skill.clear();
@@ -77,6 +78,11 @@ void update_vehicle_skill(Rider& rider, const DriveInput& input, double dt, bool
         rider.has_traction_part = true;
     }
 
+    if (!rider.bike.sprint_enabled) {
+        rider.boost_bonus=rider.rocket_time=0;
+        rider.skill_held=false;
+        return;
+    }
     if (rider.bike.rocket_boost) {
         const auto& rk = params.rocket_skill;
         rider.boost_bonus = 0.0;
@@ -325,7 +331,7 @@ Vec3 move_cyclist(
     const double rolling_drag = (0.48 + std::abs(rider.speed) * 0.047) *
                                 (paved ? bike.rolling : (gravel ? gravel_drag : grass_drag)) *
                                 wake.drag * (1.0 - tuck * 0.36) * wind.drag + rider.regen_drag;
-    const double engine_drag = (rider.vehicle == VehicleId::Trail && !input.gas && !input.brake)
+    const double engine_drag = (rider.vehicle == VehicleId::Trail && bike.drive_enabled && !input.gas && !input.brake)
         ? tr.engine_brake * clamp(rider.speed / 6.0, 0.0, 1.0)
         : 0.0;
     const double overspeed_term = std::max(0.0, rider.speed - 12.0);
@@ -354,6 +360,8 @@ Vec3 move_cyclist(
             };
             front_demand = demand(brakes->front, rider.front_material_grip, wet_steering);
             rear_demand = demand(brakes->rear, rider.rear_material_grip, wet);
+            if (!cycling && turn_surface=="gravel") front_demand*=bike.gravel_brake;
+            if (powered_on_gravel) rear_demand*=bike.gravel_brake;
         } else {
             front_demand = rear_demand = pressure * material * handling.brake_base *
                 bike.brake_power * wet_brake * (powered_on_gravel ? bike.gravel_brake : 1.0);

@@ -325,6 +325,23 @@ void check_network(const std::filesystem::path& file, bool demo, const std::stri
 
 int main(int argc, char** argv) {
     try {
+        const GateDraw original{{},true,false,false};
+        const auto edit=[&](auto change){
+            auto current=original;
+            if (current!=original) throw std::runtime_error("Stationary gate not reusable");
+            change(current);
+            if (current==original) throw std::runtime_error("Stale timing gate mesh");
+        };
+        edit([](auto& g){g.terminal=false;});
+        edit([](auto& g){g.active=true;});
+        edit([](auto& g){g.workshop=true;});
+        edit([](auto& g){g.gate.pos.x+=.001;});
+        edit([](auto& g){g.gate.forward.z+=.01;});
+        edit([](auto& g){g.gate.side.y+=.01;});
+        edit([](auto& g){g.gate.half_width+=1;});
+        edit([](auto& g){g.gate.rise+=1;});
+        edit([](auto& g){g.gate.left_dy+=.1;});
+        edit([](auto& g){g.gate.right_dy+=.1;});
         const bool demo = argc == 3 && std::string(argv[2]) == "--demo";
         if (argc != 2 && !demo) throw std::runtime_error("Usage: forzero_workshop_check <snapshot.json|--all> [--demo]");
         if (std::string(argv[1]) == "--all") {

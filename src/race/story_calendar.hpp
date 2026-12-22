@@ -1,5 +1,6 @@
 #pragma once
 
+#include "career/runtime.hpp"
 #include "core/math.hpp"
 #include <cstdint>
 #include <map>
@@ -43,19 +44,7 @@ inline int last(const Dates& dates, string_view key) {
     return it == dates.end() ? -1000 : it->second;
 }
 
-// Preserve JS Math.imul wrap and the order of draws in story-calendar and whut-day.
-struct Random {
-    uint32_t key;
-    double operator()() {
-        key = key * 1664525u + 1013904223u;
-        return key / 4294967296.;
-    }
-    static Random stream(uint32_t seed, int day, unsigned stream, unsigned hour = 0) {
-        uint32_t k = seed ^ ((day + 1u) * 0x9e3779b9u) ^ ((stream + 1u) * 0x85ebca6bu) ^ hour;
-        k = (k ^ (k >> 16)) * 0x7feb352du;
-        return {k ^ (k >> 15)};
-    }
-};
+using Random = career::Random;
 inline Course course(int day, uint32_t seed) {
     if (day == 0) return courses[0];
     int total = 0;
@@ -63,6 +52,27 @@ inline Course course(int day, uint32_t seed) {
     double r = Random::stream(seed, day, 55)() * total;
     for (auto& c : courses) if ((r -= c.weight) < 0) return c;
     return courses[0];
+}
+// One timetable per save. Draw without replacement so the available mornings
+// have distinct subjects. Calendar changes can still move or cancel a lesson.
+inline bool free_morning(int day) { return day%7==2 || day%7>=5; }
+inline Course weekly_course(int day, uint32_t seed) {
+    const int weekday=day%7;
+    if (free_morning(day)) return {"","","","","",540,0};
+    if (weekday==0) return courses[0];
+    bool used[std::size(courses)]{true};
+    for (int i : {1,3,4}) {
+        int total=0;
+        for (size_t j=0;j<std::size(courses);++j) if (!used[j]) total+=courses[j].weight;
+        double value=Random::stream(seed,i,55)()*total;
+        for (size_t j=0;j<std::size(courses);++j) {
+            if (used[j] || (value-=courses[j].weight)>=0) continue;
+            if (i==weekday) return courses[j];
+            used[j]=true;
+            break;
+        }
+    }
+    throw std::logic_error("Missing weekly course");
 }
 struct Slot { string id; int at, until; };
 struct Calendar {
@@ -72,7 +82,7 @@ struct Calendar {
     int road_limit = 0;
     std::vector<Slot> plan;
 
-    void prepare(int day, uint32_t seed, bool alarm, const Dates& history) {
+    void prepare(int day, uint32_t seed, bool alarm, const Dates& history, bool weekly=false) {
         uint32_t k = seed + day * 0x9e3779b9u;
         k = (k ^ (k >> 16)) * 0x85ebca6bu;
         k = (k ^ (k >> 13)) * 0xc2b2ae35u;
@@ -82,7 +92,7 @@ struct Calendar {
         meeting = !day ? "meet" : meeting_day ? kinds[int(r()*4)] : "none";
         cancelled = day && r() < .18;
         notice = r() < .5 ? "临时点名改成了按座位点。别坐到隔壁班！" : "同桌发来定位，教室在台阶上面，车停楼下。";
-        lesson = course(day, seed);
+        lesson = weekly?weekly_course(day,seed):course(day,seed);
         previous.clear();
         early = alarm;
         if (early) lesson.start -= 3;

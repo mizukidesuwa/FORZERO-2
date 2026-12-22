@@ -1,9 +1,6 @@
 #version 450
 
 layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 aNorm;
-layout(location = 2) in vec3 aCol;
-layout(location = 3) in vec2 aUv;
 #ifdef PROP_INSTANCES
 layout(location = 4) in vec4 aPropPos;  // xyz = world pos, w = scale
 layout(location = 5) in vec4 aPropMeta; // x = yaw, y = phase, z = tint, w = kind

@@ -159,13 +159,13 @@ auto story_start = [&] {
         const auto budget=args.number_or("budget",0);
         auto limit=budget==400?BudgetClass::Cap400:budget==700?BudgetClass::Cap700:applied_budget;
         auto route=resolve_career_route(args.at("routeCode").as_string(),*world,prep.courses);
-        const auto parts=summarize_budget(active_vehicle,active_parts_ref(),limit);
+        const auto parts=build_cost(active_vehicle,active_parts_ref(),limit,driving_tuning);
         if (!route || !parts.valid || (budget && parts.illegal)) {
             story_result("failed");
             show_toast(route?"配装不符合剧情预算":"这条路线不可用");
             return;
         }
-        challenge_start({*route,active_vehicle,active_parts_ref(),is_rain,time_trial.traffic_density(),limit});
+        challenge_start({*route,active_vehicle,active_parts_ref(),is_rain,time_trial.traffic_density(),limit,driving_tuning});
     } else if (story.task()=="courier") {
         if (prep.available) prep.load_editor(*world,rider.position);
         if (!events.session.start_courier(*world,rider,journey.story_progress,events.network(prep),
@@ -271,7 +271,7 @@ auto journey_pick = [&](int index) {
             auto comparison=journey.budget.comparison(budget_context());
             journey_screen(Journey::Closed);
             ui_toggle_garage();
-            if (comparison) {garage_state.rival=comparison; garage_state.rival_tuning={};}
+            if (comparison) {garage_state.rival=comparison->parts; garage_state.rival_tuning=comparison->tuning;}
             return;
         }
         if (auto launch=journey.budget.select(id,budget_context())) challenge_start(*launch);

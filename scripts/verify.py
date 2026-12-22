@@ -12,15 +12,16 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from capture_retention import rotate, storage_report
 from runtime_content import ROOT, WORKSHOP, checked
 
 BUILD=ROOT/"build"
-SUITES=("core","launch","rides","maps","garage","stories","activities","workshops","friends")
+SUITES=("core","launch","rides","maps","performance","garage","stories","activities","workshops","friends")
 # CMake can configure a subset on hosts with missing tools or reference data.
 # Fail an acceptance run if an essential contract silently disappeared.
 CONTRACTS={"drive","grades","official_reference","workshop_six_maps","official_ride","touch_v8",
-           "ride_audio","friends","assembly_ride","archive","profile","playback","map_package","scenery","environment",
-           "client_launch"}
+           "ride_audio","friends","assembly_ride","trail_assembly","archive","profile","playback","map_package","scenery","environment",
+           "client_launch","baked_scenes","baked_paints","font","style","roadside"}
 FLAGS=getattr(subprocess,"CREATE_NO_WINDOW",0)
 
 
@@ -77,6 +78,7 @@ class Report:
         names=[r["name"] for r in self.rows if r["status"]!="ok"]
         print(len(self.rows)-len(names),"passed,",len(names),"failed",", ".join(names))
         print(self.folder/"summary.json")
+        storage_report()
         return 1 if names else 0
 
 
@@ -164,10 +166,18 @@ def run(suites,build=False):
         game("mountain","hazard","--map=shunde")
         game("recovery","three-maps","--ride-frames=90")
         game("revisits","eight-maps","--map-loops=10","--ride-frames=90","--weather=rain",timeout=900)
+    if "performance" in suites:
+        from measure_performance import check_fixture
+        options=("--quality=clear","--render-scale=100","--present-mode=immediate","--warmup-frames=120")
+        game("avenue","perf-ride",*options,validate=lambda p:check_fixture(p,"ride"))
+        game("map-transfers","perf-maps","--map-loops=2",*options,validate=lambda p:check_fixture(p,"maps"))
+        game("gate-reuse","ride-ui","--perf-frames",*options,validate=lambda p:check_fixture(p,"gates"))
     if "garage" in suites:
-        for menu in ("assembly","bike-lab","trail-lab"):
+        for menu in ("assembly","trail-assembly","bike-lab","trail-lab"):
             game(menu,menu,london)
             game(menu+"-portrait",menu,london,size=portrait)
+        game("trail-assembly-fullscreen","trail-assembly",london,"--fullscreen")
+        game("trail-assembly-cutout","trail-assembly",london,"--simulate-cutout",size=(896,414))
         game("style","style","--try-bedford",london)
         game("skin","skin",london,size=portrait)
     if "stories" in suites:
@@ -189,8 +199,12 @@ def run(suites,build=False):
             extra=[] if name=="default" else ["-"+name]
             label="friends-"+name
             report.run(label,"pwsh","-NoProfile","-File","tools/friends/verify.ps1",
+                       "-BuildDirectory",BUILD.relative_to(ROOT).as_posix(),
                        "-CaseDirectory",(report.folder/label).relative_to(ROOT).as_posix(),*extra)
-    return report.result()
+    status=report.result()
+    if not status:
+        rotate(report.folder, full=set(suites)==set(SUITES))
+    return status
 
 
 if __name__=="__main__":

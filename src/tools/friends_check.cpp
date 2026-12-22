@@ -242,6 +242,57 @@ void run() {
         owner.parts=original.parts;
         owner.tuning=original.tuning;
     }
+    {
+        const auto original=owner;
+        auto& guest=c[1].room;
+        ctx.vehicle=owner.vehicle=VehicleId::Trail;
+        c[0].rider.vehicle=c[1].rider.vehicle=ctx.vehicle;
+        auto kit=trail::split({});
+        kit.suspension[0]={-10,5};
+        kit.suspension[1]={15,-20};
+        for(auto& part:kit.items) {
+            if(part.mount=="engine") part.key="torque";
+            if(part.mount=="fork") part.key="soft";
+            if(part.mount=="shock") part.key="stiff";
+            if(part.mount=="rearTyre") part.key="mud";
+        }
+        kit.engaged=2;
+        kit.items.push_back({"gear2","stock",27});
+        owner.tuning.assembly=kit;
+        owner.tuning.front_brake_share=.6;
+        owner.parts=project_assembly(owner.tuning);
+        host.select("host",owner);
+        guest.select("join",ctx,host.invite());
+        spin([&]{return c[1].enabled(ctx,"ready");},"trail assembly join");
+        host.select("custom",owner,"509");
+        check(!c[0].enabled(owner,"ready"),"partial motorcycle bill accepted");
+        host.select("custom",owner,"510");
+        host.select("ready",owner);
+        spin([&]{return guest.rival() && guest.rival()->tuning==owner.tuning;},"trail assembly preview");
+        guest.select("ready",ctx);
+        spin([&]{return c[0].enabled(owner,"start");},"trail assembly ready");
+        host.select("start",owner);
+        auto start=host.take_launch();
+        check(start && start->setup.tuning==owner.tuning && start->setup.vehicle==ctx.vehicle,
+              "lost custom bike at race start");
+        c[0].trial.set_vehicle(owner.vehicle);
+        c[0].trial.set_tuning(owner.tuning);
+        c[0].trial.start_route(start->setup.route,start->setup.budget,"day",start->setup.parts,start->countdown_ticks,false,true);
+        spin([&]{return guest.racing();},"trail guest start");
+        auto launch=guest.take_launch();
+        check(launch && launch->setup.vehicle==ctx.vehicle && launch->setup.tuning==ctx.tuning &&
+              guest.rival() && guest.rival()->tuning==owner.tuning,"mismatched guest setup");
+        guest.leave();
+        host.leave();
+        c[0].trial.enter_free_ride();
+        ctx.vehicle=owner.vehicle=original.vehicle;
+        c[0].rider={};c[1].rider={};
+        owner.parts=original.parts;
+        owner.tuning=original.tuning;
+        c[0].trial.set_vehicle(owner.vehicle);
+        c[0].trial.set_tuning(owner.tuning);
+        std::cout<<"[PASS] trail builds in a two-player room, 509 rejected, 510 accepted\n";
+    }
     host.select("host",ctx);
     auto invitation=host.invite();
     check(invitation.starts_with("FZ2-1 127.0.0.1:"),"default listener must be loopback");

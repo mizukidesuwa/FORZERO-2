@@ -1,29 +1,23 @@
 #include "render/ride_font.hpp"
+#include "core/read_only_file.hpp"
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "../../third_party/stb/stb_truetype.h"
 #include <array>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <stdexcept>
 #include <unordered_map>
 
 namespace forzero {
 namespace {
 struct Typeface {
-    std::vector<unsigned char> bytes;
+    ReadOnlyFile bytes;
     stbtt_fontinfo font{};
     void open(std::initializer_list<std::filesystem::path> locations, const Typeface* fallback=nullptr) {
         for (const auto& path : locations) {
-            std::ifstream f(path, std::ios::binary | std::ios::ate);
-            if (!f)
-                continue;
-            bytes.resize(static_cast<size_t>(f.tellg()));
-            f.seekg(0);
-            if (bytes.size() < 12 || !f.read(reinterpret_cast<char*>(bytes.data()), bytes.size()))
-                continue;
+            if (!bytes.open(path) || bytes.size()<12) continue;
             int offset = stbtt_GetFontOffsetForIndex(bytes.data(), 0);
-            if (offset >= 0 && stbtt_InitFont(&font, bytes.data(), offset))
+            if (offset >= 0 && std::size_t(offset)<=bytes.size()-12 && stbtt_InitFont(&font, bytes.data(), offset))
                 return;
         }
         // Share the face bytes when only the packaged font is available.
@@ -61,6 +55,8 @@ struct Atlas {
     }
 
     HudGlyph get(char32_t cp, Face face) {
+        // Display shares the large numeric glyphs without the racing HUD slant.
+        if (face==Face::Display) face=Face::Sport;
         if (cp > 127 && face == Face::Sport)
             face = Face::Bold;
         const unsigned key = static_cast<unsigned>(face) * 0x110000u + cp;
@@ -105,9 +101,9 @@ struct Atlas {
                               float(y) / side,
                               float(x + w) / side,
                               float(y + h) / side};
+        sheet.additions.push_back({std::uint16_t(x),std::uint16_t(y),std::uint16_t(w),std::uint16_t(h)});
         x += w + 3;
         row = std::max(row, h);
-        ++sheet.version;
         glyphs.emplace(key, result);
         return result;
     }
@@ -120,6 +116,20 @@ Atlas& atlas() {
 } // namespace
 
 const FontSheet& ride_font_sheet() { return atlas().sheet; }
+std::vector<FontSheet::Rect> FontSheet::changes_since(unsigned uploaded) const {
+    std::vector<Rect> rows;
+    for(unsigned i=uploaded;i<version();++i) {
+        const auto r=additions[i];
+        if (!r.w || !r.h) continue;
+        if (rows.empty() || rows.back().y!=r.y) rows.push_back(r);
+        else {
+            auto& row=rows.back();
+            row.w=std::uint16_t(r.x+r.w-row.x);
+            row.h=std::max(row.h,r.h);
+        }
+    }
+    return rows;
+}
 HudGlyph ride_glyph(char32_t cp, Face face) { return atlas().get(cp, face); }
 
 char32_t next_character(std::string_view& s) {

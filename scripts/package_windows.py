@@ -9,9 +9,17 @@ import subprocess
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 from prepare_content import prepare as restore_content
+from capture_retention import rotate
 from runtime_content import ROOT, content, checked, digest
 from verify import FLAGS, evidence_dir, profile_exit, workshop_save
 from check_client_launch import check_launch
+
+
+WINDOWS_EXTRAS = {
+    "开始骑行.txt": ROOT / "docs/PLAY.txt",
+    "试玩摩托车.cmd": ROOT / "scripts/play-trail-lab.cmd",
+    "摩托车改装说明.txt": ROOT / "docs/TRAIL_WORKSHOP.md",
+}
 
 
 def portable_env():
@@ -54,7 +62,7 @@ def package(build: Path, output: Path, jobs: int):
               "libiconv/COPYING.LIB","libiconv/COPYING","libwinpthread/COPYING"):
         files["licenses/"+f] = checked(gcc.parent/"share/licenses"/f)
     files["licenses/miniz.txt"]=checked(ROOT/"third_party/miniz/LICENSE")
-    files["开始骑行.txt"] = checked(ROOT/"docs/PLAY.txt")
+    files.update({name: checked(path) for name, path in WINDOWS_EXTRAS.items()})
     output.mkdir(parents=True,exist_ok=True)
     stamp = WINDOWS
     target = output/(stamp+".zip")
@@ -88,12 +96,14 @@ def package(build: Path, output: Path, jobs: int):
         run_game(exe,report,"phone","--verify-phone","--map=whut")
         run_game(exe,report,"bike","--verify-bike-lab","--map=bloomsbury")
         run_game(exe,report,"motorcycle","--verify-trail-lab","--map=bloomsbury")
+        run_game(exe,report,"trail-assembly","--verify-trail-assembly","--map=bloomsbury")
         run_game(exe,report,"story","--verify-story","--map=whut")
         run_game(exe,report,"skin","--verify-skin","--map=bloomsbury")
         run_game(exe,report,"workshop","--verify-workshop","--map=bloomsbury")
         saved=workshop_save(report/"workshop.log",report/"workshop/profile")
         run_game(exe,report,"reopen","--verify-workshop-reopen="+saved,"--map=bloomsbury")
         staged.replace(target)
+    rotate(report)
     print(f"{target} ({target.stat().st_size:,} bytes) SHA256 {digest(target)}")
 
 

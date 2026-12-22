@@ -1,4 +1,5 @@
 #include "race/playback.hpp"
+#include "sim/bike_assembly.hpp"
 #include "render/camera.hpp"
 #include "render/ride_pose.hpp"
 #include "render/hud_overlay.hpp"
@@ -140,6 +141,56 @@ CustomRoute straight(MapWorldQuery& world) {
     route.map_revision=world.map_revision();
     for (double x:{0.,4.,8.}) route.gates.push_back(make_gate_from_pose({x,0,0},0));
     return route;
+}
+
+void trail_recording(MapWorldQuery& world,const fs::path& root) {
+    auto kit=trail::split({});
+    kit.suspension[0]={-10,5};
+    kit.suspension[1]={15,-20};
+    kit.engaged=2;
+    kit.items.push_back({"gear4","stock",15});
+    for(auto& part:kit.items) {
+        if(part.mount=="engine") part.key="rev";
+        if(part.mount=="rearTyre") part.key="mud";
+        if(part.mount=="fork") part.key="soft";
+        if(part.mount=="shock") part.key="stiff";
+        if(part.mount=="final") part.teeth=48;
+    }
+    DrivingTuning tuning;
+    tuning.assembly=kit;
+    tuning.front_brake_share=.6;
+    const auto parts=project_assembly(tuning);
+    const BikeStyle look{1,2,1,3,1};
+    Playback player;
+    player.bind(root.string(),world);
+    TimeTrialSession trial;
+    trial.set_save_root(root.string());
+    trial.set_vehicle(VehicleId::Trail);
+    trial.set_tuning(tuning);
+    trial.start_route(straight(world),BudgetClass::Open,"day",parts,1,false);
+    ActivitySession event;
+    Rider r;
+    r.vehicle=VehicleId::Trail;
+    r.speed=10;
+    for(int i=0;i<=130 && trial.phase()!=TrialPhase::Finished;++i) {
+        auto prev=r.position;
+        r.position.x=.1*i;
+        trial.step(prev,r,world,10);
+        player.record(.01,r,i*.01,i*.01,trial,event,world,"bay",{},0,nullptr,{},nullptr,look,parts,{},false,tuning);
+    }
+    check(trial.last_record() && trial.last_record()->tuning==tuning,"trail timed setup");
+    auto verify=[&](Playback& pb,const char* type) {
+        check(pb.open(type) && pb.look()==look && pb.paint_id()=="bay" && pb.rider().vehicle==VehicleId::Trail &&
+              pb.parts()==parts && pb.tuning()==tuning,"motorcycle timed replay lost parts or look");
+        pb.stop();
+    };
+    player.bind(root.string(),world);
+    verify(player,"timed");
+    Playback guest;
+    guest.bind((root/"guest").string(),world);
+    guest.import_file(player.share_path("timed"),world);
+    verify(guest,"friend:0");
+    std::cout<<"[PASS] motorcycle timed replay with hardware, appearance and import\n";
 }
 
 void run(MapWorldQuery& world,Playback& p,const std::string& root,double speed,bool team=false,
@@ -463,6 +514,7 @@ int main() try {
     check(fs::create_directory(dir),"test directory");
     MapWorldQuery world("assets/maps/bloomsbury/world.fzwq");
     check_personal_best(world,dir/"pb");
+    trail_recording(world,dir/"trail");
     Playback p;
     p.bind(dir.string(),world);
     check_archive(world,p,dir);

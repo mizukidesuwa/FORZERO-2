@@ -124,10 +124,16 @@ std::optional<BuildAdvice> RideFeedback::advice(VehicleId vehicle,const BikePart
         if (share<(slot?.18:.20)) continue;
         const std::string part=slot?(bike?"short":"climb"):(bike?"traction":"mud");
         BuildAdvice tip{slot,part,int(std::round(std::min(1.,share)*100)),parts,tuning};
-        if (bike && tip.tuning.assembly) {
+        if (tip.tuning.assembly) {
             auto& kit=*tip.tuning.assembly;
             if (slot==1) {
-                if (!suggest_climb(kit)) continue;
+                if (bike) {
+                    if (!suggest_climb(kit)) continue;
+                } else {
+                    auto gearbox=std::find_if(kit.items.begin(),kit.items.end(),[](const auto& item){return item.mount=="gearbox";});
+                    if(gearbox==kit.items.end() || gearbox->key==part || !resolve_trail(kit).chain) continue;
+                    gearbox->key=part;
+                }
             } else {
                 for (auto& item:kit.items)
                     if (item.mount=="frontTyre" || item.mount=="rearTyre") item.key=part;
@@ -479,6 +485,7 @@ std::optional<RunRecord> load_record_json(const std::string& path) {
         rec.weather = root.at("weather").as_string();
         rec.vehicle = parse_vehicle_id(root.string_or("vehicle", "bike"));
         rec.tuning=read_tuning(root,rec.vehicle);
+        if(const auto* t=root.find("tuning");t && t->is_object() && t->has("assembly") && !rec.tuning.assembly) return std::nullopt;
         const auto& pj = root.at("parts");
         rec.parts.tyres = pj.at("tyres").as_string();
         rec.parts.gears = pj.at("gears").as_string();

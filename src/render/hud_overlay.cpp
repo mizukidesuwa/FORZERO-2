@@ -383,9 +383,21 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
                 {Action::Back,"返回","Esc"}};
     }
     if (s.section==SettingsPage::Graphics) {
+        const auto d=s.actual_graphics.details();
+        constexpr const char* levels[]{"","低","中","高","极致"};
+        constexpr const char* effects[]{"关闭","低","高"};
         return {{Action::Quality,"画质档位",graphics_labels[int(s.graphics.mode)]},
                 {Action::RenderScale,s.graphics.mode==GraphicsMode::Auto?"比例上限":"渲染比例",std::to_string(s.graphics.scale)+"%"},
                 {Action::FrameLimit,"帧率上限",s.graphics.fps?std::to_string(s.graphics.fps)+" FPS":"跟随屏幕"},
+                {Action::Fxaa,"抗锯齿",""},
+                {Action::Shadows,"阴影质量",levels[int(d.shadows)]},
+                {Action::Reflections,"反射质量",levels[int(d.reflections)]},
+                {Action::Occlusion,"环境光遮蔽",effects[d.ao]},
+                {Action::VolumeLight,"间接光照",""},
+                {Action::Bloom,"泛光效果",effects[d.bloom]},
+                {Action::Scenery,"远景细节",levels[int(d.scenery)]},
+                {Action::ShowFps,"显示帧率",""},
+                {Action::Developer,"开发者模式",""},
                 {Action::ResetGraphics,"恢复默认画质",""},
                 {Action::Back,"返回","Esc"}};
     }
@@ -657,6 +669,7 @@ std::vector<HudVertex> build_game_hud(const HudState& s,int width,int height,
                 notice_width=f.notice_w;
             }
             instruments(c,s);
+            performance_hud(c,s);
             if(s.first_ride && !s.paused && !s.loading_map && !prompt && !s.navigation && !s.event &&
                s.toast_text.empty()) launch_hint(c,s);
             race_info(c,s);

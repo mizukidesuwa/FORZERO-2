@@ -52,7 +52,7 @@ def sources():
         # is staged. Missing files elsewhere must still fail the handoff.
         retired="tools/hk-dam-baseline/export-scene-meshes.mjs"
         if retired in names and not (ROOT/retired).exists(): names.remove(retired)
-    for extra in ("tools/city-map/london.mjs","tools/roadside/clearance.mjs","tools/roadside/trunks.mjs"):
+    for extra in ("tools/bake-content.mjs","tools/city-map/london.mjs","tools/roadside/clearance.mjs","tools/roadside/trunks.mjs"):
         if extra not in names: names.append(extra)
     for comparison in ("compare-motion","compare-scenes","compare-edges","check-report"):
         name=f"tools/hk-dam-baseline/{comparison}.mjs"

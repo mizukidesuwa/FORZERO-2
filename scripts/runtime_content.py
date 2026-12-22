@@ -9,6 +9,7 @@ MAPS = ("tai-tam-tuk", "bloomsbury", "yuehai", "shunde", "shunde2", "gdut", "zzu
 WORKSHOP = tuple(m for m in MAPS if m not in {"tai-tam-tuk", "shunde"})
 DESIGNED = ("bloomsbury", "zzu", "whut")
 PAINTS = ("amethyst", "bay", "classic", "obsidian", "red", "shared", "white")
+PALETTES = tuple(name for name in PAINTS if name not in ("classic", "shared"))
 
 
 def assets() -> Iterator[str]:
@@ -39,6 +40,20 @@ def assets() -> Iterator[str]:
             yield "assets/garage/" + paint + suffix
 
 
+def runtime_assets() -> Iterator[str]:
+    """Ship only the render-ready variant. The source kit keeps assets() intact."""
+    for name in assets():
+        path=Path(name)
+        if path.name=="signs.fzsg":
+            continue  # embedded in FZMB
+        if path.name=="scene.fzmesh":
+            yield path.with_suffix(".fzmb").as_posix()
+        elif path.parent.name=="garage" and path.suffix==".fzms" and path.stem in PALETTES:
+            yield path.with_suffix(".fzpt").as_posix()
+        else:
+            yield name
+
+
 def digest(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fp:
@@ -54,7 +69,7 @@ def checked(path: Path) -> Path:
 
 
 def content(build: Path, *, metal=False) -> dict[str, Path]:
-    files = {name: checked(ROOT / name) for name in assets()}
+    files = {name: checked(ROOT / name) for name in runtime_assets()}
     shaders = checked(build / "forzero-shaders.txt").read_text(encoding="utf-8").splitlines()
     for filename in shaders:
         if Path(filename).name != filename or not filename.endswith(".spv"):

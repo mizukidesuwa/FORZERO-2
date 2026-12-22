@@ -3,15 +3,16 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <bit>
 
 namespace forzero {
 
-// IEEE CRC-32 used by the existing binary content formats. Slicing by eight
-// keeps loading large maps off the byte-by-byte dependency chain. Byte loads
-// work on unaligned headers, and the tail also covers small incremental reads.
+// IEEE CRC-32 used by the binary content formats. Process sixteen independent
+// table lookups at a time. The first word may be unaligned, even in a header.
 inline std::uint32_t crc32_update(std::uint32_t crc,const void* data,std::size_t len) {
     static constexpr auto table=[] {
-        std::array<std::array<std::uint32_t,256>,8> result{};
+        std::array<std::array<std::uint32_t,256>,16> result{};
         for(std::size_t i=0;i<256;++i) {
             auto c=std::uint32_t(i);
             for(auto& slice:result) {
@@ -22,10 +23,14 @@ inline std::uint32_t crc32_update(std::uint32_t crc,const void* data,std::size_t
         return result;
     }();
     auto* p=static_cast<const std::uint8_t*>(data);
-    for(;len>=8;len-=8,p+=8) {
-        crc=table[7][p[0]^std::uint8_t(crc)] ^ table[6][p[1]^std::uint8_t(crc>>8)] ^
-            table[5][p[2]^std::uint8_t(crc>>16)] ^ table[4][p[3]^std::uint8_t(crc>>24)] ^
-            table[3][p[4]] ^ table[2][p[5]] ^ table[1][p[6]] ^ table[0][p[7]];
+    for(;len>=16;len-=16,p+=16) {
+        std::uint32_t word;
+        if constexpr(std::endian::native==std::endian::little) std::memcpy(&word,p,4);
+        else word=p[0]|(std::uint32_t(p[1])<<8)|(std::uint32_t(p[2])<<16)|(std::uint32_t(p[3])<<24);
+        word^=crc;
+        crc=table[15][std::uint8_t(word)] ^ table[14][std::uint8_t(word>>8)] ^
+            table[13][std::uint8_t(word>>16)] ^ table[12][word>>24];
+        for(int j=4;j<16;++j) crc^=table[15-j][p[j]];
     }
     for(std::size_t i=0;i<len;++i) crc=table[0][std::uint8_t(crc)^p[i]]^(crc>>8);
     return crc;

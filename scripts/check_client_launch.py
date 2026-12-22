@@ -34,8 +34,14 @@ def check_launch(exe: Path, cwd: Path, env=None):
         if list(root.iterdir()):
             raise RuntimeError("Rejected verification touched the profile directory")
         run(collision,"--map=unknown-audit-map",error="Unknown map id")
-        run(collision,"--mesh=assets/maps/absent/scene.fzmesh",error="Incomplete map package")
-        run(collision,"--mesh=assets/maps/bloomsbury/scene.fzmesh",error="Map package mismatch")
+        # Both builds ship the baked scene. The development tree also
+        # retains the source mesh for explicit v4 comparisons.
+        content = exe.parent if (exe.parent / "assets").is_dir() else cwd
+        for suffix in ("fzmb", "fzmesh"):
+            run(collision,f"--mesh=assets/maps/absent/scene.{suffix}",error="Incomplete map package")
+            mesh = f"assets/maps/bloomsbury/scene.{suffix}"
+            if suffix == "fzmb" or (content / mesh).is_file():
+                run(collision,"--mesh="+mesh,error="Map package mismatch")
         run(collision,"--world=assets/maps/bloomsbury/world.fzwq",error="Map world mismatch")
     print("[PASS] Verification conflicts, profile isolation and map identity")
 

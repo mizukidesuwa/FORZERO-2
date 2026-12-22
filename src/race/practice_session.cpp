@@ -4,6 +4,22 @@
 #include <cmath>
 
 namespace forzero {
+const std::string& PracticeSetup::key(const std::string& map,VehicleId vehicle,SkyMode sky,RideMode mode,
+                                      const BikeParts& parts,const DrivingTuning& tuning) {
+    if(vehicle==VehicleId::Bike && tuning_.assembly && tuning.assembly)
+        tuning_.assembly->engaged=tuning.assembly->engaged;
+    if(map_!=map || vehicle_!=vehicle || sky_!=sky || mode_!=mode || parts_!=parts || tuning_!=tuning || key_.empty()) {
+        map_=map;
+        vehicle_=vehicle;
+        sky_=sky;
+        mode_=mode;
+        parts_=parts;
+        tuning_=tuning;
+        key_=map+"|"+vehicle_id_name(vehicle)+"|"+std::to_string(++revision_);
+    }
+    return key_;
+}
+
 
 namespace {
 
@@ -15,7 +31,7 @@ double round_q(double x, double factor) {
 
 void replay_step(const RecordedTick& rt, Rider& rider, MapWorldQuery& world, const WeatherParams& weather,
                  RideMode ride_mode, const SimParams& params, const TrafficSystem* traffic) {
-    rt.restore_gear(rider.bike);
+    rt.restore_gear(rider);
     move_cyclist(rider, rt.input, params.clock.physics_step, false, rt.clock_sec, rt.now_ms, rt.sky ? rt.sky->road(params) : weather, ride_mode,
                  true, world, params, traffic, rt.clock_sec + params.clock.physics_step);
 }
@@ -103,6 +119,8 @@ void PracticeSession::record_pre_step(
     rt.drive_ratio = rider_before_step.bike.drive_ratio;
     rt.force = rider_before_step.bike.force;
     rt.high_force = rider_before_step.bike.high_force;
+    rt.gear = rider_before_step.gear;
+    rt.shift = rider_before_step.shift;
     ticks_.push_back(rt);
 
     while (ticks_.size() > kMaxHistoryTicks) {
@@ -142,7 +160,7 @@ bool PracticeSession::reconstruct_at_index(
         const auto& rt = anchored_ticks_[i];
         if (rt.sim_tick >= chosen->sim_tick) replay(rt);
     }
-    target.restore_gear(out_rider.bike);
+    target.restore_gear(out_rider);
     return true;
 }
 
@@ -341,7 +359,7 @@ PracticeStepResult PracticeSession::step_lead_in(
     if (replay_cursor_ < takeover_idx_ && replay_cursor_ < anchored_ticks_.size()) {
         replay_step(anchored_ticks_[replay_cursor_], rider, world, weather, ride_mode, params, traffic_);
         ++replay_cursor_;
-        anchored_ticks_[replay_cursor_].restore_gear(rider.bike);
+        anchored_ticks_[replay_cursor_].restore_gear(rider);
     }
     if (replay_cursor_ >= takeover_idx_) {
         res.lead_in_finished = true;

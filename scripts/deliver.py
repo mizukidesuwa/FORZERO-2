@@ -13,9 +13,10 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from runtime_content import ROOT, assets, checked, digest
+from runtime_content import ROOT, runtime_assets, checked, digest
 from release_version import WINDOWS as WIN, ANDROID, APPLE, SOURCE as PACK, CHECKSUMS, COMPARISON as REVIEW
 from source_kit import sources
+from package_windows import WINDOWS_EXTRAS
 
 OUT=ROOT/"build/delivery"
 
@@ -63,7 +64,7 @@ def inspect(include_comparison,unpack):
     source=OUT/(PACK+".zip")
     bundles=[client,android,apple,source]
     manifest=checked(ROOT/"build/forzero-shaders.txt").read_text().splitlines()
-    data=set(assets())
+    data=set(runtime_assets())
     vulkan=data|{"shaders/"+file for file in manifest}
     metal=data|{"shaders/"+file.removesuffix(".spv")+".msl" for file in manifest}
     # Verify every packaged runtime byte against the active game content.
@@ -71,10 +72,13 @@ def inspect(include_comparison,unpack):
     with ZipFile(client) as win, ZipFile(android) as apk, ZipFile(apple) as ios:
         windows=filenames(win)
         programs={"FORZERO 2.exe","SDL3.dll","libgcc_s_seh-1.dll","libiconv-2.dll",
-                  "libwinpthread-1.dll","libstdc++-6.dll","开始骑行.txt"}
+                  "libwinpthread-1.dll","libstdc++-6.dll",*WINDOWS_EXTRAS}
         licenses={"SDL3/LICENSE.txt","libgcc/COPYING.RUNTIME","libgcc/COPYING3",
                   "libiconv/COPYING.LIB","libiconv/COPYING","libwinpthread/COPYING","miniz.txt","stb.txt"}
         match("Windows",windows,{WIN+"/"+p for p in (vulkan|programs|{"licenses/"+p for p in licenses})})
+        for name, path in WINDOWS_EXTRAS.items():
+            if win.read(WIN+"/"+name) != checked(path).read_bytes():
+                raise ValueError("Stale Windows file: "+name)
         android_names=filenames(apk)
         match("Android assets",{p.removeprefix("assets/content/") for p in android_names
                                 if p.startswith("assets/content/")},vulkan)
@@ -151,3 +155,6 @@ if __name__=="__main__":
         parser.error("--check does not build packages or launch an emulator")
     if not options.check: build(options.prepare,options.emulator)
     inspect(options.comparison,options.unpack)
+    if not options.check:
+        from release_retention import prune
+        prune(apply=True)

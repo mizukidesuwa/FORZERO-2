@@ -2,6 +2,7 @@
 
 #include "race/time_trial.hpp"
 #include "render/camera.hpp"
+#include "render/gate_mesh.hpp"
 #include "render/traffic.hpp"
 #include "render/gltf_loader.hpp"
 #include "render/graphics.hpp"
@@ -14,6 +15,7 @@
 #include "render/tire_effects.hpp"
 #include "sim/rider.hpp"
 #include "sim/ride_sky.hpp"
+#include "platform/memory_stats.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -67,6 +69,20 @@ struct FrameGpuStats {
     bool reflect_refreshed = false;
     std::uint32_t reflected_sign_faces = 0;
     std::uint32_t prop_instances_drawn = 0;
+    std::uint32_t glyphs = 0, font_bytes = 0, gate_bytes = 0;
+    bool gates_reused = false;
+    std::uint32_t prop_grown_buffers = 0;
+    double font_wait_ms = 0;
+    bool field_refresh = false, shadow_refresh = false;
+    std::uint32_t field_draws = 0, field_tris = 0;
+    std::uint32_t sign_draws = 0, sign_tris = 0;
+};
+
+struct MapUploadStats {
+    ProcessMemoryStats overlap;
+    std::size_t old_bytes=0, staging_bytes=0, geometry_bytes=0, signs_bytes=0, cover_bytes=0;
+    double textures_ms=0, finish_ms=0, retire_ms=0, active_ms=0;
+    unsigned upload_frames=0;
 };
 
 struct GpuSubmesh {
@@ -79,6 +95,8 @@ struct GpuSubmesh {
     float roughness = 0.65f;
     float metallic = 0.0f;
     bool back_cull = false;
+    bool short_indices = false;
+    SDL_GPUBuffer* attributes = nullptr;
     Vec3 aabb_min{0.0, 0.0, 0.0};
     Vec3 aabb_max{0.0, 0.0, 0.0};
     std::vector<MeshChunk> chunks;
@@ -133,7 +151,8 @@ public:
         const MeshPack& pack,
         bool prefer_low_power = false,
         PresentModeChoice present_mode = PresentModeChoice::Vsync,
-        bool enable_shadow_cache = false, const SignPack* signs = nullptr, const PropPack* roadside = nullptr);
+        bool enable_shadow_cache = false, const SignPack* signs = nullptr, const PropPack* roadside = nullptr,
+        RadianceGrid* light = nullptr);
     void load_traffic_pack(const MeshPack& pack);
     void set_arcade(const VenueSession* session);
     void set_rider_skin(SkinPtr skin) { rider_skin_ = std::move(skin); }
@@ -147,14 +166,41 @@ public:
     void load_vehicle_pack(VehicleId vehicle, const MeshPack& pack);
     bool has_vehicle_pack(VehicleId vehicle) const;
     void set_bicycle_style(const MeshPack& pack,Vec3 grip);
+    void set_trail_style(const MeshPack& pack);
 
+    // Until installation this owns only new resources. Cancelling a load or
+    // rejecting a room revision destroys it without touching the live scene.
+    class StagedMap {
+        friend class GpuRenderer;
+        explicit StagedMap(GpuRenderer& renderer);
+        std::unique_ptr<MeshUpload> transfer;
+        GpuRenderer& owner;
+        std::vector<GpuSubmesh> meshes,puddles;
+        std::vector<GpuPropProto> props;
+        std::vector<GpuSignGroup> signs;
+        std::vector<WaterPatchBounds> water;
+        std::vector<Vec3> lamps;
+        SDL_GPUTexture* cover=nullptr;
+        bool wet=false;
+        float level=.017f;
+    public:
+        ~StagedMap();
+        bool advance(MapUploadStats* measurement,bool blocking=false);
+        StagedMap(const StagedMap&)=delete;
+        StagedMap& operator=(const StagedMap&)=delete;
+    };
+    std::unique_ptr<StagedMap> stage_map(const MeshPack& pack,const PropPack* props,const SignPack* signs,
+                                         MapUploadStats* measurement,
+                                         bool inject_upload_fail=false);
+    void install_map(std::unique_ptr<StagedMap> next,const MeshPack& pack,RadianceGrid& light,
+                     MapUploadStats* measurement=nullptr);
     // Atomically replaces static map meshes, lamp sites, radiance grid, and optional props/signs.
     double replace_map_meshes(
         const MeshPack& pack,
         bool inject_upload_fail = false,
         const PropPack* props = nullptr,
         const SignPack* signs = nullptr,
-        RadianceGrid* prepared_light = nullptr);
+        RadianceGrid* prepared_light = nullptr, MapUploadStats* measurement = nullptr);
     std::size_t gpu_static_mesh_bytes() const;
 
     double calibrate_fence_overhead_ms();
@@ -176,7 +222,8 @@ public:
         const TireEffectsState* tire_effects = nullptr,
         const WakePair* wake = nullptr,
         double brake_pitch = 0., const std::vector<TrafficDraw>* traffic = nullptr,
-        const StreetActors* street = nullptr, const SkySample* sky = nullptr);
+        const StreetActors* street = nullptr, const SkySample* sky = nullptr,
+        const std::vector<RoadArrow>& arrows = {});
 
     std::string driver_name() const;
     std::string device_name() const;
@@ -251,7 +298,10 @@ private:
     SDL_GPUGraphicsPipeline* sky_pipeline_ = nullptr;
     enum class SurfacePass { Opaque, RoadDepth, WetRoad, Count };
     // The second index selects back-face culling.
-    SDL_GPUGraphicsPipeline* surfaces_[int(SurfacePass::Count)][2]{};
+    SDL_GPUGraphicsPipeline* surfaces_[int(SurfacePass::Count)][2][2]{};
+    SDL_GPUGraphicsPipeline* map_reflect_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* map_shadow_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* map_field_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* world_cull_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* world_nocull_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* prop_cull_pipeline_ = nullptr;
@@ -349,11 +399,21 @@ private:
     std::vector<GpuSubmesh> static_meshes_;
     std::vector<GpuSubmesh> puddle_meshes_;
     std::vector<GpuPropProto> prop_protos_;
+    struct PropDrawSpan {
+        std::size_t proto_idx;
+        bool is_far;
+        std::uint32_t first_instance, count;
+    };
+    struct PropScratch {
+        std::vector<PropInstanceData> instances;
+        std::vector<PropDrawSpan> main, far_shadow, near_shadow, field;
+    } prop_scratch_;
     std::vector<GpuSignGroup> sign_groups_;
     std::unordered_map<std::string, GpuSubmesh> bike_meshes_, player_bike_;
     bool has_bike_style_ = false; // An empty workbench is a valid selection.
     Vec3 bike_grip_{.43,1.052,.238};
-    std::unordered_map<std::string, GpuSubmesh> trail_meshes_;
+    std::unordered_map<std::string, GpuSubmesh> trail_meshes_, player_trail_;
+    void replace_vehicle_meshes(const MeshPack& pack,decltype(player_trail_)& dest);
     std::vector<GpuSubmesh> traffic_meshes_;
     std::vector<GpuSubmesh> external_meshes_;
     std::vector<Vec3> lamp_sites_;
@@ -392,6 +452,9 @@ private:
     SDL_GPUBuffer* gate_ib_ = nullptr;
     SDL_GPUTransferBuffer* gate_tb_ = nullptr;
     std::uint32_t gate_vb_cap_ = 0, gate_ib_cap_ = 0, gate_tb_cap_ = 0;
+    std::uint32_t gate_uploaded_indices_ = 0;
+    std::vector<GateDraw> visible_gates_, uploaded_gates_;
+    std::vector<RoadArrow> uploaded_arrows_;
 
     SDL_GPUBuffer* hud_vb_ = nullptr;
     SDL_GPUTransferBuffer* hud_tb_ = nullptr;
@@ -416,7 +479,7 @@ private:
         const std::string& path,
         SDL_GPUShaderStage stage,
         std::uint32_t num_uniform_buffers,
-        std::uint32_t num_samplers = 0);
+        std::uint32_t num_samplers = 0, std::uint32_t storage_buffers = 0);
     void ensure_targets(std::uint32_t w, std::uint32_t h);
     void ensure_dyn_mesh_buffers(
         SDL_GPUBuffer*& vb, SDL_GPUBuffer*& ib, SDL_GPUTransferBuffer*& tb,
@@ -425,8 +488,9 @@ private:
     void ensure_dyn_vertex_buffer(
         SDL_GPUBuffer*& vb, SDL_GPUTransferBuffer*& tb,
         std::uint32_t& vb_cap, std::uint32_t& tb_cap,
-        std::uint32_t v_bytes, std::uint32_t min_bytes);
-    void ensure_hud_buffers(std::uint32_t v_bytes);
+        std::uint32_t v_bytes, std::uint32_t min_bytes, std::uint32_t extra_upload=0);
+    GpuSubmesh upload_buffers(GpuSubmesh out,const void* vertices,std::uint32_t v_bytes,
+                              const void* indices,std::uint32_t i_bytes,MeshUpload* batch);
     GpuSubmesh upload_mesh_buffers(
         const std::string& name,
         std::uint32_t material_id,
@@ -438,12 +502,14 @@ private:
         float roughness = 0.65f,
         float metallic = 0.0f,
         MeshUpload* batch = nullptr);
-    SDL_GPUTexture* upload_sign_array_texture(const SignGroupData& g);
+    SDL_GPUTexture* upload_sign_array_texture(const SignGroupData& g,MeshUpload& batch);
     void release_external_meshes();
     void release_prop_protos(std::vector<GpuPropProto>& protos);
+    void release_buffers(std::vector<GpuSubmesh>& meshes);
     void release_sign_groups(std::vector<GpuSignGroup>& groups);
     SDL_GPUTexture* upload_rgba8_texture(std::uint32_t w, std::uint32_t h, const std::uint8_t* pixels);
-    SDL_GPUTexture* upload_r8_texture(std::uint32_t w, std::uint32_t h, const std::uint8_t* pixels);
+    SDL_GPUTexture* upload_r8_texture(std::uint32_t w, std::uint32_t h, const std::uint8_t* pixels,
+                                      double* wait_ms=nullptr,MeshUpload* batch=nullptr);
     double submit_and_wait_ms(SDL_GPUCommandBuffer* cmd);
 };
 

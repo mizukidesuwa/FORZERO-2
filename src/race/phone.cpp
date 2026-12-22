@@ -11,172 +11,6 @@
 
 namespace forzero::school {
 
-bool Day::step(double dt, double speed, double travel, bool bus) {
-    if (!scene.empty()) return true;
-    elapsed += dt;
-    minute = advance(minute,dt,attended());
-    agenda();
-    const Road* e = mission();
-    double moved_m = meter<0 ? 0 : std::max(0.,travel-meter);
-    meter = travel;
-    if (task=="food") food_left=std::max(0.,food_left-dt);
-    if (bus) {
-        aboard=true;
-        if (e && (e->mode=="slow" || e->mode=="sprint")) over=true;
-        return false;
-    }
-    if (aboard) {
-        if (e && e->mode=="shuttle") boarded=range(e->target)<=22;
-        aboard=false;
-        moved_m=0;
-    }
-    if (task=="food") {
-        const auto dest=destination();
-        const bool arrived=distance(pos,dest)<=7.8 && std::abs(pos.y-dest.y)<3;
-        if (arrived || food_left<=0) {
-            if (arrived) done["favour"]=day;
-            conclude("lunch",arrived?"已完成":"未完成");
-            task.clear();
-            scene=arrived?"thanks":"cold";
-        }
-        return !scene.empty();
-    }
-    if (task=="lesson" && !morning()) depart();
-    if (e && e->mode=="slow" && speed>6.5) over=true;
-    if (e && !e->via.empty() && range(e->via)<10) via=true;
-    auto dest=goal();
-    double gap=dest.empty()?INFINITY:range(dest);
-    if (!e && (task.empty() || task=="mall" || task=="library")) messages(gap>17?moved_m:0);
-    const bool at_mall=!e && (task=="mall" || (!visiting && minute<1380)) && range("mall")<=6 && speed<=1.15;
-    const bool late_arrival=!e && task.empty() && dest.empty() && morning() && range(cal.lesson.node)<=10;
-    const bool waiting=e && ((e->mode=="shuttle" && !boarded) || (!e->via.empty() && !via));
-    const bool stopped=!waiting && speed<=1.15 && (gap<=10 || late_arrival || (e && e->target=="canteen" && nearby("canteen")<=10));
-    hold=(at_mall || stopped)?hold+dt:0;
-    if (at_mall && hold>=.65) {
-        visiting=true;
-        scene="game";
-    } else if (e) {
-        bool missed=e->mode=="sprint" && seconds_left(*e)<0;
-        if ((missed && speed<=1.15) || hold>=(e->mode=="stay"?4.:.65)) {
-            bool ok=!over && !missed;
-            (ok?done:skipped)[event]=day;
-            conclude(event,ok?"已完成":"未完成");
-            report=event;
-            event.clear();
-            scene="report";
-        }
-    } else if (stopped && hold>=.65) {
-        if ((task.empty() || task=="lesson") && morning()) {
-            late=!roll();
-            done["class"]=day;
-            conclude("seat",late?"未完成":"已完成");
-            scene=cal.cancelled?"closed":late?"late":"here";
-        } else if (task=="horse" && moved()) scene="changed";
-        else if (task=="horse" || task=="teach4") {
-            if (minute<875) return false;
-            conclude("notice","已完成");
-            scene=cal.meeting=="cancel"?"cancel":"minutes";
-        } else if (task=="library") scene="study";
-        else if (task=="dorm") scene=minute<1380?"sleep":"summary";
-        else if (task=="mall" && !at_mall) depart();
-    }
-    if (!scene.empty()) {
-        hold=0;
-        task.clear();
-        agenda();
-    }
-    return !scene.empty();
-}
-
-string Day::summary() const {
-    string s=cal.cancelled?"早八停课了。":!attended()?
-        (last(done,"missed0")==day?"早八缺勤，同桌把笔记发来了。":"早八缺勤。"):
-        late?"早八迟到了，进门时全班都抬了头。":"早八点名，答了声“到”。";
-    if (!reply("notice").empty()) s+=reply("notice")=="decline"?"周会请了假。":
-        cal.meeting=="online"?"线上周会只说了三个字。":cal.meeting=="cancel"?"白跑了一趟飞马广场。":"开了一次关于减少周会的周会。";
-    if (played) s+=replay?"\n打了三次“最后一把”。":"\n这次真的只打了一把。";
-    if (studied) s+="\n在图书馆学了 "+to_string(studied)+" 分钟。";
-    if (last(done,"favour")==day) s+="\n室友把你的衣服收好了。";
-    else if (reply("lunch")=="no") s+="\n下楼的室友给你留了杯豆浆。";
-    if (!ledger.purchases.empty()) s+="\n"+ledger.summary();
-    return s+"\n23:00 宿舍断电";
-}
-
-struct Message {
-    string title, body, place;
-    std::vector<std::pair<string,string>> options;
-    string follow;
-    void option(string id,string_view text) { options.emplace_back(id,text); }
-};
-
-Message describe(const Day& d, const Letter& row) {
-    auto& id=row.id;
-    Message m;
-    m.title="室友阿哲";
-    auto& c=d.cal.lesson;
-    if (id=="attendance") {
-        m.title="班群";
-        if (!d.cal.previous.empty()) m.body="临时换地点，不去"+d.cal.previous+"了。\n";
-        m.body+="早八上"+string(c.subject)+"，在"+string(c.name)+"，08:05 点完名，09:00 下课。";
-        if (d.morning()) m.place="lesson";
-    } else if (id=="seat") {
-        m.body=d.cal.early?"你醒了敲下我床板啊，说好今天早起三分钟的":
-            c.id=="track" || c.id=="badminton"?"你到哪了？老师在整队了。":"你到哪了？我给你留了个靠过道的位置。\n老师也站过道上。";
-        if (d.morning()) m.place="lesson";
-        m.option("ok","在路上了");
-        m.option("no","不用留了");
-    } else if (id=="cancelled" || id=="absence") {
-        m.title="班群";
-        m.body=id=="absence"?"课代表说，没来的看下群文件，作业在最后一页。":"课代表说，刚接到通知，今天早八停课。已经到的直接回去吧。";
-    } else if (id=="lunch") {
-        m.body="帮我带份热干面到鉴湖站行不\n酱另放 上次到手已经能拿筷子整个挑起来了";
-        m.place="jianhu";
-        m.option("yes","帮带一份热干面");
-        m.option("no","今天带不了啊");
-    } else if (id=="notice") {
-        m.title="项目群";
-        bool online=d.cal.meeting=="online";
-        m.body=online?"会议室满了，今天线上开。链接在上周那个群里。":d.moved()?"下午改到东院教四楼了，鉴湖站能坐校车过去。":"下午飞马广场见，聊聊以后怎么少开点会。";
-        if (!online) m.place=d.moved()?"teach4":"horse";
-        m.option("join",online?"点开会议链接":d.moved()?"改去东院教四楼":"赶去飞马广场");
-        m.option("decline","发请假消息");
-    } else if (id=="library") {
-        m.body=last(d.done,"favour")==d.day?"给你留了个靠窗的位子。":"来图书馆吗？";
-        m.body+="\n今晚真得学了\n\n佰港城现在几个人你知道吗";
-        m.place="library";
-        if (d.can_study() || row.reply=="study") m.option("study","去图书馆自习");
-        m.option("mall","绕去维佳佰港城");
-        m.option("back","现在就回去");
-    } else if (id=="arcade" || id=="encore") {
-        m.title="宿舍群";
-        m.body=find(lines,id=="arcade"?"unread":"last")->text;
-    } else if (auto* e=find(roadside,id)) {
-        m.title=id=="missed0"?"班群":e->sender;
-        m.body=string(e->title)+"\n"+string(e->body);
-        if (!e->rule.empty()) m.body+="\n"+string(e->rule);
-        m.option("yes",e->answer);
-        if (e->follow.empty()) m.option("no","今天走不开");
-        else if (row.reply=="yes") m.follow=e->follow;
-        if (id=="friend0") m.place="canteen";
-    } else if (auto* small=find(talk,id)) {
-        m.title=small->name;
-        m.body=small->body;
-        m.option("reply",small->a);
-        if (!row.reply.empty()) m.follow=small->b;
-    } else if (auto* item=find(life,id.starts_with("next-")?id.substr(5):id)) {
-        m.title=item->name;
-        if (id.starts_with("next-")) {
-            bool first=last(d.done,item->id)==d.day-1;
-            m.body=first?item->next_a:item->next_b;
-            if (first) m.place=item->id=="life-ring"?"mall":item->id=="life-notescan"?"library":item->id=="life-lineup"?"trackE":"";
-        } else {
-            m.body=item->body;
-            m.option("a",item->a);
-            m.option("b",item->b);
-        }
-    }
-    return m;
-}
 string name(const Day& d,string_view id) {
     if (id=="lesson") return string(d.cal.lesson.name);
     if (id=="horse") return "飞马广场";
@@ -184,9 +18,18 @@ string name(const Day& d,string_view id) {
     if (id=="library") return "南湖图书馆";
     if (id=="mall") return "佰港城入口";
     if (id=="dorm") return "智园宿舍";
-    if (id=="canteen") return "食堂";
+    if (id=="canteen") return "智苑食堂";
+    if (id=="sports") return "体育场";
     if (id=="trackE") return "西院运动场";
     return "鉴湖站";
+}
+// Use the last visible line of the exchange, including replies from either side.
+static string message_preview(const Message& msg,const Letter& entry) {
+    auto text=msg.body;
+    if (msg.mine) text="我　"+text;
+    for (const auto& [key,answer]:msg.options) if (entry.reply==key) text="我　"+answer;
+    if (!msg.follow.empty()) text=msg.follow;
+    return text.substr(0,text.find('\n'));
 }
 string decimal(double value, int digits) {
     std::ostringstream out;
@@ -213,7 +56,6 @@ struct Phone::Impl {
     void push(string id) { pages.push_back(std::move(id)); }
     JourneyPage page(double speed,double travel) const;
     string select(string id);
-    string answer(string key);
 };
 
 Phone::Phone() : state_(std::make_unique<Impl>()) {}
@@ -233,9 +75,7 @@ bool Phone::home() const { return state_->pages.back()=="home"; }
 bool Phone::story_home() const { return state_->pages.back()=="story"; }
 void Phone::suspend() { state_->running=false; open(); }
 int Phone::unread() const {
-    int n=0;
-    if (active()) for (auto& m : state_->day().mail) if (!m.read) ++n;
-    return n;
+    return active()?state_->day().timeline.unread():0;
 }
 std::optional<Vec3> Phone::target() const {
     auto& d=state_->day();
@@ -247,11 +87,14 @@ string Phone::hint() const {
     auto& d=state_->day();
     auto& c=d.cal.lesson;
     string s=clock(d.minute)+"　";
-    if (auto e=d.mission()) {
+    if (d.can_greet()) return s+"大齐在附近，打开手机打个招呼";
+    if (d.quiet_route) return s+"自由骑行";
+    if (d.task=="outing") return s+d.outing_hint();
+    if (auto e=d.mission(); e && d.task.empty()) {
         s+=string(e->title)+"　"+string(e->rule);
         if (e->mode=="sprint") s+=" "+clock(std::max(0.,d.seconds_left(*e)));
         if (d.over) s+="　未达标";
-    } else if (d.task=="food") s+="送午饭到鉴湖站　"+clock(std::ceil(d.food_left));
+    } else if (d.delivering && (d.task=="food" || d.task.empty())) s+="送午饭到鉴湖站　"+clock(std::ceil(d.food_left));
     else if (d.task.empty() || d.task=="lesson") {
         if (d.goal().empty()) return s+"自由骑行";
         s+=string(c.subject)+"　"+string(c.name)+"　"+d.attendance();
@@ -264,9 +107,9 @@ string Phone::hint() const {
 string Phone::alert() const {
     auto& d=state_->day();
     if (active() && d.elapsed-d.last_alert<7) {
-        for (auto it=d.mail.rbegin();it!=d.mail.rend();++it) if (!it->read) {
+        for (auto it=d.timeline.entries().rbegin();it!=d.timeline.entries().rend();++it) if (!it->read) {
             auto msg=describe(d,*it);
-            return msg.title+"　"+msg.body.substr(0,msg.body.find('\n'));
+            return msg.title+"　"+message_preview(msg,*it);
         }
     }
     if (active() && d.roll() && d.elapsed>=27 && d.elapsed<45)
@@ -318,6 +161,8 @@ bool Phone::venue(VenueAction action) {
         if (action==VenueAction::Close) d.scene=d.scene=="replay"?"again":"";
     }
     if (action==VenueAction::Sleep) {
+        d.cancel_food();
+        d.cancel_event();
         d.depart();
         d.minute=std::max(1380.,d.minute);
         d.scene="summary";
@@ -347,26 +192,43 @@ JourneyPage Phone::Impl::page(double speed,double travel) const {
         add(title,"trip:"+action,detail);
     };
     auto place=[&](string id,string time={}) { add(time+name(d,id),"place:"+id,"查看地点"); };
+    auto social=[&]() {
+        if (d.can_greet()) add("跟大齐打个招呼","greet",d.outing_hint());
+        else if (d.can_find_friend())
+            trip("导航到碰头地点","outing",d.outing_hint());
+        if (d.waiting_for_me()) add("告诉大齐别等我了","withdraw");
+    };
     auto stats=decimal(std::abs(speed)*3.6,1)+" 千米每小时　"+decimal(travel/1000,2)+" 公里";
     p.subtitle=running?d.date():"自由骑行";
+    if (running) p.phone.weekday=d.day%7;
     if (view=="home") {
         p.format=JourneyPage::Home;
         p.title="手机";
         add("骑行仪表","ride",stats);
         if (running) {
-            int n=0;
-            for (auto& m : d.mail) if (!m.read) ++n;
+            int n=d.timeline.unread();
             add("消息","messages",n?to_string(n)+" 条未读":"全部已读");
+            p.rows.back().badge=n;
+            for (auto it=d.timeline.entries().rbegin();it!=d.timeline.entries().rend();++it) {
+                if (it->read) continue;
+                const auto msg=describe(d,*it);
+                p.phone.sender=msg.title;
+                p.phone.preview=message_preview(msg,*it);
+                break;
+            }
             add("掌上吾理","schedule","课表和今日安排");
         }
         if (campus=="whut" || campus=="yuehai" || campus=="bloomsbury") add("地点与消费","venues");
         add("地图","map");
         add("剧情","story",running?"武理的一天":"选择作品");
+        if (running && d.can_greet()) add("打招呼","greet","球友大齐");
     } else if (view=="ride") {
+        p.phone.app=HandsetContent::Ride;
         p.title="骑行仪表";
         p.body="车速　"+decimal(std::abs(speed)*3.6,1)+" 千米每小时\n本程里程　"+decimal(travel/1000,2)+" 公里";
         add("返回手机","back");
     } else if (view=="story") {
+        p.phone.app=HandsetContent::Stories;
         p.title="剧情";
         p.subtitle="武汉理工大学";
         if (campus!="whut") add("武理的一天","whut","前往武汉理工大学");
@@ -379,53 +241,104 @@ JourneyPage Phone::Impl::page(double speed,double travel) const {
             add("退出剧情","exit","保留进度，返回自由骑行");
             add("重新开始今天","restart");
         }
+    } else if (view=="week") {
+        p.phone.app=HandsetContent::Week;
+        p.title="本周早课";
+        constexpr const char* labels[]{"周一","周二","周三","周四","周五","周六","周日"};
+        for (int i=0;i<7;++i) {
+            p.body+=i==d.day%7?"今天　":string(labels[i])+"　";
+            string morning;
+            if (free_morning(i)) morning=i>=5?"休息":"上午没课";
+            else if (i==d.day%7 && d.cancelled()) morning="停课";
+            else {
+                auto c=i==d.day%7?d.cal.lesson:weekly_course(i,d.seed);
+                morning=string(c.subject)+"　"+string(c.name);
+            }
+            p.phone.mornings.push_back(morning);
+            p.body+=morning+"\n";
+        }
+        p.phone.week_note="08:00 上课，临时调课看班群。";
+        p.body+="\n"+p.phone.week_note;
+        add("返回今日安排","back");
     } else if (view=="schedule") {
+        p.phone.app=HandsetContent::Schedule;
         auto& c=d.cal.lesson;
         p.title="掌上吾理";
-        p.body="08:00 至 09:00　"+string(c.subject)+"　"+string(c.name)+"\n"+d.attendance();
+        p.body=d.has_class()?"08:00 至 09:00　"+string(c.subject)+"　"+string(c.name)+"\n"+d.attendance():
+            d.day%7>=5?"周末，今天没课。":"今天上午没课。";
+        social();
         if (d.morning()) add("查看上课地点","place:lesson",string(c.name));
+        if (d.weekly) add("本周早课","week","查看课表和空闲日");
         if (d.cal.meeting=="online") add("14:35　线上周会","messages",d.minute<720?"中午留意项目群消息":"查看项目群消息");
         else if (d.cal.meeting!="none") place(d.moved()?"teach4":"horse",d.moved()?"14:35　已改至":"14:35　");
         add("19:10　南湖图书馆","place:library",d.studied?"已自习":d.minute>=1350?"已闭馆":"查看地点");
         place("mall");
-        place("dorm","23:00　断电　");
+        place("dorm","回宿舍　");
         add("校车","board","南湖智园站、鉴湖站、西院站、东院站");
-        auto next=course(d.day+1,d.seed);
-        p.body+="\n明早　"+string(next.subject)+"　"+string(next.name);
+        auto next=weekly_course(d.day+1,d.seed);
+        p.body+=free_morning(d.day+1)?"\n明早没课":"\n明早　"+string(next.subject)+"　"+string(next.name);
         if (!d.ledger.purchases.empty()) p.body+="\n"+d.ledger.summary();
         add("查看消息","messages");
-        if (!d.task.empty() || !d.event.empty()) trip("结束行程，自由骑行","free");
+        if (!d.quiet_route && !d.goal().empty()) trip("停止导航，自由骑行","free");
+        if (d.delivering) {
+            trip("继续送饭到鉴湖站","food");
+            add("告诉室友今天送不了","cancel-food");
+        }
+        if (!d.event.empty()) {
+            trip("导航到当前活动","activity");
+            add("退出当前活动","cancel-event");
+        }
+        if (d.quiet_route && d.morning()) trip("导航到上课地点","lesson");
         if (int at=d.rest_until()) trip("休息到 "+clock(at),"rest");
         trip(d.minute<1380?"休息到 23:00":"查看今日小结","sleep");
     } else if (view=="messages") {
+        p.phone.app=HandsetContent::Inbox;
         p.title="消息";
         std::vector<string> threads;
-        for (auto it=d.mail.rbegin();it!=d.mail.rend();++it) {
+        for (auto it=d.timeline.entries().rbegin();it!=d.timeline.entries().rend();++it) {
             auto msg=describe(d,*it);
             if (std::find(threads.begin(),threads.end(),msg.title)!=threads.end()) continue;
             threads.push_back(msg.title);
             int count=0;
-            for (auto& m : d.mail) if (!m.read && describe(d,m).title==msg.title) ++count;
-            add(msg.title+(count?"　"+to_string(count)+" 条未读":""),"chat:"+msg.title,
-                clock(it->at)+"　"+msg.body.substr(0,msg.body.find('\n')));
+            for (auto& m : d.timeline.entries()) if (!m.read && describe(d,m).title==msg.title) ++count;
+            add(msg.title,"chat:"+msg.title,message_preview(msg,*it));
+            p.rows.back().stamp=clock(it->at);
+            p.rows.back().badge=count;
         }
     } else if (view.starts_with("chat:")) {
+        p.phone.app=HandsetContent::Chat;
         p.title=view.substr(5);
-        for (auto it=d.mail.rbegin();it!=d.mail.rend();++it) {
-            auto msg=describe(d,*it);
+        if (p.title=="球友大齐") social();
+        // Read top to bottom, but keep the newest actionable reply first.
+        string previous;
+        for (const auto& entry:d.timeline.entries()) {
+            auto msg=describe(d,entry);
             if (msg.title!=p.title) continue;
-            auto time=clock(it->at);
-            if (!p.body.empty()) p.body+="\n\n";
-            p.body+=time+"　"+it->status+"\n"+msg.body;
-            for (auto& [key,text] : msg.options) {
-                if (it->reply==key) p.body+="\n我　"+text;
-                if (it->status=="待回复") add(text,"reply:"+it->id+":"+key,"回复 "+time+" 的消息");
-            }
-            if (!msg.follow.empty()) p.body+="\n"+msg.follow;
+            auto time=clock(entry.at);
+            auto stamp=time;
+            if (entry.status==Phase::Expired && entry.outcome==Outcome::None)
+                stamp+=entry.id=="ride-invite"?"　邀约已结束":"　已过期";
+            p.phone.bubbles.push_back({msg.body,stamp==previous?"":stamp,msg.mine});
+            previous=stamp;
+            for (const auto& [key,text]:msg.options)
+                if (entry.reply==key) p.phone.bubbles.push_back({text,{},true});
+            if (!msg.follow.empty()) p.phone.bubbles.push_back({msg.follow});
+        }
+        for (const auto& b:p.phone.bubbles) {
+            if (!b.stamp.empty()) p.body+=(p.body.empty()?"":"\n\n")+b.stamp;
+            p.body+=b.mine?"\n我　":"\n";
+            p.body+=b.text;
+        }
+        for (auto it=d.timeline.entries().rbegin();it!=d.timeline.entries().rend();++it) {
+            const auto msg=describe(d,*it);
+            if (msg.title!=p.title) continue;
+            if (it->pending()) for (const auto& [key,text]:msg.options)
+                add(text,"reply:"+it->id+":"+key,"回复 "+clock(it->at)+" 的消息");
             if (!msg.place.empty()) add("查看地点","place:"+msg.place,name(d,msg.place));
         }
         add("返回消息","back");
     } else if (view.starts_with("place:")) {
+        p.phone.app=HandsetContent::Place;
         auto id=view.substr(6);
         p.title=name(d,id);
         auto pos=d.location(id);
@@ -438,54 +351,57 @@ JourneyPage Phone::Impl::page(double speed,double travel) const {
             trip("导航",id,p.title);
         add("返回","back");
     } else if (view.starts_with("confirm:")) {
+        p.phone.app=HandsetContent::Confirm;
         p.title="确认安排";
         auto action=view.substr(8);
         if (action=="restart") p.body="今天的进度和消费记录会被清除。";
         else {
-            if (d.task=="food") p.body="改道将取消送餐。";
-            else if (!d.task.empty() || !d.event.empty()) p.body="改道会中断当前行程。";
+            if (action=="trip:free") p.body="停止导航后，已经答应的事仍然有效。";
+            if (action=="cancel-food") p.body="这次就不送了？";
+            if (action=="cancel-event") p.body="退出后今天不能再参加这次活动。";
+            if ((action=="trip:sleep" || action=="trip:rest") && (d.delivering || !d.event.empty()))
+                p.body="休息会结束还没完成的送餐和路上活动。";
             if (action=="trip:rest") p.body+="时间将推进到 "+clock(d.rest_until())+"。";
             if (action=="trip:sleep") p.body+="休息到 23:00，查看今日小结。";
         }
         add("确认","yes");
         add("取消","back");
     } else if (view=="scene") {
-        auto& scene=d.scene;
+        const auto& scene=d.scene;
         if (scene=="summary") {
+            p.phone.app=HandsetContent::Recap;
             p.title="今日小结";
             p.body=d.summary();
             add("进入明天","next");
             add("继续骑行","resume");
         } else if (scene=="study") {
             p.title="南湖图书馆";
-            p.body=d.studied?"今天已经自习过了。":d.minute<1110?"18:30 后可以来等座。":!d.can_study()?"快闭馆了，明天再来吧。":
-                d.minute<1150?"先找个座位，等到 19:10 再学？":"学多久？今晚 22:30 闭馆。";
+            p.body=scene_line(d,scene).text;
             if (!d.studied) for (int end : study_options(d.minute))
                 add("自习到 "+clock(end),"until:"+to_string(end),to_string(end-std::max(1150,int(std::ceil(d.minute))))+" 分钟");
             add("继续骑行","resume");
         } else if (scene=="sleep") {
             p.title="智园宿舍";
-            p.body="要休息到 23:00 吗？";
+            p.body=scene_line(d,scene).text;
             add("休息到 23:00","sleep");
             add("继续骑行","resume");
         } else if (scene=="game" || scene=="again") {
             bool again=scene=="again";
             p.title=again?"群消息又响了":"滴蜡DX";
-            p.body=again?(d.minute<1110?"阿哲，你说的就一把是指从开门打到关门吗":"阿哲　回来吗\n阿哲　我准备锁门了\n阿哲　你回个字也行"):
-                last(d.done,"game")==d.day-1?"朋友一眼就认出那顶头盔。“昨天说的最后一把，今天还算数吗？”":"“你不是说今天不打吗？”\n“对啊，我在等你打。”";
-            add(again?"真是最后一把":"就打一把",again?"replay":"arcade",again?"74 分钟":"39 分钟");
+            p.body=scene_line(d,scene).text;
+            add(again?"再玩一局":"打一局",again?"replay":"arcade",again?"74 分钟":"39 分钟");
             if (again) trip("现在就回去","dorm");
-            if (d.can_study()) trip(again?"去补晚自习":"今天要学习","library");
+            if (d.can_study()) trip("去图书馆","library");
             add("先去别处逛逛","resume");
         } else {
-            if (scene=="changed") { p.title="地点变更"; p.body="周会改到东院教四楼。"; }
-            else if (auto e=find(roadside,d.report); scene=="report" && e) {
+            if (auto e=find(roadside,d.report); scene=="report" && e) {
                 p.title=e->title;
-                p.body=last(d.done,d.report)==d.day?string(e->end):"未完成。"+string(e->rule);
-            } else if (auto* line=find(lines,scene)) {
-                p.title=line->title;
+                p.body=road_report(d,*e,last(d.done,d.report)==d.day);
+            } else {
+                auto line=scene_line(d,scene);
+                p.title=line.title;
                 if (scene=="quiet") p.body="学了 "+to_string(d.studied)+" 分钟。\n";
-                p.body+=line->text;
+                p.body+=line.text;
             }
             add("知道了","resume");
         }
@@ -502,47 +418,6 @@ std::optional<Vec3> Phone::preview() const {
     auto& page=state_->pages.back();
     if (!active() || !page.starts_with("place:")) return {};
     return state_->day().location(page.substr(6));
-}
-
-string Phone::Impl::answer(string key) {
-    auto& d=day();
-    auto split=key.find(':');
-    string id=key.substr(0,split), option=key.substr(split+1);
-    d.agenda();
-    for (auto& row : d.mail) {
-        if (row.id!=id || row.status!="待回复") continue;
-        auto msg=describe(d,row);
-        if (std::none_of(msg.options.begin(),msg.options.end(),[&](auto& item){return item.first==option;})) return {};
-        bool no=option=="no" || option=="decline";
-        auto e=find(roadside,id);
-        if (e && (e->mode.empty()?d.box.id!=id:!d.available(*e))) return {};
-        row.read=true;
-        row.reply=option;
-        row.status=no?"已拒绝":"已接受";
-        if (id=="seat" || find(talk,id)) return {};
-        if (find(life,id)) {
-            d.decisions[id]=d.day;
-            if (option=="a") d.done[id]=d.day;
-            return {};
-        }
-        if (e) {
-            if (e->mode.empty()) { d.box.answered=true; d.box.at=d.elapsed; return {}; }
-            if (d.box.id==id) d.box.id.clear();
-            if (no) { d.skipped[id]=d.day; return {}; }
-            d.depart();
-            d.event=id;
-            d.started=d.elapsed;
-            d.via=d.over=d.boarded=false;
-        } else if (id=="lunch") {
-            d.depart(no?"":"food");
-            if (no) d.scene="pass";
-        } else if (id=="notice") {
-            d.depart(msg.place);
-            if (no || d.cal.meeting=="online") { d.task.clear(); d.scene=no?"leave":"online"; }
-        } else if (id=="library") d.depart(option=="mall"?"mall":option=="back"?"dorm":"library");
-        return show()?"":"close";
-    }
-    return {};
 }
 
 string Phone::Impl::select(string id) {
@@ -562,15 +437,10 @@ string Phone::Impl::select(string id) {
     auto& d=day();
     if (id=="exit") { running=false; return "exit"; }
     if (id.starts_with("chat:")) {
-        for (auto& m : d.mail) if (describe(d,m).title==id.substr(5)) m.read=true;
+        d.timeline.mark_read([&](const auto& m){return describe(d,m).title==id.substr(5);});
     }
-    bool change=id.starts_with("trip:") || id.starts_with("reply:lunch:") || id.starts_with("reply:notice:") || id.starts_with("reply:library:");
-    if (id.starts_with("reply:") && id.ends_with(":yes")) {
-        auto e=find(roadside,id.substr(6,id.size()-10));
-        if (e && !e->mode.empty()) change=true;
-    }
-    if (!confirmed && (id=="restart" || (change && (!d.task.empty() || !d.event.empty())) ||
-        id=="trip:rest" || (id=="trip:sleep" && d.minute<1380))) {
+    if (!confirmed && (id=="restart" || id=="cancel-food" || id=="cancel-event" ||
+        id=="trip:free" || id=="trip:rest" || (id=="trip:sleep" && d.minute<1380))) {
         push("confirm:"+id);
         return {};
     }
@@ -578,13 +448,32 @@ string Phone::Impl::select(string id) {
         d.begin(d.day+(id=="next"),d.seed);
         return "start";
     }
-    if (id.starts_with("reply:")) return answer(id.substr(6));
+    if (id.starts_with("reply:")) {
+        auto split=id.find(':',6);
+        if (split==string::npos || !d.answer(id.substr(6,split-6),id.substr(split+1))) return {};
+        return show()?"":"close";
+    }
+    if (id=="greet") {
+        if (d.greet()) show();
+        return {};
+    }
+    if (id=="withdraw") { d.withdraw(); return {}; }
+    if (id=="cancel-food") { d.cancel_food(); return {}; }
+    if (id=="cancel-event") { d.cancel_event(); return {}; }
     if (id.starts_with("trip:") || id=="sleep") {
         auto task=id=="sleep"?id:id.substr(5);
+        if (task=="rest" || task=="sleep") { d.cancel_food(); d.cancel_event(); }
+        if (task=="outing" && !d.can_find_friend()) return {};
+        const bool resume_outing=task=="rest" && d.task=="outing";
+        if ((task=="food" && !d.delivering) || (task=="activity" && d.event.empty())) return {};
         d.depart();
         if (task=="sleep") { d.minute=std::max(d.minute,1380.); d.scene="summary"; }
-        else if (task=="rest") { if (int at=d.rest_until()) d.minute=at; }
-        else if (task!="free") d.task=task;
+        else if (task=="rest") {
+            if (int at=d.rest_until()) d.minute=at;
+            if (resume_outing) d.task="outing";
+        }
+        else if (task=="free") d.quiet_route=true;
+        else if (task!="activity") d.task=task;
         d.agenda();
         return show()?"":"close";
     }
@@ -597,16 +486,24 @@ string Phone::Impl::select(string id) {
         d.studied=end-std::max(1150,int(std::ceil(d.minute)));
         d.minute=end;
         d.scene="quiet";
-        d.conclude("library","已完成");
+        d.timeline.finish("library",Outcome::Completed);
         d.agenda();
         return {};
     }
-    if (id=="resume") { d.depart(); return "close"; }
+    if (id=="resume") { d.scene.clear(); return "close"; }
     push(id);
     return {};
 }
 
 string Phone::select(string_view id) {
+    // The preview and the inbox are separate hit targets. Opening the former
+    // follows the same thread action and Back still leads to the inbox.
+    if (id=="notification" && active() && home() && !state_->current.phone.sender.empty()) {
+        auto sender=state_->current.phone.sender;
+        state_->current={};
+        state_->push("messages");
+        return state_->select("chat:"+sender);
+    }
     auto& rows=state_->current.rows;
     if (std::none_of(rows.begin(),rows.end(),[&](auto& r){return r.enabled && r.id==id;})) return {};
     string key(id);
@@ -617,116 +514,16 @@ string Phone::select(string_view id) {
 string Phone::back() {
     state_->current={};
     if (state_->pages.size()>1) { state_->pages.pop_back(); return {}; }
-    if (state_->pages.back()=="scene") state_->day().depart();
+    if (state_->pages.back()=="scene") state_->day().scene.clear();
     return "close";
 }
 } // namespace forzero
-
-namespace forzero::school {
-using Json=JsonValue;
-namespace {
-Json dates(const Dates& values) {
-    Json obj=Json::make_object();
-    for (auto& [id,value] : values) obj.set(id,Json::make_number(value));
-    return obj;
-}
-int integer(const Json& value,int low,int high) {
-    double n=value.as_number();
-    if (!(n>=low && n<=high && std::floor(n)==n)) throw std::runtime_error("Invalid story index");
-    return int(n);
-}
-}
-
-Json Day::json() const {
-    if (day<0) return {};
-    auto n=Json::make_number;
-    auto b=Json::make_bool;
-    auto s=Json::make_string;
-    Json letters=Json::make_array();
-    for (auto& m : mail) letters.arr_val.push_back(Json::make_object({
-        {"id",s(m.id)},{"time",n(m.at)},{"expires",n(m.expires)},{"read",b(m.read)},
-        {"status",s(m.status)},{"reply",s(m.reply)}
-    }));
-    return Json::make_object({
-        {"day",n(day)},{"seed",n(seed)},{"done",dates(done)},{"skipped",dates(skipped)},
-        {"history",dates(history)},{"decisions",dates(decisions)},{"purchases",ledger.json()},
-        {"letters",letters},{"inbox",Json::make_object({{"id",s(box.id)},{"draw",n(box.draw)},
-            {"at",n(box.at)},{"meters",n(box.meters)},{"next",n(box.next)},{"ready",n(box.ready)},
-            {"answered",b(box.answered)}})},
-        {"x",n(pos.x)},{"y",n(pos.y)},{"z",n(pos.z)},{"heading",n(heading)},
-        {"minute",n(minute)},{"elapsed",n(elapsed)},{"started",n(started)},{"foodLeft",n(food_left)},
-        {"busFrom",n(bus_from)},{"busTo",n(bus_to)},{"busElapsed",n(bus_elapsed)},
-        {"task",s(task)},{"event",s(event)},{"report",s(report)},{"scene",s(scene)},
-        {"studyMinutes",n(studied)},{"late",b(late)},{"boarded",b(boarded)},{"over",b(over)},
-        {"via",b(via)},{"played",b(played)},{"replay",b(replay)},{"visited",b(visiting)}
-    });
-}
-void Day::load(const Json& j) {
-    if (j.is_null()) return;
-    auto num=[&](string_view key,double min=0,double max=1e10) {
-        double x=j.at(key).as_number();
-        if (!(x>=min && x<=max)) throw std::runtime_error("Invalid story value");
-        return x;
-    };
-    day=integer(j.at("day"),0,10000000);
-    seed=uint32_t(num("seed",0,4294967295.));
-    auto read=[&](Dates& values,string_view id) {
-        for (auto& [key,data] : j.at(id).as_object()) values[key]=integer(data,0,day);
-    };
-    read(done,"done");
-    read(skipped,"skipped");
-    read(history,"history");
-    read(decisions,"decisions");
-    prepare();
-    ledger.load(j.at("purchases"));
-    for (auto& m : j.at("letters").as_array()) {
-        Letter row{m.at("id").as_string(),m.at("time").as_number(),m.at("expires").as_number(),
-            m.at("read").as_bool(),m.at("status").as_string(),m.at("reply").as_string()};
-        if (mail.size()>=96 || letter(row.id) || row.at<0 || row.at>1411 || row.expires<0 ||
-            row.expires>1500 || describe(*this,row).body.empty()) throw std::runtime_error("Invalid story mail");
-        mail.push_back(std::move(row));
-    }
-    const auto& inbox=j.at("inbox");
-    box={inbox.at("id").as_string(),integer(inbox.at("draw"),0,1000000000),
-        inbox.at("at").as_number(),inbox.at("meters").as_number(),inbox.at("ready").as_number(),
-        inbox.at("next").as_number(),inbox.at("answered").as_bool()};
-    pos={num("x",-5000,5000),num("y",-500,500),num("z",-5000,5000)};
-    heading=num("heading",-1e9,1e9);
-    minute=num("minute",0,1411);
-    elapsed=num("elapsed");
-    started=num("started");
-    food_left=num("foodLeft",0,10000);
-    if (j.has("busFrom")) {
-        bus_from=integer(j.at("busFrom"),-1,3);
-        bus_to=integer(j.at("busTo"),-1,3);
-        bus_elapsed=num("busElapsed",0,10000);
-    }
-    task=j.at("task").as_string();
-    event=j.at("event").as_string();
-    report=j.at("report").as_string();
-    scene=j.at("scene").as_string();
-    if ((!task.empty() && task!="food" && task!="lesson" && !find(places,task)) ||
-        (!event.empty() && (!mission() || mission()->mode.empty())) ||
-        (!box.id.empty() && (!letter(box.id) || !find(roadside,box.id)))) throw std::runtime_error("Invalid story task");
-    if (scene=="replay") scene="again";
-    if (scene=="arcade") scene="game";
-    studied=integer(j.at("studyMinutes"),0,240);
-    late=j.at("late").as_bool();
-    boarded=j.at("boarded").as_bool();
-    over=j.at("over").as_bool();
-    via=j.at("via").as_bool();
-    played=j.at("played").as_bool();
-    replay=j.at("replay").as_bool();
-    visiting=j.at("visited").as_bool();
-    agenda();
-}
-} // namespace forzero::school
 
 namespace forzero {
 bool Phone::save(const string& path) const {
     namespace fs=std::filesystem;
     try {
-        auto root=Json::make_object({{"schema",Json::make_string("forzero-whut-4")},
+        auto root=JsonValue::make_object({{"schema",JsonValue::make_string("forzero-whut-4")},
             {"personal",state_->days[0].json()},{"preview",state_->days[1].json()}});
         auto folder=fs::path(path).parent_path();
         if (!folder.empty()) fs::create_directories(folder);
