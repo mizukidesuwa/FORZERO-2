@@ -222,14 +222,15 @@ void check_oblique_tree_slide(MapWorldQuery& world, double tx, double tz) {
     }
 }
 
-void check_pass(MapWorldQuery& world, double x, double z, double distance, double heading=0) {
+void check_pass(MapWorldQuery& world, double x, double z, double distance, double heading=0,
+                double speed=2, double bike_offset=0, double trail_offset=0) {
     const double dx=std::cos(heading), dz=std::sin(heading);
     const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
     for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
         auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),params,world);
         relocate_rider(r,{x,world.ride_elevation(x,z)+params.course.spawn.y,z},heading,params);
         auto progress=[&] { return (r.position.x-x)*dx+(r.position.z-z)*dz; };
-        r.speed=2;
+        r.speed=speed;
         for (int i=0;i<240 && progress()<distance;++i) {
             DriveInput in{};
             in.tick=i;
@@ -239,7 +240,8 @@ void check_pass(MapWorldQuery& world, double x, double z, double distance, doubl
             move_cyclist(r,in,params.clock.physics_step,false,i*params.clock.physics_step,in.t_ms,
                          params.weather_for("day"),RideMode::Standard,true,world,params);
         }
-        require(progress()>=distance && std::abs((r.position.z-z)*dx-(r.position.x-x)*dz)<.01 && r.speed>0 && !r.hazard,
+        const double expected=vehicle==VehicleId::Bike ? bike_offset : trail_offset;
+        require(progress()>=distance && std::abs((r.position.z-z)*dx-(r.position.x-x)*dz-expected)<.01 && r.speed>0 && !r.hazard,
                 "clear passage blocked or rider diverted");
     }
 }
@@ -268,7 +270,15 @@ void check_tai_tam_tuk_rocks_and_dam(MapWorldQuery& world) {
         0.0, -1.0, -0.9, 0.9, false, false, nullptr);
     require(rn.has_value() && std::abs(std::hypot(rn->x, rn->z) - 1.0) < 1e-6,
             "missing unit analytical normal on rock PolyLot");
-    check_pass(world,-63,126.8,1.15);
+    // The quarry passage crosses a 124.6% bank. Check its entire original
+    // centreline independently of the downhill drift at low speed.
+    for (int i=0; i<=115; ++i) {
+        const double x=-63+i*.01;
+        require(world.safe_to_ride(x,126.8,false,true) && world.safe_to_ride(x,126.8,true,true),
+                "quarry passage centreline blocked");
+    }
+    check_pass(world,-63,126.8,1.15,0,15);
+    check_pass(world,-63,126.8,1.15,0,2,.30435,.17291);
     require(world.safe_to_ride(-61.85,126.8,true,false),"blocked below quarry overhang");
     require(!world.safe_to_ride(-61.5,126.8,true,true),"adjacent solid block missing");
     // Batch 6 Definite Bug 1: buried quarry-block#130 at (-35.0, 131.75) (terrain_y > top).

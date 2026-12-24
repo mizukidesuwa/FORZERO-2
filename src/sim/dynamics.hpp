@@ -23,6 +23,9 @@ struct SuspensionState {
 
 struct WheelDynamicsStep {
     double yaw = 0.0;
+    double requested_yaw = 0.0; // before grip limiting and reversing
+    double cross_accel = 0.0;   // downhill acceleration left after lateral grip
+    double slope_load = 0.0;    // gravity opposed by the tyres, positive uphill
     double steer = 0.0;
     double dt = 0.0;
     double velocity = 0.0;
@@ -34,7 +37,7 @@ struct WheelDynamicsStep {
     double asymmetry = 0.0;
     bool brake = false;
     bool gas = false;
-    bool loose = false;
+    double loose = 0.0; // 0 on dry pavement, 1 on loose or fully flooded ground
     double grass = 0.0;
     bool gravity = false;
     double wheel_load = 1.0;
@@ -61,6 +64,7 @@ double axle_braking(
     bool rear_loaded,
     const SimParams& params);
 void wheel_dynamics(Rider& rider, const WheelDynamicsStep& s, const SimParams& params);
-void settle_flight(Rider& rider, double stability, double impact, const SimParams& params);
+void settle_flight(Rider& rider, double stability, double impact, const SimParams& params,
+                   const TerrainContact& landing, RideMode mode);
 
 } // namespace forzero

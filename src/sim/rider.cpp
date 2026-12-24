@@ -187,6 +187,7 @@ Vec3 move_cyclist(
     const bool rear_loaded = (contact ? contact->rear : true) && !(rider.rear_lift > 0.12);
     const bool front_loaded = (contact ? contact->front : true) && !(rider.front_lift > 0.17);
     const bool grounded = rear_loaded || front_loaded;
+    const bool bottomed = !grounded && contact && contact->grounded_support;
     const double wheel_grip = (rear_loaded && front_loaded) ? 1.0 : params.terrain_contact.one_wheel_grip;
     const bool cycling = (rider.vehicle == VehicleId::Bike);
     const bool had_puddle = rider.in_puddle;
@@ -234,7 +235,7 @@ Vec3 move_cyclist(
     const double wheel_impulse = wheel_contact(rider, query, contact, exploring, weather.rain, dt, params);
     SuspensionState& susp = update_suspension(rider, dt, cycling ? "" : bike.suspension_part, contact, params);
 
-    const double gas_target = (input.gas && !input.brake) ? clamp(input.gas_pressure.value_or(1.0), 0.0, 1.0) : 0.0;
+    const double gas_target = input.gas ? clamp(input.gas_pressure.value_or(1.0), 0.0, 1.0) : 0.0;
     rider.throttle = mix(rider.throttle, gas_target, 1.0 - std::exp(-12.6 * dt));
     update_brake_pressure(rider, input, dt, ride_mode, params);
     if (held_brake) {
@@ -246,12 +247,16 @@ Vec3 move_cyclist(
     rider.sprinting = rear_loaded && cycling && (paved || gravel || rear_tyre.magic_grip) && !input.brake && input.sprint &&
                       !rider.sprint_locked && rider.speed > sprint.min_speed && rider.energy > sprint.min_energy;
 
-    const double raw_grade = !grounded
-        ? 0.0
-        : (rear_loaded && front_loaded
-            ? clamp(query.rider_grade(p, rider.heading), -params.terrain_step.max_grass_uphill_grade, params.terrain_step.max_grass_uphill_grade)
-            : std::tan(contact ? contact->pitch : 0.0));
+    const double raw_grade = (bottomed || (rear_loaded && front_loaded)) ? query.rider_grade(p, rider.heading)
+        : (grounded && contact ? std::tan(contact->pitch) : 0.0);
+    const double cross_grade = grounded || bottomed ? query.cross_grade(p, rider.heading) : 0.0;
     const double grade = (bike.magic_gravity && raw_grade > 0.0) ? (raw_grade * params.magic_uphill_grade_scale) : raw_grade;
+    // Speed and displacement use horizontal metres. Project gravity onto the
+    // tangent plane, then back onto XZ. Blend out the small-grade approximation
+    // above road grades to keep normal road handling continuous.
+    const double slope = std::hypot(raw_grade, cross_grade);
+    const double steep = ramp_range(slope, std::tan(tcr.max_pitch), params.terrain_step.max_grass_uphill_grade);
+    const double projection = mix(1.0, 1.0 / (1.0 + slope * slope), steep);
     if (cycling) update_bicycle_posture(rider, input, grade, dt, params);
     const double tuck = cycling ? rider.tuck : 0.0;
     const double stand = cycling ? rider.stand : 0.0;
@@ -289,7 +294,7 @@ Vec3 move_cyclist(
         rider.draft_charge = rider.draft_burst = 0;
     }
 
-    const double hill_acceleration = grade * 9.81;
+    const double hill_acceleration = grade * tcr.gravity * projection;
     if (paved || gravel) {
         rider.last_road_surface = drive_surface;
         rider.paved_stable_time += dt;
@@ -334,7 +339,7 @@ Vec3 move_cyclist(
     const double engine_drag = (rider.vehicle == VehicleId::Trail && bike.drive_enabled && !input.gas && !input.brake)
         ? tr.engine_brake * clamp(rider.speed / 6.0, 0.0, 1.0)
         : 0.0;
-    const double overspeed_term = std::max(0.0, rider.speed - 12.0);
+    const double overspeed_term = std::max(0.0, std::abs(rider.speed) - 12.0);
     const double glue_drag = bike.magic_grip == rear_tyre.magic_grip ? (bike.magic_grip ? tr.glue_rolling : 1.0)
                                                                     : (tr.glue_rolling + 1.0) * 0.5;
     const double drag = rolling_drag * glue_drag * rider.contact_rolling +
@@ -343,9 +348,23 @@ Vec3 move_cyclist(
         ? bike.grass_slowdown * grass_factor * grass_slowdown_scale(params, rider.speed, rider.offroad_dist)
         : 0.0;
 
-    if (!grounded) {
-        rider.speed *= std::exp(-tcr.air_drag * dt);
-    } else if (input.brake) {
+    auto tyre_grip = [&](const std::string& surface, const TyreGrip& tyre) {
+        if (surface == "paved") return tyre.road_grip * wet_grip_scale(params, tyre, weather.grip_scale);
+        if (surface == "gravel") {
+            return cycling ? mix(tyre.grass_grip, tyre.road_grip, sp.gravel_grip_blend)
+                           : (tyre.gravel_grip * wet_grip_scale(params, tyre, weather.grip_scale));
+        }
+        return tyre.grass_grip;
+    };
+    const double front_limit = tyre_grip(turn_surface, bike) * rider.front_material_grip;
+    const double rear_limit = tyre_grip(drive_surface, rear_tyre) * rider.rear_material_grip;
+    const double friction = bottomed ? 0.0 : wheel_grip * (front_loaded && rear_loaded
+        ? (front_limit + rear_limit) * 0.5 : (front_loaded ? front_limit : rear_limit));
+    const double cross_force = tcr.gravity * cross_grade;
+    const double cross_accel = -signum(cross_force) * std::max(0.0, std::abs(cross_force) - friction) * projection;
+    const double along_grip = std::sqrt(std::max(0.0, friction * friction - cross_force * cross_force)) * projection;
+    double stopping = 0.0;
+    if (grounded && input.brake) {
         const bool custom_split = bike.uses_axle_brakes();
         const double assisted_lock = custom_split ? 0.0 : rider.brake_lock * (1.0 - params.assist_for(ride_mode).grip_blend);
         const double material = custom_split
@@ -366,41 +385,47 @@ Vec3 move_cyclist(
             front_demand = rear_demand = pressure * material * handling.brake_base *
                 bike.brake_power * wet_brake * (powered_on_gravel ? bike.gravel_brake : 1.0);
         }
-        auto tyre_grip = [&](const std::string& surface, const TyreGrip& tyre) {
-            if (surface == "paved") return tyre.road_grip * wet_grip_scale(params, tyre, weather.grip_scale);
-            if (surface == "gravel") {
-                return cycling ? mix(tyre.grass_grip, tyre.road_grip, sp.gravel_grip_blend)
-                               : (tyre.gravel_grip * wet_grip_scale(params, tyre, weather.grip_scale));
-            }
-            return tyre.grass_grip;
-        };
-        const double stopping = (ride_mode == RideMode::Standard && !custom_split)
+        stopping = (ride_mode == RideMode::Standard && !custom_split)
             ? front_demand
             : axle_braking(rider, susp, ride_mode, front_demand, rear_demand,
-                           tyre_grip(turn_surface, bike) * rider.front_material_grip,
-                           tyre_grip(drive_surface, rear_tyre) * rider.rear_material_grip,
-                           front_loaded, rear_loaded, params);
-        const double deceleration = stopping + drag + hill_acceleration;
+                           front_limit, rear_limit, front_loaded, rear_loaded, params);
+    }
+    const double fast = clamp((rider.speed / std::max(1.0, limit) - 0.42) / 0.56, 0.0, 1.0);
+    const double gearing = mix(bike.force, bike.high_force, fast);
+    const double ground_force = paved
+        ? sp.paved_force
+        : (gravel ? (cycling ? sp.gravel_force : bike.gravel_force)
+                  : (cycling ? sp.grass_bicycle_force : sp.grass_powered_force));
+    const double pedal_pulse = (cycling && rider.sprinting && stand > 0.1 && (std::abs(rider.speed) < 3.4 || std::abs(rider.steering) > 0.05))
+        ? (1.0 + stand * cp.pedal_pulse_amp * std::sin(2.0 * rider.pedal_phase))
+        : 1.0;
+    const double stand_mul = 1.0 + stand * (bike.frame == "agile" ? sprint.agile_stand_force : sprint.stand_force);
+    const double base_force = rider.sprinting
+        ? sprint.force * bike.sprint_force * stand_mul * (gravel ? sp.gravel_sprint_force_scale : 1.0)
+        : ground_force;
+    const double force = (rear_loaded ? rider.throttle : 0.0) * base_force * gearing * transmission_force *
+                         rider.skill_force * pedal_pulse + rider.throttle * wake.thrust;
+    // On a steep grade a wheel cannot push harder than its remaining
+    // contact patch permits. Excess torque spins the tyre, not the bike.
+    const double drive = std::min(force * std::sqrt(projection),
+        mix(force, std::min({force, rear_limit * projection, along_grip}), steep));
+    const double rolling = drag * projection;
+    const double thrust = (input.brake && !input.gas) || rider.speed > limit ? 0.0 : drive;
+    const double free_accel = thrust - hill_acceleration;
+    if (bottomed) {
+        // The frame is touching terrain but neither wheel can transmit torque.
+        rider.speed = integrate_rolling(rider.speed, -hill_acceleration, rolling, dt);
+        rider.lateral_speed += cross_accel * dt;
+    } else if (!grounded) {
+        rider.speed *= std::exp(-tcr.air_drag * dt);
+    } else if (input.brake) {
         const double grass_brake = grass_slowdown > 0.0 ? std::min(grass_slowdown, (rider.speed - limit) / dt) : 0.0;
-        if (rear_loaded || rider.speed > 0.0) {
-            apply_braking(rider, std::max(deceleration, grass_brake), dt, params);
-        }
+        const double braking = mix(stopping, std::min(stopping, along_grip), steep);
+        apply_braking(rider, free_accel, braking + rolling, grass_brake, rear_loaded, dt, params);
+    } else if (rider.speed < 0.0 || steep > 0.0) {
+        // The drivetrain speed limit cannot cancel downhill momentum.
+        rider.speed = integrate_rolling(rider.speed, free_accel, rolling, dt);
     } else {
-        const double fast = clamp((rider.speed / std::max(1.0, limit) - 0.42) / 0.56, 0.0, 1.0);
-        const double gearing = mix(bike.force, bike.high_force, fast);
-        const double ground_force = paved
-            ? sp.paved_force
-            : (gravel ? (cycling ? sp.gravel_force : bike.gravel_force)
-                      : (cycling ? sp.grass_bicycle_force : sp.grass_powered_force));
-        const double pedal_pulse = (cycling && rider.sprinting && stand > 0.1 && (std::abs(rider.speed) < 3.4 || std::abs(rider.steering) > 0.05))
-            ? (1.0 + stand * cp.pedal_pulse_amp * std::sin(2.0 * rider.pedal_phase))
-            : 1.0;
-        const double stand_mul = 1.0 + stand * (bike.frame == "agile" ? sprint.agile_stand_force : sprint.stand_force);
-        const double base_force = rider.sprinting
-            ? sprint.force * bike.sprint_force * stand_mul * (gravel ? sp.gravel_sprint_force_scale : 1.0)
-            : ground_force;
-        const double force = (rear_loaded ? rider.throttle : 0.0) * base_force * gearing * transmission_force *
-                             rider.skill_force * pedal_pulse + rider.throttle * wake.thrust;
         const double gravel_slowdown = cycling
             ? mix(sp.gravel_slowdown_min, sp.gravel_slowdown_max,
                   clamp((bike.grass_slowdown - sp.gravel_grass_slowdown_min) / sp.gravel_grass_slowdown_range, 0.0, 1.0))
@@ -413,8 +438,8 @@ Vec3 move_cyclist(
             rider.speed = std::max(limit, rider.speed + dt * free_force);
         } else if (rider.speed > limit) {
             rider.speed = std::max(limit, rider.speed - dt * (paved ? sp.paved_overspeed_slowdown : (gravel ? gravel_slowdown : grass_slowdown)));
-        } else if (rider.speed >= 0.0 && grade != 0.0) {
-            rider.speed = clamp(rider.speed + dt * (force - drag - hill_acceleration), 0.0, limit);
+        } else if (grade != 0.0) {
+            rider.speed = std::min(limit, integrate_rolling(rider.speed, free_accel, drag, dt));
         } else if (force > drag) {
             rider.speed = std::min(limit, rider.speed + dt * (force - drag));
         } else {
@@ -446,8 +471,9 @@ Vec3 move_cyclist(
     const double heavy_brake = clamp((rider.brake - cp.high_lean_brake_start) / (1.0 - cp.high_lean_brake_start), 0.0, 1.0);
     const double brake_turn_loss = bike.brake_turn_loss * (1.0 + cp.high_lean_brake_penalty * lean_ratio * heavy_brake);
     const double puddle_mitigate = bike.magic_grip ? tr.glue_wet : bike.puddle_mitigate;
-    const double effective_puddle_grip = mix(1.0, mix(sp.puddle_grip_scale, 1.0, puddle_mitigate), rider.puddle_depth);
-    const double effective_puddle_slip = sp.puddle_slip_added * (1.0 - puddle_mitigate) * rider.puddle_depth;
+    const double puddle_water = rider.puddle_depth * weather.wetness;
+    const double effective_puddle_grip = mix(1.0, mix(sp.puddle_grip_scale, 1.0, puddle_mitigate), puddle_water);
+    const double effective_puddle_slip = sp.puddle_slip_added * (1.0 - puddle_mitigate) * puddle_water;
     const double stability = clamp(bike.landing_stability, 0.0, cp.landing_stability_cap);
     const double landing_dip = (rider.landing_recovery > 0.0)
         ? (1.0 - 0.14 * (1.0 - stability) * (rider.landing_recovery / tcr.landing_recovery_time))
@@ -463,7 +489,7 @@ Vec3 move_cyclist(
 
     const double base_grip = grip_at(turn_surface, bike, wet_grip) * rider.front_material_grip * trail_grip_boost *
                              (1.0 - brake_turn_loss * rider.brake) * effective_puddle_grip *
-                             (weather.rain ? bike.rain_grip : 1.0) * landing_dip * wind.lateral_grip;
+                             std::lerp(1.0, bike.rain_grip, weather.wetness) * landing_dip * wind.lateral_grip;
     const double turn_speed = std::max(2.75, velocity);
     const bool wet_active = (wet_steering || rider.puddle_depth > 0.01) && grounded;
     const double long_demand = !wet_active
@@ -474,9 +500,13 @@ Vec3 move_cyclist(
     const double available_grip = wheel_grip * base_grip;
     const double lat_demand = clamp(std::abs(wanted) / std::max(1e-4, available_grip / turn_speed), 0.0, 1.35);
     const double combined_load = wet_active ? std::hypot(long_demand * 0.78, lat_demand) : 0.0;
-    const double combined_excess = std::max(0.0, combined_load - cp.wet_combined_start);
-    const double wet_circle_grip = wet_active ? (1.0 - clamp(combined_excess * cp.wet_combined_grip_loss, 0.0, 0.35)) : 1.0;
-    const double wet_circle_slip = wet_active ? clamp(combined_excess * cp.wet_combined_slip_gain * std::max(weather.wetness, rider.puddle_depth), 0.0, 0.35) : 0.0;
+    // A thin film costs little below the tyre limit. Standing water brings
+    // the combined braking and cornering penalty in earlier.
+    const double film = std::lerp(weather.wetness, 1.0, puddle_water);
+    const double onset = std::lerp(1.0, cp.wet_combined_start, film);
+    const double combined_excess = std::max(0.0, combined_load - onset) * film;
+    const double wet_circle_grip = 1.0 - clamp(combined_excess * cp.wet_combined_grip_loss, 0.0, 0.35);
+    const double wet_circle_slip = clamp(combined_excess * cp.wet_combined_slip_gain, 0.0, 0.35);
     const double turn_grip = available_grip * wet_circle_grip;
     const double max_turn = turn_grip / turn_speed;
     const double load = grounded ? (std::abs(wanted) / max_turn) : 0.0;
@@ -504,6 +534,9 @@ Vec3 move_cyclist(
     wstep.previous_speed = previous_speed;
     wstep.grounded = grounded;
     wstep.steer = steer;
+    wstep.requested_yaw = wanted;
+    wstep.cross_accel = cross_accel;
+    wstep.slope_load = hill_acceleration * steep;
     wstep.yaw = target_yaw * yaw_rate_gain / handling.yaw_gain;
     wstep.ride_mode = ride_mode;
     wstep.grass = (manual && !paved && !gravel) ? grass_factor : 0.0;
@@ -512,7 +545,7 @@ Vec3 move_cyclist(
     // Only a distinct rear tyre samples the drive surface independently.
     const double rear_wet = bike.rear_tyre ? (wet ? wet_grip_scale(params, rear_tyre, weather.grip_scale) : 1.0) : wet_grip;
     const double rear_mitigate = rear_tyre.magic_grip ? tr.glue_wet : rear_tyre.puddle_mitigate;
-    const double rear_puddle = mix(1.0, mix(sp.puddle_grip_scale, 1.0, rear_mitigate), rider.puddle_depth);
+    const double rear_puddle = mix(1.0, mix(sp.puddle_grip_scale, 1.0, rear_mitigate), puddle_water);
     wstep.rear = grip_at(drive_surface, rear_tyre, rear_wet) * rider.rear_material_grip * rear_puddle * landing_dip;
     wstep.gravity = bike.magic_gravity;
     wstep.wheel_load = wheel_grip;
@@ -520,7 +553,7 @@ Vec3 move_cyclist(
     wstep.asymmetry = rider.split_grip;
     wstep.gas = input.gas;
     wstep.brake = input.brake;
-    wstep.loose = !paved || weather.rain;
+    wstep.loose = paved ? film : 1.0;
     wheel_dynamics(rider, wstep, params);
 
     rider.dynamic_load = rider.grip_load;
@@ -529,12 +562,21 @@ Vec3 move_cyclist(
     rider.heading = ride_math::wrap(rider.heading);
 
     const double over_scrub = std::max(0.0, load - cp.understeer_start) * cp.over_limit_scrub;
-    if (grounded && velocity > 4.2 && (rider.slip > 0.04 || over_scrub > 0.0)) {
+    const double ground_speed = std::hypot(rider.speed, rider.lateral_speed);
+    const double slip_angle = std::min(std::abs(rider.slide_angle), kPi - std::abs(rider.slide_angle));
+    if (grounded && (velocity > 4.2 || std::abs(rider.lateral_speed) > 4.2) && (rider.slip > 0.04 || over_scrub > 0.0)) {
         const double steer_loss = manual
-            ? (rider.slip * ar.load_drag + std::abs(rider.slide_angle) * ar.slide_drag)
+            ? (rider.slip * ar.load_drag + slip_angle * ar.slide_drag)
             : (rider.slip * 2.30 + over_scrub);
         const double transferred = params.assist_for(ride_mode).grip_blend * rider.brake;
-        rider.speed -= forward * (steer_loss * (1.0 - transferred)) * dt;
+        const double loss = steer_loss * (1.0 - transferred) * dt;
+        if (std::abs(rider.slide_angle) > 0.25 || rider.speed * forward < 0.0) {
+            const double retain = 1.0 - clamp(loss / std::max(ground_speed, 1e-6), 0.0, 1.0);
+            rider.speed *= retain;
+            rider.lateral_speed *= retain;
+        } else {
+            rider.speed -= forward * loss;
+        }
     }
 
     const double bank = (handling.max_lean <= 0.0)
@@ -542,7 +584,8 @@ Vec3 move_cyclist(
         : clamp(std::atan2(std::max(0.0, rider.speed) * rider.yaw_rate, handling.lean_gravity), -handling.max_lean, handling.max_lean);
     rider.lean = mix(rider.lean, bank, 1.0 - std::exp(-lean_rate_gain * dt));
 
-    const double motion_heading = rider.heading - (grounded ? rider.yaw_rate * dt * 0.5 : 0.0);
+    const double rotated = ramp_range(std::abs(rider.slide_angle), manual ? 0.12 : 0.16, 0.46);
+    const double motion_heading = rider.heading - (grounded ? rider.yaw_rate * dt * 0.5 * (1.0 - rotated) : 0.0);
     const double cosine = std::cos(motion_heading);
     const double sine = std::sin(motion_heading);
     const double travel = rider.speed * dt;
@@ -630,7 +673,14 @@ Vec3 move_cyclist(
         if (!support.use_deck && distance > 0.0 && rise > distance * max_grass_uphill_grade &&
             (surface_kind == "grass" || query.surface_kind_at(px, pz, exploring, false) == "grass")) {
             const double probe = max_step_up / (distance * max_grass_uphill_grade);
-            if (probe <= 1.0 || height_at(probe) - height_before > max_step_up) return "blocked";
+            if (probe <= 1.0 || height_at(probe) - height_before > max_step_up) {
+                // A continuous ramp can spend existing kinetic energy, but a
+                // throttle press against a wall cannot start a climb. Check
+                // both the local face and the approach so a step stays solid.
+                const bool climbing = previous_speed * raw_grade + rider.lateral_speed * cross_grade > 0.0;
+                if (!climbing || slope <= max_grass_uphill_grade ||
+                    slope > kMaxRampGrade || rise > distance * kMaxRampGrade) return "blocked";
+            }
         }
         if (!query.safe_to_ride(px, pz, exploring, true)) return "blocked";
         if (!support.use_deck && !flying) {
@@ -734,7 +784,7 @@ Vec3 move_cyclist(
             wall_impulse = 1.0;
             rider.speed = 0.0;
             rider.lateral_speed = 0.0;
-            if (velocity * std::sqrt(params.chassis_for(rider.vehicle).mass / 110.0) > tr.collision_speed) {
+            if (ground_speed * std::sqrt(params.chassis_for(rider.vehicle).mass / 110.0) > tr.collision_speed) {
                 recover_impact(rider, 0.0, params);
             }
         }
@@ -823,7 +873,7 @@ Vec3 move_cyclist(
 
     rider.lift_velocity = 0.0;
     if (next_contact.front || next_contact.rear) {
-        settle_flight(rider, stability, -(contact ? contact->vertical_speed : 0.0), params);
+        settle_flight(rider, stability, -(contact ? contact->vertical_speed : 0.0), params, next_contact, ride_mode);
         if (next_contact.grounded_support && !rider.hazard.has_value() &&
             query.water_hazard_at(x, z, next_support.use_deck ? next_support.deck : std::nullopt)) {
             rider.hazard = "water";

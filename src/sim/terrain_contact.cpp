@@ -7,6 +7,31 @@ namespace forzero {
 
 namespace {
 
+// Probe from the centre to a wheel or to the last centre. A large total
+// height change is fine as long as no single interval is a step or deck edge.
+bool continuous_ramp(
+    const TerrainContactStepInput& step,
+    double end_x,
+    double end_z,
+    double end_height,
+    const SimParams& params) {
+    const auto& rules = params.terrain_step;
+    const double epsilon = params.terrain_contact.rest_height_epsilon;
+    const double length = std::hypot(end_x - step.x, end_z - step.z);
+    if (std::abs(end_height - step.center) > kMaxRampGrade * length + epsilon || rules.probe_spacing <= 0.0) return false;
+    const int count = std::max(1, static_cast<int>(std::ceil(length / rules.probe_spacing)));
+    const double max_change = std::min(rules.max_step_up, kMaxRampGrade * length / count + epsilon);
+    double height = step.center;
+    for (int i = 1; i < count; ++i) {
+        const double t = static_cast<double>(i) / count;
+        const auto sample = step.support_at(mix(step.x, end_x, t), mix(step.z, end_z, t));
+        if (sample.use_deck != step.over_deck || std::abs(sample.height - height) > max_change)
+            return false;
+        height = sample.height;
+    }
+    return std::abs(end_height - height) <= max_change;
+}
+
 bool has_step_recursive(
     double from,
     double to,
@@ -115,10 +140,21 @@ TerrainContact step_terrain_contact(const TerrainContactStepInput& step, const S
     const SupportPoint front = step.support_at(front_x, front_z);
 
     const double max_rise = step.center + params.terrain_step.max_step_up;
-    const double rear_height = rear.height <= max_rise ? rear.height : step.center;
-    const double front_height = front.height <= max_rise ? front.height : step.center;
-    const double axle_grade = (front_height - rear_height) / (front_axle - rear_axle);
-    const double target_pitch = clamp(std::atan(axle_grade), -rules.max_pitch, rules.max_pitch);
+    const double wheelbase = front_axle - rear_axle;
+    const double pitch_grade = std::tan(rules.max_pitch);
+    const bool same_layer = rear.use_deck == step.over_deck && front.use_deck == step.over_deck;
+    const double ramp_grade = (front.height - rear.height) / wheelbase;
+    const bool on_plane = std::abs(front.height - front_axle * ramp_grade - step.center) <= rules.contact_travel;
+    const bool ramp = (rear.height > max_rise || front.height > max_rise ||
+                       std::abs(ramp_grade) > pitch_grade) && same_layer && on_plane &&
+                      continuous_ramp(step, rear_x, rear_z, rear.height, params) &&
+                      continuous_ramp(step, front_x, front_z, front.height, params);
+    const bool rear_valid = ramp || rear.height <= max_rise;
+    const bool front_valid = ramp || front.height <= max_rise;
+    const double rear_height = rear_valid ? rear.height : step.center;
+    const double front_height = front_valid ? front.height : step.center;
+    const double axle_grade = (front_height - rear_height) / wheelbase;
+    const double target_pitch = ramp ? std::atan(axle_grade) : clamp(std::atan(axle_grade), -rules.max_pitch, rules.max_pitch);
 
     const bool was_supported = !step.previous || step.previous->front || step.previous->rear;
     const bool was_grounded = !step.previous || step.previous->grounded_support;
@@ -148,11 +184,26 @@ TerrainContact step_terrain_contact(const TerrainContactStepInput& step, const S
     const double front_floor_check = front_height - front_axle * check_tangent + offset;
     const double floor_check = std::max({front_floor_check, rear_floor_check, step.center + offset - rules.chassis_clearance});
 
+    // The vertical velocity cap is for take-off. A grounded descent can be
+    // faster than that without the wheels leaving a straight incline.
+    // Both wheels can be level when sliding down a bank. Subtract the
+    // longitudinal rise to isolate the drop due to lateral motion.
+    const double move_x = step.x - step.position.x;
+    const double move_z = step.z - step.position.z;
+    const double previous_center = step.position.y - step.initial_offset;
+    const double across = std::abs(dx * move_z - dz * move_x);
+    const double side_drop = previous_center - step.center + axle_grade * (dx * move_x + dz * move_z);
+    const bool bank = across > rules.contact_slop && side_drop > pitch_grade * across;
+    const bool on_incline = (ramp || bank) && same_layer && rear_valid && front_valid && on_plane &&
+        continuous_ramp(step, step.position.x, step.position.z, previous_center, params);
+    const bool follow_incline = on_incline && step.lift == 0.0 && was_grounded &&
+        (step.previous ? step.previous->over_deck == step.over_deck
+                       : step.initial_offset <= offset + rules.contact_slop);
     const double prev_air_speed = step.previous
         ? step.previous->vertical_speed
         : clamp(window_grade * step.speed, -rules.max_support_speed, rules.max_support_speed);
     double air_speed = prev_air_speed;
-    const bool leaving_floor = was_grounded && (step.position.y + prev_air_speed * step.dt > floor_check + rules.contact_slop);
+    const bool leaving_floor = !follow_incline && was_grounded && (step.position.y + prev_air_speed * step.dt > floor_check + rules.contact_slop);
     const bool front_over_crest = front.height < step.center - 0.02 || axle_grade <= approach_grade - 0.04;
     if (leaving_floor && (front_over_crest || !was_supported)) {
         const bool is_real_lip = window_span >= rules.lip_min_span && approach_grade >= rules.lip_min_grade && front_over_crest;
@@ -177,7 +228,7 @@ TerrainContact step_terrain_contact(const TerrainContactStepInput& step, const S
     const double rear_floor = rear_height - rear_axle * tangent + offset;
     const double front_floor = front_height - front_axle * tangent + offset;
     const double floor = std::max({front_floor, rear_floor, step.center + offset - rules.chassis_clearance});
-    const bool touching = predicted <= floor + rules.contact_slop;
+    const bool touching = follow_incline || predicted <= floor + rules.contact_slop;
 
     const bool parked = step.held && step.lift == 0.0 && touching &&
                         step.previous && step.previous->grounded_support &&
@@ -186,9 +237,11 @@ TerrainContact step_terrain_contact(const TerrainContactStepInput& step, const S
     const double y = parked ? step.position.y : (touching ? floor : predicted);
     const bool rear_loaded = (y - rear_floor) <= rules.contact_travel;
     const bool front_loaded = (y - front_floor) <= rules.contact_travel;
-    const bool land = touching && ((step.previous && step.previous->awaiting_landing) || gravity_speed < -rules.landing_speed);
+    const bool land = !follow_incline && touching &&
+        ((step.previous && step.previous->awaiting_landing) || gravity_speed < -rules.landing_speed);
     const double prev_floor = step.previous ? step.previous->floor : step.position.y;
-    const double support_speed = clamp((floor - prev_floor) / step.dt, -rules.max_support_speed, rules.max_support_speed);
+    const double floor_speed = (floor - prev_floor) / step.dt;
+    const double support_speed = clamp(floor_speed, -rules.max_support_speed, rules.max_support_speed);
     const double clean_support_speed = support_speed > rules.crest_max_up_speed
         ? std::min(support_speed, std::max(0.0, window_grade * step.speed))
         : support_speed;
@@ -221,13 +274,13 @@ TerrainContact step_terrain_contact(const TerrainContactStepInput& step, const S
     // Preserve exact JS order: frontSurface queried BEFORE rearSurface
     std::optional<std::string> front_surface;
     if (front_loaded) {
-        front_surface = (front.height <= max_rise)
+        front_surface = front_valid
             ? step.material_at(front_x, front_z, front.use_deck)
             : step.center_surface;
     }
     std::optional<std::string> rear_surface;
     if (rear_loaded) {
-        rear_surface = (rear.height <= max_rise)
+        rear_surface = rear_valid
             ? step.material_at(rear_x, rear_z, rear.use_deck)
             : step.center_surface;
     }
@@ -247,7 +300,8 @@ TerrainContact step_terrain_contact(const TerrainContactStepInput& step, const S
     out.rear_surface = std::move(rear_surface);
     out.vertical_speed = touching ? loaded_velocity : gravity_speed;
     out.awaiting_landing = !touching && ((!rear_loaded && !front_loaded) || (step.previous && step.previous->awaiting_landing));
-    out.landing = land ? clamp((support_speed - gravity_speed) / rules.landing_speed, 0.0, 1.0) : 0.0;
+    const double impact_speed = (on_incline ? floor_speed : support_speed) - gravity_speed;
+    out.landing = land ? clamp(impact_speed / rules.landing_speed, 0.0, 1.0) : 0.0;
     out.grounded_support = touching;
     out.support_history = std::move(support_history);
     out.history_over_deck = step.over_deck;

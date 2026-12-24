@@ -21,6 +21,7 @@ inline std::string sky_label(SkyMode mode) {
 }
 
 struct SkySample {
+    static constexpr float shower_intensity = .38f;
     double minute = 720;
     float cloud = 0, mist = 0, rain = 0, wet = 0;
 
@@ -28,14 +29,17 @@ struct SkySample {
     bool heavy=false;
 
     WeatherParams road(const SimParams& params) const {
-        auto result=params.weather_for(heavy?"heavy":"rain");
+        // A reflective road need not have a deep water film. The rain front
+        // can intensify over wet pavement and leave a thin film as it passes.
+        const double storm=heavy ? 1. : std::clamp((rain-shower_intensity)/(1.-shower_intensity),0.,1.);
+        const auto& showers=params.weather_for("rain");
+        const auto& downpour=storm>0 ? params.weather_for("heavy") : showers;
+        WeatherParams result;
         result.wind=wind;
-        if(wet<1) {
-            result.wetness=wet;
-            result.grip_scale=std::lerp(1.,result.grip_scale,double(wet));
-            result.brake_scale=std::lerp(1.,result.brake_scale,double(wet));
-            result.rain=wet>=.32f;
-        }
+        result.rain=wet>=.32f;
+        result.wetness=wet*std::lerp(.34,.62,storm);
+        result.grip_scale=std::lerp(1.,std::lerp(showers.grip_scale,downpour.grip_scale,storm),result.wetness);
+        result.brake_scale=std::lerp(1.,std::lerp(showers.brake_scale,downpour.brake_scale,storm),result.wetness);
         return result;
     }
 
@@ -50,7 +54,7 @@ struct RideSky {
     double phase = 0;
     int day_minutes = 0;
     SkyMode mode = SkyMode::Clear;
-    RideWind wind;
+    RideWind wind{};
     double wind_clock=0;
     static constexpr int period=360;
     bool operator==(const RideSky&) const = default;
@@ -101,7 +105,7 @@ struct RideSky {
         case SkyMode::Cloudy: return {minute, .42f};
         case SkyMode::Overcast: return {minute, .90f};
         case SkyMode::Mist: return {minute, .54f, 1};
-        case SkyMode::Showers: return {minute, .77f, 0, .38f, 1};
+        case SkyMode::Showers: return {minute, .77f, 0, SkySample::shower_intensity, 1};
         case SkyMode::Rain: return {minute, 1, 0, 1, 1, {}, true};
         case SkyMode::Changing: {
             // The physical rain front follows 6.x src/data/weather.js climateAt.
@@ -129,4 +133,10 @@ struct RideSky {
         return text;
     }
 };
+
+inline RideSky standard_sky(bool rain) {
+    RideSky sky;
+    if(rain) sky.mode=SkyMode::Showers;
+    return sky;
+}
 } // namespace forzero

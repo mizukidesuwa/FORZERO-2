@@ -147,6 +147,9 @@ int main(int argc, char** argv) {
         std::string world_path;
         std::string shader_dir = paths.shaders;
         std::string script_inputs_path;
+        std::optional<RideMode> script_mode;
+        struct ScriptStart { double x, z, heading; };
+        std::optional<ScriptStart> script_start;
         std::string capture_dir;
         std::string save_dir = paths.saves;
         std::string weather_name = "day";
@@ -225,6 +228,21 @@ int main(int argc, char** argv) {
             else if (arg.rfind("--world=", 0) == 0) world_path = arg.substr(8);
             else if (arg.rfind("--shader-dir=", 0) == 0) shader_dir = arg.substr(13);
             else if (arg.rfind("--script-inputs=", 0) == 0) script_inputs_path = arg.substr(16);
+            else if (arg.starts_with("--script-mode=")) {
+                const auto name = arg.substr(14);
+                script_mode = parse_ride_mode(name);
+                if (ride_mode_name(*script_mode) != name)
+                    throw std::runtime_error("--script-mode expects standard, advanced or pro");
+            }
+            else if (arg.starts_with("--script-start=")) {
+                std::istringstream stream(arg.substr(15));
+                ScriptStart start{};
+                char a, b;
+                if (!(stream >> start.x >> a >> start.z >> b >> start.heading) || a != ',' || b != ',' ||
+                    !stream.eof() || !std::isfinite(start.x) || !std::isfinite(start.z) || !std::isfinite(start.heading))
+                    throw std::runtime_error("--script-start expects x,z,heading in radians");
+                script_start = start;
+            }
             else if (arg.rfind("--capture-dir=", 0) == 0) capture_dir = arg.substr(14);
             else if (arg.rfind("--save-dir=", 0) == 0) save_dir = arg.substr(11);
             else if (arg.rfind("--capture-ticks=", 0) == 0) capture_ticks = parse_int_list(arg.substr(16));
@@ -271,6 +289,8 @@ int main(int argc, char** argv) {
         }
 
         verification.validate(show_version,endurance.enabled(),!script_inputs_path.empty());
+        if ((script_mode || script_start) && script_inputs_path.empty())
+            throw std::runtime_error("Script settings require --script-inputs");
         if (show_version) {
             std::cout << "FORZERO 2 " FZ_VERSION " (build " << FZ_BUILD << ")\n";
             return 0;
@@ -587,6 +607,12 @@ int main(int argc, char** argv) {
 
         Rider rider;
         spawn_rider_on_map(rider, camera, params, *world, preset_name, active_parts_ref(), driving_tuning, active_vehicle);
+        if (script_start) {
+            const auto [x,z,heading] = *script_start;
+            if (!world->in_bounds(x,z)) throw std::runtime_error("--script-start outside map");
+            relocate_rider(rider, {x,world->ride_elevation(x,z)+params.course.spawn.y,z}, heading, params);
+            rider.speed = 0;
+        }
         if (perf_ride) {
             const auto* avenue=find_official_course(prep.courses,"avenue",false,1);
             if(!avenue) throw std::runtime_error("Missing WHUT avenue course");
@@ -603,7 +629,7 @@ int main(int argc, char** argv) {
                 }
             }
         }
-        RideMode ride_mode = had_profile ? profile.ride_mode : RideMode::Standard;
+        RideMode ride_mode = script_mode.value_or(had_profile ? profile.ride_mode : RideMode::Standard);
         auto& ride_sky=profile.sky;
         sky_options.apply(ride_sky,cli_weather_set,weather_name);
         bool is_rain = ride_sky.sample().wet>=.32f;
@@ -3881,7 +3907,7 @@ int main(int argc, char** argv) {
                 hs.ride.muted = audio.is_muted();
                 hs.ride.loading_map = (map_loader.state() == AsyncLoadState::Loading);
                 hs.ride.loading_target = short_map_label(map_loader.target_id());
-                hs.ride.speed_kmh = rider.speed * 3.6;
+                hs.ride.speed_kmh = std::hypot(rider.speed, rider.lateral_speed) * 3.6;
                 hs.ride.trip_km = rider.travel / 1000.;
                 hs.ride.energy01 = rider.energy;
                 hs.ride.sprinting = rider.sprinting;

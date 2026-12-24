@@ -90,7 +90,7 @@ Mat4 ride_transform(const Rider& rider, bool is_trail) {
     const double pitch = rider.has_terrain_contact ? rider.terrain_contact.pitch : 0.0;
     const double lift = rider.front_lift - rider.rear_lift;
     const double pedal = (!is_trail && rider.speed > 3.0) ? (rider.stand * std::sin(rider.pedal_phase) * 0.048) : 0.0;
-    const double roll = rider.edge_roll + rider.chair_roll;
+    const double roll = rider.edge_roll + rider.chair_roll + rider.fall_roll;
     const double heave = std::abs(lift) * 0.53 + std::abs(roll) * 0.24;
     const Vec3 pos{rider.position.x, rider.position.y + 0.004 + heave, rider.position.z};
     return mat4_placement(pos, rider.lean + roll + pedal, -rider.heading - rider.air_yaw, pitch + lift + rider.air_pitch);
@@ -374,7 +374,7 @@ RiderKinematics solve_rider_kinematics(const Rider& rider, bool is_trail) {
         ? (-rider.travel / kTrailTyreRadius)
         : ((rider.pedal_phase != 0.0) ? rider.pedal_phase
                                       : (-rider.travel / kBikeTyreRadius / kLegacyVisualRatio));
-    k.reversing = (rider.airtime == 0.0) && (rider.speed < -0.05);
+    k.reversing = (rider.airtime == 0.0) && (rider.speed < -0.05) && std::hypot(rider.speed, rider.lateral_speed) < 2.5;
     k.trail_foot_index = static_cast<int>(std::ceil(clamp(rider.foot_step, 0.0, 1.0) * 5.0));
     k.foot = is_trail
         ? (static_cast<double>(k.trail_foot_index) / 5.0)

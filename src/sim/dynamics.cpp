@@ -31,7 +31,7 @@ void release_grip(Rider& b, const SimParams& params) {
     b.suspension = {};
     b.has_suspension = false;
     end_flight(b);
-    b.tip_timer = 0.0;
+    b.fall_side = b.fall_roll = 0.0;
     b.pivot_time = 0.0;
     b.foot_step = 0.0;
     b.accel = 0.0;
@@ -80,11 +80,11 @@ double brake_at_axle(
     return std::min(demand, available) * (1.0 - slip * lock * ar.brake_slide_loss);
 }
 
-double trail_power(const Rider& b, bool loose, double power) {
+double trail_power(const Rider& b, double loose, double power) {
     const double throttle = b.throttle * clamp((std::abs(b.steering) - 0.27) * 1.65, 0.0, 1.0);
     const double boost = (b.skill == "rocket") ? 0.83 : (b.power_slip * 3.6);
-    const double excess = (b.vehicle == VehicleId::Bike && !loose) ? 0.0 : clamp(power - 0.72, 0.0, 0.35);
-    return throttle * clamp(boost + excess, 0.0, 1.0) * (loose ? 1.0 : 0.48);
+    const double excess = clamp(power - 0.72, 0.0, 0.35) * (b.vehicle == VehicleId::Bike ? loose : 1.0);
+    return throttle * clamp(boost + excess, 0.0, 1.0) * std::lerp(0.48, 1.0, loose);
 }
 
 double air_angle(double angle, double active, double held, double step, double limit, double assist, double dt, double trim_response) {
@@ -92,6 +92,15 @@ double air_angle(double angle, double active, double held, double step, double l
     if (held == 0.0) return wrap_angle(angle * std::exp(-assist * dt));
     const double trim = clamp(angle + held * step, -limit, limit);
     return std::abs(angle) <= limit ? trim : mix(angle, trim, blend_rate(trim_response, dt));
+}
+
+// Change basis without changing the world velocity. This includes both the
+// -yaw * forward term and its longitudinal counterpart, yaw * side.
+void rotate_velocity(Rider& b, double yaw) {
+    const double c = std::cos(yaw), s = std::sin(yaw);
+    const double forward = b.speed;
+    b.speed = forward * c + b.lateral_speed * s;
+    b.lateral_speed = b.lateral_speed * c - forward * s;
 }
 
 } // namespace
@@ -159,9 +168,13 @@ void begin_flight(Rider& rider, bool gas, bool brake, double steer) {
 }
 
 void recover_impact(Rider& rider, double retained, const SimParams& params) {
-    rider.speed = std::max(0.0, rider.speed) * retained;
     if (rider.crash_time != 0.0) return;
+    const double side = rider.lateral_speed;
+    const double direction = std::abs(rider.lean) > 0.05 ? rider.lean : side;
+    rider.speed *= retained;
     release_grip(rider, params);
+    rider.lateral_speed = side * retained;
+    rider.fall_side = direction < 0.0 ? -1.0 : 1.0;
     rider.crash_time = params.traction.recovery;
 }
 
@@ -256,7 +269,12 @@ void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& param
 
     if (b.crash_time != 0.0) {
         b.crash_time = (b.crash_time <= dt + 1e-9) ? 0.0 : (b.crash_time - dt);
-        b.speed = s.previous_speed * std::exp(-rules.recovery_drag * dt);
+        const double retain = std::exp(-rules.recovery_drag * dt);
+        b.speed = s.previous_speed * retain;
+        b.lateral_speed *= retain;
+        const double phase = 1.0 - b.crash_time / rules.recovery;
+        const double roll = std::sin(kPi * phase);
+        b.fall_roll = b.fall_side * 1.26 * roll * roll;
         const double t = clamp((rules.recovery - b.crash_time) / rules.steering_recovery, 0.0, 1.0);
         const double rolling = s.grounded ? clamp(b.speed / rules.walk_speed, 0.0, 1.0) : 0.0;
         const double yaw = s.yaw * rolling * t * t * (3.0 - 2.0 * t);
@@ -287,7 +305,8 @@ void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& param
     const double accel = (b.speed - s.previous_speed) / dt;
     b.accel = mix(b.accel, clamp(accel, -15.0, 13.0), blend_rate(17.0, dt));
     const double cog = car.cog + assist.grip_blend * (b.stand * ar.standing_rise - b.tuck * ar.tucked_drop);
-    const double load = clamp(car.front - cog * b.accel / (9.81 * wheelbase), 0.045, 0.955);
+    const double tyre_accel = b.accel + s.slope_load;
+    const double load = clamp(car.front - cog * tyre_accel / (9.81 * wheelbase), 0.045, 0.955);
     const double prev_front_load = b.has_front_load ? b.front_load : car.front;
     b.front_load = mix(prev_front_load, load, blend_rate(12.0, dt));
     b.has_front_load = true;
@@ -336,7 +355,7 @@ void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& param
     const double rear_excess = clamp(
         braking_slip + (desired / std::max(1.0, b.rear_grip) - 0.88) * 1.6 +
         b.power_slip + std::max(0.0, rear_demand - 0.91) +
-        std::max(0.0, std::abs(b.rear_slip_angle) - std::abs(std::atan2(back * b.yaw_rate, speed)) - 0.05) * (s.loose ? 1.35 : 0.5) +
+        std::max(0.0, std::abs(b.rear_slip_angle) - std::abs(std::atan2(back * b.yaw_rate, speed)) - 0.05) * std::lerp(0.5, 1.35, s.loose) +
         drive_slip * 0.32,
         0.0, 1.0);
     b.front_slip = mix(b.front_slip, front_excess, blend_rate(15.0, dt));
@@ -349,20 +368,30 @@ void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& param
     const bool counter = signum(side) == signum(s.steer);
     const double traction_align = (counter ? 1.45 : 1.0) * assist.self_align;
     const double correcting = clamp(side * traction_align * 0.20, -0.72, 0.72) * weight;
-    const bool walking = v < 0.13 && !s.gas;
+    const double motion = std::hypot(v, side);
+    const bool walking = motion < 0.13 && !s.gas;
     b.pivot_time = (walking && s.steer != 0.0) ? (b.pivot_time + dt) : 0.0;
     const double pivot = clamp((b.pivot_time - rules.walk_delay) * 5.0, 0.0, 1.0);
     b.foot_step = pivot * (0.78 + 0.22 * std::sin(b.pivot_time * 12.0));
     const double low_yaw = walking
         ? car.pivot * s.steer * pivot * (0.38 + 0.62 * b.foot_step)
         : steer_balance * clamp(v / rules.walk_speed, 0.0, 1.0);
-    const double yaw = low_yaw + correcting;
+    // Once the rear breaks away, the front can still rotate the chassis even
+    // when the tyres cannot bend the trajectory at the requested rate.
+    // Keep the same steering sense through 90 and 180 degrees. Rolling back
+    // down a hill or intentionally reversing starts with no slide angle.
+    const bool spinning_back = b.speed < 0.0 && std::abs(b.slide_angle) > kPi * 0.5;
+    const double sideways = spinning_back ? 1.0 : ramp_range(std::abs(side) / speed, manual ? 0.12 : 0.16, 0.50);
+    const double breakaway = ramp_range(overload, 0.30, 0.70) * ramp_range(std::abs(b.steering), 0.28, 0.78);
+    const double rotation = manual ? std::max(sideways, breakaway) : sideways;
+    const double authority = mix(1.0, 0.30, assist.self_align) * clamp(motion / 3.0, 0.0, 1.0);
+    const double yaw = mix(low_yaw, s.requested_yaw * authority, rotation) + correcting;
     const double response = car.response * (manual ? ar.steer_response : 1.0);
     b.yaw_rate = mix(b.yaw_rate, yaw, blend_rate(response * (1.0 - 0.22 * overload), dt));
 
     const double available = (b.front_grip * b.front_load + b.rear_grip * (1.0 - b.front_load)) * s.wheel_load;
     const double inertia = b.speed * b.yaw_rate;
-    const double damp = (s.loose ? assist.loose : assist.damping) * (counter ? 1.55 : 1.0) *
+    const double damp = std::lerp(assist.damping, assist.loose, s.loose) * (counter ? 1.55 : 1.0) *
                         (1.0 - overload * (manual ? ar.sliding_loss : 0.8));
     const double steer_scrub = clamp(b.front_slip_angle * signum(s.yaw) * -1.0, 0.0, 0.45);
     const double demand = manual ? mix(inertia, turn * b.speed, b.front_load) : inertia;
@@ -375,39 +404,74 @@ void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& param
     const double grass_drag = side * s.grass * ar.grass_resistance;
     const double lateral = side + dt * (b.lateral_force - inertia - rear_breakaway - grass_drag);
     const double max_side = v * std::sin(rules.max_slide);
-    b.lateral_speed = clamp(lateral, -max_side, max_side) * mix(std::exp(-24.0 * dt), 1.0, weight);
-    b.slide_angle = std::atan2(b.lateral_speed, speed);
-    b.grip_load = std::abs(inertia) / std::max(0.1, available);
-    b.slip = std::max({b.slip, std::abs(b.slide_angle), b.rear_slip * 0.73, b.front_slip * 0.72, b.brake_lock});
-    b.front_lift = mix(b.front_lift, clamp((b.accel + (s.boosting ? 1.4 : 0.0) * clamp(1.0 - v / 8.0, 0.0, 1.0) - car.wheelie) * 0.085, 0.0, 0.44), blend_rate(10.0, dt));
-    b.rear_lift = mix(b.rear_lift, clamp((-b.accel - car.stop) * 0.085, 0.0, 0.34), blend_rate(12.0, dt));
-    b.chair_roll = mix(b.chair_roll, 0.0, blend_rate(7.0, dt));
-
-    const double tip_angle = (s.ride_mode == RideMode::Pro) ? rules.pro_two_wheel_tip_angle : assist.tip_angle;
-    const bool tipping = v > 5.0 && std::abs(b.slide_angle) > tip_angle;
-    b.tip_timer = tipping ? (b.tip_timer + dt) : std::max(0.0, b.tip_timer - dt * 3.0);
-    if (b.tip_timer >= rules.tip_time) {
-        recover_impact(b, rules.slide_retention, params);
+    const double normal_side = clamp(lateral, -max_side, max_side) * mix(std::exp(-24.0 * dt), 1.0, weight);
+    const double slide = s.cross_accel != 0.0 ? 1.0 : sideways;
+    if (slide > 0.0) {
+        // Friction may only remove lateral motion in a broad slide. Gravity
+        // on a slipping cross slope has already paid the tyre friction cost.
+        if (s.cross_accel != 0.0) {
+            const double resistance = s.grass * ar.grass_resistance + rules.road_drag * motion;
+            b.lateral_speed = (side + s.cross_accel * dt) * std::exp(-resistance * dt);
+        } else {
+            const double scrub = clamp(-signum(side) * b.lateral_force, 0.0, max_force);
+            b.lateral_speed = signum(side) * std::max(0.0, std::abs(side) - dt * (scrub + std::abs(grass_drag)));
+        }
+        const double forward = b.speed;
+        rotate_velocity(b, b.yaw_rate * dt);
+        if (slide < 1.0) {
+            b.speed = mix(forward, b.speed, slide);
+            b.lateral_speed = mix(normal_side, b.lateral_speed, slide);
+        }
+    } else {
+        b.lateral_speed = normal_side;
     }
+    b.slide_angle = slide == 1.0 && motion > rules.walk_speed
+        ? std::atan2(b.lateral_speed, b.speed)
+        : std::atan2(b.lateral_speed, speed);
+    b.grip_load = std::abs(inertia) / std::max(0.1, available);
+    const double scrub_angle = std::min(std::abs(b.slide_angle), kPi - std::abs(b.slide_angle));
+    b.slip = std::max({b.slip, std::min(1.0, scrub_angle), b.rear_slip * 0.73, b.front_slip * 0.72, b.brake_lock});
+    b.front_lift = mix(b.front_lift, clamp((tyre_accel + (s.boosting ? 1.4 : 0.0) * clamp(1.0 - v / 8.0, 0.0, 1.0) - car.wheelie) * 0.085, 0.0, 0.44), blend_rate(10.0, dt));
+    b.rear_lift = mix(b.rear_lift, clamp((-tyre_accel - car.stop) * 0.085, 0.0, 0.34), blend_rate(12.0, dt));
+    b.chair_roll = mix(b.chair_roll, 0.0, blend_rate(7.0, dt));
 }
 
-void settle_flight(Rider& b, double stability, double impact, const SimParams& params) {
+void settle_flight(Rider& b, double stability, double impact, const SimParams& params,
+                   const TerrainContact& landing, RideMode mode) {
     if (b.airtime == 0.0) return;
     const auto& rules = params.traction;
-    const double yaw = b.air_yaw;
-    const double pitch = b.air_pitch;
-    if (b.airtime > rules.trick_delay && b.speed > 2.0) {
-        const double side = b.lateral_speed;
-        const double error = std::max(std::abs(yaw), std::abs(pitch)) - rules.crash_angle - stability;
-        if (error > 0.0) {
-            b.heading = wrap_angle(b.heading + std::atan2(side, b.speed));
-            recover_impact(b, mix(rules.landing_retention, rules.landing_min_retention, clamp(error / 2.0, 0.0, 1.0)), params);
+    if (b.airtime > rules.trick_delay && std::hypot(b.speed, b.lateral_speed) > 2.0) {
+        // The airborne frame pitch follows the ballistic arc. The gap difference
+        // gives the grade of the landing surface along the pre-turn wheelbase.
+        const auto& axles = params.axles_for(b.vehicle);
+        const double grade = std::tan(landing.pitch) + (landing.rear_gap - landing.front_gap) / (axles[1] - axles[0]);
+        const double normal = std::max(0.0, impact + b.speed * grade) / std::hypot(1.0, grade);
+        const double slope = std::atan(grade * std::cos(b.air_yaw));
+        const double pitch = std::abs(wrap_angle(landing.pitch + b.air_pitch - slope));
+        b.heading = wrap_angle(b.heading + b.air_yaw);
+        rotate_velocity(b, b.air_yaw);
+
+        // Aligned wheels can roll either way. A sideways landing scrubs the
+        // transverse velocity, with a crash only on a sufficiently hard hit.
+        const double speed = std::hypot(b.speed, b.lateral_speed);
+        const double across = std::abs(b.lateral_speed) / std::max(2.0, speed);
+        const double severity = normal / rules.landing_speed * (1.0 - stability);
+        const double assist = params.assist_for(mode).self_align;
+        const double error = std::max(pitch, across * severity) - rules.crash_angle - stability - 0.15 * assist;
+        if (error > 0.0 || severity > 2.0) {
+            const double loss = clamp(std::max(error, severity - 2.0) / 2.0, 0.0, 1.0);
+            recover_impact(b, mix(rules.landing_retention, rules.landing_min_retention, loss), params);
         } else {
-            b.heading = wrap_angle(b.heading + yaw);
-            b.lateral_speed = side * std::cos(yaw) - b.speed * std::sin(yaw);
-            b.speed = b.speed * std::cos(yaw) + side * std::sin(yaw);
-            if (impact > rules.landing_speed) {
-                b.lift_velocity = std::min(2.4, impact * rules.rebound * (1.0 - stability));
+            // Within the normal airborne trim range the original suspension
+            // response already accounts for touchdown. Blend in extra scrub
+            // only as the tyres start landing broadside.
+            const double broadside = ramp_range(across, 0.12, 0.50);
+            b.lateral_speed *= 1.0 - broadside * clamp(severity * across * (0.18 + 0.20 * assist), 0.0, 0.5);
+            if (broadside > 0.0 || b.speed < 0.0)
+                b.slide_angle = std::atan2(b.lateral_speed, b.speed);
+            const double rebound = mix(impact, normal, broadside);
+            if (rebound > rules.landing_speed) {
+                b.lift_velocity = std::min(2.4, rebound * rules.rebound * (1.0 - stability));
             }
         }
     }

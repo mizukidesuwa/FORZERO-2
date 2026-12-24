@@ -173,7 +173,7 @@ class QuickCheckTests(unittest.TestCase):
         self.write(
             "CMakeLists.txt",
             "add_test(NAME ui_copy COMMAND true)\n"
-            "add_content_check(drive build/drive-v8.json)\n"
+            "add_content_check(drive build/drive-physics.json)\n"
             "add_content_check(grades build/drive-grades.json)\n",
         )
         self.write(

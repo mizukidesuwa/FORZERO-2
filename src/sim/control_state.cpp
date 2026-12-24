@@ -38,26 +38,50 @@ void update_brake_pressure(Rider& rider, const DriveInput& input, double dt, Rid
         else if (rider.brake < br.digital_threshold_end) rate = br.digital_threshold_rate;
     }
     rider.brake = mix(rider.brake, pressure, 1.0 - std::exp(-rate * dt));
-    if (input.brake && rider.speed > br.forward_stop_speed && !rider.brake_held_from_motion) {
+    // Once reverse was requested from rest, keep the same press in reverse.
+    // A fresh press while rolling backwards must brake instead.
+    const bool reversing = rider.stationary_brake > br.reverse_hold_seconds;
+    if (input.brake && !rider.brake_held_from_motion &&
+        (input.gas || rider.speed > br.forward_stop_speed ||
+         (!reversing && (rider.speed < 0.0 || std::abs(rider.lateral_speed) > br.forward_stop_speed)))) {
         rider.brake_held_from_motion = true;
         rider.brake = std::max(br.initial_bite * pressure, rider.brake);
     }
 }
 
-void apply_braking(Rider& rider, double deceleration, double dt, const SimParams& params) {
+double integrate_rolling(double speed, double acceleration, double resistance, double dt) {
+    // Friction opposes motion in either direction. At zero speed it can
+    // balance an external force, but never start motion on its own.
+    if (speed != 0.0) {
+        const double net = acceleration - signum(speed) * resistance;
+        const double next = speed + net * dt;
+        if (next * speed > 0.0) return next;
+        dt += speed / net;
+    }
+    return signum(acceleration) * std::max(0.0, std::abs(acceleration) - resistance) * dt;
+}
+
+void apply_braking(Rider& rider, double acceleration, double resistance, double grass_brake,
+                   bool can_reverse, double dt, const SimParams& params) {
     const auto& br = params.braking;
-    if (rider.brake_held_from_motion) {
-        const double previous = rider.speed;
-        rider.speed = std::max(0.0, previous - std::max(0.0, deceleration) * dt);
-        if (rider.speed <= br.forward_stop_speed) rider.speed = 0.0;
-        rider.brake_deceleration = std::max(0.0, (previous - rider.speed) / dt);
-        return;
+    const double previous = rider.speed;
+    if (!rider.brake_held_from_motion && can_reverse) {
+        rider.stationary_brake += dt;
+        if (rider.stationary_brake > br.reverse_hold_seconds) {
+            // Only the powered reverse request is speed-limited. Gravity can
+            // carry the bike faster and a new press then brakes the roll.
+            const double reverse = rider.brake * br.reverse_acceleration;
+            const double push = std::min(reverse, std::max(0.0, (previous + br.max_reverse_speed) / dt));
+            rider.speed = std::min(0.0, previous + (acceleration - push) * dt);
+            return;
+        }
     }
-    if (rider.speed > 0.0) rider.speed = 0.0;
-    rider.stationary_brake += dt;
-    if (rider.stationary_brake > br.reverse_hold_seconds) {
-        rider.speed = std::max(-br.max_reverse_speed, rider.speed - rider.brake * br.reverse_acceleration * dt);
-    }
+    rider.speed = integrate_rolling(previous, acceleration, resistance, dt);
+    if (grass_brake > 0.0 && previous > 0.0)
+        rider.speed = std::min(rider.speed, previous - grass_brake * dt);
+    if (std::abs(rider.speed) <= br.forward_stop_speed && std::abs(acceleration) <= resistance)
+        rider.speed = 0.0;
+    rider.brake_deceleration = std::max(0.0, (std::abs(previous) - std::abs(rider.speed)) / dt);
 }
 
 } // namespace forzero

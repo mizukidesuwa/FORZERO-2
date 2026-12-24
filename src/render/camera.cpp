@@ -255,6 +255,12 @@ const CameraFrame& RideCamera::update(
     const Vec3 f = {std::cos(rider.heading), 0.0, std::sin(rider.heading)};
     const Vec3 s = {-f.z, 0.0, f.x};
     const Vec3 p = rider.position;
+    // A spin through 180 degrees crosses atan2's wrap. Follow lateral slip
+    // relative to the nearest rolling direction so the camera stays continuous.
+    const double camera_slip = std::copysign(std::min(std::abs(rider.slide_angle),
+        kPi - std::abs(rider.slide_angle)), rider.slide_angle);
+    const double pitch = rider.has_terrain_contact ? rider.terrain_contact.pitch : 0.0;
+    const double incline = ramp_range(std::abs(pitch), 0.40, 0.73);
 
     auto blocked = [&](double x, double z, double y) {
         return query.is_camera_blocked(x, z, 0.3, y);
@@ -276,8 +282,7 @@ const CameraFrame& RideCamera::update(
 
     if (view == CameraView::First) {
         const double eye_h = (rider.vehicle == VehicleId::Trail) ? 1.82 : 1.78;
-        const double pitch = rider.has_terrain_contact ? rider.terrain_contact.pitch : 0.0;
-        const double max_slope = 13.0 * kPi / 180.0;
+        const double max_slope = mix(13.0, 52.0, incline) * kPi / 180.0;
         const double slope = clamp(pitch * 0.82, -max_slope, max_slope);
         const double response = (dt > 0.0) ? (1.0 - std::exp(-10.0 * dt)) : 1.0;
         const double gaze = mix(state_.initialized ? state_.gaze : slope, slope, response);
@@ -288,7 +293,7 @@ const CameraFrame& RideCamera::update(
         const double lift = mix(state_.initialized ? state_.lift : 0.0, posture, response);
         const Vec3 origin = v_add(p, {0.0, eye_h + lift, 0.0});
         const Vec3 eye = avoid_obstacle(origin, v_add(origin, v_scale(f, 0.18)), obstacle);
-        const double drift = clamp(rider.slide_angle * 0.35, -0.23, 0.23);
+        const double drift = clamp(camera_slip * 0.35, -0.23, 0.23);
         const double travel = mix(state_.initialized ? state_.travel : drift, drift, response);
         const double aim_hdg = rider.heading + lead + travel;
         Vec3 target = v_add(eye, v_scale({std::cos(aim_hdg), 0.0, std::sin(aim_hdg)}, 14.0));
@@ -360,14 +365,23 @@ const CameraFrame& RideCamera::update(
         eye = v_add(p, v_add(v_scale(f, -distance), v_add(v_scale(s, shoulder), {0.0, height, 0.0})));
         target = v_add(p, v_add(v_scale(f, look_ahead + std::max(0.0, rider.speed) * 0.087), {0.0, look_height, 0.0}));
 
-        if (rider.slide_angle != 0.0) {
-            const double follow = clamp(rider.slide_angle * 0.52, -0.32, 0.32);
+        if (camera_slip != 0.0) {
+            const double follow = clamp(camera_slip * 0.52, -0.32, 0.32);
             eye = v_add(eye, v_scale(s, -distance * std::sin(follow)));
             target = v_add(target, v_scale(s, look_ahead * std::sin(follow)));
         }
     }
 
     target.y += query.ride_elevation(target.x, target.z) - query.ride_elevation(p.x, p.z);
+    if (view == CameraView::Third && !use_postcard && !passenger && incline > 0.0) {
+        // A look-ahead point high on a bank can move the rider completely
+        // outside the view. Close the boom and aim near the rider instead.
+        const double behind = pitch > 0.0 ? 4.5 : 3.4;
+        const double height = 2.7 + std::max(0.0, -std::tan(pitch)) * behind;
+        eye = v_lerp(eye, v_add(p, v_add(v_scale(f, -behind), {0, height, 0})), incline);
+        const Vec3 focus = pitch > 0.0 ? v_add(v_scale(f, -0.55), {0, 0.70, 0}) : Vec3{0, 1.35, 0};
+        target = v_lerp(target, v_add(p, focus), incline);
+    }
 
     Vec3 origin = v_add(p, v_add(v_scale(f, -0.57), {0.0, 2.7, 0.0}));
     if (blocked(origin.x, origin.z, origin.y)) origin = {p.x, p.y + 2.15, p.z};
@@ -384,7 +398,9 @@ const CameraFrame& RideCamera::update(
     if (state_.initialized && dt > 0.0) {
         const double smooth = 1.0 - std::exp(-dt * (state_.postcard == use_postcard ? 7.85 : 4.9));
         eye = place_eye(v_lerp(state_.eye, eye, smooth));
-        target = v_lerp(state_.target, target, smooth);
+        const double track = view == CameraView::Third && !use_postcard && !passenger
+            ? mix(smooth, 1.0, incline) : smooth;
+        target = v_lerp(state_.target, target, track);
     }
     if (eye.x == target.x && eye.z == target.z) {
         target = v_add(target, v_scale(f, view == CameraView::Second ? -1.0 : 1.0));

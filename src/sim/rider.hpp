@@ -61,7 +61,8 @@ struct Rider {
     double front_lift = 0.0;
     double rear_lift = 0.0;
     double chair_roll = 0.0;
-    double tip_timer = 0.0;
+    double fall_side = 0.0;
+    double fall_roll = 0.0;
     double crash_time = 0.0;
     double airtime = 0.0;
     double air_pitch = 0.0;

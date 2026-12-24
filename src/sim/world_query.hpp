@@ -25,6 +25,10 @@ public:
     virtual std::string surface_kind_at(double x, double z, bool exploring, bool on_deck) = 0;
     virtual std::optional<std::string> detail_at(double x, double z, const std::string& kind, bool deck) = 0;
     virtual double rider_grade(const Vec3& pos, double heading) = 0;
+    // Positive when the ground rises to the rider's right.
+    virtual double cross_grade(const Vec3& pos, double heading) {
+        return rider_grade(pos, heading + kTau * 0.25);
+    }
     virtual std::optional<double> terrain_mesh_height(double x, double z) = 0;
     virtual bool in_bounds(double x, double z) = 0;
     virtual bool water_hazard_at(double x, double z, std::optional<double> occupied_deck) = 0;
@@ -99,6 +103,8 @@ public:
     std::string surface_kind_at(double x, double z, bool exploring, bool on_deck) override;
     std::optional<std::string> detail_at(double x, double z, const std::string& kind, bool deck) override;
     double rider_grade(const Vec3& pos, double heading) override;
+    // The original query stream contains only the longitudinal sample.
+    double cross_grade(const Vec3&, double) override { return 0.0; }
     std::optional<double> terrain_mesh_height(double x, double z) override;
     bool in_bounds(double x, double z) override;
     bool water_hazard_at(double x, double z, std::optional<double> occupied_deck) override;

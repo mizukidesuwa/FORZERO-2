@@ -10,6 +10,9 @@
 
 namespace forzero {
 
+// Steeper faces are barriers, not surfaces supporting a pair of wheels.
+inline constexpr double kMaxRampGrade = 2.0;
+
 struct SupportSample {
     double x = 0.0;
     double z = 0.0;

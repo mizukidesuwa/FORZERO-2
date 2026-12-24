@@ -91,9 +91,4 @@ inline void describe_environment(HudState& hud,const RideSky& sky) {
     hud.env.gusts=sky.wind.gusts;
 }
 
-inline RideSky standard_sky(bool rain) {
-    RideSky sky;
-    if(rain) sky.mode=SkyMode::Showers;
-    return sky;
-}
 } // namespace forzero

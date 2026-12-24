@@ -48,6 +48,7 @@ public:
         output_<<",\"speed\":"<<r.speed<<",\"heading\":"<<r.heading
             <<",\"lateralSpeed\":"<<r.lateral_speed<<",\"yawRate\":"<<r.yaw_rate
             <<",\"steering\":"<<r.steering<<",\"slideAngle\":"<<r.slide_angle
+            <<",\"gripLoad\":"<<r.grip_load<<",\"puddleDepth\":"<<r.puddle_depth
             <<",\"lean\":"<<r.lean<<",\"travel\":"<<r.travel<<",\"pedalPhase\":"<<r.pedal_phase
             <<",\"paved\":"<<r.paved<<",\"surfaceKind\":"<<std::quoted(r.surface_kind)
             <<",\"terrainContact\":{\"pitch\":"<<t.pitch<<",\"groundedSupport\":"<<t.grounded_support

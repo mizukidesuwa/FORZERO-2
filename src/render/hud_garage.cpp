@@ -3,6 +3,7 @@
 #include "app/garage.hpp"
 #include "core/sound_slots.hpp"
 #include "sim/part_labels.hpp"
+#include "sim/ride_sky.hpp"
 
 #include <algorithm>
 #include <array>
@@ -231,6 +232,7 @@ std::vector<Metric> compare(const HudState& s, const G& g, const BikeParts& cand
         rows.push_back({label, 3.6 * f(before), 3.6 * f(after), false, ""});
     };
     const bool rain = g.params && g.params->weathers.contains("rain");
+    const auto showers = rain ? standard_sky(true).climate().road(*g.params) : WeatherParams{};
     auto road = [&] { speed("铺装极速", [](const auto& a) { return a.road_speed; }); };
     auto gravel = [&] {
         speed("碎石极速", [bike](const auto& a) { return bike ? bicycle_gravel_speed(a) : a.gravel_speed; });
@@ -244,7 +246,7 @@ std::vector<Metric> compare(const HudState& s, const G& g, const BikeParts& cand
     auto wet = [&] {
         if (rain)
             percent("雨地抓地", [&](const auto& a) {
-                return a.road_grip * wet_grip_scale(*g.params, a, g.params->weather_for("rain").grip_scale) * a.rain_grip;
+                return a.road_grip * wet_grip_scale(*g.params, a, showers.grip_scale) * std::lerp(1., a.rain_grip, showers.wetness);
             });
     };
     auto brake = [&] { percent("直线制动", [](const auto& a) { return a.brake_power; }); };
@@ -287,7 +289,7 @@ std::vector<Metric> compare(const HudState& s, const G& g, const BikeParts& cand
         rows.push_back({"带刹转向损失", 100 * before.brake_turn_loss, 100 * after.brake_turn_loss, true, "%"});
         if (rain)
             percent("雨地制动", [&](const auto& a) {
-                return a.brake_power * wet_brake_scale(a, g.params->weather_for("rain").brake_scale);
+                return a.brake_power * wet_brake_scale(a, showers.brake_scale);
             });
     } else if (!bike && tune.assembly && slot < 0) {
         percent("低转推力", [](const auto& a) { return a.force * a.trail.low_torque * a.trail.reduction.front(); });
@@ -322,7 +324,7 @@ std::vector<Metric> compare(const HudState& s, const G& g, const BikeParts& cand
         rows.push_back({"带刹转向损失", 100 * before.brake_turn_loss, 100 * after.brake_turn_loss, true, "%"});
         if (rain)
             percent("雨地制动", [&](const auto& a) {
-                return a.brake_power * wet_brake_scale(a, g.params->weather_for("rain").brake_scale);
+                return a.brake_power * wet_brake_scale(a, showers.brake_scale);
             });
     } else if (slot == 2) {
         loose();

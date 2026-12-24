@@ -208,13 +208,9 @@
         226708,
         "476ed922d99ec8e6409fb6520687af4c3763cbdbc4bddae4cb0751e7adaa6d0a"
       ],
-      "build/drive-v8-sources.json": [
-        1511,
-        "fa39a39ccd2cb38ba6e80593ff6f1fbc0b8a8f55b83444e683d5e8111cbd2147"
-      ],
-      "build/drive-v8.json": [
-        1891073,
-        "a0c2dc808ccd73cc0b333d4962cde4833f56b6f87290bd153f42d95d4ab51178"
+      "build/drive-physics.json": [
+        1943902,
+        "26cc616178bebe24ef30d7e516c68b9845c46312620a7ac43eaeead34f8cccfc"
       ],
       "build/official-courses/R1.tai-tam-tuk.f.pumping-station-flyover.forward.1.bike.txt": [
         207957,
@@ -329,7 +325,7 @@
         "2a4c18e1664efba74c99c3942b953aaec1d1b26ce022d310e84856a3729c439f"
       ]
     },
-    "sha256": "aeed468a5e2f5e0c989de4dc1bf06d401eb8971368e64951f255bfb539c3a5e8"
+    "sha256": "e019e476652043d72ea04494ec744d9c12aadbbde7ff44b3fb368c4fa5463c7c"
   },
   "shunde": {
     "files": {

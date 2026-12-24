@@ -49,14 +49,12 @@ def sources():
     else:
         names=subprocess.check_output(["git","ls-files","-z","--","tools","baselines"],
             cwd=ROOT).decode("utf-8").strip("\0").split("\0")
-        # The old single-map exporter can remain in the index until its deletion
-        # is staged. Missing files elsewhere must still fail the handoff.
-        retired="tools/hk-dam-baseline/export-scene-meshes.mjs"
-        if retired in names and not (ROOT/retired).exists(): names.remove(retired)
+        # Retired sources may still be in the index before staging a deletion.
+        for retired in ("tools/hk-dam-baseline/export-scene-meshes.mjs", "baselines/hk-dam-r5/drive-collision.json"):
+            if retired in names and not (ROOT/retired).exists(): names.remove(retired)
     for extra in ("tools/bake-content.mjs","tools/city-map/london.mjs","tools/roadside/clearance.mjs","tools/roadside/trunks.mjs",
                   "tools/roadside/palms.mjs","tools/roadside/puddles.mjs","tools/roadside/puddles.test.mjs",
-                  "tools/roadside/rock-colliders.mjs","tools/roadside/whut-trees.mjs",
-                  "baselines/hk-dam-r5/drive-collision.json"):
+                  "tools/roadside/rock-colliders.mjs","tools/roadside/whut-trees.mjs"):
         if extra not in names: names.append(extra)
     # Include both production and author sources even before the first git add.
     from map_production import sources as map_sources

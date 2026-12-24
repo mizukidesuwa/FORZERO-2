@@ -24,13 +24,19 @@ void weather(const SimParams& params) {
     check(sky.record_key()=="day" && sky.sample().road(params).grip_scale==1., "default road");
     sky.mode=SkyMode::Showers;
     const auto rain=sky.sample().road(params);
-    check(sky.record_key()=="rain" && rain.grip_scale==params.weather_for("rain").grip_scale,"rain preset");
+    check(sky.record_key()=="rain" && rain.rain && rain.grip_scale>.9 && rain.grip_scale<.97 &&
+          rain.brake_scale>.9 && rain.brake_scale<1,"shower grip and braking");
     sky.mode=SkyMode::Rain;
-    check(sky.record_key()!="rain" && sky.sample().road(params).brake_scale<rain.brake_scale,"heavy rain");
+    const auto heavy=sky.sample().road(params);
+    check(sky.record_key()=="heavy" && heavy.rain && heavy.wetness>rain.wetness &&
+          heavy.grip_scale<rain.grip_scale && heavy.brake_scale<rain.brake_scale,"heavy rain");
     sky.set(1439,6,int(SkyMode::Changing),47);
+    const auto peak=sky.sample().road(params);
+    check(peak.grip_scale>heavy.grip_scale && peak.grip_scale<rain.grip_scale,"moving rain front");
     sky.advance(30.);
     const auto storm=sky.sample();
-    check(sky.minute==119 && !storm.rain && storm.road(params).rain && storm.wet>0,
+    check(sky.minute==119 && !storm.rain && storm.road(params).rain && storm.wet>0 &&
+          storm.road(params).grip_scale>peak.grip_scale && storm.road(params).grip_scale<1,
           "a shower should leave wet tarmac after midnight");
     sky.advance(58.);
     check(!sky.sample().road(params).rain && sky.sample().wet==0,"road did not dry out");
