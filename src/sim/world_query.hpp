@@ -42,9 +42,28 @@ public:
         (void)x; (void)z; (void)margin;
         return false;
     }
+    // Height-sliced vehicle envelope for tilted/tapered tree trunk collision.
+    struct TrunkEnvelope {
+        double wheel_y = 0.35;
+        double wheel_half_w = 0.0;
+        double body_y = 1.05;
+        double body_rear = 0.0;
+        double body_front = 0.0;
+        double body_half_w = 0.0;
+        bool two_slice = false;
+    };
     // Ground projection from the rear to the front edge of the tyres.
-    virtual bool hits_trunk(const Vec3&, const Vec3&, double, double, double, double) const {
+    virtual bool hits_trunk(const Vec3&, const Vec3&, double, double, double, double,
+                            const TrunkEnvelope* = nullptr) const {
         return false;
+    }
+    // Exact outward unit normal (pointing from obstacle toward approaching rider `from`)
+    // when the step from `from` to `to` collides with an indexed PolyLot, Footprint, or
+    // TreeTrunk. Returns std::nullopt when no analytical obstacle normal applies.
+    virtual std::optional<Vec2> obstacle_normal(
+        const Vec3&, const Vec3&, double, double, double, double, bool, bool,
+        const TrunkEnvelope* = nullptr) const {
+        return std::nullopt;
     }
 };
 

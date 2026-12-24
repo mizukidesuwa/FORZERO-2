@@ -1,6 +1,5 @@
 #include "app/garage.hpp"
 #include "app/trail_mesh.hpp"
-#include "online/friends_setup.hpp"
 #include "race/practice_session.hpp"
 #include "sim/bike_bench.hpp"
 #include "world/map_world_query.hpp"
@@ -40,12 +39,13 @@ void catalogue() {
     for(auto& brake:slot_option_keys(moto,3))
     for(auto& boost:slot_option_keys(moto,4)) {
         const BikeParts parts{tyre,drive,suspension,brake,boost};
-        auto kit=trail::split(parts);
+        auto kit=split_vehicle_assembly(moto,parts);
         auto t=setup(kit);
         const auto m=resolve_assembly(kit);
-        check(m.parts==parts && m.rideable && m.chain && m.sprint,"round-trip five slots");
+        check(m.parts==parts && m.rideable && m.chain && m.sprint &&
+              validate_build_projection(moto,parts,t),"round-trip five slots");
         for(auto budget:{B::Cap400,B::Cap700,B::Open,B::Party}) {
-            const auto a=summarize_budget(moto,parts,budget),b=build_cost(moto,parts,budget,t);
+            const auto a=summarize_budget(moto,parts,budget),b=summarize_build(moto,parts,budget,t);
             check(a.total_price==b.total_price && a.valid==b.valid && a.illegal==b.illegal && a.over==b.over,"split changed price");
         }
         ++n;
@@ -315,7 +315,7 @@ void geometry() {
     const auto complete=project(stock);
     check(complete>0 && styled.model.find("trail_front_wheel") && styled.model.find("trail_rear_wheel"),
           "unavailable split wheels");
-    for(auto mount:AssemblyEditor::motor_mounts) {
+    for(auto mount:GarageState::trail_mounts) {
         auto kit=stock;
         detach(kit,mount);
         check(project(kit)<complete,"removed part still visible "+std::string(mount));
@@ -323,7 +323,7 @@ void geometry() {
     auto kit=stock;
     kit.items.clear();
     check(!project(kit),"empty draft");
-    for(auto mount:AssemblyEditor::motor_mounts) {
+    for(auto mount:GarageState::trail_mounts) {
         auto single=stock;
         single.items={part(single,mount)};
         project(single);
@@ -343,7 +343,6 @@ void geometry() {
 
 void editor_history() {
     using G=GarageState;
-    using E=AssemblyEditor;
     G garage;
     PlayerProfile profile;
     int row=0;
@@ -356,22 +355,23 @@ void editor_history() {
         } else garage.save_draft(profile,moto,profile.trail_parts,profile.trail_tuning);
         return res;
     };
-    cmd(E::open);
-    cmd(E::trail_next+5);
-    cmd(E::trail_next+4);
-    cmd(E::spring_more+1);
-    cmd(E::spring_less+2);
-    cmd(E::trail_detach+3);
+    cmd(G::asm_open);
+    cmd(G::asm_trail_next+5);
+    cmd(G::asm_trail_next+4);
+    cmd(G::asm_spring_more+1);
+    cmd(G::asm_spring_less+2);
+    cmd(G::asm_trail_detach+3);
     check(garage.draft->assembly->suspension[0]==SpringTrim{} &&
           garage.draft->assembly->suspension[1].stiffness==-5,"wrong trim cleared on detach");
-    cmd(E::undo);
+    check(garage.can_undo(profile.trail_tuning),"staged undo available");
+    cmd(G::undo_setup);
     check(garage.draft->assembly->suspension[0].damping==5,"front damper not restored");
-    cmd(E::mode_more);
-    cmd(E::select_gear+2);
-    cmd(E::tooth_more);
+    cmd(G::asm_mode_more);
+    cmd(G::asm_select_gear+2);
+    cmd(G::asm_tooth_more);
     auto custom=garage.draft;
     check(profile.trail_draft && custom==profile.trail_draft->tuning && !profile.trail_tuning.assembly,"preview installed");
-    auto rejected=garage.command(E::install,moto,row,profile.trail_parts,B::Open,profile.trail_paint_id,profile,10);
+    auto rejected=garage.command(G::asm_install,moto,row,profile.trail_parts,B::Open,profile.trail_paint_id,profile,10);
     check(!rejected.install && !rejected.toast.empty() && garage.draft==custom,"room budget bypass");
     cmd(G::stock);
     cmd(G::cancel);
@@ -381,31 +381,33 @@ void editor_history() {
     garage.edit_style(G::cancel_style,profile,profile.trail_paint_id,moto);
     check(garage.in_library && garage.draft==custom,"library preview discarded edits");
     cmd(G::library_page);
-    cmd(E::trail_detach+7);
-    check(!garage.draft->assembly->engaged && !E::find(*garage.draft->assembly,"gear3"),"orphaned gearbox");
-    cmd(E::undo);
-    check(custom==garage.draft && cmd(E::install).install && profile.trail_tuning==custom,"install after undo");
-    cmd(E::trail_page+3);
-    check(!garage.draft && cmd(E::undo).install && profile.trail_tuning.is_neutral(),"undo installed");
-    check(cmd(G::redo_setup).install && profile.trail_tuning==custom,"redo installed");
-    cmd(E::save_copy);
+    cmd(G::asm_trail_detach+7);
+    check(!garage.draft->assembly->engaged && !find_component(*garage.draft->assembly,"gear3"),"orphaned gearbox");
+    cmd(G::undo_setup);
+    check(custom==garage.draft && cmd(G::asm_install).install && profile.trail_tuning==custom,"install after undo");
+    cmd(G::asm_trail_page+3);
+    check(!garage.draft && garage.can_undo(profile.trail_tuning) &&
+          cmd(G::asm_undo).install && profile.trail_tuning.is_neutral(),"undo installed");
+    check(garage.can_redo(profile.trail_tuning) &&
+          cmd(G::redo_setup).install && profile.trail_tuning==custom,"redo installed");
+    cmd(G::asm_save_copy);
     auto& saved=profile.loadouts.trail.back();
     saved.look={1,2,1,1,2};
     saved.paint_id="red";
     cmd(G::library_page);
-    cmd(E::open);
-    cmd(E::trail_next+5);
+    cmd(G::asm_open);
+    cmd(G::asm_trail_next+5);
     garage.reset();
     garage.resume_draft(profile,moto);
     check(garage.donor && garage.donor->look==saved.look && garage.donor->paint_id==saved.paint_id,
           "resumed draft lost paint");
-    check(cmd(E::install).install && profile.trail_look==saved.look && profile.trail_paint_id=="red" &&
+    check(cmd(G::asm_install).install && profile.trail_look==saved.look && profile.trail_paint_id=="red" &&
           profile.paint_id=="classic" && profile.look==BikeStyle{},"vehicle style bleed");
     std::cout<<"[PASS] editor gearbox detach, part undo, install, build undo/redo and draft appearance\n";
 }
 
 void contracts() {
-    auto kit=trail::split({});
+    auto kit=split_vehicle_assembly(moto,{});
     kit.engaged=1;
     part(kit,"engine").key="torque";
     part(kit,"rearTyre").key="mud";
@@ -417,15 +419,16 @@ void contracts() {
     part(kit,"final").teeth=46;
     kit.items.push_back({"gear2","stock",27});
     auto t=setup(kit,.6);
-    const auto p=project_assembly(t);
-    auto cost=build_cost(moto,p,B::Cap400,t);
-    check(cost.over==230 && cost.total_price==630 && !cost.valid && build_cost(moto,p,B::Cap700,t).valid,"630 build");
+    const auto p=canonicalize_build(moto,{},t);
+    auto cost=summarize_build(moto,p,B::Cap400,t);
+    check(cost.over==230 && cost.total_price==630 && !cost.valid && summarize_build(moto,p,B::Cap700,t).valid,"630 build");
+    check(build_within_limits(moto,p,t,630,false) && !build_within_limits(moto,p,t,629,false),"canonical trail room cap");
     check(!budget_swap(moto,p,0,B::Cap400,t),"automatic strip");
-    check(!build_cost(VehicleId::Bike,p,B::Party,t).valid,"cross-vehicle cost");
+    check(!summarize_build(VehicleId::Bike,p,B::Party,t).valid,"cross-vehicle cost");
     auto illegal=kit;
     part(illegal,"rearTyre").key="glue";
     const auto magic=setup(illegal);
-    check(!build_cost(moto,p,B::Open,magic).valid && build_cost(moto,p,B::Party,magic).valid,"rear glue bypass");
+    check(!summarize_build(moto,p,B::Open,magic).valid && summarize_build(moto,p,B::Party,magic).valid,"rear glue bypass");
     for(auto malformed:std::vector<BikeComponent>{{"ring","stock",45},{"fork","stock"},{"gear1","stock",54},
         {"gear5","stock",14},{"gear2","stock",25},{"extra","stock"}}) {
         auto copy=kit;
@@ -445,24 +448,6 @@ void contracts() {
     check(copy && copy->vehicle==moto && copy->build==build,"loadout sharing");
     text.replace(text.find("torque"),6,"unknown");
     check(!read_shared_loadout(text),"silently accepted invalid engine");
-    room_rules::State room;
-    room.vehicle=moto;
-    room.custom=630;
-    auto wire=[&](const BikeParts& parts,const DrivingTuning& setup) {
-        std::stringstream message;
-        room_rules::write_build(message,parts,setup);
-        BikeParts actual;
-        DrivingTuning restored;
-        return room_rules::read_build(message,room,actual,restored) && actual==parts && restored==setup;
-    };
-    check(wire(p,t),"friends build roundtrip");
-    room.custom=629;
-    check(!wire(p,t),"over budget in room");
-    room.custom=1500;
-    auto bad=t;bad.rear_tyre="road";
-    check(!wire(p,bad) && !wire(p,magic),"invalid room parts");
-    room.vehicle=VehicleId::Bike;
-    check(!wire(p,t),"cross-vehicle room");
     RideFeedback feedback;
     feedback.gravel=450;
     auto offroad=feedback.advice(moto,p,1000,t);

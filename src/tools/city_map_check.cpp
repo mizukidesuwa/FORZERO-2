@@ -123,10 +123,10 @@ void test_pin(MapWorldQuery& world,int w,int h) {
     const auto scale=hud_scale(w,h);
     auto view=map.canvas_view(w/scale,h/scale);
     HudState state;
-    state.world=&world;
-    state.city_map=&map;
-    state.can_navigate=true;
-    state.touch_ui=w<900;
+    state.ride.world=&world;
+    state.events.city_map=&map;
+    state.events.can_navigate=true;
+    state.input.touch_ui=w<900;
     build_game_hud(state,w,h);
     // Only captions which survived the renderer's overlap checks are clickable.
     if (!map.captions.empty()) {
@@ -278,15 +278,15 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
     }
     map.open(world,{});
     HudState h;
-    h.world=&world;
-    h.map_label=world.campus();
+    h.ride.world=&world;
+    h.ride.map_label=world.campus();
     map.command(CityMap::Next);
     for (auto size : {std::pair{390,844},std::pair{1600,900},std::pair{844,390}}) {
         test_pin(world,size.first,size.second);
-        h.touch_ui=size.first<900;
+        h.input.touch_ui=size.first<900;
         for (bool big : {false,true}) {
-            h.city_map=big ? &map : nullptr;
-            h.can_navigate = true;
+            h.events.city_map=big ? &map : nullptr;
+            h.events.can_navigate = true;
             std::vector<UiButton> buttons;
             auto mesh=build_game_hud(h,size.first,size.second,&buttons);
             check(!mesh.empty(),"empty map HUD");
@@ -300,7 +300,7 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
             if (big) {
                 auto nav=[](const auto& b) { return b.action==UiAction::CityMapCommand && b.index==CityMap::Navigate; };
                 check(std::any_of(buttons.begin(),buttons.end(),nav),"missing navigation control");
-                h.can_navigate=false;
+                h.events.can_navigate=false;
                 buttons.clear();
                 build_game_hud(h,size.first,size.second,&buttons);
                 check(std::none_of(buttons.begin(),buttons.end(),nav),"event navigation leaked");

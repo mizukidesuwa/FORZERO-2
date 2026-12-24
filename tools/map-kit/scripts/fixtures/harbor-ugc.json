@@ -1,0 +1,149 @@
+{
+  "format": "forzero-map",
+  "schemaVersion": 1,
+  "assetVersion": 1,
+  "id": "harbor",
+  "mapRevision": "1",
+  "name": "Harbor",
+  "station": "Pier Station",
+  "bounds": {
+    "minX": 0,
+    "maxX": 245,
+    "minZ": -22,
+    "maxZ": 22
+  },
+  "terrain": {
+    "columns": 3,
+    "rows": 2,
+    "heights": [
+      0,
+      0.25,
+      0.8,
+      0,
+      0.25,
+      0.8
+    ],
+    "color": "#8d9b75"
+  },
+  "spawn": {
+    "point": [
+      3,
+      0
+    ],
+    "heading": 0
+  },
+  "resetPoints": [
+    {
+      "point": [
+        15,
+        0
+      ],
+      "heading": 0
+    },
+    {
+      "point": [
+        210,
+        0
+      ],
+      "heading": 3.141592653589793
+    }
+  ],
+  "roads": [
+    {
+      "id": "pier-road",
+      "halfWidth": 4,
+      "surface": "paved",
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          80,
+          0
+        ],
+        [
+          160,
+          0
+        ],
+        [
+          238,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "service-track",
+      "halfWidth": 3,
+      "surface": "gravel",
+      "points": [
+        [
+          212,
+          0
+        ],
+        [
+          221,
+          12
+        ],
+        [
+          231,
+          12
+        ],
+        [
+          238,
+          0
+        ]
+      ]
+    }
+  ],
+  "courses": [
+    {
+      "id": "harbor-straight",
+      "name": "Harbor Straight",
+      "description": "From the pier to the breakwater.",
+      "sections": [
+        {
+          "road": "pier-road",
+          "start": 0.08,
+          "end": 0.69
+        }
+      ],
+      "gates": [
+        {
+          "at": 0,
+          "name": "Pier",
+          "halfWidth": 3
+        },
+        {
+          "at": 0.5,
+          "name": "Quay",
+          "halfWidth": 3
+        },
+        {
+          "at": 1,
+          "name": "Breakwater",
+          "halfWidth": 3
+        }
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "id": "barrier",
+      "x": 190,
+      "z": 0,
+      "width": 7.5,
+      "yaw": 1.5707963267948966,
+      "kind": "works",
+      "collides": true
+    },
+    {
+      "id": "barrier",
+      "x": 75,
+      "z": -8,
+      "width": 5,
+      "kind": "clearance",
+      "collides": false
+    }
+  ]
+}

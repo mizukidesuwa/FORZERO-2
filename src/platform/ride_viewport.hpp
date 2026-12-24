@@ -69,13 +69,14 @@ public:
         default: break;
         }
     }
-    std::vector<HudVertex> draw(const HudState& state,int w,int h,std::vector<UiButton>* buttons) const {
-        if(full_) return build_game_hud(state,w,h,buttons);
+    std::vector<HudVertex> draw(const HudState& state,int w,int h,std::vector<UiButton>* buttons,
+                                JourneyLayout* out_journey_layout=nullptr) const {
+        if(full_) return build_game_hud(state,w,h,buttons,{},out_journey_layout);
         const float sx=float(area_.w)/width_,sy=float(area_.h)/height_;
         const float dx=2.f*area_.x/width_+sx-1.f,dy=1.f-sy-2.f*area_.y/height_;
         const HudMargins margins{float(area_.x)/area_.w,float(area_.y)/area_.h,
             float(width_-area_.x-area_.w)/area_.w,float(height_-area_.y-area_.h)/area_.h};
-        auto verts=build_game_hud(state,int(std::lround(w*sx)),int(std::lround(h*sy)),buttons,margins);
+        auto verts=build_game_hud(state,int(std::lround(w*sx)),int(std::lround(h*sy)),buttons,margins,out_journey_layout);
         for(auto& v:verts) {
             v.x=v.x*sx+dx;
             v.y=v.y*sy+dy;

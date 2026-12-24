@@ -27,7 +27,7 @@ struct RideEvents {
     }
 
     static std::string win_id(const CustomRoute& r, VehicleId v, int level) {
-        return r.campus+":"+r.id+(r.reversed?":r:":":f:")+std::to_string(r.laps)+(v==VehicleId::Bike?":bike:":":trail:")+std::to_string(level);
+        return destination(r.campus,r.map_revision)+":"+r.id+(r.reversed?":r:":":f:")+std::to_string(r.laps)+(v==VehicleId::Bike?":bike:":":trail:")+std::to_string(level);
     }
     static const WorkshopNetwork* network(const RacePrep& prep) {
         return prep.editor ? &prep.editor->network : nullptr;
@@ -48,62 +48,62 @@ struct RideEvents {
     void decorate(HudState& s, const MapWorldQuery& world, const Rider& player,
                   const PlayerProfile& profile, const TimeTrialSession& trial,
                   const std::vector<RouteLibraryEntry>& entries, int cursor) const {
-        if (map_open) s.city_map=&city;
-        s.can_navigate=trial.phase()==TrialPhase::FreeRide && s.practice_phase==PracticePhase::Off && !busy();
-        if (s.can_navigate && city.destination) {
-            s.marker=city.destination;
-            s.guide_path=&navigation.guide().line;
-            s.destination_name=city.destination_name;
-            s.navigation=&navigation;
+        if (map_open) s.events.city_map=&city;
+        s.events.can_navigate=trial.phase()==TrialPhase::FreeRide && s.practice.phase==PracticePhase::Off && !busy();
+        if (s.events.can_navigate && city.destination) {
+            s.events.marker=city.destination;
+            s.events.guide_path=&navigation.guide().line;
+            s.events.destination_name=city.destination_name;
+            s.events.navigation=&navigation;
         }
-        if (trial.phase()==TrialPhase::FreeRide && s.practice_phase==PracticePhase::Off && !session.active())
-            s.bus=&bus;
-        s.activities=panel;
-        s.event_tab=tab;
-        s.progress=&progress;
-        s.strong=strong;
-        s.team_size=profile.team_size;
-        s.difficulty=profile.team_difficulty;
+        if (trial.phase()==TrialPhase::FreeRide && s.practice.phase==PracticePhase::Off && !session.active())
+            s.events.bus=&bus;
+        s.events.panel_open=panel;
+        s.events.tab=tab;
+        s.events.progress=&progress;
+        s.events.strong=strong;
+        s.events.team_size=profile.team_size;
+        s.events.difficulty=profile.team_difficulty;
         const auto wins=[&](const CustomRoute& route, int level) {
             auto it=profile.team_wins.find(win_id(route,player.vehicle,level));
-            if (it!=profile.team_wins.end()) s.team_wins=it->second;
+            if (it!=profile.team_wins.end()) s.events.team_wins=it->second;
         };
         if (panel) {
             if (tab==2) {
-                s.event_title="连续接单";
-                s.event_note="同时接三单，沿途补单";
+                s.events.title="连续接单";
+                s.events.note="同时接三单，沿途补单";
                 const auto stops=roadside_landmarks(world.campus(),world.map_revision());
                 if (site>0 && site<=int(stops.size())) {
                     const auto& p=stops[site-1];
-                    s.event_title=p.name;
-                    s.event_note="指定地点，直线距离 "+std::to_string(int(std::hypot(p.x-player.position.x,p.z-player.position.z)))+" 米";
+                    s.events.title=p.name;
+                    s.events.note="指定地点，直线距离 "+std::to_string(int(std::hypot(p.x-player.position.x,p.z-player.position.z)))+" 米";
                 }
             } else if (cursor>=0 && cursor<int(entries.size())) {
                 const auto& route=entries[cursor].route;
-                s.event_title=route.name;
-                s.event_note=std::string(player.vehicle==VehicleId::Bike?"自行车":"摩托车")+
+                s.events.title=route.name;
+                s.events.note=std::string(player.vehicle==VehicleId::Bike?"自行车":"摩托车")+
                     (route.reversed?"    反向":"    正向")+"    "+std::to_string(route.laps)+" 圈";
                 wins(route,profile.team_difficulty);
             }
         }
         if (!panel && trial.team() && !pack.poses().empty()) {
-            s.team=true;
-            s.team_size=int(pack.poses().size());
-            s.team_rank=pack.rank(player,trial.next_gate(),trial.phase()==TrialPhase::Finished,trial.elapsed_ms());
-            s.wake=player.draft_charge;
-            s.burst=player.draft_burst;
-            s.team_unranked=build_cost(trial.active_vehicle(),trial.active_parts(),trial.active_budget(),trial.active_tuning()).illegal;
+            s.events.team=true;
+            s.events.team_size=int(pack.poses().size());
+            s.events.team_rank=pack.rank(player,trial.next_gate(),trial.phase()==TrialPhase::Finished,trial.elapsed_ms());
+            s.events.wake=player.draft_charge;
+            s.events.burst=player.draft_burst;
+            s.events.team_unranked=summarize_build(trial.active_vehicle(),trial.active_parts(),trial.active_budget(),trial.active_tuning()).illegal;
             wins(trial.active_route(),pack_difficulty);
-            for (auto& peer:pack.poses()) if (!peer.finished_ms) s.peer_points.push_back(peer.position);
+            for (auto& peer:pack.poses()) if (!peer.finished_ms) s.events.peer_points.push_back(peer.position);
         }
         if (session.active()) {
-            s.event=&session;
+            s.events.active=&session;
             if (session.chase()) {
-                if (const auto ping=session.ping()) s.marker=ping->position;
+                if (const auto ping=session.ping()) s.events.marker=ping->position;
             } else if (auto target=session.target()) {
-                s.marker=Vec3{target->x,target->y,target->z};
-                s.guide_path=&session.guide().line;
-                for (auto* stop:session.orders()) if (stop!=target) s.peer_points.push_back({stop->x,stop->y,stop->z});
+                s.events.marker=Vec3{target->x,target->y,target->z};
+                s.events.guide_path=&session.guide().line;
+                for (auto* stop:session.orders()) if (stop!=target) s.events.peer_points.push_back({stop->x,stop->y,stop->z});
             }
         }
     }

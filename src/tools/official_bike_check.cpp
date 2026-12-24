@@ -1,5 +1,6 @@
 #include "race/official_courses.hpp"
 #include "race/rivals.hpp"
+#include "race/route_store.hpp"
 #include "tools/course_guide.hpp"
 
 #include <chrono>
@@ -133,7 +134,7 @@ int ride(const OfficialCourse& course, MapWorldQuery& world, const SimParams& pa
     require(attempt(session, layout, world, params, vehicle, true) == ticks && session.last_finish_delta_ms() == 0.,
             "Retry finish mismatch");
     const auto& run = *session.last_record();
-    const auto saved = load_record_json(session.record_path_for(route, BudgetClass::Open, "day"));
+    const auto saved = RouteStore(root).load_best(route, BudgetClass::Open, "day", vehicle);
     require(saved && saved->route_id == route.id && saved->map_revision == route.map_revision
             && saved->campus == route.campus && saved->weather == "day" && saved->vehicle == vehicle
             && saved->budget_class == budget_class_name(BudgetClass::Open)

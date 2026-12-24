@@ -1,6 +1,5 @@
 #include "sim/bike_bench.hpp"
 
-#include "sim/bike_assembly.hpp"
 #include "sim/rider.hpp"
 
 #include <algorithm>
@@ -64,7 +63,7 @@ struct Trial {
 
 BikeBenchResult run_vehicle_bench(const SimParams& params, VehicleId vehicle,const BikeParts& parts, const DrivingTuning& tuning) {
     BikeBenchResult result;
-    if (tuning.assembly && !resolve_assembly(*tuning.assembly).rideable) return result;
+    if (!is_rideable(tuning)) return result;
     const double dt = params.clock.physics_step;
     if (!(dt > 0 && dt <= 5) || 30 / dt > std::numeric_limits<int>::max() || !params.weathers.contains("day"))
         return result;

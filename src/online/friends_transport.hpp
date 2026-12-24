@@ -1,5 +1,5 @@
 #pragma once
-// Nonblocking, bounded line transport used only by friends.cpp.
+// Production Winsock2/POSIX TCP transport and steady_clock adapters used only by friends.cpp.
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -15,10 +15,13 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
+
+#include "online/friends_port.hpp"
+
 #include <algorithm>
 #include <cerrno>
-#include <charconv>
 #include <chrono>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -26,11 +29,6 @@
 
 namespace forzero::lan {
 
-using Clock = std::chrono::steady_clock;
-using Time = Clock::time_point;
-inline double ms(Time t, Time first) {
-    return std::chrono::duration<double,std::milli>(t-first).count();
-}
 #ifdef _WIN32
 using Handle = SOCKET;
 constexpr Handle invalid = INVALID_SOCKET;
@@ -56,7 +54,7 @@ inline bool nonblocking(Handle fd) {
 using Handle = int;
 constexpr Handle invalid = -1;
 inline bool network_ready() { return true; }
-inline void close_socket(Handle fd) { close(fd); }
+inline void close_socket(Handle fd) { ::close(fd); }
 inline bool pending() { return errno==EAGAIN || errno==EWOULDBLOCK || errno==EINPROGRESS || errno==EINTR; }
 inline bool nonblocking(Handle fd) {
     return fcntl(fd,F_SETFL,fcntl(fd,F_GETFL,0)|O_NONBLOCK)==0;
@@ -98,46 +96,26 @@ inline std::vector<std::string> interfaces() {
     return result;
 }
 
-struct Endpoint {
-    sockaddr_in addr{};
-    std::string code;
-
-    bool set(const std::string& ip,int port) {
-        addr.sin_family=AF_INET;
-        addr.sin_port=htons(static_cast<unsigned short>(port));
-        return network_ready() && inet_pton(AF_INET,ip.c_str(),&addr.sin_addr)==1 && local(addr.sin_addr);
-    }
-    bool parse(std::string s) {
-        while (!s.empty() && (s.back()=='\r' || s.back()=='\n' || s.back()==' ')) s.pop_back();
-        if (!s.starts_with("FZ2-1 ") || s.size()>64) return false;
-        auto split=s.find(':',6), hash=s.find('#',split);
-        if (hash==s.npos || hash+9!=s.size()) return false;
-        code=s.substr(hash+1);
-        int port=0;
-        auto [ptr,error]=std::from_chars(s.data()+split+1,s.data()+hash,port);
-        return error==std::errc{} && ptr==s.data()+hash && port>=1024 && port<=65535
-            && code.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")==code.npos
-            && set(s.substr(6,split-6),port);
-    }
-    std::string text() const {
-        char ip[INET_ADDRSTRLEN]{};
-        inet_ntop(AF_INET,&addr.sin_addr,ip,sizeof(ip));
-        return "FZ2-1 "+std::string(ip)+":"+std::to_string(ntohs(addr.sin_port))+"#"+code;
-    }
-};
-
 struct Socket {
     Handle fd=invalid;
     Socket() = default;
     Socket(const Socket&)=delete;
     Socket& operator=(const Socket&)=delete;
+    Socket(Socket&& other) noexcept : fd(std::exchange(other.fd,invalid)) {}
+    Socket& operator=(Socket&& other) noexcept {
+        if (this!=&other) {
+            reset();
+            fd=std::exchange(other.fd,invalid);
+        }
+        return *this;
+    }
     ~Socket() { reset(); }
     void reset() {
         if (fd!=invalid) close_socket(std::exchange(fd,invalid));
     }
     bool open(Handle accepted=invalid) {
         reset();
-        fd=accepted==invalid ? socket(AF_INET,SOCK_STREAM,IPPROTO_TCP) : accepted;
+        fd=accepted==invalid ? ::socket(AF_INET,SOCK_STREAM,IPPROTO_TCP) : accepted;
         if (fd==invalid || !nonblocking(fd)) { reset(); return false; }
 #if defined(SO_NOSIGPIPE)
         int on=1;
@@ -147,96 +125,155 @@ struct Socket {
         setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,reinterpret_cast<const char*>(&one),sizeof(one));
         return true;
     }
-    bool listen_at(Endpoint& endpoint) {
-        auto ptr=reinterpret_cast<sockaddr*>(&endpoint.addr);
-        socklen_t len=sizeof(endpoint.addr);
-        return open() && !bind(fd,ptr,len) && !getsockname(fd,ptr,&len) && !listen(fd,4);
-    }
 };
 
-struct Link : Socket {
-    // A single compact, validated skin spec per seat before a race.
-    static constexpr size_t skin_line=131072+16, max_queue=4*skin_line+65536;
-    int seat=-1;
-    bool connecting=false,waiting_map=false;
-    std::string rx,tx;
-    Time last=Clock::now();
+class TcpConnection final : public FriendsConnection {
+public:
+    TcpConnection(Socket sock, bool connecting)
+        : sock_(std::move(sock)), connecting_(connecting) {}
 
-    bool dial(const Endpoint& endpoint) {
-        if (!open()) return false;
-        connecting=connect(fd,reinterpret_cast<const sockaddr*>(&endpoint.addr),sizeof(endpoint.addr))!=0;
-        return !connecting || pending();
-    }
-    bool connected() {
-        if (!connecting) return true;
+    ConnectStatus poll_connect() override {
+        if (!connecting_) return ConnectStatus::Connected;
+        if (sock_.fd==invalid) return ConnectStatus::Failed;
         fd_set write,error;
         FD_ZERO(&write);
         FD_ZERO(&error);
-        FD_SET(fd,&write);
-        FD_SET(fd,&error);
+        FD_SET(sock_.fd,&write);
+        FD_SET(sock_.fd,&error);
         timeval wait{};
-        const int n=select(int(fd+1),nullptr,&write,&error,&wait);
-        if (n<0 || FD_ISSET(fd,&error)) return false;
+        const int n=::select(int(sock_.fd+1),nullptr,&write,&error,&wait);
+        if (n<0 || FD_ISSET(sock_.fd,&error)) return ConnectStatus::Failed;
         if (n>0) {
             int status=0;
             socklen_t len=sizeof(status);
-            if (getsockopt(fd,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&status),&len) || status) return false;
-            connecting=false;
+            if (getsockopt(sock_.fd,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&status),&len) || status)
+                return ConnectStatus::Failed;
+            connecting_=false;
+            return ConnectStatus::Connected;
         }
-        return true;
+        return ConnectStatus::Pending;
     }
-    void queue(const std::string& line, bool pose=false) {
-        if (pose && tx.size()>=4096) return;
-        if (tx.size()<max_queue) tx+=line+'\n';
-    }
-    bool flush() {
-        if (tx.size()>=max_queue) return false;
-        if (connecting || tx.empty()) return true;
+
+    IoStatus send_bytes(const char* data, size_t size, size_t& written) override {
+        written=0;
+        if (sock_.fd==invalid) return IoStatus::Closed;
+        if (size==0) return IoStatus::Ok;
 #ifdef MSG_NOSIGNAL
         constexpr int flags=MSG_NOSIGNAL;
 #else
         constexpr int flags=0;
 #endif
-        int count=static_cast<int>(send(fd,tx.data(),int(tx.size()),flags));
-        if (count<0) return pending();
-        tx.erase(0,count);
-        return count!=0;
+        const int chunk=static_cast<int>(std::min<size_t>(size,size_t(std::numeric_limits<int>::max())));
+        const int count=static_cast<int>(::send(sock_.fd,data,chunk,flags));
+        if (count>0) {
+            written=static_cast<size_t>(count);
+            return IoStatus::Ok;
+        }
+        if (count<0 && pending()) return IoStatus::WouldBlock;
+        return IoStatus::Closed;
     }
-    // A nonblocking close with unread incoming poses can reset the connection
-    // before the other end sees LEAVE/CLOSE. Deliver queued control messages,
-    // then let the receiver reach EOF without blocking the render thread.
-    bool draining=false;
-    bool drain(Time now) {
-        if(fd==invalid || ms(now,last)>1500 || !flush()) return true;
-        if(!draining && tx.empty()) {
+
+    IoStatus recv_bytes(char* data, size_t size, size_t& read) override {
+        read=0;
+        if (sock_.fd==invalid) return IoStatus::Closed;
+        const int chunk=static_cast<int>(std::min<size_t>(size,size_t(std::numeric_limits<int>::max())));
+        const int n=static_cast<int>(::recv(sock_.fd,data,chunk,0));
+        if (n>0) {
+            read=static_cast<size_t>(n);
+            return IoStatus::Ok;
+        }
+        if (n<0 && pending()) return IoStatus::WouldBlock;
+        return IoStatus::Closed;
+    }
+
+    void shutdown_write() override {
+        if (sock_.fd==invalid) return;
 #ifdef _WIN32
-            shutdown(fd,SD_SEND);
+        ::shutdown(sock_.fd,SD_SEND);
 #else
-            shutdown(fd,SHUT_WR);
+        ::shutdown(sock_.fd,SHUT_WR);
 #endif
-            draining=true;
-        }
-        char discard[4096];
-        const int n=int(recv(fd,discard,sizeof(discard),0));
-        return n==0 || (n<0 && !pending());
     }
-    template<class F> bool pump(Time now,F handle) {
-        if (fd==invalid || ms(now,last)>(seat<0 ? 8000 : 15000) || !connected()) return false;
-        if (connecting) return true;
-        char buffer[16384];
-        int n=static_cast<int>(recv(fd,buffer,sizeof(buffer),0));
-        if (n==0 || (n<0 && !pending())) return false;
-        if (n>0) rx.append(buffer,n);
-        if (rx.size()>skin_line+sizeof(buffer)) return false;
-        for (int count=0;count<64;++count) {
-            auto end=rx.find('\n');
-            if (end==rx.npos) break;
-            if (end>(rx.starts_with("SKIN ")?skin_line:16384) || !handle(rx.substr(0,end))) return false;
-            rx.erase(0,end+1);
-            last=now;
+
+private:
+    Socket sock_;
+    bool connecting_=false;
+};
+
+class TcpListener final : public FriendsListener {
+public:
+    explicit TcpListener(Socket sock) : sock_(std::move(sock)) {}
+
+    std::unique_ptr<FriendsConnection> accept() override {
+        if (sock_.fd==invalid) return nullptr;
+        sockaddr_in addr{};
+        socklen_t len=sizeof(addr);
+        const auto fd=::accept(sock_.fd,reinterpret_cast<sockaddr*>(&addr),&len);
+        if (fd==invalid) return nullptr;
+        if (!local(addr.sin_addr)) {
+            close_socket(fd);
+            return nullptr;
         }
-        return flush();
+        Socket peer;
+        if (!peer.open(fd)) return nullptr;
+        return std::make_unique<TcpConnection>(std::move(peer),false);
+    }
+
+private:
+    Socket sock_;
+};
+
+class TcpFriendsTransport final : public FriendsTransport {
+public:
+    std::vector<std::string> local_addresses() const override {
+        return interfaces();
+    }
+
+    std::unique_ptr<FriendsListener> listen(const std::string& ip,
+                                            std::uint16_t port,
+                                            std::uint16_t& bound_port) override {
+        sockaddr_in addr{};
+        addr.sin_family=AF_INET;
+        addr.sin_port=htons(port);
+        if (!network_ready() || inet_pton(AF_INET,ip.c_str(),&addr.sin_addr)!=1 || !local(addr.sin_addr))
+            return nullptr;
+        Socket sock;
+        auto* ptr=reinterpret_cast<sockaddr*>(&addr);
+        socklen_t len=sizeof(addr);
+        if (!sock.open() || ::bind(sock.fd,ptr,len)!=0 || ::getsockname(sock.fd,ptr,&len)!=0 ||
+            ::listen(sock.fd,4)!=0)
+            return nullptr;
+        bound_port=ntohs(addr.sin_port);
+        return std::make_unique<TcpListener>(std::move(sock));
+    }
+
+    std::unique_ptr<FriendsConnection> dial(const std::string& ip, std::uint16_t port) override {
+        sockaddr_in addr{};
+        addr.sin_family=AF_INET;
+        addr.sin_port=htons(port);
+        if (!network_ready() || inet_pton(AF_INET,ip.c_str(),&addr.sin_addr)!=1 || !local(addr.sin_addr))
+            return nullptr;
+        Socket sock;
+        if (!sock.open()) return nullptr;
+        const bool connecting=::connect(sock.fd,reinterpret_cast<const sockaddr*>(&addr),sizeof(addr))!=0;
+        if (connecting && !pending()) return nullptr;
+        return std::make_unique<TcpConnection>(std::move(sock),connecting);
     }
 };
+
+class SteadyFriendsClock final : public FriendsClock {
+public:
+    FriendsTime now() const override { return std::chrono::steady_clock::now(); }
+};
+
+inline std::shared_ptr<FriendsTransport> make_tcp_transport() {
+    static auto transport=std::make_shared<TcpFriendsTransport>();
+    return transport;
+}
+
+inline std::shared_ptr<FriendsClock> make_steady_clock() {
+    static auto clock=std::make_shared<SteadyFriendsClock>();
+    return clock;
+}
 
 } // namespace forzero::lan

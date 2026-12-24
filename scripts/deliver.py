@@ -10,10 +10,11 @@ import json
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from runtime_content import ROOT, runtime_assets, checked, digest
+from runtime_content import ROOT, RIDE_AUDIO_SOURCES, runtime_assets, checked, digest
 from release_version import WINDOWS as WIN, ANDROID, APPLE, SOURCE as PACK, CHECKSUMS, COMPARISON as REVIEW
 from source_kit import sources
 from package_windows import WINDOWS_EXTRAS
@@ -21,19 +22,46 @@ from package_windows import WINDOWS_EXTRAS
 OUT=ROOT/"build/delivery"
 
 
-def build(prepare,emulator):
-    def script(name,*args):
-        print("Running",name,*args,flush=True)
-        subprocess.run([sys.executable,"-X","utf8","scripts/"+name+".py",*args],cwd=ROOT,check=True)
+def check_clean_worktree():
+    if not (ROOT / ".git").exists():
+        return
+    status = subprocess.check_output(
+        ["git", "status", "--porcelain"], cwd=ROOT, text=True, encoding="utf-8"
+    ).splitlines()
+    if status:
+        raise RuntimeError(
+            f"Working tree has {len(status)} uncommitted path(s). "
+            "Commit or stash changes first, or pass --allow-dirty to override."
+        )
+
+
+def build(prepare,emulator,allow_dirty=False):
+    if not allow_dirty:
+        check_clean_worktree()
     mobile=["--prepare"] if prepare else []
-    script("verify","--build","--full")
-    script("package_windows")
-    script("build_android",*mobile)
+    steps=[
+        ("verify",("--build","--full")),
+        ("package_windows",()),
+        ("build_android",tuple(mobile)),
+    ]
     if emulator:
-        script("build_android","--emulator")
-        script("emulator_suite","--full",*mobile)
-    script("ios_kit",*mobile)
-    script("source_kit","--verify")
+        steps.extend([
+            ("build_android",("--emulator",)),
+            ("emulator_suite",("--full",*mobile)),
+        ])
+    steps.extend([
+        ("ios_kit",tuple(mobile)),
+        ("source_kit",("--verify",)),
+    ])
+    started=time.monotonic()
+    total=len(steps)
+    for index,(name,args) in enumerate(steps,start=1):
+        step_start=time.monotonic()
+        print(f"[{index}/{total}] Running {name} {' '.join(args)}".rstrip(),flush=True)
+        subprocess.run([sys.executable,"-X","utf8","scripts/"+name+".py",*args],cwd=ROOT,check=True)
+        elapsed=round(time.monotonic()-step_start,1)
+        since=round(time.monotonic()-started,1)
+        print(f"[{index}/{total}] Done {name} in {elapsed}s (total {since}s)",flush=True)
 
 
 def filenames(archive:ZipFile):
@@ -74,7 +102,7 @@ def inspect(include_comparison,unpack):
         programs={"FORZERO 2.exe","SDL3.dll","libgcc_s_seh-1.dll","libiconv-2.dll",
                   "libwinpthread-1.dll","libstdc++-6.dll",*WINDOWS_EXTRAS}
         licenses={"SDL3/LICENSE.txt","libgcc/COPYING.RUNTIME","libgcc/COPYING3",
-                  "libiconv/COPYING.LIB","libiconv/COPYING","libwinpthread/COPYING","miniz.txt","stb.txt"}
+                  "libiconv/COPYING.LIB","libiconv/COPYING","libwinpthread/COPYING","miniz.txt","quickjs.txt","stb.txt"}
         match("Windows",windows,{WIN+"/"+p for p in (vulkan|programs|{"licenses/"+p for p in licenses})})
         for name, path in WINDOWS_EXTRAS.items():
             if win.read(WIN+"/"+name) != checked(path).read_bytes():
@@ -89,7 +117,10 @@ def inspect(include_comparison,unpack):
         if ios.read("version.json") != (ROOT/"version.json").read_bytes():
             raise ValueError("Apple source kit has a different release manifest")
         match("Apple data",{p.removeprefix("content/") for p in ios_names if p.startswith("content/")},
-              metal|{"index.txt","licenses/miniz.txt"})
+              metal|{"index.txt","licenses/miniz.txt","licenses/quickjs.txt"})
+        for name in RIDE_AUDIO_SOURCES:
+            if ios.read(name)!=checked(ROOT/name).read_bytes():
+                raise ValueError("Stale iOS audio source: "+name)
         for item in ("vendor/SDL3-3.4.18.tar.gz","platform/ios/configure.sh",
                      "platform/ios/check-simulator.sh","CMakeLists.txt","src/platform/mobile_main.cpp"):
             ios.getinfo(item)
@@ -150,10 +181,11 @@ if __name__=="__main__":
     parser.add_argument("--comparison",action="store_true",help="Include an existing two-engine comparison archive")
     parser.add_argument("--check",action="store_true",help="Inspect and hash existing packages without rebuilding")
     parser.add_argument("--unpack",action="store_true",help="Stage a playable Windows folder if absent")
+    parser.add_argument("--allow-dirty",action="store_true",help="Allow rebuilding deliverables with uncommitted git changes")
     options=parser.parse_args()
     if options.check and (options.prepare or options.emulator):
         parser.error("--check does not build packages or launch an emulator")
-    if not options.check: build(options.prepare,options.emulator)
+    if not options.check: build(options.prepare,options.emulator,options.allow_dirty)
     inspect(options.comparison,options.unpack)
     if not options.check:
         from release_retention import prune

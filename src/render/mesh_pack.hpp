@@ -52,6 +52,7 @@ struct MeshPack {
     std::uint32_t version = 0;
     std::string map_id;
     std::string map_revision;
+    std::uint32_t preview_world_crc = 0;
     float bounds[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // minX, maxX, minZ, maxZ
     std::uint32_t crc32 = 0;
     std::size_t file_bytes = 0;

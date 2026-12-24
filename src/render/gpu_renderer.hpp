@@ -10,7 +10,7 @@
 #include "render/map_extras.hpp"
 #include "render/mesh_pack.hpp"
 #include "render/radiance_grid.hpp"
-#include "render/rider_limbs.hpp"
+#include "render/rider_pose_builder.hpp"
 #include "render/skin_mesh.hpp"
 #include "render/tire_effects.hpp"
 #include "sim/rider.hpp"
@@ -27,15 +27,6 @@
 namespace forzero {
 
 class MeshUpload;
-
-struct RoadRider : GhostPose {
-    SkinPtr skin;
-    float paint[3]{1.f,.35f,.09f};
-};
-struct StreetActors {
-    std::vector<RoadRider> riders;
-    bool hide_player = false;
-};
 
 enum class GpuProfileMode { Off, SingleFence, PerStage };
 enum class PresentModeChoice { Vsync, Immediate, Mailbox };
@@ -137,6 +128,36 @@ struct ExternalInstance {
     bool visible = true;
 };
 
+struct RenderFrameInput {
+    // Core frame view and player state (required)
+    const CameraFrame* cam = nullptr;
+    const Rider* rider = nullptr;
+    WeatherKind weather = WeatherKind::Day;
+    double time_sec = 0.0;
+
+    // Output & profiling
+    std::string capture_bmp_path{};
+    GpuProfileMode profile_mode = GpuProfileMode::Off;
+
+    // Rider presentation & dynamic world actors
+    const float* bike_paint_rgb = nullptr;
+    double brake_pitch = 0.0;
+    const GhostPose* ghost = nullptr;
+    const StreetActors* street = nullptr;
+    const std::vector<TrafficDraw>* traffic = nullptr;
+    const ExternalInstance* external = nullptr;
+
+    // Environment, effects, course overlays & HUD
+    const SkySample* sky = nullptr;
+    const TireEffectsState* tire_effects = nullptr;
+    const WakePair* wake = nullptr;
+    const std::vector<RouteGate>* gates = nullptr;
+    int active_gate_index = -1;
+    bool workshop_mode = false;
+    const std::vector<RoadArrow>* arrows = nullptr;
+    const std::vector<HudVertex>* hud_verts = nullptr;
+};
+
 class GpuRenderer {
 public:
     GpuRenderer() = default;
@@ -202,28 +223,11 @@ public:
         const SignPack* signs = nullptr,
         RadianceGrid* prepared_light = nullptr, MapUploadStats* measurement = nullptr);
     std::size_t gpu_static_mesh_bytes() const;
+    std::size_t uploaded_arrow_count() const { return uploaded_arrows_.size(); }
 
     double calibrate_fence_overhead_ms();
 
-    FrameGpuStats render_frame(
-        const CameraFrame& cam,
-        const Rider& rider,
-        WeatherKind weather,
-        double time_sec,
-        const ExternalInstance* external = nullptr,
-        const std::string& capture_bmp_path = "",
-        GpuProfileMode profile_mode = GpuProfileMode::Off,
-        const GhostPose* ghost = nullptr,
-        const std::vector<RouteGate>* gates = nullptr,
-        int active_gate_index = -1,
-        bool workshop_mode = false,
-        const std::vector<HudVertex>* hud_verts = nullptr,
-        const float* bike_paint_rgb = nullptr,
-        const TireEffectsState* tire_effects = nullptr,
-        const WakePair* wake = nullptr,
-        double brake_pitch = 0., const std::vector<TrafficDraw>* traffic = nullptr,
-        const StreetActors* street = nullptr, const SkySample* sky = nullptr,
-        const std::vector<RoadArrow>& arrows = {});
+    FrameGpuStats render_frame(const RenderFrameInput& input);
 
     std::string driver_name() const;
     std::string device_name() const;
@@ -384,17 +388,9 @@ private:
     std::uint32_t ao_w_ = 0, ao_h_ = 0;
     std::uint32_t bw4_ = 0, bh4_ = 0, bw8_ = 0, bh8_ = 0, bw16_ = 0, bh16_ = 0;
 
-    Vec3 bike_rear_;
-    Vec3 bike_front_;
-    Vec3 bike_pivot_;
-    double bike_tyre_radius_ = 0.347;
-
-    Vec3 trail_rear_{-0.68, 0.317, 0.0};
-    Vec3 trail_front_{0.751, 0.317, 0.0};
-    Vec3 trail_pivot_{0.48, 0.67, 0.0};
-    Vec3 trail_swing_pivot_{-0.07, 0.453, 0.0};
-    double trail_tyre_radius_ = 0.317;
-    bool has_trail_pack_ = false;
+    RiderPackLayout rider_layout_;
+    RiderPoseBuilder rider_pose_builder_;
+    RiderDrawList rider_draw_list_;
 
     std::vector<GpuSubmesh> static_meshes_;
     std::vector<GpuSubmesh> puddle_meshes_;
@@ -410,15 +406,12 @@ private:
     } prop_scratch_;
     std::vector<GpuSignGroup> sign_groups_;
     std::unordered_map<std::string, GpuSubmesh> bike_meshes_, player_bike_;
-    bool has_bike_style_ = false; // An empty workbench is a valid selection.
-    Vec3 bike_grip_{.43,1.052,.238};
     std::unordered_map<std::string, GpuSubmesh> trail_meshes_, player_trail_;
     void replace_vehicle_meshes(const MeshPack& pack,decltype(player_trail_)& dest);
     std::vector<GpuSubmesh> traffic_meshes_;
     std::vector<GpuSubmesh> external_meshes_;
     std::vector<Vec3> lamp_sites_;
 
-    RiderLimbsBuilder limbs_builder_;
     SkinPtr rider_skin_;
     SDL_GPUGraphicsPipeline* arcade_pipeline_ = nullptr;
     GpuSubmesh arcade_room_;
@@ -426,18 +419,15 @@ private:
     double arcade_time_ = -1;
     bool arcade_second_ = false;
     void draw_arcade(SDL_GPUCommandBuffer* cmd);
-    RiderLimbsMesh skin_mesh_;
-    RiderLimbsMesh grip_mesh_;
     GripFeedback grip_feedback_;
     bool first_person_=false;
     BikeStyle grip_style_{};
-    RiderLimbsBuilder ghost_limbs_builder_;
     struct PeerBuffers {
         SDL_GPUBuffer *vb = nullptr, *ib = nullptr;
         SDL_GPUTransferBuffer* tb = nullptr;
         std::uint32_t vc = 0, ic = 0, tc = 0;
     };
-    PeerBuffers peers_[3]{};
+    PeerBuffers peers_[RiderDrawList::kMaxStreetRiders]{};
     SDL_GPUBuffer* limb_vb_ = nullptr;
     SDL_GPUBuffer* limb_ib_ = nullptr;
     SDL_GPUTransferBuffer* limb_tb_ = nullptr;

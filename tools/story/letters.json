@@ -1,0 +1,30 @@
+{
+  "format": "forzero-story",
+  "schemaVersion": 2,
+  "id": "lake-letters",
+  "version": "1",
+  "requires": ["messages"],
+  "contacts": [{"id":"man","name":"小满"}],
+  "conversations": [{"id":"club","title":"周末骑行","contact":"man"}],
+  "chapters": [{
+    "id":"morning", "entry":"meet",
+    "nodes":[
+      {
+        "id":"meet", "type":"choice", "text":"先骑一段，等小满回信。",
+        "notifications":[
+          {"id":"weather","conversation":"club","text":"雨停了。","afterSeconds":2,
+           "setFacts":{"weather":"dry"}},
+          {"id":"invite","conversation":"club","text":"一起去湖边吗？","afterSeconds":3,
+           "when":{"weather":"dry"},"expiresAfter":10,
+           "options":[{"optionId":"join","text":"一起走","stay":true,"setFacts":{"team":"yes"}}]}
+        ],
+        "options":[
+          {"optionId":"lake","text":"去湖边","when":{"team":"yes"},"next":"together"},
+          {"optionId":"solo","text":"自己骑","next":"end"}
+        ]
+      },
+      {"id":"together","type":"dialogue","text":"小满正靠在湖边的栏杆上等你。","next":"end"},
+      {"id":"end","type":"end"}
+    ]
+  }]
+}

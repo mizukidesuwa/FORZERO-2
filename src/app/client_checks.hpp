@@ -8,7 +8,7 @@ namespace forzero {
 
 enum class ClientCheck {
     None, Collision, Street, ThreeMaps, EightMaps, TimeTrial, Practice, Trail, Framing, Ride,
-    Route, TrafficStop, Hazard, Controller, Pin, Courses, Designed, Story, Phone, Arcade, Storage,
+    Route, TrafficStop, Hazard, Controller, Pin, Courses, Designed, Story, Phone, Arcade, Storage, Library,
     Scenery, Environment, Assembly, TrailAssembly, BikeLab, TrailLab, Style, Skin, Playback, Host, Guest, Budget,
     Events, Chase, Team, Bus, Delivery, Workshop, Reopen, PerfRide, PerfMaps,
 };

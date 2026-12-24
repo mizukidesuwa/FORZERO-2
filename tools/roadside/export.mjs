@@ -6,18 +6,19 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { crc32 } from 'node:zlib';
-import '../../../FORZERO-6/src/world/bundled-maps.js';
-import { createSignRasterizer } from '../../../FORZERO-6/src/core/sign-source.js';
-import { setActiveCampus } from '../../../FORZERO-6/src/core/state.js';
-import { mapDefinitions } from '../../../FORZERO-6/src/data/maps.js';
-import { courierLandmarks } from '../../../FORZERO-6/src/race/courier.js';
-import { uploadLabelLayers } from '../../../FORZERO-6/src/render/label-layers.js';
-import { signs } from '../../../FORZERO-6/src/world/geometry.js';
-import { buildRidingScene, coursesByCampus } from '../../../FORZERO-6/src/world/scene-builder.js';
+import '../map-kit/src/world/bundled-maps.js';
+import { createSignRasterizer } from '../map-kit/src/core/sign-source.js';
+import { setActiveCampus } from '../map-kit/src/core/state.js';
+import { mapDefinitions } from '../map-kit/src/data/maps.js';
+import { courierLandmarks } from '../map-kit/src/race/courier.js';
+import { uploadLabelLayers } from '../map-kit/src/render/label-layers.js';
+import { signs } from '../map-kit/src/world/geometry.js';
+import { buildRidingScene, coursesByCampus } from '../map-kit/src/world/scene-builder.js';
 
 const root = resolve(import.meta.dirname, '../..');
 const check = process.argv[2] === '--check';
-assert.equal(process.argv.length, check ? 3 : 2, 'Usage: node tools/roadside/export.mjs [--check]');
+const defer = process.argv[2] === '--defer-bake';
+assert.equal(process.argv.length, check || defer ? 3 : 2, 'Usage: node tools/roadside/export.mjs [--check|--defer-bake]');
 const require = createRequire(join(root, 'build/roadside/package.json'));
 const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
 assert.ok(GlobalFonts.has('Microsoft YaHei') || GlobalFonts.has('PingFang SC'),
@@ -133,4 +134,4 @@ for (const { id, mapRevision } of mapDefinitions()) {
 }
 source.push('constexpr LandmarkMap landmark_maps[] = {', ...maps, '};', '');
 await save(join(root, 'src/world/roadside_landmarks.inc'), source.join('\n'));
-bakeContent('bake_content.py', check);
+if (!defer) bakeContent('bake_content.py', check);

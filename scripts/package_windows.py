@@ -17,7 +17,6 @@ from check_client_launch import check_launch
 
 WINDOWS_EXTRAS = {
     "开始骑行.txt": ROOT / "docs/PLAY.txt",
-    "试玩摩托车.cmd": ROOT / "scripts/play-trail-lab.cmd",
     "摩托车改装说明.txt": ROOT / "docs/TRAIL_WORKSHOP.md",
 }
 
@@ -62,6 +61,7 @@ def package(build: Path, output: Path, jobs: int):
               "libiconv/COPYING.LIB","libiconv/COPYING","libwinpthread/COPYING"):
         files["licenses/"+f] = checked(gcc.parent/"share/licenses"/f)
     files["licenses/miniz.txt"]=checked(ROOT/"third_party/miniz/LICENSE")
+    files["licenses/quickjs.txt"]=checked(ROOT/"third_party/quickjs/LICENSE")
     files.update({name: checked(path) for name, path in WINDOWS_EXTRAS.items()})
     output.mkdir(parents=True,exist_ok=True)
     stamp = WINDOWS

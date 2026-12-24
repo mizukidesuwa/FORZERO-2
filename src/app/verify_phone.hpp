@@ -242,7 +242,7 @@ struct PhoneCheck : RideUiCheck {
             expect(saved.load(j.phone_file));
             saved.open(true);
             saved.page("whut",0,0);
-            expect(saved.select("start")=="start" && saved.unread()==1 && saved.target() && saved.ledger()->purchases.empty());
+            expect(saved.select("start")=="start" && saved.unread()==1 && saved.target() && saved.spending_total()==0);
             key(SDL_SCANCODE_I); break;
         }
         case 42: if (!pick("story")) return; shot("13-resume"); break;
@@ -338,7 +338,7 @@ struct PhoneCheck : RideUiCheck {
             reloaded.page("whut",0,0);
             expect(reloaded.select("start")=="start" && reloaded.minute()==j.phone.minute());
             reloaded.open();
-            expect(reloaded.page("whut",0,0).subtitle==page.subtitle && reloaded.ledger()->purchases.empty());
+            expect(reloaded.page("whut",0,0).subtitle==page.subtitle && reloaded.spending_total()==0);
             passed=true;
             std::cout<<"[PASS] SDL phone, dismiss, swipe, wheel, dashboard, notification, speech sides, recap, same-night ride, next day restore, venues, ledger, map return, WHUT Day, reply, schedule, ride and saved journal\n";
             break;

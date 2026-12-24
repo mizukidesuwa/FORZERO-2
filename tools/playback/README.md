@@ -22,4 +22,4 @@ ctest --test-dir build -R '^playback$' -V
 pwsh -File tools/friends/verify.ps1 -Chase -SameMap
 ```
 
-[友人样本](friend.ghost.json) 和[反向工坊样本](workshop.ghost.json) 使用合成姿态和公开赛道标识。测试会在临时目录生成混合备份和旧版回放，覆盖错误布局、无效轨迹、掉线、三名对手、捉人分轮存取和视角切换。更新内置赛道时，执行 `node tools/playback/legacy.mjs` 从二代目录中的赛道快照和一代公开的路线解析、布局指纹与旧地图修订表生成 `src/race/playback_layouts.inc`，审阅差异后再运行检查。游戏运行不依赖 Node.js。
+[友人样本](friend.ghost.json) 和[反向工坊样本](workshop.ghost.json) 使用合成姿态和公开赛道标识。测试会在临时目录生成混合备份和旧版回放，覆盖错误布局、无效轨迹、掉线、三名对手、捉人分轮存取和视角切换。更新内置赛道时，执行 `node tools/playback/legacy.mjs` 从二代目录中的赛道快照和一代公开的路线解析、布局指纹与旧地图修订表生成 `src/race/playback_layouts.inc`，审阅差异后再运行检查。

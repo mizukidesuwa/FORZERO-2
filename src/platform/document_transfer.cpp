@@ -27,7 +27,9 @@ constexpr Format formats[]={
     {{"WAVE","wav"},"sound",16*MiB},
     {{"FORZERO Ride","jsonl"},"ride",16*MiB},
     {{"PNG","png"},"views",16*MiB},
-    {{"Text","txt"},"prompt",4*MiB}
+    {{"Text","txt"},"prompt",4*MiB},
+    {{"FORZERO Map","json"},"map",240003},
+    {{"FORZERO Map Editor","html"},"map-editor",4*MiB}
 };
 string utf8(const fs::path& path) {
     auto text=path.u8string();
@@ -190,7 +192,9 @@ std::optional<string> DocumentTransfer::poll() {
         }
     } catch(const std::exception& e) {
         SDL_Log("File transfer: %s",e.what());
-        req->notice=req->saving?"导出失败，请选择新文件并检查存储空间":"导入失败，请检查文件类型和内容";
+        if(req->type==Type::Story && std::string_view(e.what()).starts_with("请先安装地图")) req->notice=e.what();
+        else if(req->type==Type::Map && !req->saving) req->notice=string("地图导入失败  ")+e.what();
+        else req->notice=req->saving?"导出失败，请选择新文件并检查存储空间":"导入失败，请检查文件类型和内容";
     }
     request_.reset();
     apply_={};

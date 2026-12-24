@@ -5,7 +5,7 @@
 namespace forzero {
 
 class EnvironmentCheck : public RideUiCheck {
-    int stage = 0, graphics_step = 0;
+    int stage = 0, graphics_step = 0, auto_motes_step = 0;
     bool opened=false,adjusted=false;
     int first_tick = 0;
     double selected = 0;
@@ -13,11 +13,12 @@ class EnvironmentCheck : public RideUiCheck {
     Vec3 before{};
     BikeParts parts{};
     DrivingTuning tuning{};
+    RenderChoice auto_before{};
 public:
     void advance(const RideNavigation& nav, const RideSky& sky, int ticks,
                  int width, int height, const std::string& dir, const std::string& profile,
                  double elapsed,const Rider& rider,const BikeParts& equipped,const DrivingTuning& tune,
-                 bool obstacle,bool loading) {
+                 bool obstacle,bool loading,const RenderChoice& active_render,const RenderChoice& applied_render) {
         if (elapsed > 20000) throw std::runtime_error("Environment menu timed out");
         capture.clear();
         auto tap=[&](UiAction action){ click(nav,action,true,width,height); };
@@ -78,7 +79,32 @@ public:
         case 13: key(SDL_SCANCODE_ESCAPE); break;
         case 14: tap(UiAction::Graphics); break;
         case 15: tap(UiAction::ResetGraphics); break;
-        case 16: tap(UiAction::Quality); break;
+        case 16: {
+            PlayerProfile saved;
+            if(!load_player_profile(profile,saved) || active_render!=applied_render)
+                throw std::runtime_error("Auto graphics state out of sync after reset");
+            if(auto_motes_step==0) {
+                if(saved.graphics!=GraphicsSettings{})
+                    throw std::runtime_error("Reset graphics did not restore defaults");
+                auto_before=active_render;
+                tap(UiAction::AirMotes);
+                auto_motes_step=1;
+                return;
+            }
+            if(auto_motes_step==1) {
+                if(saved.graphics.mode!=GraphicsMode::Auto || saved.graphics.air_motes ||
+                   active_render.air_motes || active_render.quality!=auto_before.quality ||
+                   active_render.scale!=auto_before.scale || active_render.custom!=auto_before.custom)
+                    throw std::runtime_error("AirMotes off reset auto graphics state");
+                tap(UiAction::AirMotes);
+                auto_motes_step=2;
+                return;
+            }
+            if(saved.graphics!=GraphicsSettings{} || active_render!=auto_before)
+                throw std::runtime_error("AirMotes on did not preserve auto graphics state");
+            tap(UiAction::Quality);
+            break;
+        }
         case 17: tap(UiAction::Quality); break;
         case 18: key(SDL_SCANCODE_DOWN);key(SDL_SCANCODE_LEFT);break;
         case 19: tap(UiAction::FrameLimit); break;
@@ -92,13 +118,14 @@ public:
         case 21: {
             constexpr UiAction edits[]{UiAction::Fxaa,UiAction::Shadows,UiAction::Reflections,
                 UiAction::Occlusion,UiAction::VolumeLight,UiAction::Bloom,UiAction::Scenery,
-                UiAction::ShowFps,UiAction::Developer};
+                UiAction::AirMotes,UiAction::ShowFps,UiAction::Developer};
             if(graphics_step<int(std::size(edits))) { tap(edits[graphics_step++]); return; }
             PlayerProfile saved;
             GraphicsSettings expected{GraphicsMode::Custom,95,30};
             expected.custom.fxaa=false;
             expected.custom.volume=false;
             expected.show_fps=expected.developer=true;
+            expected.air_motes=false;
             if(!load_player_profile(profile,saved) || saved.graphics!=expected)
                 throw std::runtime_error("Custom graphics or performance HUD lost on disk");
             if(graphics_step++==int(std::size(edits))) { save("graphics-custom.bmp"); return; }

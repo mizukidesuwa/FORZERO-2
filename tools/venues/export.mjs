@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { MAP_VENUE_SPECS, MAP_VENUE_RULES, VENUE_CATEGORY_META, venuePeriod,
-  nearbyVenue } from '../../../FORZERO-6/src/data/map-venues.js';
-import { schoolDay } from '../../../FORZERO-6/src/data/whut-day.js';
-import { outing } from '../../../FORZERO-6/src/data/whut-events.js';
-import { arcade, arcadePose } from '../../../FORZERO-6/src/data/whut-arcade.js';
+  nearbyVenue } from '../map-kit/src/data/map-venues.js';
+import { schoolDay } from '../map-kit/src/data/whut-day.js';
+import { outing } from '../map-kit/src/data/whut-events.js';
+import { arcade, arcadePose } from '../map-kit/src/data/whut-arcade.js';
 
 const check = process.argv[2] === '--check';
 assert.equal(process.argv.length, check ? 3 : 2);
@@ -65,7 +65,7 @@ data.push('constexpr std::span<const Venue> maps[] = {', ...maps, '};');
 await output('venues_data.inc', data);
 
 // Read only the authored numeric keyframes. All easing, contact tests and IK run natively.
-const js = await readFile(new URL('../../../FORZERO-6/src/data/whut-arcade.js', import.meta.url), 'utf8');
+const js = await readFile(new URL('../map-kit/src/data/whut-arcade.js', import.meta.url), 'utf8');
 const raw = js.match(/const takes=(\[[\s\S]*?\]);/)[1];
 const tracks = JSON.parse(raw.replace(/,\s*]/g,']'));
 const beats = [banner, 'constexpr Pad pads[] = {'];
@@ -89,11 +89,11 @@ await output('../tools/arcade_reference.inc', ref);
 await exportScene(check);
 console.log(count, 'venues,', items, 'items, 2 cabinet performances', check ? 'verified' : 'exported');
 
-import { Shape } from '../../../FORZERO-6/src/core/shape.js';
-import { emitDilaCorner } from '../../../FORZERO-6/src/world/assets/whut-arcade.js';
-import { standingRider } from '../../../FORZERO-6/src/ride/models.js';
-import everyday from '../../../FORZERO-6/src/data/everyday-rider.cjs';
-import { trailRiderLimbs } from '../../../FORZERO-6/src/data/rider-skin-trail.js';
+import { Shape } from '../map-kit/src/core/shape.js';
+import { emitDilaCorner } from '../map-kit/src/world/assets/whut-arcade.js';
+import { standingRider } from '../map-kit/src/ride/models.js';
+import everyday from '../map-kit/src/data/everyday-rider.cjs';
+import { trailRiderLimbs } from '../map-kit/src/data/rider-skin-trail.js';
 import { mkdir } from 'node:fs/promises';
 
 async function exportScene(check) {

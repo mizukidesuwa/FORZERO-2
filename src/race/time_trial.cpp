@@ -1,17 +1,9 @@
 #include "race/time_trial.hpp"
-#include "race/tuning_io.hpp"
-#include "sim/bike_assembly.hpp"
-
-#include "core/json.hpp"
+#include "race/route_store.hpp"
+#include "sim/bike_build.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
-#include <fstream>
-#include <iomanip>
-#include <sstream>
-
-namespace fs = std::filesystem;
 
 namespace forzero {
 
@@ -72,20 +64,6 @@ Vec3 sub3(const Vec3& a, const Vec3& b) {
 
 Vec3 lerp3(const Vec3& a, const Vec3& b, double t) {
     return {mix(a.x, b.x, t), mix(a.y, b.y, t), mix(a.z, b.z, t)};
-}
-
-std::string json_escape(const std::string& s) {
-    std::string out;
-    out.reserve(s.size() + 2);
-    for (char c : s) {
-        if (c == '\\') out += "\\\\";
-        else if (c == '"') out += "\\\"";
-        else if (c == '\n') out += "\\n";
-        else if (c == '\r') out += "\\r";
-        else if (c == '\t') out += "\\t";
-        else out += c;
-    }
-    return out;
 }
 
 double round_q(double x, double factor) {
@@ -188,18 +166,7 @@ bool valid_split_times(const std::vector<double>& splits, double duration) {
 }
 
 bool RunRecord::can_replay(const CustomRoute& route, VehicleId active) const {
-    if (route_id!=route.id || campus!=route.campus || vehicle!=active ||
-        map_revision.empty() || map_revision!=route.map_revision ||
-        samples.size()<2 || samples.size()>max_samples || !(time_ms>0) ||
-        splits_ms.size()!=route.gates.size() || !valid_split_times(splits_ms,time_ms) ||
-        samples.front().t_ms!=0 || std::abs(samples.back().t_ms-time_ms)>.001) return false;
-    double previous=-1;
-    for (const auto& s : samples) {
-        if (!(s.t_ms>previous) || std::abs(s.x)>1e6 || std::abs(s.z)>1e6 || std::abs(s.y_rel)>1e4)
-            return false;
-        previous=s.t_ms;
-    }
-    return true;
+    return RouteStore::can_replay_record(*this, route, active);
 }
 
 std::optional<GhostPose> sample_ghost_at(
@@ -353,174 +320,23 @@ CustomRoute make_starter_route(MapWorldQuery& world, const SimParams& params) {
 }
 
 bool save_route_json(const CustomRoute& route, const std::string& path) {
-    std::error_code ec;
-    fs::create_directories(fs::path(path).parent_path(), ec);
-    std::ofstream ofs(path, std::ios::trunc);
-    if (!ofs) return false;
-    ofs << std::fixed << std::setprecision(6);
-    ofs << "{\n"
-        << "  \"schema\": \"forzero-route-v1\",\n"
-        << "  \"id\": \"" << json_escape(route.id) << "\",\n"
-        << "  \"name\": \"" << json_escape(route.name) << "\",\n"
-        << "  \"campus\": \"" << json_escape(route.campus) << "\",\n"
-        << "  \"mapRevision\": \"" << json_escape(route.map_revision) << "\",\n"
-        << "  \"startPos\": [" << route.start_pos.x << ", " << route.start_pos.y << ", " << route.start_pos.z << "],\n"
-        << "  \"startHeading\": " << route.start_heading << ",\n"
-        << "  \"startsBeforeGate\": " << (route.starts_before_gate ? "true" : "false") << ",\n"
-        << "  \"length\": " << route.length_m << ",\n"
-        << "  \"routeCode\": \"" << json_escape(route.route_code) << "\",\n"
-        << "  \"waypoints\": [";
-    for (std::size_t i = 0; i < route.waypoints.size(); ++i)
-        ofs << (i ? "," : "") << "\"" << json_escape(route.waypoints[i]) << "\"";
-    ofs << "],\n  \"gateNames\": [";
-    for (std::size_t i=0; i<route.gate_names.size(); ++i)
-        ofs << (i ? "," : "") << "\"" << json_escape(route.gate_names[i]) << "\"";
-    ofs << "],\n  \"preview\": [";
-    for (std::size_t i = 0; i < route.preview.size(); ++i)
-        ofs << (i ? "," : "") << "[" << route.preview[i].x << "," << route.preview[i].z << "]";
-    ofs << "],\n  \"gates\": [\n";
-    for (std::size_t i = 0; i < route.gates.size(); ++i) {
-        const auto& g = route.gates[i];
-        ofs << "    {\"pos\": [" << g.pos.x << ", " << g.pos.y << ", " << g.pos.z << "], "
-            << "\"forward\": [" << g.forward.x << ", " << g.forward.y << ", " << g.forward.z << "], "
-            << "\"side\": [" << g.side.x << ", " << g.side.y << ", " << g.side.z << "], "
-            << "\"halfWidth\": " << g.half_width << ", \"rise\": " << g.rise << "}"
-            << (i + 1 < route.gates.size() ? "," : "") << "\n";
-    }
-    ofs << "  ]\n}\n";
-    ofs.close();
-    return static_cast<bool>(ofs);
+    return RouteStore::save_route_file(route, path);
 }
 
 std::optional<CustomRoute> load_route_json(const std::string& path) {
-    if (!fs::exists(path)) return std::nullopt;
-    try {
-        const JsonValue root = parse_json_file(path);
-        CustomRoute r;
-        r.id = root.at("id").as_string();
-        r.name = root.at("name").as_string();
-        r.campus = root.at("campus").as_string();
-        r.map_revision = root.at("mapRevision").as_string();
-        const auto& sp = root.at("startPos").as_array();
-        r.start_pos = {sp.at(0).as_number(), sp.at(1).as_number(), sp.at(2).as_number()};
-        r.start_heading = root.at("startHeading").as_number();
-        r.starts_before_gate = root.bool_or("startsBeforeGate", false);
-        r.length_m = root.number_or("length", 0);
-        r.route_code = root.string_or("routeCode", "");
-        if (auto names = root.find("gateNames"))
-            for (const auto& name : names->as_array()) r.gate_names.push_back(name.as_string());
-        if (auto points = root.find("waypoints"))
-            for (const auto& id : points->as_array()) r.waypoints.push_back(id.as_string());
-        if (auto preview = root.find("preview"))
-            for (const auto& row : preview->as_array())
-                r.preview.push_back({row.as_array().at(0).as_number(), 0, row.as_array().at(1).as_number()});
-        for (const auto& gj : root.at("gates").as_array()) {
-            RouteGate g;
-            const auto& p = gj.at("pos").as_array();
-            const auto& f = gj.at("forward").as_array();
-            const auto& s = gj.at("side").as_array();
-            if (p.size() != 3 || f.size() != 3 || s.size() != 3) return std::nullopt;
-            g.pos = {p[0].as_number(), p[1].as_number(), p[2].as_number()};
-            g.forward = {f[0].as_number(), f[1].as_number(), f[2].as_number()};
-            g.side = {s[0].as_number(), s[1].as_number(), s[2].as_number()};
-            g.half_width = gj.number_or("halfWidth", 5.5);
-            g.rise = gj.number_or("rise", 0.0);
-            r.gates.push_back(g);
-        }
-        if (r.gates.size() < 2) return std::nullopt;
-        return r;
-    } catch (...) {
-        return std::nullopt;
-    }
+    return RouteStore::load_route_file(path);
 }
 
 bool save_record_json(const RunRecord& rec, const std::string& path) {
-    std::error_code ec;
-    fs::create_directories(fs::path(path).parent_path(), ec);
-    std::ofstream ofs(path, std::ios::trunc);
-    if (!ofs) return false;
-    ofs << std::fixed << std::setprecision(4);
-    ofs << "{\n"
-        << "  \"schema\": \"forzero-record-v1\",\n"
-        << "  \"routeId\": \"" << json_escape(rec.route_id) << "\",\n"
-        << "  \"campus\": \"" << json_escape(rec.campus) << "\",\n"
-        << "  \"mapRevision\": \"" << json_escape(rec.map_revision) << "\",\n"
-        << "  \"budgetClass\": \"" << json_escape(rec.budget_class) << "\",\n"
-        << "  \"weather\": \"" << json_escape(rec.weather) << "\",\n"
-        << "  \"vehicle\": \"" << vehicle_id_name(rec.vehicle) << "\",\n"
-        << "  \"tuning\": " << to_json_string(write_tuning(rec.tuning)) << ",\n"
-        << "  \"parts\": {\"tyres\":\"" << json_escape(rec.parts.tyres)
-        << "\",\"gears\":\"" << json_escape(rec.parts.gears)
-        << "\",\"brakes\":\"" << json_escape(rec.parts.brakes)
-        << "\",\"frame\":\"" << json_escape(rec.parts.frame)
-        << "\",\"sprint\":\"" << json_escape(rec.parts.sprint) << "\"},\n"
-        << "  \"timeMs\": " << rec.time_ms << ",\n"
-        << "  \"splitsMs\": [";
-    for (std::size_t i = 0; i < rec.splits_ms.size(); ++i) {
-        ofs << rec.splits_ms[i] << (i + 1 < rec.splits_ms.size() ? "," : "");
-    }
-    ofs << "],\n  \"samples\": [\n";
-    for (std::size_t i = 0; i < rec.samples.size(); ++i) {
-        const auto& s = rec.samples[i];
-        ofs << "    [" << s.t_ms << "," << s.x << "," << s.y_rel << "," << s.z << ","
-            << s.heading << "," << s.speed << "," << s.travel << "," << s.steering
-            << "," << s.motion.lean << "," << s.motion.pitch << "," << s.motion.stand << "," << s.motion.tuck
-            << "," << s.motion.pedal << "," << s.motion.front << "," << s.motion.rear << "," << s.motion.foot << "]"
-            << (i + 1 < rec.samples.size() ? "," : "") << "\n";
-    }
-    ofs << "  ]\n}\n";
-    ofs.close();
-    return static_cast<bool>(ofs);
+    return RouteStore::save_record_file(rec, path);
 }
 
 std::optional<RunRecord> load_record_json(const std::string& path) {
-    if (!fs::exists(path)) return std::nullopt;
-    try {
-        const JsonValue root = parse_json_file(path);
-        RunRecord rec;
-        rec.route_id = root.at("routeId").as_string();
-        rec.campus = root.at("campus").as_string();
-        rec.map_revision = root.string_or("mapRevision", "");
-        rec.budget_class = root.at("budgetClass").as_string();
-        rec.weather = root.at("weather").as_string();
-        rec.vehicle = parse_vehicle_id(root.string_or("vehicle", "bike"));
-        rec.tuning=read_tuning(root,rec.vehicle);
-        if(const auto* t=root.find("tuning");t && t->is_object() && t->has("assembly") && !rec.tuning.assembly) return std::nullopt;
-        const auto& pj = root.at("parts");
-        rec.parts.tyres = pj.at("tyres").as_string();
-        rec.parts.gears = pj.at("gears").as_string();
-        rec.parts.brakes = pj.at("brakes").as_string();
-        rec.parts.frame = pj.at("frame").as_string();
-        rec.parts.sprint = pj.at("sprint").as_string();
-        if(rec.tuning.assembly) {
-            if(!resolve_assembly(*rec.tuning.assembly).rideable) return std::nullopt;
-            rec.parts=project_assembly(rec.tuning);
-        }
-        rec.time_ms = root.at("timeMs").as_number();
-        for (const auto& sv : root.at("splitsMs").as_array()) {
-            rec.splits_ms.push_back(sv.as_number());
-        }
-        for (const auto& row : root.at("samples").as_array()) {
-            const auto& arr = row.as_array();
-            if (arr.size() < 8) continue;
-            rec.samples.push_back({
-                arr[0].as_number(), arr[1].as_number(), arr[2].as_number(), arr[3].as_number(),
-                arr[4].as_number(), arr[5].as_number(), arr[6].as_number(), arr[7].as_number(),
-            });
-            // Older personal bests have only position and steering.
-            if (arr.size()>=16) rec.samples.back().motion={
-                arr[8].as_number(),arr[9].as_number(),arr[10].as_number(),arr[11].as_number(),
-                arr[12].as_number(),arr[13].as_number(),arr[14].as_number(),arr[15].as_number()};
-        }
-        if (rec.time_ms <= 0.0 || rec.samples.size() < 2) return std::nullopt;
-        return rec;
-    } catch (...) {
-        return std::nullopt;
-    }
+    return RouteStore::load_record_file(path);
 }
 
 std::string TimeTrialSession::route_path_for(const CustomRoute& route) const {
-    return (fs::path(save_root_) / "routes" / (route.campus + "_" + route.id + ".json")).string();
+    return RouteStore(save_root_).route_path(route);
 }
 
 std::string TimeTrialSession::record_path_for(
@@ -530,13 +346,7 @@ std::string TimeTrialSession::record_path_for(
 
 std::string TimeTrialSession::record_path_for(
     const CustomRoute& route, BudgetClass budget_cls, const std::string& weather, VehicleId vehicle) const {
-    const std::string vtag = (vehicle == VehicleId::Trail) ? "_trail_" : "_";
-    const std::string fname =
-        route.campus + "_" + route.id + (route.official ? "" :
-            std::string(route.reversed ? "_rev" : "") + (route.laps > 1 ? "_" + std::to_string(route.laps) + "lap" : "")) +
-            vtag + budget_class_name(budget_cls) + "_" + weather +
-            (traffic_density_ ? "_traffic"+std::to_string(traffic_density_) : "") + ".json";
-    return (fs::path(save_root_) / "records" / fname).string();
+    return RouteStore(save_root_).record_path(route, budget_cls, weather, vehicle, traffic_density_);
 }
 
 void TimeTrialSession::enter_free_ride() {
@@ -586,51 +396,12 @@ bool TimeTrialSession::finish_workshop_and_race(
     int countdown_ticks) {
     if (phase_ != TrialPhase::Workshop || workshop_gates_.size() < 2) return false;
     const std::string campus = ws_campus_.empty() ? world.campus() : ws_campus_;
-    const fs::path routes_dir = fs::path(save_root_) / "routes";
-    const std::string prefix = campus + "_custom-";
-    int next_num = 1;
-    std::error_code ec;
-    if (fs::exists(routes_dir, ec)) {
-        for (const auto& entry : fs::directory_iterator(routes_dir, ec)) {
-            if (!entry.is_regular_file()) continue;
-            const std::string fname = entry.path().filename().string();
-            if (fname.rfind(prefix, 0) == 0 && fname.size() > prefix.size() + 5 &&
-                fname.substr(fname.size() - 5) == ".json") {
-                const std::string num_str = fname.substr(prefix.size(), fname.size() - prefix.size() - 5);
-                try {
-                    const int val = std::stoi(num_str);
-                    if (val >= next_num) next_num = val + 1;
-                } catch (...) {
-                }
-            }
-        }
-    }
-
-    // A deleted manual course can still have records. Never assign its PB to a
-    // newly drawn course just because the saved route was the last in the list.
-    const fs::path records_dir = fs::path(save_root_) / "records";
-    if (fs::exists(records_dir, ec)) {
-        for (const auto& entry : fs::directory_iterator(records_dir, ec)) {
-            const auto file = entry.path().filename().string();
-            if (file.rfind(prefix,0)!=0 || entry.path().extension()!=".json") continue;
-            const auto end=file.find('_',prefix.size());
-            if (end==std::string::npos || end-prefix.size()>9) continue;
-            try {
-                next_num=std::max(next_num,std::stoi(file.substr(prefix.size(),end-prefix.size()))+1);
-            } catch (const std::exception&) {}
-        }
-    }
-    CustomRoute r;
-    r.id = "custom-" + std::to_string(next_num);
-    r.name = "实骑路线 " + std::to_string(next_num);
-    r.campus = campus;
-    r.map_revision = ws_revision_.empty() ? world.map_revision() : ws_revision_;
-    r.start_pos = ws_start_pos_;
-    r.start_heading = ws_start_heading_;
-    r.gates = workshop_gates_;
-    if (!save_route_json(r, route_path_for(r))) return false;
+    const std::string revision = ws_revision_.empty() ? world.map_revision() : ws_revision_;
+    auto created = RouteStore(save_root_).create_manual_route(
+        campus, revision, ws_start_pos_, ws_start_heading_, workshop_gates_);
+    if (!created) return false;
     workshop_gates_.clear();
-    start_route(r, budget_cls, weather, parts, countdown_ticks);
+    start_route(*created, budget_cls, weather, parts, countdown_ticks);
     return true;
 }
 
@@ -646,7 +417,10 @@ void TimeTrialSession::start_route(
     active_budget_ = budget_cls;
     active_weather_ = weather;
     active_parts_ = parts;
-    set_best((team_ || isolated_) ? std::nullopt : load_record_json(record_path_for(route_, active_budget_, active_weather_)));
+    set_best((team_ || isolated_)
+                 ? std::nullopt
+                 : RouteStore(save_root_).load_best(route_, active_budget_, active_weather_, active_vehicle_,
+                                                    traffic_density_));
     begin_attempt(countdown_ticks);
 }
 
@@ -660,7 +434,10 @@ void TimeTrialSession::retry(
     if (budget_cls != active_budget_ || weather != active_weather_) {
         active_budget_ = budget_cls;
         active_weather_ = weather;
-        set_best((team_ || isolated_) ? std::nullopt : load_record_json(record_path_for(route_, active_budget_, active_weather_)));
+        set_best((team_ || isolated_)
+                     ? std::nullopt
+                     : RouteStore(save_root_).load_best(route_, active_budget_, active_weather_, active_vehicle_,
+                                                        traffic_density_));
     }
     begin_attempt(countdown_ticks);
 }
@@ -784,7 +561,8 @@ TrialStepEvent TimeTrialSession::step(
                 }
                 if (!team_ && !isolated_ && (!pb_record_.has_value() || hit_ms < pb_record_->time_ms)) {
                     last_new_pb_ = true;
-                    save_record_json(run, record_path_for(route_, active_budget_, active_weather_));
+                    RouteStore(save_root_).save_best(route_, run, active_budget_, active_weather_, active_vehicle_,
+                                                     traffic_density_);
                     set_best(std::move(run));
                 }
                 ev.finished = true;
@@ -826,16 +604,7 @@ std::optional<double> TimeTrialSession::ghost_gap_meters(const Rider& rider, Map
 }
 
 void TimeTrialSession::refresh_best(RouteLibraryEntry& entry, BudgetClass budget, const std::string& weather) const {
-    entry.pb_ms.reset();
-    entry.best_parts.reset();
-    entry.best_tuning.reset();
-    entry.pb_build_summary.clear();
-    if (const auto rec = load_record_json(record_path_for(entry.route,budget,weather))) {
-        entry.pb_ms = rec->time_ms;
-        const auto cost = build_cost(active_vehicle_, rec->parts, budget,rec->tuning);
-        if (cost.valid && rec->vehicle == active_vehicle_) { entry.best_parts = rec->parts; entry.best_tuning=rec->tuning; }
-        entry.pb_build_summary = "Y"+std::to_string(cost.total_price);
-    }
+    RouteStore(save_root_).refresh_best(entry, budget, weather, active_vehicle_, traffic_density_);
 }
 
 std::vector<RouteLibraryEntry> TimeTrialSession::list_routes_for_map(
@@ -843,51 +612,11 @@ std::vector<RouteLibraryEntry> TimeTrialSession::list_routes_for_map(
     const SimParams& params,
     BudgetClass budget_cls,
     const std::string& weather) const {
-    std::vector<RouteLibraryEntry> out;
-    const CustomRoute starter = make_starter_route(world, params);
-    RouteLibraryEntry starter_entry;
-    starter_entry.route = starter;
-    starter_entry.builtin = true;
-    refresh_best(starter_entry, budget_cls, weather);
-    out.push_back(std::move(starter_entry));
-
-    std::vector<RouteLibraryEntry> customs;
-    const fs::path routes_dir = fs::path(save_root_) / "routes";
-    const std::string prefix = world.campus() + "_";
-    std::error_code ec;
-    if (fs::exists(routes_dir, ec)) {
-        for (const auto& entry : fs::directory_iterator(routes_dir, ec)) {
-            if (!entry.is_regular_file()) continue;
-            const std::string fname = entry.path().filename().string();
-            if (fname.rfind(prefix, 0) != 0 || entry.path().extension() != ".json") continue;
-            if (auto loaded = load_route_json(entry.path().string())) {
-                if (loaded->campus != world.campus() || loaded->id == starter.id) continue;
-                if (loaded->map_revision != world.map_revision() || fname != prefix + loaded->id + ".json") continue;
-                for (auto& gate : loaded->gates) gate.sample_cross_slope(world);
-                RouteLibraryEntry item;
-                item.route = std::move(*loaded);
-                refresh_best(item, budget_cls, weather);
-                item.builtin = false;
-                customs.push_back(std::move(item));
-            }
-        }
-    }
-    std::sort(customs.begin(), customs.end(), [](const RouteLibraryEntry& a, const RouteLibraryEntry& b) {
-        return a.route.id < b.route.id;
-    });
-    for (auto& c : customs) out.push_back(std::move(c));
-    return out;
+    return RouteStore(save_root_).list_routes(world, params, budget_cls, weather, active_vehicle_, traffic_density_);
 }
 
 bool TimeTrialSession::delete_custom_route(const std::string& campus, const std::string& route_id) {
-    if (route_id == "dam-sprint" || route_id == "ucl-quad-dash" || route_id == "wenshan-sprint") {
-        return false;
-    }
-    if (route_id.empty()) return false;
-    const fs::path rpath = fs::path(save_root_) / "routes" / (campus + "_" + route_id + ".json");
-    std::error_code ec;
-    if (!fs::exists(rpath, ec)) return false;
-    return fs::remove(rpath, ec);
+    return RouteStore(save_root_).delete_route(campus, route_id);
 }
 
 } // namespace forzero

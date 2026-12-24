@@ -23,8 +23,10 @@ float hash(vec2 p) {
 
 void main() {
     float radial = length(vUv);
-    float outerFade = 1.0 - smoothstep(0.86, 1.24, radial);
+    float edgeWave = 0.5 + 0.5 * sin(vWorld.x * 2.3 + vWorld.z * 1.7) * cos(vWorld.x * 1.1 - vWorld.z * 2.9);
+    float outerFade = 1.0 - smoothstep(0.74, 1.08, radial);
     if (outerFade <= 0.002) discard;
+    float coreRadial = radial + 0.12 * (edgeWave - 0.5);
 
     vec3 n = normalize(vNormal);
     vec3 viewDir = normalize(uEye.xyz - vWorld);
@@ -45,13 +47,13 @@ void main() {
     float NdotV = max(dot(n, viewDir), 0.0);
     float fresnel = 0.14 + 0.48 * pow(1.0 - NdotV, 3.2);
     vec3 skyRefl = mix(uFillLow.rgb * 0.92, uFillHigh.rgb * 1.15, smoothstep(0.10, 0.85, 1.0 - NdotV));
-    vec3 puddleTint = pow(max(vColor, vec3(0.0)), vec3(2.2)) * 0.42;
-    vec3 surface = mix(puddleTint, skyRefl, fresnel) + vec3(0.06, 0.075, 0.085) * max(ringSignal, 0.0);
-
-    float dampRim = smoothstep(0.76, 0.98, radial) * outerFade;
+    float dampRim = smoothstep(0.44, 0.74, radial);
     vec3 dampColor = vec3(0.025, 0.029, 0.032);
-    float waterCore = 1.0 - smoothstep(0.80, 1.02, radial);
-    vec3 finalRgb = mix(dampColor, surface, waterCore);
+    vec3 dampSurface = mix(dampColor, skyRefl * (0.50 + 0.25 * edgeWave), fresnel * 0.55);
+    float waterCore = 1.0 - smoothstep(0.48, 0.78, coreRadial);
+    vec3 puddleTint = pow(max(vColor, vec3(0.0)), vec3(2.2)) * mix(0.28, 0.42, waterCore);
+    vec3 surface = mix(puddleTint, skyRefl, fresnel) + vec3(0.06, 0.075, 0.085) * max(ringSignal, 0.0);
+    vec3 finalRgb = mix(dampSurface, surface, waterCore);
 
     float dXZ = length(vWorld.xz - uEye.xz) + abs(vWorld.y - uEye.y) * 0.20;
     float haze = clamp(1.0 - exp(-max(0.0, dXZ - 22.0) * uFillLow.w), 0.0, 0.95);
@@ -59,6 +61,6 @@ void main() {
     vec3 fogCol = mix(uFogColor.rgb, uSunScatter.rgb, sunAlign * 0.48);
     finalRgb = mix(finalRgb, fogCol, haze);
 
-    float alpha = clamp(waterCore * (0.17 + fresnel * 0.24) + dampRim * 0.22, 0.0, 0.36) * outerFade * (1.0 - haze * 0.65);
+    float alpha = clamp(waterCore * (0.14 + fresnel * 0.22) + dampRim * 0.16, 0.0, 0.32) * outerFade * (1.0 - haze * 0.65);
     outColor = vec4(finalRgb, alpha * smoothstep(.10,.76,uFillHigh.w));
 }

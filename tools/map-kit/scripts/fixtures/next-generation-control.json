@@ -1,0 +1,112 @@
+{
+  "source": "87d71de",
+  "version": "4.1.0",
+  "maps": {
+    "szu": {
+      "triangles": 444293,
+      "cells": 567,
+      "vertexBytes": 35751716,
+      "fixtures": "132bd2073d6d570b8c4d109b42a59f6d029aba15e148dc69ab8c2c2d32fd6e1f"
+    },
+    "ucl": {
+      "triangles": 319446,
+      "cells": 563,
+      "vertexBytes": 27152620,
+      "fixtures": "f0741a0a0359465398f6af1a14e4edac572c24bbc13a40ddcbc25df146de163d"
+    },
+    "shunde": {
+      "triangles": 116404,
+      "cells": 350,
+      "vertexBytes": 9829996,
+      "fixtures": "20c3df0decd4cd8344c0f559e50e889a3474eee82e6d8fc6491c833bc55b32fc"
+    },
+    "shunde2": {
+      "triangles": 287271,
+      "cells": 1499,
+      "vertexBytes": 26024548,
+      "fixtures": "ee17387b96cdf9eb362cb8919fe5afb6ead12f53597d71130bffda57d13587b4"
+    }
+  },
+  "device": {
+    "os": "Windows 11 26300",
+    "cpu": "AMD Ryzen 9 9955HX",
+    "driver": "32.0.15.9649",
+    "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Ti Laptop GPU (0x00002F18) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "browser": "Chrome/158.0.8127.108"
+  },
+  "bundleSha256": "f4f64df7d9b40e00ff82c26bfbc97e41af88c658b6398737e751436efadf3427",
+  "runs": [
+    {
+      "settings": "day, sharp, FXAA, third person",
+      "riders": 1,
+      "viewport": [1280,720],
+      "canvas": [1534,648],
+      "course": "shunde2-lake",
+      "frameCount": 360,
+      "scenario": {
+        "start": 1395,
+        "metersPerFrame": 0.23,
+        "speed": 13.8
+      },
+      "samples": {
+        "meanMs": [3.334,3.334,3.333,3.343,3.334,3.333],
+        "fps": [299.975,299.975,300,299.128,299.975,300],
+        "p95": [3.4,3.4,3.4,3.4,3.4,3.4],
+        "p99": [3.5,3.5,3.5,3.5,3.5,3.5],
+        "low1Fps": [283.688,285.714,285.714,233.918,283.688,285.714],
+        "callbackMs": [1.018,0.888,0.969,0.896,0.842,0.807],
+        "gpuMs": [2.267,1.363,2.486,2.135,1.381,2.401],
+        "gpuSamples": [358,359,359,359,359,359],
+        "travelMs": [583.9,568.7,566.1,567.8,567.5,571.9],
+        "triangles": [177830.197,177830.197,177830.197,177830.197,177830.197,177830.197],
+        "draws": [107.147,107.147,107.147,107.147,107.147,107.147]
+      }
+    },
+    {
+      "settings": "rain, sharp, FXAA, third person",
+      "riders": 4,
+      "viewport": [1280,720],
+      "canvas": [1534,648],
+      "course": "shunde2-lake",
+      "frameCount": 360,
+      "scenario": {
+        "start": 1395,
+        "metersPerFrame": 0.23,
+        "speed": 13.8
+      },
+      "samples": {
+        "meanMs": [3.334,3.334,3.334,3.334,3.333,3.334],
+        "fps": [299.975,299.975,299.975,299.975,300,299.975],
+        "p95": [3.4,3.4,3.4,3.4,3.4,3.4],
+        "p99": [3.5,3.5,3.5,3.5,3.5,3.5],
+        "low1Fps": [285.714,285.714,285.714,277.778,285.714,285.714],
+        "callbackMs": [1.409,1.351,1.423,1.165,1.309,1.323],
+        "gpuMs": [1.827,1.866,1.449,1.952,1.826,1.619],
+        "gpuSamples": [359,359,359,359,359,359],
+        "travelMs": [738.7,713.4,698,742.2,654.3,640.1],
+        "triangles": [208034.267,208034.267,208034.267,208034.267,208034.267,208034.267],
+        "draws": [145.225,145.225,145.225,145.225,145.225,145.225]
+      }
+    }
+  ],
+  "input": {
+    "course": "shunde2-lake",
+    "canvas": [920,389],
+    "weather": "rain",
+    "resolution": "fast",
+    "graphicsQuality": "standard",
+    "aa": "fxaa",
+    "samples": 360,
+    "inputs": 8,
+    "p95Ms": 3.5,
+    "p99Ms": 3.5,
+    "inputResponseP95Ms": 8.5,
+    "firstFrameP95Ms": 9.300000000745058
+  },
+  "memory": {
+    "cycles": 2,
+    "peakWorkingSet": 1488994304,
+    "peakSwitch": 299456888,
+    "peakSteady": 316804127
+  }
+}

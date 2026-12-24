@@ -44,6 +44,8 @@ struct PeerRide {
 std::optional<RunRecord> rival_benchmark(const CustomRoute& route, VehicleId vehicle);
 std::optional<double> workshop_gold_ms(const CustomRoute&, MapWorldQuery&, VehicleId);
 
+std::optional<RunRecord> package_benchmark(const CustomRoute&, MapWorldQuery&, VehicleId);
+
 class RivalRace {
 public:
     // Difficulty 0 standard, 1 strong, 2 elite, 3 personal. Zero opponents clears the race.
@@ -61,6 +63,7 @@ public:
                  const std::function<bool(double, double)>& may_ride);
 
 private:
+    friend std::optional<RunRecord> package_benchmark(const CustomRoute&, MapWorldQuery&, VehicleId);
     friend std::optional<double> workshop_gold_ms(const CustomRoute&, MapWorldQuery&, VehicleId);
     struct Actor {
         std::vector<GhostSample> samples;

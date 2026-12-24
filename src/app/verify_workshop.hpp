@@ -107,7 +107,8 @@ struct WorkshopCheck : RideUiCheck {
                           parts != BikeParts{} && garage.library->bike[0].name == sample.build &&
                           garage.library->bike[0].parts == parts,
                       "restored profile and record");
-                check(cursor==1, "last selected course restored");
+                check(cursor==1, "last selected course restored, cursor=" + std::to_string(cursor) +
+                      " selected=" + prep.selected_id + " expected=" + entries.at(1).route.id);
                 tap(A::RoutePick, 1);
                 step = 49;
             } else

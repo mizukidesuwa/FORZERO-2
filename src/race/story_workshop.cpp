@@ -410,10 +410,11 @@ std::string StoryWorkshop::choose(const std::string& id) {
             }
             save();
         }
-    } catch (...) {
+    } catch (const std::exception& e) {
         state_=J{};
         task_.clear();
-        notice_=screen_==Library?"剧情文件或引用的地图无效。":"无法读取进度，已保留原文件。";
+        notice_=screen_==Library?(std::string_view(e.what()).starts_with("请先安装地图")?e.what():
+            "剧情文件或引用的地图无效。"):"无法读取进度，已保留原文件。";
         screen_=Library;
     }
     return "";

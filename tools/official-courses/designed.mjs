@@ -1,9 +1,9 @@
 // @ts-check
 import assert from 'node:assert/strict';
-import { courseIsLoop } from '../../../FORZERO-6/src/race/course-rules.js';
-import { buildCustomNetworkRoute } from '../../../FORZERO-6/src/world/route-builder.js';
-import { resolveRouteRef } from '../../../FORZERO-6/src/world/route-resolver.js';
-import { makeNetworkCourse, networkForCampus } from '../../../FORZERO-6/src/world/seed-courses.js';
+import { courseIsLoop } from '../map-kit/src/race/course-rules.js';
+import { buildCustomNetworkRoute } from '../map-kit/src/world/route-builder.js';
+import { resolveRouteRef } from '../map-kit/src/world/route-resolver.js';
+import { makeNetworkCourse, networkForCampus } from '../map-kit/src/world/seed-courses.js';
 
 // Author by junctions. The existing workshop selects road edges, rounds bends,
 // places the approach and timing lines, and emits a shareable R1 route.

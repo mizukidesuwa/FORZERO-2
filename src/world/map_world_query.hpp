@@ -56,13 +56,32 @@ public:
     bool is_camera_blocked(double x, double z, double margin, double y) const override;
     bool is_tree_blocked(double x, double z, double margin) const override;
     bool hits_trunk(const Vec3& from, const Vec3& to, double fx, double fz,
-                    double rear, double front) const override;
+                    double rear, double front,
+                    const TrunkEnvelope* env = nullptr) const override;
+    std::optional<Vec2> obstacle_normal(
+        const Vec3& from, const Vec3& to, double fx, double fz,
+        double rear, double front, bool use_deck, bool flying,
+        const TrunkEnvelope* env = nullptr) const override;
+    struct TreeCircle {
+        double x = 0.0;
+        double z = 0.0;
+        double r = 0.31;
+    };
+    // Test helper / inspection hook for tilted/tapered trunk cross-section.
+    std::optional<TreeCircle> tree_circle_at(double x, double z, double h, double search_r = 0.5) const;
     const std::vector<PuddleSite>& puddles() const { return puddles_; }
     std::size_t add_obstacle_footprint(double x, double z, double width, double depth, double yaw, double top_y);
     void clear_dynamic_obstacles();
 
     std::size_t file_bytes() const { return file_bytes_; }
     std::uint32_t crc32() const { return crc32_; }
+    bool preview() const { return preview_; }
+    const std::string& preview_name() const { return preview_name_; }
+    double preview_rotation() const { return preview_rotation_; }
+    bool matches_bounds(const float* b) const {
+        return b[0]==float(min_x_) && b[1]==float(max_x_) && b[2]==float(min_z_) && b[3]==float(max_z_);
+    }
+    std::optional<MapSpawnPoint> preview_recovery(Vec3 from);
     bool binary() const { return binary_; }
 
     bool rival_paved(double x, double z, double margin) const { return is_paved(x,z,-margin); }
@@ -165,6 +184,15 @@ private:
         double x = 0.0;
         double z = 0.0;
         double r = 0.31;
+        double lean_x = 0.0;
+        double lean_z = 0.0;
+        double r_top = 0.31;
+        double top_y = 1.5;
+
+        TreeCircle circle_at(double h) const {
+            const double t = top_y > 1e-6 ? clamp(h / top_y, 0.0, 1.0) : 0.0;
+            return {x + lean_x * t, z + lean_z * t, r + (r_top - r) * t};
+        }
     };
 
     struct UnderpassTunnel {
@@ -201,6 +229,9 @@ private:
         }
     };
 
+    bool preview_ = false;
+    std::string preview_name_;
+    double preview_rotation_ = 0;
     std::string id_;
     std::string map_revision_;
     FlyoverClearance clearance_;

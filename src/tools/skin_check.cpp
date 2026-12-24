@@ -1,4 +1,5 @@
 #include "race/skin.hpp"
+#include "render/rider_pose_builder.hpp"
 #include "render/skin_mesh.hpp"
 #include "render/mesh_pack.hpp"
 #include "core/json.hpp"
@@ -73,6 +74,265 @@ void feedback_checks() {
     check(std::abs((b.m[13]-a.m[13])-(f.compression*.64+f.vibration*.4))<1e-7 &&
           mesh.vertices!=before,"impact heave and forearm flex");
 }
+
+void check_mesh_valid(const RiderLimbsMesh& mesh,const std::string& label) {
+    check(!mesh.vertices.empty() && mesh.vertices.size()%11==0,label+" vertices");
+    check(!mesh.indices.empty() && mesh.indices.size()%3==0,label+" indices");
+    const std::size_t vcount=mesh.vertices.size()/11;
+    for(auto f:mesh.vertices)check(std::isfinite(f),label+" finite");
+    for(auto idx:mesh.indices)check(idx<vcount,label+" index range");
+}
+
+void rider_pose_checks(const SkinPtr& skin) {
+    // 1. Unified 2-bone IK & default rider kinematics (bike + trail, no GPU/SDL3)
+    {
+        const Vec3 hip{-0.222,0.990,0.109}, ankle{-0.15,0.42,0.146};
+        const Vec3 knee=solve_leg_ik(hip,ankle);
+        const double upper_len=std::hypot(knee.x-hip.x,knee.y-hip.y);
+        const double lower_len=std::hypot(ankle.x-knee.x,ankle.y-knee.y);
+        check(std::abs(upper_len-kLegUpper)<1e-6 && std::abs(lower_len-kLegLower)<1e-6,"leg 2-bone IK lengths");
+
+        const Vec3 sh{0.04,1.30,0.16}, wr{0.42,1.05,0.28};
+        const Vec3 el=solve_arm_ik(sh,wr,1.0);
+        const double u_arm=std::hypot(el.x-sh.x,el.y-sh.y,el.z-sh.z);
+        const double l_arm=std::hypot(wr.x-el.x,wr.y-el.y,wr.z-el.z);
+        check(std::abs(u_arm-kArmUpper)<1e-6 && std::abs(l_arm-kArmLower)<1e-6,"arm 2-bone IK lengths");
+
+        RiderLimbsBuilder builder;
+        std::vector<float> prev_bike;
+        for(int i=0;i<6;++i) {
+            Rider r{};
+            r.vehicle=VehicleId::Bike;
+            r.pedal_phase=0.3*i; r.travel=0.5*i; r.tuck=0.12*i; r.stand=i==3?0.6:0.0;
+            r.speed=i==4?-0.35:6.0; r.foot_step=i==5?0.8:0.0; r.lean=0.05*i;
+            const Mat4 steer=mat4_multiply(mat4_placement({0.483,0.756,0.0},0.0,-0.253*(i*0.15-0.3)),
+                                           mat4_placement({-0.483,-0.756,0.0}));
+            const auto& m=builder.build(r,steer);
+            check_mesh_valid(m,"default bike limbs");
+            check(m.vertices!=prev_bike,"default bike motion");
+            prev_bike=m.vertices;
+
+            // Default limbs and custom skin share the exact same bicycle body_pose solver
+            RiderLimbsMesh skin_m;
+            build_skin_mesh(skin_m,*skin,r,steer,false,0.0);
+            for(std::size_t k=0;k<16;++k)
+                check(std::abs(m.body_pose.m[k]-skin_m.body_pose.m[k])<1e-6,"unified body_pose parity");
+        }
+
+        std::vector<float> prev_trail;
+        for(double turn:{-1.0,0.0,1.0}) {
+            for(double pitch:{-0.155,0.0,0.165}) {
+                const Mat4 steer=mat4_multiply(mat4_placement({0.48,0.67,0.0},0.0,-0.25*turn),
+                                               mat4_placement({-0.48,-0.67,0.0}));
+                const auto& m=builder.build_trail(steer,pitch);
+                check_mesh_valid(m,"default trail arms");
+                check(m.vertices.size()==476*11 && m.indices.size()==660,"trail arms exact topology");
+                check(m.vertices!=prev_trail,"trail arms motion");
+                prev_trail=m.vertices;
+            }
+        }
+    }
+
+    // 2. Trail suspension pose & draw list
+    RiderPackLayout layout{};
+    layout.has_trail_pack=true;
+    {
+        const Mat4 root=mat4_identity();
+        Mat4 ch0,sw0;
+        compute_trail_suspension(root,0.0,0.0,layout.trail,ch0,sw0);
+        for(std::size_t k=0;k<16;++k) {
+            check(ch0.m[k]==root.m[k] && sw0.m[k]==root.m[k],"zero suspension identity");
+        }
+        Mat4 ch1,sw1,ch_clamp,sw_clamp;
+        compute_trail_suspension(root,0.08,0.0,layout.trail,ch1,sw1);
+        check(ch1.m[1]!=0.0f && sw1.m[1]!=0.0f,"asymmetric suspension pitches chassis and swingarm");
+        compute_trail_suspension(root,0.5,-0.5,layout.trail,ch_clamp,sw_clamp);
+        Mat4 ch_lim,sw_lim;
+        compute_trail_suspension(root,kTrailSuspensionLimit,-kTrailSuspensionLimit,layout.trail,ch_lim,sw_lim);
+        for(std::size_t k=0;k<16;++k) {
+            check(std::abs(ch_clamp.m[k]-ch_lim.m[k])<1e-6 && std::abs(sw_clamp.m[k]-sw_lim.m[k])<1e-6,
+                  "suspension travel clamped");
+        }
+
+        Rider r{};
+        r.vehicle=VehicleId::Trail;
+        r.position={10.0,1.0,-5.0}; r.speed=12.0; r.travel=25.0; r.steering=0.3;
+        r.foot_step=0.75; // ceil(0.75 * 5) = 4 -> trail_rider_4
+        r.has_suspension=true;
+        r.suspension.front.travel=0.07;
+        r.suspension.rear.travel=0.02;
+
+        RiderPoseBuilder pose_builder;
+        RiderDrawList dl;
+        RiderSceneInput in{};
+        in.rider=&r;
+        in.brake_pitch=0.05;
+        pose_builder.build(in,layout,dl);
+        check(dl.player_is_trail && dl.opaque_draws.size()==8,"trail stock draw count");
+        check_mesh_valid(dl.player_limbs,"trail player limbs");
+        bool saw_foot4=false,saw_swing=false,saw_limbs=false;
+        for(const auto& item:dl.opaque_draws) {
+            if(item.part_name && std::string_view(item.part_name)=="trail_rider_4")saw_foot4=true;
+            if(item.part_name && std::string_view(item.part_name)=="trail_swing")saw_swing=true;
+            if(item.dynamic_slot==RiderDynamicSlot::PlayerLimbs)saw_limbs=true;
+        }
+        check(saw_foot4 && saw_swing && saw_limbs,"trail foot pose, swingarm and dynamic arms");
+        check(dl.player_chassis.m[13]!=dl.player_root.m[13] || dl.player_chassis.m[1]!=dl.player_root.m[1],
+              "trail chassis displaced by suspension");
+        check(std::isfinite(dl.front_lamp_world.x) && std::isfinite(dl.rear_lamp_world.x),"trail lamp anchors");
+
+        // With custom skin on trail: stock trail_rider_4 replaced by full skin mesh
+        in.player_skin=skin.get();
+        pose_builder.build(in,layout,dl);
+        check(dl.opaque_draws.size()==7 && int(dl.player_limbs.indices.size())==3*skin->triangles,
+              "trail custom skin replaces stock rider torso");
+    }
+
+    // 3. Street rider pose generation (mixed bike + trail, custom skin, paint, cap at 3, hide_player)
+    {
+        Rider player{};
+        player.vehicle=VehicleId::Bike;
+        player.position={0.0,0.0,0.0}; player.speed=8.0;
+
+        StreetActors street;
+        RoadRider p0{};
+        p0.vehicle=VehicleId::Bike; p0.position={4.0,0.0,2.0}; p0.speed=9.0; p0.travel=14.0; p0.steering=0.2;
+        p0.paint[0]=0.2f; p0.paint[1]=0.8f; p0.paint[2]=0.4f;
+        RoadRider p1{};
+        p1.vehicle=VehicleId::Trail; p1.position={8.0,0.0,-3.0}; p1.speed=15.0; p1.travel=40.0; p1.steering=-0.4;
+        p1.motion.front=0.06; p1.motion.rear=0.03; p1.motion.foot=0.4; // ceil(0.4*5)=2
+        p1.paint[0]=0.9f; p1.paint[1]=0.2f; p1.paint[2]=0.1f;
+        RoadRider p2{};
+        p2.vehicle=VehicleId::Bike; p2.position={-5.0,0.0,6.0}; p2.speed=7.0; p2.travel=9.0;
+        p2.skin=skin;
+        RoadRider p3{};
+        p3.vehicle=VehicleId::Bike; p3.position={12.0,0.0,1.0};
+        street.riders={p0,p1,p2,p3};
+
+        RiderPoseBuilder pose_builder;
+        RiderDrawList dl;
+        RiderSceneInput in{};
+        in.rider=&player;
+        in.street=&street;
+        pose_builder.build(in,layout,dl);
+        check(dl.street_count==RiderDrawList::kMaxStreetRiders,"street riders capped at 3");
+        for(std::size_t i=0;i<dl.street_count;++i) {
+            check_mesh_valid(dl.street_limbs[i],"street peer "+std::to_string(i));
+        }
+        check(int(dl.street_limbs[2].indices.size())==3*(skin->triangles+184),"street peer custom skin mesh");
+        bool saw_p0_paint=false,saw_p1_trail_rider=false,saw_p2_slot=false;
+        for(const auto& item:dl.opaque_draws) {
+            if(item.part_name && std::string_view(item.part_name)=="bike_frame" && item.has_paint &&
+               std::abs(item.paint_rgb[1]-0.8f)<1e-6f) saw_p0_paint=true;
+            if(item.part_name && std::string_view(item.part_name)=="trail_rider_2") saw_p1_trail_rider=true;
+            if(item.dynamic_slot==RiderDynamicSlot::StreetPeer2) saw_p2_slot=true;
+        }
+        check(saw_p0_paint && saw_p1_trail_rider && saw_p2_slot,"street peer paint, trail pose and dynamic slots");
+
+        // hide_player suppresses player draws but preserves street riders
+        const std::size_t total_with_player=dl.opaque_draws.size();
+        street.hide_player=true;
+        pose_builder.build(in,layout,dl);
+        check(dl.player_hidden && dl.opaque_draws.size()<total_with_player && dl.street_count==3,
+              "hide_player hides player while keeping street peers");
+        for(const auto& item:dl.opaque_draws) {
+            check(item.dynamic_slot!=RiderDynamicSlot::PlayerLimbs,"no player limbs when hidden");
+        }
+    }
+
+    // 4. Close-range ghost fade-out & first-person grips shadow/main split
+    {
+        Rider player{};
+        player.vehicle=VehicleId::Bike;
+        player.position={10.0,2.0,20.0}; player.speed=10.0; player.travel=30.0;
+        CameraFrame cam{};
+        cam.eye={10.0,3.2,20.0}; cam.back={-1.0,0.0,0.0}; cam.up={0.0,1.0,0.0}; cam.right={0.0,0.0,1.0};
+        cam.tan_half_fov_x=0.95; cam.tan_half_fov_y=0.56;
+
+        RiderPoseBuilder pose_builder;
+        RiderDrawList dl;
+        for(bool ghost_trail:{false,true}) {
+            GhostPose ghost{};
+            ghost.vehicle=ghost_trail?VehicleId::Trail:VehicleId::Bike;
+            ghost.position=player.position;
+            ghost.speed=10.0; ghost.travel=30.0; ghost.steering=0.15;
+            ghost.motion.front=0.05; ghost.motion.rear=0.02; ghost.motion.foot=0.2;
+
+            const VehicleMetrics& gm=ghost_trail?layout.trail:layout.bike;
+            const double length=gm.front.x-gm.rear.x+2.0*gm.tyre_radius;
+
+            // Third-person at 0 separation: never fades out
+            RiderSceneInput in{};
+            in.rider=&player; in.cam=&cam; in.ghost=&ghost; in.first_person=false;
+            pose_builder.build(in,layout,dl);
+            check(dl.ghost_visible && dl.ghost_opacity==1.0f &&
+                  dl.ghost_draws.size()==(ghost_trail?8u:7u) && !dl.draw_grips,
+                  "third-person ghost full opacity at zero separation");
+            check_mesh_valid(dl.ghost_limbs,"third-person ghost limbs");
+
+            // First-person at 0 separation & at exact vehicle length: completely faded out
+            in.first_person=true;
+            pose_builder.build(in,layout,dl);
+            check(!dl.ghost_visible && dl.ghost_opacity==0.0f && dl.ghost_draws.empty(),
+                  "first-person ghost hidden at zero separation");
+            check(dl.draw_grips,"first-person grips active");
+            check_mesh_valid(dl.player_grips,"first-person grips mesh");
+            for(const auto& item:dl.opaque_draws) {
+                check(item.shadow_pass && !item.main_pass,"first-person player casts shadow only");
+            }
+
+            check(compute_close_range_ghost_opacity({0.0,0.0,0.0},{length,0.0,0.0},ghost_trail,layout)==0.0f,
+                  "exact vehicle length boundary opacity is zero");
+            ghost.position={player.position.x+length*0.999,player.position.y,player.position.z};
+            pose_builder.build(in,layout,dl);
+            check(!dl.ghost_visible && dl.ghost_opacity==0.0f && dl.ghost_draws.empty(),
+                  "first-person ghost hidden within vehicle length");
+
+            // Mid-range smoothstep: separation = 1.5 * length -> t = 0.5 -> opacity = 0.5
+            ghost.position={player.position.x+1.5*length,player.position.y,player.position.z};
+            pose_builder.build(in,layout,dl);
+            check(dl.ghost_visible && std::abs(dl.ghost_opacity-0.5f)<1e-6f &&
+                  dl.ghost_draws.size()==(ghost_trail?8u:7u),
+                  "first-person ghost mid-range smoothstep fade");
+
+            // Far range: separation = 2.5 * length -> opacity = 1.0
+            ghost.position={player.position.x+2.5*length,player.position.y,player.position.z};
+            pose_builder.build(in,layout,dl);
+            check(dl.ghost_visible && dl.ghost_opacity==1.0f,"first-person ghost full opacity when far");
+        }
+
+        // Empty workbench hides bike rider and grips
+        RiderPackLayout empty_bike=layout;
+        empty_bike.has_player_bike_style=true;
+        empty_bike.player_bike_empty=true;
+        empty_bike.player_bike_parts=BikePartFlags{};
+        empty_bike.player_bike_parts.frame=false;
+        empty_bike.player_bike_parts.steering=false;
+        empty_bike.player_bike_parts.fork_lower=false;
+        empty_bike.player_bike_parts.wheel=false;
+        RiderSceneInput empty_in{};
+        empty_in.rider=&player; empty_in.cam=&cam; empty_in.first_person=true;
+        pose_builder.build(empty_in,empty_bike,dl);
+        check(dl.opaque_draws.empty() && !dl.draw_grips,"empty workbench suppresses player bike and grips");
+    }
+
+    // 5. RidePose sub-step interpolation
+    {
+        RidePose rp;
+        Rider r{};
+        r.position={0.0,1.0,0.0}; r.heading=kPi-0.1; r.lean=0.1; r.travel=10.0;
+        rp.before_step(r);
+        r.position={2.0,1.0,0.0}; r.heading=-kPi+0.1; r.lean=0.3; r.travel=12.0;
+        const Rider& mid=rp.sample(r,0.5);
+        check(std::abs(mid.position.x-1.0)<1e-9 && std::abs(mid.lean-0.2)<1e-9 &&
+              std::abs(mid.travel-11.0)<1e-9 && std::abs(std::cos(mid.heading)+1.0)<1e-6,
+              "RidePose sub-step interpolation and angle wrap");
+        // Teleport >= 6m snaps directly to latest pose
+        r.position={20.0,1.0,0.0};
+        const Rider& snapped=rp.sample(r,0.5);
+        check(std::abs(snapped.position.x-20.0)<1e-9,"RidePose teleport snap");
+    }
+}
 }
 int main(int argc,char** argv) try {
     feedback_checks();
@@ -80,6 +340,7 @@ int main(int argc,char** argv) try {
         std::ifstream in(fs::path(reinterpret_cast<const char8_t*>(argv[1])),std::ios::binary);
         auto s=parse_skin(std::string(std::istreambuf_iterator<char>(in),{}));
         pose_checks(*s);
+        rider_pose_checks(s);
         std::cout<<s->hash<<" "<<s->triangles<<" triangles\n";return 0;
     }
     auto root=parse_json_file("tools/skin/reference.json");
@@ -114,6 +375,7 @@ int main(int argc,char** argv) try {
     ui.import_file("tools/skin/example.json");
     check(ui.preview()&&!ui.active(),"preview");
     auto original=ui.preview();
+    rider_pose_checks(original);
     ui.select("freeze");
     check(ui.frozen() && ui.angle()==0,"freeze pose");
     for(int i=0;i<6;++i) {

@@ -106,14 +106,14 @@ struct RideNavigation {
     void decorate(HudState& s) {
 #ifdef SDL_PLATFORM_IOS
         // UIKit owns termination. Returning from SDL_main leaves a blank app.
-        s.can_quit=false;
+        s.menu.can_quit=false;
 #endif
-        s.menu_open = root;
-        s.options_open = settings;
-        s.section=section;
-        s.focus = focus();
-        s.detail = detail;
-        s.reveal = reveal;
+        s.menu.open = root;
+        s.menu.options_open = settings;
+        s.menu.section=section;
+        s.menu.focus = focus();
+        s.menu.detail = detail;
+        s.menu.reveal = reveal;
     }
     UiButton hit(float x, float y) const {
         for (auto it = buttons.rbegin(); it != buttons.rend(); ++it)

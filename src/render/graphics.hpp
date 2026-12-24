@@ -27,6 +27,7 @@ struct RenderChoice {
     GraphicsMode quality=GraphicsMode::Clear;
     int scale=100;
     GraphicsDetail custom{};
+    bool air_motes=true;
     GraphicsDetail details() const {
         if(quality==GraphicsMode::Custom) return custom;
         const auto b=render_budget(quality);
@@ -60,9 +61,13 @@ public:
     explicit AutoGraphics(GraphicsSettings settings={}) { configure(settings); }
     void configure(GraphicsSettings settings) {
         settings_=settings;
-        current_={settings.mode==GraphicsMode::Auto?GraphicsMode::Clear:settings.mode,settings.scale,settings.custom};
+        current_={settings.mode==GraphicsMode::Auto?GraphicsMode::Clear:settings.mode,settings.scale,settings.custom,settings.air_motes};
         slow_=spare_=0;
         cooldown_=1.;
+    }
+    void set_air_motes(bool enabled) {
+        settings_.air_motes=enabled;
+        current_.air_motes=enabled;
     }
     RenderChoice choice() const {return current_;}
     void sample(double interval,double work,double target,bool riding) {
@@ -88,4 +93,10 @@ public:
         spare_=slow_=0;
     }
 };
+
+// Toggle only ambient air motes without resetting tier, scale, or auto-quality history.
+inline void toggle_air_motes(GraphicsSettings& settings, AutoGraphics& controller) {
+    settings.air_motes=!settings.air_motes;
+    controller.set_air_motes(settings.air_motes);
+}
 } // namespace forzero

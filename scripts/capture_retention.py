@@ -1,14 +1,16 @@
 """Rotate only BMPs recorded by successful, project-local test runs."""
 from pathlib import Path
+import argparse
 import json
 import os
 import re
 import sys
-from runtime_content import ROOT
+from runtime_content import ROOT, digest
 
 STAMP = r"\d{8}-\d{6}-\d{6}"
 RUNS = {
     "build/acceptance": STAMP,
+    "build/performance": r"[\w-]+",
     "build/portable-check": STAMP,
     "build-emulator": "suite-" + STAMP,
     "build-emulator/checks": r"test-\d+",
@@ -46,49 +48,118 @@ def storage_report(*, limit=25_000_000_000):
     return total
 
 
+def local(path):
+    return path.resolve() == path and not path.is_symlink() and not (
+        getattr(path.lstat(), "st_file_attributes", 0) & 1024)
+
+
+def protected(folder):
+    while folder != ROOT:
+        if not local(folder) or os.path.lexists(folder / ".keep"):
+            return True
+        folder = folder.parent
+    return False
+
+
 def captures(folder, direct):
     cases = [folder] if direct else (p for p in folder.iterdir()
-                                     if p.is_dir() and p.resolve() == p)
+                                     if p.is_dir() and local(p) and not (p / ".keep").exists())
     for case in cases:
         for path in case.glob("*.bmp"):
-            if path.is_file() and path.resolve() == path:
+            if path.is_file() and local(path):
                 stat = path.stat()
                 yield path, [stat.st_size, stat.st_mtime_ns]
 
 
-def rotate(folder: Path, *, full=False):
-    """Call after all checks pass. Failures, unmarked runs and .keep are untouched."""
-    if not folder.is_relative_to(ROOT):
+def manifests(group, marker):
+    parent = ROOT / group
+    if not parent.is_dir() or protected(parent):
+        return
+    for folder in parent.iterdir():
+        if not re.fullmatch(RUNS[group], folder.name) or not folder.is_dir():
+            continue
+        path = folder / marker
+        try:
+            if protected(folder) or not path.is_file() or not local(path):
+                continue
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or not data:
+                continue
+            bucket = data.get("series", "")
+            files = data.get("files", data)
+            if (not isinstance(bucket, str) or not isinstance(files, dict) or not files
+                    or (group == "build/performance" and not bucket)
+                    or not all(k.endswith(".bmp") and isinstance(v, list) and len(v) in (2, 3)
+                               for k, v in files.items())):
+                continue
+            yield bucket, path.stat().st_mtime_ns, path, files
+        except (OSError, ValueError, RuntimeError) as error:
+            print("Skipped capture manifest", path, error, file=sys.stderr)
+
+
+def prune(group, marker, *, apply=False, current=None, only_series=None):
+    # Order by completion, since performance labels are arbitrary.
+    batches = {}
+    for series, stamp, manifest, files in manifests(group, marker):
+        if only_series is not None and series != only_series:
+            continue
+        batches.setdefault(series, []).append((stamp, manifest, files))
+    total = 0
+    for runs in batches.values():
+        for _, manifest, files in sorted(runs)[:-2]:
+            folder = manifest.parent
+            if folder == current:
+                continue
+            try:
+                count = size = 0
+                # Enumerate actual files. Never construct deletion paths from JSON keys.
+                for path, info in captures(folder, group == "build-emulator/checks"):
+                    expected = files.get(path.relative_to(folder).as_posix())
+                    if not expected or expected[:2] != info or protected(path.parent):
+                        continue
+                    if len(expected) == 3 and digest(path) != expected[2]:
+                        continue
+                    if apply:
+                        path.unlink()
+                    size += info[0]
+                    count += 1
+                if count:
+                    print("Removed" if apply else "Would remove", folder, count, "BMP,", size, "bytes")
+                total += size
+                if apply and count == len(files) and not protected(folder):
+                    manifest.unlink()
+            except (OSError, RuntimeError) as error:
+                print("Skipped capture cleanup", folder, error, file=sys.stderr)
+    return total
+
+
+def rotate(folder: Path, *, full=False, series=""):
+    """Call only after success. Leave failures, manual runs and pinned evidence alone."""
+    if not folder.is_relative_to(ROOT) or folder == ROOT:
         return
     group = folder.parent.relative_to(ROOT).as_posix()
-    pattern = RUNS.get(group)
-    if not pattern or not re.fullmatch(pattern, folder.name):
+    if group not in RUNS or not re.fullmatch(RUNS[group], folder.name):
         return
-    direct = group == "build-emulator/checks"
     marker = ".full-captures.json" if full else ".captures.json"
     try:
-        if folder.resolve() != folder:
+        if protected(folder) or (group == "build/performance" and not series):
             return
-        files = {p.relative_to(folder).as_posix(): info for p, info in captures(folder, direct)}
+        files = {p.relative_to(folder).as_posix(): info + [digest(p)]
+                 for p, info in captures(folder, group == "build-emulator/checks")}
         if not files:
             return
         with (folder / marker).open("x", encoding="utf-8") as out:
-            json.dump(files, out)
-        # Newest two successful runs of each kind stay available for comparison.
-        runs = sorted(p for p in folder.parent.iterdir()
-                      if re.fullmatch(pattern, p.name) and p.is_dir() and p.resolve() == p
-                      and (p / marker).is_file() and not (p / ".keep").exists())
-        for old in runs[:-2]:
-            manifest = old / marker
-            if manifest.resolve() != manifest or old == folder:
-                continue
-            recorded = json.loads(manifest.read_text(encoding="utf-8"))
-            if not isinstance(recorded, dict):
-                continue
-            # Enumerate real files. Never use paths from a manifest for deletion.
-            for path, info in captures(old, direct):
-                if recorded.get(path.relative_to(old).as_posix()) == info:
-                    path.unlink()
-            manifest.unlink()
+            json.dump(dict(series=series, files=files), out)
+        prune(group, marker, apply=True, current=folder, only_series=series)
     except (OSError, ValueError, RuntimeError) as error:
-        print(f"Skipped capture cleanup: {error}", file=sys.stderr)
+        print("Skipped capture cleanup:", error, file=sys.stderr)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply", action="store_true", help="Remove eligible BMPs after the two newest runs")
+    args = parser.parse_args()
+    total = sum(prune(group, marker, apply=args.apply) for group in RUNS
+                for marker in (".captures.json", ".full-captures.json"))
+    print("Removed" if args.apply else "Reclaimable", f"{total/2**20:.1f} MiB")
+    storage_report(limit=0)

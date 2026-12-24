@@ -9,8 +9,8 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 
 from prepare_content import groups, prepare
 from release_version import SOURCE as PACK
-from verify import evidence_dir, registration, FLAGS
-from runtime_content import ROOT, checked, digest
+from verify import evidence_dir, registration, ps_command, FLAGS
+from runtime_content import ROOT, RIDE_AUDIO_SOURCES, checked, digest
 
 OUTPUT=ROOT/"build/delivery"
 EXTENSIONS={
@@ -23,7 +23,8 @@ EXTENSIONS={
 
 
 def sources():
-    yield from ("version.json",".gitattributes","LICENSE","AGENTS.md","GLOSSARY.md","CMakeLists.txt","CMakePresets.json",".gitignore",
+    yield from RIDE_AUDIO_SOURCES
+    yield from ("version.json",".gitattributes","LICENSE","AGENTS.md","GLOSSARY.md","CHANGELOG.md","CMakeLists.txt","CMakePresets.json",".gitignore",
                 "assets/arcade/dila.bin","assets/external/dam-roadblock.glb",
                 "assets/fonts/NotoSansSC-Regular.otf","assets/fonts/NOTICE.txt","assets/fonts/OFL.txt",
                 "third_party/stb/stb_truetype.h","content/index.json")
@@ -31,7 +32,7 @@ def sources():
                 "platform/ios/Icons.xcassets/Contents.json",
                 "platform/ios/Icons.xcassets/AppIcon.appiconset/Contents.json",
                 "platform/ios/Icons.xcassets/AppIcon.appiconset/Ride.png")
-    for p in sorted((ROOT/"third_party/miniz").iterdir()):
+    for p in sorted([*(ROOT/"third_party/miniz").iterdir(), *(ROOT/"third_party/quickjs").iterdir()]):
         if p.name=="LICENSE" or p.suffix in {".c",".h",".md"}:
             yield p.relative_to(ROOT).as_posix()
     if (ROOT/"README.md").is_file():
@@ -52,8 +53,17 @@ def sources():
         # is staged. Missing files elsewhere must still fail the handoff.
         retired="tools/hk-dam-baseline/export-scene-meshes.mjs"
         if retired in names and not (ROOT/retired).exists(): names.remove(retired)
-    for extra in ("tools/bake-content.mjs","tools/city-map/london.mjs","tools/roadside/clearance.mjs","tools/roadside/trunks.mjs"):
+    for extra in ("tools/bake-content.mjs","tools/city-map/london.mjs","tools/roadside/clearance.mjs","tools/roadside/trunks.mjs",
+                  "tools/roadside/palms.mjs","tools/roadside/puddles.mjs","tools/roadside/puddles.test.mjs",
+                  "tools/roadside/rock-colliders.mjs","tools/roadside/whut-trees.mjs",
+                  "baselines/hk-dam-r5/drive-collision.json"):
         if extra not in names: names.append(extra)
+    # Include both production and author sources even before the first git add.
+    from map_production import sources as map_sources
+    maps = [rel.as_posix() for rel in map_sources()]
+    replaced = set(maps)
+    names = [name for name in names if not name.startswith("tools/map-kit/") and name not in replaced]
+    names.extend(maps)
     for comparison in ("compare-motion","compare-scenes","compare-edges","check-report"):
         name=f"tools/hk-dam-baseline/{comparison}.mjs"
         if name not in names: names.append(name)
@@ -90,7 +100,7 @@ def verify(source):
             z.extractall(tmp)
         root=Path(tmp)/PACK
         jobs=[
-            ("build",["pwsh","-NoProfile","-File","scripts/build.ps1","-LocalGcc","-Clean"]),
+            ("build",ps_command("scripts/build.ps1","-LocalGcc","-Clean","-RequireGame")),
             ("content",[sys.executable,"-X","utf8","scripts/prepare_content.py","--check"]),
             ("registration",["ctest","--test-dir","build","--show-only=json-v1"]),
             ("tests",["ctest","--test-dir","build","--parallel","5","--output-on-failure","--no-tests=error"]),

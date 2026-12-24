@@ -1,0 +1,468 @@
+{
+  "whut": {
+    "digest": "ecdff6091da4fa8125f433e440ee50ffb88085e2d2100ad54738382610a75a2b",
+    "routes": 6,
+    "roads": 58,
+    "probes": 32165,
+    "ghost": {
+      "format": "litchi-ghost",
+      "version": 1,
+      "course": {
+        "campus": "whut",
+        "id": "morning",
+        "seed": null,
+        "layout": "e64ecf86",
+        "environment": "env1|whut|morning|forward:1|traffic=traffic:1:whut:morning:forward:1:day:none|wind=none"
+      },
+      "rider": {
+        "name": "map-regressi",
+        "vehicle": "bike",
+        "paint": "classic"
+      },
+      "run": {
+        "time": 142057.05643043388,
+        "splits": [
+          1445.8459970838753,
+          18556.617446768956,
+          36896.57659432755,
+          62486.0904201403,
+          76823.44175934262,
+          98787.4450877865,
+          123083.75373425859,
+          142057.05643043388
+        ],
+        "samples": [
+          [
+            0,
+            -857.283,
+            0.041,
+            79.226,
+            0.2018,
+            0,
+            0,
+            0
+          ],
+          [
+            71128,
+            -157.327,
+            0.041,
+            42.278,
+            -0.9537,
+            11.55,
+            790.547,
+            -0.121
+          ],
+          [
+            142057.056,
+            481.826,
+            0.041,
+            3.717,
+            0.1651,
+            0,
+            1597.197,
+            0
+          ]
+        ]
+      }
+    }
+  },
+  "shunde2": {
+    "digest": "0c060a482f7e7ae8778afcf438f48dafbbdd8a95204a3329307dc6691fe6497c",
+    "routes": 4,
+    "roads": 15,
+    "probes": 7360,
+    "ghost": {
+      "format": "litchi-ghost",
+      "version": 1,
+      "course": {
+        "campus": "shunde2",
+        "id": "shunde2-lake",
+        "seed": null,
+        "layout": "7adda68c",
+        "environment": "env1|shunde2|shunde2-lake|forward:1|traffic=traffic:1:shunde2:shunde2-lake:forward:1:day:none|wind=none"
+      },
+      "rider": {
+        "name": "map-regressi",
+        "vehicle": "bike",
+        "paint": "classic"
+      },
+      "run": {
+        "time": 178134.6245286855,
+        "splits": [
+          1445.8459970838753,
+          19046.39444424285,
+          37277.10557399273,
+          56580.90628324953,
+          75350.12446396555,
+          94397.74351158494,
+          113023.15459898883,
+          125910.80929820413,
+          150709.90804012073,
+          167176.52478372309,
+          178134.6245286855
+        ],
+        "samples": [
+          [
+            0,
+            5.237,
+            0.041,
+            -15.205,
+            -3.1388,
+            0,
+            0,
+            -0.006
+          ],
+          [
+            89080,
+            244.346,
+            0.041,
+            412.984,
+            -0.9832,
+            11.55,
+            972.388,
+            -0.04
+          ],
+          [
+            178134.625,
+            0.034,
+            0.041,
+            -15.22,
+            3.1416,
+            0,
+            1902.012,
+            0
+          ]
+        ]
+      }
+    }
+  },
+  "harbor": {
+    "digest": "de7b45e0b75c61ed3255c425a0e68275a464f5098700b349449deaa556cc4417",
+    "routes": 1,
+    "roads": 1,
+    "probes": 265,
+    "ghost": {
+      "format": "litchi-ghost",
+      "version": 1,
+      "course": {
+        "campus": "harbor",
+        "id": "ring",
+        "seed": null,
+        "layout": "15d5301d",
+        "environment": "env1|harbor|ring|forward:1|traffic=traffic:1:harbor:ring:forward:1:day:none|wind=none"
+      },
+      "rider": {
+        "name": "map-regressi",
+        "vehicle": "bike",
+        "paint": "classic"
+      },
+      "run": {
+        "time": 13050.081696969648,
+        "splits": [
+          1445.8459970838753,
+          7335.7959826839915,
+          13050.081696969648
+        ],
+        "samples": [
+          [
+            0,
+            12.8,
+            0.041,
+            0.92,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            6528,
+            74.67,
+            0.041,
+            0.92,
+            0,
+            11.55,
+            61.87,
+            0
+          ],
+          [
+            13050.082,
+            150,
+            0.041,
+            0.92,
+            0,
+            0,
+            137.2,
+            0
+          ]
+        ]
+      }
+    }
+  },
+  "gdut": {
+    "digest": "c2935f81e16047588f9c9bb64f636f6c9e041ea138780a48d5165c0aefc20ce8",
+    "routes": 6,
+    "roads": 49,
+    "probes": 31050,
+    "ghost": {
+      "format": "litchi-ghost",
+      "version": 1,
+      "course": {
+        "campus": "gdut",
+        "id": "gongyi",
+        "seed": null,
+        "layout": "ad7cfe68",
+        "environment": "env1|gdut|gongyi|forward:1|traffic=traffic:1:gdut:gongyi:forward:1:day:none|wind=none"
+      },
+      "rider": {
+        "name": "map-regressi",
+        "vehicle": "bike",
+        "paint": "classic"
+      },
+      "run": {
+        "time": 88323.77737707237,
+        "splits": [
+          1445.8459970838753,
+          19699.576029296375,
+          30940.075064338856,
+          51041.13778369227,
+          64990.9213334762,
+          88323.77737707237
+        ],
+        "samples": [
+          [
+            0,
+            382.52,
+            0.041,
+            582.8,
+            -1.5708,
+            0,
+            0,
+            0
+          ],
+          [
+            44200,
+            611.48,
+            0.041,
+            329.642,
+            -1.5708,
+            11.55,
+            478.936,
+            0
+          ],
+          [
+            88323.777,
+            789.6,
+            0.041,
+            7.28,
+            0,
+            0,
+            979.667,
+            0
+          ]
+        ]
+      }
+    }
+  },
+  "zzu": {
+    "digest": "fbaf455ff87ab4ea2af12ce6ca08dc6ea61d3a04be948f18cf56522d0f6c4450",
+    "routes": 6,
+    "roads": 52,
+    "probes": 41025,
+    "ghost": {
+      "format": "litchi-ghost",
+      "version": 1,
+      "course": {
+        "campus": "zzu",
+        "id": "yuanhe",
+        "seed": null,
+        "layout": "a4a4e382",
+        "environment": "env1|zzu|yuanhe|forward:1|traffic=traffic:1:zzu:yuanhe:forward:1:day:none|wind=none"
+      },
+      "rider": {
+        "name": "map-regressi",
+        "vehicle": "bike",
+        "paint": "classic"
+      },
+      "run": {
+        "time": 130166.60105096883,
+        "splits": [
+          1445.8459970838753,
+          46305.385747062704,
+          60097.634870801245,
+          87108.55202469254,
+          109652.10696213096,
+          130166.60105096883
+        ],
+        "samples": [
+          [
+            0,
+            47.135,
+            0.041,
+            992.282,
+            -1.5416,
+            0,
+            0,
+            0
+          ],
+          [
+            65144,
+            157.2,
+            0.041,
+            264.391,
+            -1.4589,
+            11.55,
+            738.885,
+            0
+          ],
+          [
+            130166.601,
+            489.569,
+            0.041,
+            15.031,
+            1.5982,
+            0,
+            1471.393,
+            0
+          ]
+        ]
+      }
+    }
+  },
+  "yuehai": {
+    "digest": "4da0c34e9cc4bb98111339cdbab9b9f361f2090b8fd18908d07da7ea0b8b83ed",
+    "routes": 8,
+    "roads": 906,
+    "probes": 194400,
+    "ghost": {
+      "format": "litchi-ghost",
+      "version": 1,
+      "course": {
+        "campus": "yuehai",
+        "id": "wenshan",
+        "seed": null,
+        "layout": "3eee79a0",
+        "environment": "env1|yuehai|wenshan|forward:1|traffic=traffic:1:yuehai:wenshan:forward:1:day:none|wind=none"
+      },
+      "rider": {
+        "name": "map-regressi",
+        "vehicle": "bike",
+        "paint": "classic"
+      },
+      "run": {
+        "time": 115262.81896205226,
+        "splits": [
+          1447.144725606621,
+          11819.643298052712,
+          20307.713324304506,
+          30731.55341331347,
+          37117.59500449112,
+          50435.892620143735,
+          68769.05553740037,
+          81604.51816567735,
+          98683.45431577081,
+          115262.81896205226
+        ],
+        "samples": [
+          [
+            0,
+            109.127,
+            0.041,
+            -2.553,
+            2.8548,
+            0,
+            0,
+            0
+          ],
+          [
+            57664,
+            -296.108,
+            0.041,
+            318.312,
+            3.1405,
+            11.541,
+            623.343,
+            0
+          ],
+          [
+            115262.819,
+            -96.473,
+            0.041,
+            39.411,
+            -0.1389,
+            0,
+            1259.553,
+            0
+          ]
+        ]
+      }
+    }
+  },
+  "bloomsbury": {
+    "digest": "836549a067019739f3ca223dc6e8437469353e60bff771b3b0233d3f3112756c",
+    "routes": 12,
+    "roads": 4454,
+    "probes": 212850,
+    "ghost": {
+      "format": "litchi-ghost",
+      "version": 1,
+      "course": {
+        "campus": "bloomsbury",
+        "id": "quad",
+        "seed": null,
+        "layout": "1ee95fd5",
+        "environment": "env1|bloomsbury|quad|forward:1|traffic=traffic:1:bloomsbury:quad:forward:1:day:none|wind=none"
+      },
+      "rider": {
+        "name": "map-regressi",
+        "vehicle": "bike",
+        "paint": "classic"
+      },
+      "run": {
+        "time": 84983.8738872951,
+        "splits": [
+          1445.8459970838753,
+          18566.984802734307,
+          24891.563298341815,
+          36405.53953393496,
+          50105.69666181094,
+          59122.79328235144,
+          67145.31915609445,
+          76875.43991856754,
+          84983.8738872951
+        ],
+        "samples": [
+          [
+            0,
+            -35.942,
+            0.041,
+            -197.379,
+            2.6224,
+            0,
+            0,
+            0
+          ],
+          [
+            42568,
+            5.887,
+            0.041,
+            142.514,
+            0.9798,
+            11.55,
+            469.717,
+            -0.007
+          ],
+          [
+            84983.874,
+            14.786,
+            0.041,
+            -163.479,
+            -2.118,
+            0,
+            941.724,
+            0
+          ]
+        ]
+      }
+    }
+  }
+}

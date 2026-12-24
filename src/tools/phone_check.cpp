@@ -347,7 +347,7 @@ void check_bus(const string& save) {
         require(next && distance(next->position,pose->position)<1e-8 &&
                 std::abs(next->heading-pose->heading)<1e-8,"shuttle pose mismatch");
         resume.skip_bus(restored.seconds_left());
-        require(std::abs(resume.game_minute()-advance(476,full,false))<1e-8,"shuttle time mismatch");
+        require(std::abs(resume.exact_minute()-advance(476,full,false))<1e-8,"shuttle time mismatch");
         bus.tick(bus.seconds_left()+.01);
         require(!bus.active(),"shuttle route end");
     }
@@ -359,13 +359,15 @@ void check_handset_layout() {
                               std::pair{1280,720},std::pair{2560,1080},std::pair{1024,1366}}) {
         JourneyView view;
         HudState hud;
-        hud.journey=&view;
-        hud.handset=true;
-        hud.touch_ui=width<1024;
-        hud.clock_label="08:03";
+        hud.journey.view=&view;
+        hud.journey.handset=true;
+        hud.input.touch_ui=width<1024;
+        hud.env.clock_label="08:03";
         std::vector<UiButton> controls;
         auto render=[&] {
-            auto mesh=build_game_hud(hud,width,height,&controls);
+            JourneyLayout layout;
+            auto mesh=build_game_hud(hud,width,height,&controls,{},&layout);
+            layout.apply_to(view);
             require(!mesh.empty() && mesh.size()%3==0,"phone triangles");
             for (const auto& v:mesh) {
                 if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.u) || !std::isfinite(v.v) ||
@@ -400,7 +402,7 @@ void check_handset_layout() {
         render();
         require(phone.unread()==1 && view.page.phone.app==HandsetContent::Chat,"notification thread");
         view={};
-        view.page=VenueSession{}.places("whut",{},true,phone.ledger());
+        view.page=VenueSession{}.places("whut",{},true,phone);
         render();
         view.scroll.by(14);
         render();
@@ -492,8 +494,12 @@ void check_phone(const string& save) {
     require(p.step(.66,point("mall"),0,0,300) && pick("arcade")=="arcade","arcade entrance");
     VenueSession venue;
     venue.play_arcade(false);
-    require(!p.venue(VenueAction::Stay),"pause");
-    require(p.venue(venue.choose("skip",p.game_minute(),p.ledger())) && p.ledger()->total()==4,"arcade purchase");
+    const auto pause_res=venue.choose("pause",p);
+    require(pause_res.action==VenueAction::Stay && !pause_res.purchased && !pause_res.open_dialogue &&
+            pause_res.story_dirty,"pause");
+    const auto skip_res=venue.choose("skip",p);
+    require(skip_res.action==VenueAction::ArcadeFinished && skip_res.purchased && skip_res.open_dialogue &&
+            skip_res.story_dirty && p.spending_total()==4 && venue.count("whut",p)==1,"arcade purchase");
     pick("resume");
     auto summary=[&]() { p.open(); pick("schedule"); pick("trip:sleep"); if (page().title=="确认安排") pick("yes"); };
     summary();
@@ -504,13 +510,13 @@ void check_phone(const string& save) {
     pick("exit");
     p.open(true);
     pick("trial");
-    require(p.minute()==476 && p.ledger()->total()==0 && p.unread()==2,"separate preview");
+    require(p.minute()==476 && p.spending_total()==0 && p.unread()==2,"separate preview");
     require(p.save(save) && p.load(save),"reload ledger");
     p.open(true);
     pick("start");
-    require(p.minute()==1380 && p.ledger()->total()==4,"restore personal ledger");
+    require(p.minute()==1380 && p.spending_total()==4,"restore personal ledger");
     summary();
-    require(pick("next")=="start" && p.minute()<480 && p.ledger()->total()==0,"tomorrow");
+    require(pick("next")=="start" && p.minute()<480 && p.spending_total()==0,"tomorrow");
     std::ofstream(save)<<"{}";
     require(!p.load(save) && p.active(),"reject bad save transactionally");
 }

@@ -13,7 +13,6 @@ struct TrailAssemblyCheck : RideUiCheck {
                  const std::string& path,int ticks,int w,int h,const std::string& dir,
                  const Rider& rider,const PracticeSession& practice,const TimeTrialSession& trial,double elapsed) {
         using G=GarageState;
-        using E=AssemblyEditor;
         const auto vehicle=VehicleId::Trail;
         auto require=[&](bool ok) {
             if(!ok) throw std::runtime_error("Trail assembly failed at stage "+std::to_string(stage));
@@ -45,13 +44,13 @@ struct TrailAssemblyCheck : RideUiCheck {
         case 11: shot("02-paint");break;
         case 12: style(G::apply_style);break;
         case 13: require(profile.trail_look==BikeStyle{1,1,1,1,1} && profile.trail_paint_id=="bay" &&
-                        profile.look==BikeStyle{} && profile.paint_id=="classic");choose(E::open);break;
-        case 14: require(resolve_assembly(kit()).rideable);choose(E::blank);break;
+                        profile.look==BikeStyle{} && profile.paint_id=="classic");choose(G::asm_open);break;
+        case 14: require(resolve_assembly(kit()).rideable);choose(G::asm_blank);break;
         case 15: require(kit().items.empty());shot("03-empty");break;
         case 16: key(SDL_SCANCODE_RETURN);break;
-        case 17: require(!profile.trail_tuning.assembly);choose(E::trail_next);break;
-        case 18: choose(E::trail_next+2);break;
-        case 19: choose(E::save_copy);break;
+        case 17: require(!profile.trail_tuning.assembly);choose(G::asm_trail_next);break;
+        case 18: choose(G::asm_trail_next+2);break;
+        case 19: choose(G::asm_save_copy);break;
         case 20: {
             PlayerProfile disk;
             require(load_player_profile(path,disk) && disk.loadouts.trail.size()==5 &&
@@ -60,52 +59,52 @@ struct TrailAssemblyCheck : RideUiCheck {
         }
         case 21: choose(G::library_page);break;
         case 22: require(g.in_library && g.selected==4);pad(SDL_GAMEPAD_BUTTON_WEST);break;
-        case 23: require(kit().items.size()==2);choose(E::trail_next+1);break;
-        case 24: choose(E::trail_next+3);break;
-        case 25: choose(E::trail_next+4);break;
-        case 26: choose(E::trail_next+3);break;
-        case 27: choose(E::trail_back+4);break;
-        case 28: choose(E::trail_next+2);break;
-        case 29: choose(E::trail_next+2);break;
-        case 30: choose(E::undo);break;
-        case 31: require(resolve_trail(kit()).rear_tyre=="usedSlick");choose(E::redo);break;
+        case 23: require(kit().items.size()==2);choose(G::asm_trail_next+1);break;
+        case 24: choose(G::asm_trail_next+3);break;
+        case 25: choose(G::asm_trail_next+4);break;
+        case 26: choose(G::asm_trail_next+3);break;
+        case 27: choose(G::asm_trail_back+4);break;
+        case 28: choose(G::asm_trail_next+2);break;
+        case 29: choose(G::asm_trail_next+2);break;
+        case 30: choose(G::asm_undo);break;
+        case 31: require(resolve_trail(kit()).rear_tyre=="usedSlick");choose(G::asm_redo);break;
         case 32: {
             const auto m=resolve_trail(kit());
             require(m.rideable && !m.chain && m.rear_tyre=="mud" && m.motor.fork=="soft" && m.motor.shock=="stiff");
             shot("05-suspension");break;
         }
-        case 33: choose(E::trail_focus+3);break;
-        case 34: require(g.editor.focus==3);key(SDL_SCANCODE_5);break;
-        case 35: require(g.editor.page==4);choose(E::spring_less);break;
-        case 36: choose(E::spring_more+1);break;
-        case 37: choose(E::spring_more+2);break;
-        case 38: choose(E::spring_less+3);break;
-        case 39: choose(E::spring_reset);break;
-        case 40: require(kit().suspension[0]==SpringTrim{0,5});choose(E::undo);break;
+        case 33: choose(G::asm_trail_focus+3);break;
+        case 34: require(g.editor_focus()==3);key(SDL_SCANCODE_5);break;
+        case 35: require(g.editor_page()==4);choose(G::asm_spring_less);break;
+        case 36: choose(G::asm_spring_more+1);break;
+        case 37: choose(G::asm_spring_more+2);break;
+        case 38: choose(G::asm_spring_less+3);break;
+        case 39: choose(G::asm_spring_reset);break;
+        case 40: require(kit().suspension[0]==SpringTrim{0,5});choose(G::asm_undo);break;
         case 41:
             require(kit().suspension[0]==SpringTrim{-5,5} && kit().suspension[1]==SpringTrim{5,-5});
             shot("05b-damping");break;
         case 42: pad(SDL_GAMEPAD_BUTTON_WEST);break;
-        case 43: require(g.editor.page==0);choose(E::trail_focus+4);break;
-        case 44: require(g.editor.focus==4);pad(SDL_GAMEPAD_BUTTON_WEST);break;
-        case 45: require(g.editor.page==1);pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);break;
-        case 46: choose(E::trail_next+5);break;
-        case 47: choose(E::trail_next+6);break;
-        case 48: choose(E::trail_next+7);break;
-        case 49: choose(E::trail_next+8);break;
-        case 50: choose(E::trail_next+9);break;
-        case 51: choose(E::trail_next+9);break;
+        case 43: require(g.editor_page()==0);choose(G::asm_trail_focus+4);break;
+        case 44: require(g.editor_focus()==4);pad(SDL_GAMEPAD_BUTTON_WEST);break;
+        case 45: require(g.editor_page()==1);pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);break;
+        case 46: choose(G::asm_trail_next+5);break;
+        case 47: choose(G::asm_trail_next+6);break;
+        case 48: choose(G::asm_trail_next+7);break;
+        case 49: choose(G::asm_trail_next+8);break;
+        case 50: choose(G::asm_trail_next+9);break;
+        case 51: choose(G::asm_trail_next+9);break;
         case 52: require(resolve_trail(kit()).chain);shot("06-power");break;
         case 53: key(SDL_SCANCODE_3);break;
-        case 54: choose(E::mode_more);break;
-        case 55: choose(E::select_gear+1);break;
-        case 56: choose(E::tooth_more);break;
+        case 54: choose(G::asm_mode_more);break;
+        case 55: choose(G::asm_select_gear+1);break;
+        case 56: choose(G::asm_tooth_more);break;
         case 57: require(kit().engaged==1 && resolve_trail(kit()).motor.teeth[1]==27);shot("07-gears");break;
-        case 58: choose(E::trail_page+3);break;
-        case 59: choose(E::trail_next+10);break;
-        case 60: choose(E::trail_next+11);break;
-        case 61: choose(E::trail_next+10);break;
-        case 62: choose(E::brake_more);break;
+        case 58: choose(G::asm_trail_page+3);break;
+        case 59: choose(G::asm_trail_next+10);break;
+        case 60: choose(G::asm_trail_next+11);break;
+        case 61: choose(G::asm_trail_next+10);break;
+        case 62: choose(G::asm_brake_more);break;
         case 63: if(!g.show_bench)choose(G::toggle_bench);break;
         case 64: {
             if(!g.tested || !g.baseline) return;
@@ -120,7 +119,7 @@ struct TrailAssemblyCheck : RideUiCheck {
         case 67: style(G::cancel_style);break;
         case 68: require(g.draft==custom && profile.trail_look[0]==1);choose(G::library_page);break;
         case 69: require(g.in_library);choose(G::library_page);break;
-        case 70: require(!g.in_library && g.draft==custom);choose(E::save_copy);break;
+        case 70: require(!g.in_library && g.draft==custom);choose(G::asm_save_copy);break;
         case 71: pad(SDL_GAMEPAD_BUTTON_SOUTH);break;
         case 72: {
             PlayerProfile disk;

@@ -1,4 +1,5 @@
 #include "race/package_reader.hpp"
+#include "world/map_library.hpp"
 #include "race/career.hpp"
 #include "world/roadside.hpp"
 
@@ -97,7 +98,7 @@ career::Facts story_facts(const JsonValue& row, std::string_view field) {
 
 namespace {
 class StoryValidator {
-    bool modern = false;
+    bool modern = false, archive_only=false;
     Ids apps, people, threads, schedule, mail, nodes;
     std::map<string, MapWorldQuery> worlds;
 
@@ -106,13 +107,23 @@ class StoryValidator {
         require(modern && apps.contains(app), "未声明应用 " + app);
     }
 
-    MapWorldQuery& map(const J& p, bool check_site) {
+    MapWorldQuery* map(const J& p, bool check_site) {
         auto id = field(p, "mapId"), rev = field(p, "mapRevision");
         // The native landmark catalog covers all eight bundled maps. Check
         // membership before ever constructing an asset path from a package.
         auto sites = roadside_landmarks(id, rev);
-        require(valid_id(id) && valid_id(rev, true) && !sites.empty(), "地图或修订不可用 " + id + " " + rev);
-        auto& world = worlds.try_emplace(id, "assets/maps/" + id + "/world.fzwq").first->second;
+        auto local=installed_map(id,rev);
+        require(valid_id(id) && valid_id(rev,true),"地图标识或修订无效");
+        if(!local && sites.empty()) {
+            // A removed optional map must not prevent backup of unrelated work.
+            // Opening or installing the story still requires the exact revision.
+            require(archive_only && !find_map_desc(build_map_catalog(),id) && id.size()<=48 &&
+                id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")==id.npos,
+                "请先安装地图 "+id+"@"+rev);
+            if(check_site) require(valid_id(field(p,"landmarkId")),"地标标识无效");
+            return nullptr;
+        }
+        auto& world = worlds.try_emplace(id+"@"+rev, local?local->desc.world_path:"assets/maps/" + id + "/world.fzwq").first->second;
         require(world.campus() == id && world.map_revision() == rev, "地图修订不匹配 " + id);
         if (check_site) {
             auto landmark = field(p, "landmarkId");
@@ -120,7 +131,7 @@ class StoryValidator {
                 return s.id == landmark;
             }), "地标不可用 " + landmark);
         }
-        return world;
+        return &world;
     }
 
     void place(const J& row) {
@@ -196,7 +207,7 @@ class StoryValidator {
         require((trial || site || action == "travel") && node.has("parameters"), "未登记的活动或缺少参数 " + action);
         if (action == "visit") need("map");
         const auto& p = node.at("parameters");
-        auto& world = map(p, site);
+        auto* world = map(p, site);
         if (modern)
             for (const auto& [key,value] : p.as_object())
                 require(key == "mapId" || key == "mapRevision" || (site && key == "landmarkId") ||
@@ -207,7 +218,9 @@ class StoryValidator {
         }
         if (trial) {
             auto code = field(p, "routeCode");
-            require(nonempty(code) && career_route_available(code, world.campus(), world.map_revision()), "路线不可用 " + code);
+            require(nonempty(code) && (world ? career_route_available(code,world->campus(),world->map_revision()) :
+                code.starts_with("R1."+field(p,"mapId")+".f.") &&
+                (code.ends_with(".forward.1") || code.ends_with(".reverse.1"))), "路线不可用 " + code);
         }
         if (node.has("next")) {
             require(!node.has("branches") && !node.has("fallback"), "固定后继与分支冲突");
@@ -253,7 +266,8 @@ class StoryValidator {
     }
 
 public:
-    void validate(const J& story) {
+    void validate(const J& story,bool archive) {
+        archive_only=archive;
         const auto version = story.number_or("schemaVersion", 0);
         modern = version == 2;
         rules(story, Site::Other);
@@ -307,7 +321,7 @@ public:
 };
 } // namespace
 
-JsonValue read_story(const std::filesystem::path& path) {
+static JsonValue parse_story(const std::filesystem::path& path,bool archive) {
     std::ifstream input(path, std::ios::binary);
     require(input.good(), "无法打开剧情文件");
     string bytes(max_bytes + 1, '\0');
@@ -328,9 +342,11 @@ JsonValue read_story(const std::filesystem::path& path) {
     } catch (const std::runtime_error&) {
         throw std::runtime_error("剧情文件的 JSON 格式无效");
     }
-    StoryValidator{}.validate(story);
+    StoryValidator{}.validate(story,archive);
     return story;
 }
+JsonValue read_story(const std::filesystem::path& path) {return parse_story(path,false);}
+void validate_archived_story(const std::filesystem::path& path) {parse_story(path,true);}
 void install_story(const std::filesystem::path& path,const std::filesystem::path& root) {
     namespace fs=std::filesystem;
     const auto story=read_story(path);

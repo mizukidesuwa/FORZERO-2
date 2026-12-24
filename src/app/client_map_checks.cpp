@@ -136,12 +136,11 @@ void CheckSession::check_device_uploads() const {
     SDL_GetWindowSizeInPixels(window,&w,&h);
     const auto& cam=camera.update_third_person(rider,*active_world,double(w)/std::max(h,1),1./60.);
     HudState state;
-    state.toast_text="计时起点";
+    state.ride.toast_text="计时起点";
     const auto hud=build_game_hud(state,w,h);
     const std::vector<RouteGate> gates{{rider.position,{0,0,1},{1,0,0}}};
     auto draw=[&] {
-        return renderer.render_frame(cam,rider,WeatherKind::Day,0.,nullptr,"",GpuProfileMode::Off,
-                                     nullptr,&gates,0,true,&hud);
+        return renderer.render_frame({.cam=&cam,.rider=&rider,.gates=&gates,.active_gate_index=0,.workshop_mode=true,.hud_verts=&hud});
     };
     const auto first=draw(),again=draw();
     if(!first.rendered || !again.rendered || first.font_bytes!=FontSheet::side*FontSheet::side ||
@@ -197,8 +196,12 @@ int CheckSession::three_maps() const {
             if (!capture_dir.empty() && !bmp_name.empty() && f == cap_idx) {
                 cap_path = (fs::path(capture_dir) / bmp_name).string();
             }
-            const FrameGpuStats st = renderer.render_frame(
-                cam, rider, is_rain ? WeatherKind::Rain : WeatherKind::Day, static_cast<double>(sim_tick) * params.clock.physics_step, nullptr, cap_path, GpuProfileMode::Off);
+            const FrameGpuStats st = renderer.render_frame({
+                .cam = &cam, .rider = &rider,
+                .weather = is_rain ? WeatherKind::Rain : WeatherKind::Day,
+                .time_sec = static_cast<double>(sim_tick) * params.clock.physics_step,
+                .capture_bmp_path = cap_path,
+            });
             const auto now = Clock::now();
             if (st.rendered) {
                 ++valid;
@@ -264,7 +267,10 @@ int CheckSession::three_maps() const {
         SDL_GetWindowSizeInPixels(window, &pw, &ph);
         const double aspect = (ph > 0) ? (static_cast<double>(pw) / static_cast<double>(ph)) : (16.0 / 9.0);
         const CameraFrame& cam = camera.update_third_person(rider, *active_world, aspect, 1.0 / 60.0);
-        const FrameGpuStats first_st = renderer.render_frame(cam, rider, is_rain ? WeatherKind::Rain : WeatherKind::Day, 0.0, nullptr, "", GpuProfileMode::Off);
+        const FrameGpuStats first_st = renderer.render_frame({
+            .cam = &cam, .rider = &rider,
+            .weather = is_rain ? WeatherKind::Rain : WeatherKind::Day,
+        });
         const double first_frame_ms = std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
         if (!first_st.rendered) throw std::runtime_error("First frame failed to render on " + dst_id);
 
@@ -423,14 +429,42 @@ int CheckSession::three_maps() const {
         if(!bundle || bundle->world->campus()!="yuehai" || !bundle->preparation)
             throw std::runtime_error("Stale map generation won");
         auto& next=dynamic_cast<RideMapSwitch&>(*bundle->preparation);
+        const std::vector<RouteGate> test_gates(1);
+        const std::vector<RoadArrow> test_arrows{{rider.position.x,rider.position.z,0.,1.,rider.position.y,0.,0.}};
+        {
+            int pw=init_w, ph=init_h;
+            SDL_GetWindowSizeInPixels(window,&pw,&ph);
+            const double aspect=ph>0?double(pw)/double(ph):16./9.;
+            const CameraFrame& cam=camera.update_third_person(rider,*active_world,aspect,1./60.);
+            const FrameGpuStats pre=renderer.render_frame({
+                .cam=&cam, .rider=&rider, .weather=is_rain?WeatherKind::Rain:WeatherKind::Day,
+                .gates=&test_gates, .active_gate_index=1, .arrows=&test_arrows,
+            });
+            if(!pre.rendered || renderer.uploaded_arrow_count()!=test_arrows.size())
+                throw std::runtime_error("Pre-switch road arrow upload failed");
+        }
         next.install(*bundle);
+        if(renderer.uploaded_arrow_count()!=0)
+            throw std::runtime_error("install_map did not clear uploaded_arrows_");
         loader.retire_sources(*bundle);
         active_world=std::move(bundle->world);
         spawn_rider_on_map(rider,camera,params,*active_world,"",stock_parts);
+        {
+            int pw=init_w, ph=init_h;
+            SDL_GetWindowSizeInPixels(window,&pw,&ph);
+            const double aspect=ph>0?double(pw)/double(ph):16./9.;
+            const CameraFrame& cam=camera.update_third_person(rider,*active_world,aspect,1./60.);
+            const FrameGpuStats post=renderer.render_frame({
+                .cam=&cam, .rider=&rider, .weather=is_rain?WeatherKind::Rain:WeatherKind::Day,
+                .gates=&test_gates, .active_gate_index=1, .arrows=&test_arrows,
+            });
+            if(!post.rendered || !post.gate_bytes || post.gates_reused || renderer.uploaded_arrow_count()!=test_arrows.size())
+                throw std::runtime_error("Post-switch road arrow re-upload was skipped or reused stale cache");
+        }
         if(!next.stats.geometry_bytes || next.stats.old_bytes!=old)
             throw std::runtime_error("Missing staged resources");
         ride_segment("11-worker-retry",45,"",bundle->read_ms,bundle->decode_ms,next.upload_ms,0.,0.);
-        std::cout<<"[PASS] Recovery #4: staged upload failure, in-flight and ready cancel, supersession and retry\n";
+        std::cout<<"[PASS] Recovery #4: staged upload failure, in-flight and ready cancel, supersession, arrow cache reset and retry\n";
     }
     std::cout << "=== THREE-MAP VERIFICATION PASSED ===\n";
     return 0;
@@ -456,21 +490,21 @@ int CheckSession::eight_maps() const {
 
     auto make_hud_verts = [&](const MapWorldQuery& w, const Rider& r, VehicleId veh, int pw, int ph, bool show_maps_overlay) {
         HudState hs;
-        hs.visible = true;
-        hs.map_label = short_map_label(w.campus());
-        hs.is_rain = is_rain;
-        hs.ride_mode = RideMode::Standard;
-        hs.speed_kmh = r.speed * 3.6;
-        hs.energy01 = r.energy;
-        hs.vehicle = veh;
-        hs.gear = r.gear;
-        hs.rpm = r.rpm;
-        hs.maps_open = show_maps_overlay;
+        hs.ride.visible = true;
+        hs.ride.map_label = short_map_label(w.campus());
+        hs.env.is_rain = is_rain;
+        hs.ride.mode = RideMode::Standard;
+        hs.ride.speed_kmh = r.speed * 3.6;
+        hs.ride.energy01 = r.energy;
+        hs.ride.vehicle = veh;
+        hs.ride.gear = r.gear;
+        hs.ride.rpm = r.rpm;
+        hs.menu.maps_open = show_maps_overlay;
         if (show_maps_overlay) {
             for (std::size_t i = 0; i < catalog.size(); ++i) {
                 const bool act = (catalog[i].id == w.campus());
-                if (act) hs.map_cursor = static_cast<int>(i);
-                hs.map_items.push_back({catalog[i].id, short_map_label(catalog[i].id), static_cast<int>(i + 1), act});
+                if (act) hs.menu.map_cursor = static_cast<int>(i);
+                hs.menu.map_items.push_back({catalog[i].id, short_map_label(catalog[i].id), static_cast<int>(i + 1), act});
             }
         }
         return build_game_hud(hs, pw, ph);
@@ -601,9 +635,13 @@ int CheckSession::eight_maps() const {
             if (want_cap && f==ride_frames-2) {
                 cap_path = (fs::path(capture_dir) / cap_name).string();
             }
-            const FrameGpuStats st = renderer.render_frame(
-                cam, rider, is_rain ? WeatherKind::Rain : WeatherKind::Day, 1.0 + f * (1.0 / 60.0), nullptr, cap_path, GpuProfileMode::Off,
-                nullptr, nullptr, -1, false, hv.empty() ? nullptr : &hv, nullptr);
+            const FrameGpuStats st = renderer.render_frame({
+                .cam = &cam, .rider = &rider,
+                .weather = is_rain ? WeatherKind::Rain : WeatherKind::Day,
+                .time_sec = 1.0 + f * (1.0 / 60.0),
+                .capture_bmp_path = cap_path,
+                .hud_verts = hv.empty() ? nullptr : &hv,
+            });
             const auto now = Clock::now();
             if (st.rendered) {
                 ++valid;
@@ -738,9 +776,9 @@ int CheckSession::framing() const {
             max_eye_err = std::max(max_eye_err, eye_err);
 
             // Warm up 2 frames so far shadow cache & reflection settle cleanly before BMP readback
-            renderer.render_frame(cf, sr, is_rain ? WeatherKind::Rain : WeatherKind::Day, kCaptureTimeSec, nullptr, "", GpuProfileMode::Off);
+            renderer.render_frame({.cam = &cf, .rider = &sr, .weather = is_rain ? WeatherKind::Rain : WeatherKind::Day, .time_sec = kCaptureTimeSec});
             const std::string bmp_path = (out_dir / (std::string(wname) + "-" + specs[s].name + ".bmp")).string();
-            renderer.render_frame(cf, sr, is_rain ? WeatherKind::Rain : WeatherKind::Day, kCaptureTimeSec, nullptr, bmp_path, GpuProfileMode::Off);
+            renderer.render_frame({.cam = &cf, .rider = &sr, .weather = is_rain ? WeatherKind::Rain : WeatherKind::Day, .time_sec = kCaptureTimeSec, .capture_bmp_path = bmp_path});
 
             std::cout << "[PARITY] " << wname << "-" << specs[s].name
                       << " tick=" << specs[s].tick

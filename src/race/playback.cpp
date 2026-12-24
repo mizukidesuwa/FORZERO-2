@@ -1,7 +1,8 @@
 #include "race/playback.hpp"
+#include "world/map_library.hpp"
 #include "race/tuning_io.hpp"
-#include "race/career.hpp"
-#include "online/friends_rules.hpp"
+#include "race/route_store.hpp"
+#include "online/friends.hpp"
 
 #include <cmath>
 #include <filesystem>
@@ -17,8 +18,8 @@ constexpr double window_ms=8000, sample_hz=15, minimum_ms=1000;
 constexpr size_t max_frames=RunRecord::max_samples;
 constexpr const char* chase_slots[]{"chase:1","chase:2","chase:3","district:1","district:2"};
 constexpr const char* chase_files[]{"chase1","chase2","chase3","district1","district2"};
-constexpr int chase_rounds=room_rules::rounds[room_rules::Chase];
-constexpr int district_rounds=room_rules::rounds[room_rules::District];
+constexpr int chase_rounds=FriendsRoom::kChaseRounds;
+constexpr int district_rounds=FriendsRoom::kDistrictRounds;
 static_assert(std::size(chase_files)==chase_rounds+district_rounds && std::size(chase_files)==std::size(chase_slots));
 
 double turn(double a,double b,double t) {
@@ -329,8 +330,8 @@ void Playback::finish_chase(int round,int hunter,int me,const std::array<int,4>&
     const bool district=!caption.empty();
     if(round<1 || round>(district?district_rounds:chase_rounds) || hunter<0 || hunter>=int(results.size()) ||
        me<0 || me>=int(results.size()) || results[hunter]<0 || results[me]<0 || last_ms_<=0) return;
-    const int end=results[hunter]>0?results[hunter]:room_rules::duration_ms;
-    if(end>(district?room_rules::district_limit:room_rules::duration_ms) ||
+    const int end=results[hunter]>0?results[hunter]:FriendsRoom::kChaseDurationMs;
+    if(end>(district?FriendsRoom::kDistrictDurationMs:FriendsRoom::kChaseDurationMs) ||
        *std::max_element(results.begin(),results.end())!=end) return;
     auto align=[&](PlaybackTrack& track,const Frame* tail) {
         if(tail && !track.frames.empty() && tail->ms>track.duration()) {
@@ -352,7 +353,7 @@ void Playback::finish_chase(int round,int hunter,int me,const std::array<int,4>&
     times.erase(std::unique(times.begin(),times.end()),times.end());
     times.push_back(end);
     const std::string result=district?caption:me==hunter?(results[hunter]?"全部抓获":"未抓全"):
-        results[me]==room_rules::duration_ms?"逃脱":elapsed(results[me])+" 被抓";
+        results[me]==FriendsRoom::kChaseDurationMs?"逃脱":elapsed(results[me])+" 被抓";
     rec.title="第 "+std::to_string(round)+" 轮  "+result+"  "+rec.title;
     rec.finish="本轮结束";
     const auto slot=round-1+(district?chase_rounds:0);
@@ -537,7 +538,7 @@ void require(bool condition) {
 
 fs::path path_for(const std::string& root,const std::string& campus,const char* type) {
     require(!campus.empty() && campus.find_first_not_of(
-        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==std::string::npos);
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@-")==std::string::npos);
     return fs::path(root)/"playback"/(campus+"_"+type+".jsonl");
 }
 
@@ -605,7 +606,7 @@ PlaybackTrack read_track(std::istream& in,int version) {
 void Playback::save(const PlaybackRecord& rec,const char* type) {
     if (root_.empty()) return;
     try {
-        const auto path=path_for(root_,campus_,type);
+        const auto path=path_for(root_,map_stem(campus_,revision_),type);
         fs::create_directories(path.parent_path());
         auto temp=path;
         temp+=".tmp";
@@ -658,7 +659,7 @@ bool known_kind(std::string_view kind) {
 
 fs::path Playback::share_path(const std::string& kind) const {
     if(root_.empty() || !known_kind(kind)) return {};
-    return path_for(root_,campus_,kind.c_str());
+    return path_for(root_,map_stem(campus_,revision_),kind.c_str());
 }
 
 PlaybackFile read_playback(const fs::path& path) {
@@ -741,7 +742,7 @@ PlaybackFile read_playback(const fs::path& path) {
 
 void Playback::load(PlaybackRecord& result,const char* type) {
     try {
-        const auto path=path_for(root_,campus_,type);
+        const auto path=path_for(root_,map_stem(campus_,revision_),type);
         if (!fs::exists(path)) return;
         auto file=read_playback(path);
         require(file.campus==campus_ && file.kind==type);

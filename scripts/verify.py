@@ -9,6 +9,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -19,10 +20,21 @@ BUILD=ROOT/"build"
 SUITES=("core","launch","rides","maps","performance","garage","stories","activities","workshops","friends")
 # CMake can configure a subset on hosts with missing tools or reference data.
 # Fail an acceptance run if an essential contract silently disappeared.
-CONTRACTS={"drive","grades","official_reference","workshop_six_maps","official_ride","touch_v8",
-           "ride_audio","friends","assembly_ride","trail_assembly","archive","profile","playback","map_package","scenery","environment",
-           "client_launch","baked_scenes","baked_paints","font","style","roadside"}
+CONTRACTS={"ui_copy","drive","grades","official_reference","workshop_six_maps","workshop_routes",
+           "workshop_ride","official_ride","official","official_bike","touch_v8","ride_audio",
+           "friends","bike_mechanics","bike_bench","assembly_ride","trail_assembly","garage",
+           "archive","profile","playback","map_package","scenery","environment","client_launch",
+           "baked_scenes","baked_paints","font","style","roadside","skin","career","career_runtime",
+           "phone","story","story_standalone","package","venues","rivals","activities","city_map","traffic"}
 FLAGS=getattr(subprocess,"CREATE_NO_WINDOW",0)
+
+
+def powershell_exe() -> str:
+    return shutil.which("pwsh") or shutil.which("powershell") or "powershell"
+
+
+def ps_command(script, *args):
+    return [powershell_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, *args]
 
 
 def evidence_dir(group):
@@ -37,12 +49,16 @@ class Report:
     def __init__(self):
         self.folder=evidence_dir("acceptance")
         self.rows=[]
+        self.started=time.monotonic()
+        self.index=0
 
     def run(self,label,*args,timeout=360,validate=None):
+        self.index+=1
         path=self.folder/(label+".log")
         argv=[str(x) for x in args]
         start=time.monotonic()
-        print("Run",label,flush=True)
+        since_start=round(start-self.started,1)
+        print(f"[{self.index}] Run {label} (+{since_start}s)",flush=True)
         status="ok"
         with path.open("wb") as log:
             try:
@@ -55,15 +71,16 @@ class Report:
             try: validate(path)
             except (ValueError,KeyError,RuntimeError,OSError) as e: status=str(e)
         elapsed=round(time.monotonic()-start,2)
+        total=round(time.monotonic()-self.started,1)
         self.rows.append({"name":label,"status":status,"seconds":elapsed,
                           "command":subprocess.list2cmdline(argv),"log":path.name})
         summary=self.folder/"summary.json"
         summary.write_text(json.dumps(self.rows,ensure_ascii=False,indent=2),encoding="utf-8")
         if status!="ok":
-            print("FAIL",label,status,path,flush=True)
+            print(f"[{self.index}] FAIL {label} {status} {path} (total {total}s)",flush=True)
             print("\n".join(path.read_text(encoding="utf-8",errors="replace").splitlines()[-8:]))
         else:
-            print(f"OK {label} {elapsed}s",flush=True)
+            print(f"[{self.index}] OK {label} {elapsed}s (total {total}s)",flush=True)
         return status=="ok"
 
     def game(self,label,check,*options,size=(1280,720),timeout=300,validate=None):
@@ -83,8 +100,8 @@ class Report:
 
 
 def profile_exit(exe: Path, folder: Path):
-    return ["pwsh","-NoProfile","-File",ROOT/"scripts/check_profile_exit.ps1",
-            "-Executable",exe,"-CaseDirectory",folder/"profile-exit"]
+    return ps_command(ROOT/"scripts/check_profile_exit.ps1",
+                      "-Executable",exe,"-CaseDirectory",folder/"profile-exit")
 
 
 def registration(path):
@@ -118,7 +135,7 @@ def workshop_save(log: Path, root: Path):
 
 def run(suites,build=False):
     report=Report()
-    if build and not report.run("build","pwsh","-NoProfile","-File","scripts/build.ps1","-LocalGcc",timeout=1500):
+    if build and not report.run("build",*ps_command("scripts/build.ps1","-LocalGcc","-RequireGame"),timeout=1500):
         return report.result()
     checked(BUILD/"FORZERO 2.exe")
     game=report.game
@@ -195,12 +212,12 @@ def run(suites,build=False):
             saved=workshop_save(report.folder/("workshop-"+campus+".log"),report.folder)
             game("reopen-"+campus,"workshop-reopen="+saved,"--map="+campus)
     if "friends" in suites:
-        for name in ("default","Custom","Chase","District"):
+        for name in ("default","Custom","Chase","District","SharedMap"):
             extra=[] if name=="default" else ["-"+name]
             label="friends-"+name
-            report.run(label,"pwsh","-NoProfile","-File","tools/friends/verify.ps1",
+            report.run(label,*ps_command("tools/friends/verify.ps1",
                        "-BuildDirectory",BUILD.relative_to(ROOT).as_posix(),
-                       "-CaseDirectory",(report.folder/label).relative_to(ROOT).as_posix(),*extra)
+                       "-CaseDirectory",(report.folder/label).relative_to(ROOT).as_posix(),*extra))
     status=report.result()
     if not status:
         rotate(report.folder, full=set(suites)==set(SUITES))

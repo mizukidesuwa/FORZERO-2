@@ -41,7 +41,19 @@ add_library(forzero_zip STATIC third_party/miniz/miniz.c third_party/miniz/miniz
 target_include_directories(forzero_zip PUBLIC third_party/miniz)
 target_compile_definitions(forzero_zip PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
 
+# Only the fixed, embedded authoring modules run during map import.
+add_library(forzero_import_engine STATIC third_party/quickjs/quickjs.c
+    third_party/quickjs/dtoa.c third_party/quickjs/libregexp.c third_party/quickjs/libunicode.c)
+target_include_directories(forzero_import_engine SYSTEM PUBLIC third_party/quickjs)
+target_compile_definitions(forzero_import_engine PRIVATE _GNU_SOURCE)
+if(WIN32)
+    target_compile_definitions(forzero_import_engine PRIVATE WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0601)
+endif()
+set_target_properties(forzero_import_engine PROPERTIES C_STANDARD 11 POSITION_INDEPENDENT_CODE ON)
+
 add_library(forzero_sim STATIC
+    src/world/map_library.cpp
+    src/world/map_import.cpp
     src/core/json.cpp
     src/core/read_only_file.cpp
     src/sim/params.cpp
@@ -56,11 +68,13 @@ add_library(forzero_sim STATIC
     src/sim/bike_bench.cpp
     src/race/time_trial.cpp
     src/race/route_exchange.cpp
+    src/race/route_store.cpp
     src/online/friends.cpp
     src/race/playback.cpp
     src/race/skin.cpp
     src/race/skin_spec.cpp
     src/render/skin_mesh.cpp
+    src/render/rider_pose_builder.cpp
     src/race/official_courses.cpp
     src/race/rivals.cpp
     src/race/activities.cpp
@@ -91,7 +105,13 @@ add_library(forzero_sim STATIC
     src/render/map_extras.cpp
     src/render/radiance_grid.cpp
     src/render/tire_effects.cpp
+    src/render/hud_canvas.cpp
+    src/render/hud_garage.cpp
+    src/render/hud_instruments.cpp
+    src/render/hud_journey.cpp
+    src/render/hud_menus.cpp
     src/render/hud_overlay.cpp
+    src/render/hud_workshop.cpp
     src/render/gate_mesh.cpp
     src/render/ride_font.cpp
     src/world/map_manager.cpp
@@ -100,7 +120,7 @@ add_library(forzero_sim STATIC
 if(WIN32)
     target_link_libraries(forzero_sim PUBLIC ws2_32 iphlpapi)
 endif()
-target_link_libraries(forzero_sim PRIVATE forzero_zip)
+target_link_libraries(forzero_sim PRIVATE forzero_zip forzero_import_engine)
 target_include_directories(forzero_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 # Use the same lists for source dependencies, bake outputs and shipping.
@@ -179,7 +199,7 @@ add_content_check(assembly_ride baselines/hk-dam-r5/params.json)
 add_content_check(trail_assembly assets/vehicles/trail.fzmesh)
 add_content_check(environment baselines/hk-dam-r5/params.json)
 add_content_check(archive tools/story/example.json)
-target_link_libraries(forzero_archive_check PRIVATE forzero_zip)
+target_link_libraries(forzero_archive_check PRIVATE forzero_zip forzero_import_engine)
 add_content_check(scenery assets/maps/tai-tam-tuk/world.fzwq)
 add_content_check(map_package assets/maps/tai-tam-tuk/world.fzwq)
 if(TARGET forzero_scenes)
@@ -287,6 +307,17 @@ if(SDL3_FOUND)
         target_link_libraries(forzero_city_map_check PRIVATE SDL3::SDL3)
     endif()
     add_library(forzero_audio STATIC src/platform/audio_engine.cpp src/platform/ride_synth.cpp)
+    # Embed mono 16 kHz S16LE loops in every platform's audio library.
+    set(ride_bank "")
+    foreach(layer road stones wheel idle cruise pull)
+        set(pcm "${CMAKE_CURRENT_SOURCE_DIR}/assets/ride-audio/${layer}.pcm")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${pcm}")
+        file(READ "${pcm}" raw HEX)
+        string(REGEX REPLACE "(..)(..)" "0x\\2\\1," words "${raw}")
+        string(APPEND ride_bank "constexpr std::uint16_t ${layer}_pcm[] = {${words}};\n")
+    endforeach()
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ride_bank.inc" CONTENT "${ride_bank}")
+    target_include_directories(forzero_audio PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(forzero_audio PUBLIC forzero_sim SDL3::SDL3)
     if(MSVC)
         target_compile_options(forzero_audio PRIVATE /W4 /permissive-)
@@ -403,7 +434,6 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
     endif()
 
     set(FORZERO_CLIENT_SOURCES
-        src/render/rider_limbs.cpp
         src/render/gpu_renderer.cpp
         src/platform/input_actions.cpp
         src/platform/memory_stats.cpp
@@ -413,6 +443,7 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
         src/app/client_map_checks.cpp
         src/app/client_ride_checks.cpp
         src/app/scene_studio.cpp
+        src/app/journey.cpp
         src/app/app_main.cpp
     )
     if(ANDROID)

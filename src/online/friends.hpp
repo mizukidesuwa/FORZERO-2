@@ -1,9 +1,13 @@
 #pragma once
+#include "online/friends_port.hpp"
 #include "race/career.hpp"
 #include "race/rivals.hpp"
 #include <memory>
 
 namespace forzero {
+
+class MapLibrary;
+struct LocalMap;
 
 struct FriendsLaunch {
     BudgetLaunch setup;
@@ -15,13 +19,23 @@ struct FriendsLaunch {
 // Only a user-selected host or join action opens a socket.
 class FriendsRoom {
 public:
+    static constexpr int kCapacity = 4;
+    static constexpr int kChaseRounds = 3;
+    static constexpr int kDistrictRounds = 2;
+    static constexpr int kChaseDurationMs = 120000;
+    static constexpr int kDistrictDurationMs = 85000;
+
     FriendsRoom();
+    FriendsRoom(std::shared_ptr<FriendsTransport> transport, std::shared_ptr<FriendsClock> clock);
     ~FriendsRoom();
     JourneyPage page(const BudgetContext& ctx) const;
     void select(const std::string& id, const BudgetContext& ctx, std::string clipboard = {});
     std::string invite() const;
     using Maps=std::vector<std::pair<std::string,std::string>>;
     void show_maps(Maps maps);
+    // Library outlives the room. A visitor never installs a received package.
+    void bind_maps(const MapLibrary& library);
+    std::shared_ptr<const LocalMap> pending_map() const;
     std::string begin_map_load();
     bool loading_map() const;
     bool accept_map(const MapWorldQuery& world) const;

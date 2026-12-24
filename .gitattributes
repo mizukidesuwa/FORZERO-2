@@ -3,3 +3,5 @@
 *.png binary
 *.zip binary
 *.otf binary
+tools/map-kit/src/data/bloomsbury-survey.json text eol=lf
+tools/map-kit/lab/art/quaternius-bench.glb binary

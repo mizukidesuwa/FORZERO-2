@@ -5,99 +5,74 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {clearAthletics,pruneDecks} from './roadside/clearance.mjs';
 import {measureStems} from './roadside/trunks.mjs';
+import {buildEllipsePolyLot} from './roadside/rock-colliders.mjs';
 import { encodeProps } from './roadside/props.mjs';
+import { fixPalmTips } from './roadside/palms.mjs';
+import { expandPuddleOuterRing } from './roadside/puddles.mjs';
 
-import '../../FORZERO-6/src/world/bundled-maps.js';
-import { CITY_ASPHALT, ROAD_Y, clamp, lerpPoint, mix } from '../../FORZERO-6/src/core/math.js';
-import { setActiveCampus } from '../../FORZERO-6/src/core/state.js';
-import { mapColliderMargin } from '../../FORZERO-6/src/data/map-authoring.js';
-import { campusGeometry } from '../../FORZERO-6/src/data/campus-survey.js';
-import { shundeSummitStyle, groundCover as coverLayout } from '../../FORZERO-6/src/data/map-assets.js';
-import { shunde2Road } from '../../FORZERO-6/src/data/shunde2-road.js';
-import { flyoverClearance } from '../../FORZERO-6/src/data/traffic.js';
-import { rainPuddleShape, rainPuddleSites } from '../../FORZERO-6/src/world/environment.js';
-import { buildRidingScene } from '../../FORZERO-6/src/world/scene-builder.js';
+import './map-kit/src/world/bundled-maps.js';
+import { CITY_ASPHALT, ROAD_Y, clamp, lerpPoint, mix } from './map-kit/src/core/math.js';
+import { setActiveCampus } from './map-kit/src/core/state.js';
+import { mapColliderMargin } from './map-kit/src/data/map-authoring.js';
+import { campusGeometry } from './map-kit/src/data/campus-survey.js';
+import { shundeSummitStyle, groundCover as coverLayout } from './map-kit/src/data/map-assets.js';
+import { shunde2Road } from './map-kit/src/data/shunde2-road.js';
+import { flyoverClearance } from './map-kit/src/data/traffic.js';
+import { rainPuddleShape, rainPuddleSites } from './map-kit/src/world/environment.js';
+import { buildRidingScene } from './map-kit/src/world/scene-builder.js';
 import {
   along, campusFixtures, campusFootprint, courseFrame, foliage, indexStreets, lampSites, masonry, pavement,
   road, scenery, street, streetCell, streetGapSquared, terrain, treeSites, urban, water,
-} from '../../FORZERO-6/src/world/geometry.js';
-import { getCampusProvider } from '../../FORZERO-6/src/world/registry.js';
-import { createMapPackageScene } from '../../FORZERO-6/src/world/map-package-scene.js';
-import { validateMapPackage } from '../../FORZERO-6/src/world/map-package-format.js';
-import { campusLayout } from '../../FORZERO-6/src/world/maps/campuses/layout.js';
-import { ridgelines } from '../../FORZERO-6/src/render/ridgelines.js';
-import { sculptFoliageShape } from '../../FORZERO-6/src/render/foliage-sculpt.js';
-import { groundCoverPixels } from '../../FORZERO-6/src/render/ground-cover.js';
-import { readShapeGeometry } from '../../FORZERO-6/src/core/shape.js';
-import { FRONT, makeRider, REAR, TYRE_RADIUS } from '../../FORZERO-6/src/ride/models.js';
-import { mapDefinition } from '../../FORZERO-6/src/data/maps.js';
+} from './map-kit/src/world/geometry.js';
+import { getCampusProvider } from './map-kit/src/world/registry.js';
+import { createMapPackageScene } from './map-kit/src/world/map-package-scene.js';
+import { validateMapPackage } from './map-kit/src/world/map-package-format.js';
+import { campusLayout } from './map-kit/src/world/maps/campuses/layout.js';
+import { ridgelines } from './map-kit/src/render/ridgelines.js';
+import { sculptFoliageShape } from './map-kit/src/render/foliage-sculpt.js';
+import { groundCoverPixels } from './map-kit/src/render/ground-cover.js';
+import { readShapeGeometry } from './map-kit/src/core/shape.js';
+import { FRONT, makeRider, REAR, TYRE_RADIUS } from './map-kit/src/ride/models.js';
+import { mapDefinition } from './map-kit/src/data/maps.js';
 
 import {
   mountainIsGravel, parkWaterPoly, parkWidth,
-} from '../../FORZERO-6/src/world/maps/shunde.js';
+} from './map-kit/src/world/maps/shunde.js';
 import {
   guihaiWalk, mountainRoads, orchidIslandRim, parkBounds, parkHills, parkPath,
   parkPavilion, parkTower, pavilionRim, pavilionWalk, shundeHighRiskShortcuts,
-} from '../../FORZERO-6/src/world/maps/shunde/layout.js';
-import { summitCenter } from '../../FORZERO-6/src/world/maps/shunde/overlook.js';
+} from './map-kit/src/world/maps/shunde/layout.js';
+import { summitCenter } from './map-kit/src/world/maps/shunde/overlook.js';
 
-import { park2WidthAt } from '../../FORZERO-6/src/world/maps/shunde2.js';
+import { park2WidthAt } from './map-kit/src/world/maps/shunde2.js';
 import {
   park2Bounds, park2BridgePath, park2CanalPoly, park2LakePoly, park2LocalRoads,
   park2Path, park2RoadDistance, park2WestWalk,
-} from '../../FORZERO-6/src/world/maps/shunde2/layout.js';
+} from './map-kit/src/world/maps/shunde2/layout.js';
 
-import * as bData from '../../FORZERO-6/src/data/bloomsbury.js';
-import { terrainGrid as bTerrainGrid } from '../../FORZERO-6/src/data/bloomsbury-altitude.js';
-import { quadObstacles } from '../../FORZERO-6/src/data/bloomsbury-wilkins.js';
-import { stations as bStations } from '../../FORZERO-6/src/data/bloomsbury-stations.js';
-import { localFrame } from '../../FORZERO-6/src/world/assets/local-model.js';
-import { makeLayout as makeBloomsburyLayout } from '../../FORZERO-6/src/world/maps/bloomsbury-layout.js';
-import { elevation as bElevation } from '../../FORZERO-6/src/world/maps/bloomsbury-terrain.js';
+import * as bData from './map-kit/src/data/bloomsbury.js';
+import { terrainGrid as bTerrainGrid } from './map-kit/src/data/bloomsbury-altitude.js';
+import { quadObstacles } from './map-kit/src/data/bloomsbury-wilkins.js';
+import { stations as bStations } from './map-kit/src/data/bloomsbury-stations.js';
+import { localFrame } from './map-kit/src/world/assets/local-model.js';
+import { makeLayout as makeBloomsburyLayout } from './map-kit/src/world/maps/bloomsbury-layout.js';
+import { elevation as bElevation } from './map-kit/src/world/maps/bloomsbury-terrain.js';
 
-import * as yData from '../../FORZERO-6/src/data/yuehai.js';
-import { cityObstacles } from '../../FORZERO-6/src/data/yuehai-city.js';
-import { campusFixtures as yCampusFixtures } from '../../FORZERO-6/src/world/maps/yuehai-gates.js';
-import { makeLayout as makeYuehaiLayout } from '../../FORZERO-6/src/world/maps/yuehai-layout.js';
-import { elevation as yElevation, terrainGrid as yTerrainGrid } from '../../FORZERO-6/src/world/maps/yuehai-terrain.js';
+import * as yData from './map-kit/src/data/yuehai.js';
+import { cityObstacles } from './map-kit/src/data/yuehai-city.js';
+import { campusFixtures as yCampusFixtures } from './map-kit/src/world/maps/yuehai-gates.js';
+import { makeLayout as makeYuehaiLayout } from './map-kit/src/world/maps/yuehai-layout.js';
+import { elevation as yElevation, terrainGrid as yTerrainGrid } from './map-kit/src/world/maps/yuehai-terrain.js';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..');
-const FORZERO6_ROOT = resolve(REPO_ROOT, '../FORZERO-6');
+const MAP_SOURCE = resolve(REPO_ROOT, 'tools/map-kit');
 
-const FLAG_BACK_CULL = 1 << 0;
+import {encodeMesh, encodeWorld} from './map-kit/scripts/native/formats.mjs';
+import {packageWorld} from './map-kit/scripts/native/package-world.mjs';
 const FZWQ_FLAG_DEFAULT_PAVED = 1 << 0;
 const DECK_FLAG_IS_START = 1 << 0;
 const DECK_FLAG_IS_END = 1 << 1;
 const DECK_FLAG_FORK_START = 1 << 2;
-
-// Standard IEEE 802.3 CRC32 (0xEDB88320)
-const CRC32_TABLE = (() => {
-  const t = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    t[i] = c >>> 0;
-  }
-  return t;
-})();
-
-function crc32Update(crc, buf, start = 0, len = buf.byteLength - start) {
-  let c = crc >>> 0;
-  const end = start + len;
-  for (let i = start; i < end; i++) c = (CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)) >>> 0;
-  return c >>> 0;
-}
-
-function crc32Bytes(buf, start = 0, len = buf.byteLength - start) {
-  return (crc32Update(0xffffffff, buf, start, len) ^ 0xffffffff) >>> 0;
-}
-
-function surfaceCode(name) {
-  if (name === 'dirt') return 1;
-  if (name === 'gravel') return 2;
-  if (name === 'grass') return 3;
-  return 0; // paved
-}
 
 function ringBounds(pts) {
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -110,358 +85,10 @@ function ringBounds(pts) {
   return { x0, x1, z0, z1, pts };
 }
 
-function auditWinding(name, vArr, vCount, iArr, iCount) {
-  const triCount = Math.floor(iCount / 3);
-  let ccw = 0, cw = 0, deg = 0;
-  for (let t = 0; t < triCount; t++) {
-    const i0 = iArr[t * 3] * 11;
-    const i1 = iArr[t * 3 + 1] * 11;
-    const i2 = iArr[t * 3 + 2] * 11;
-    const ax = vArr[i1] - vArr[i0], ay = vArr[i1 + 1] - vArr[i0 + 1], az = vArr[i1 + 2] - vArr[i0 + 2];
-    const bx = vArr[i2] - vArr[i0], by = vArr[i2 + 1] - vArr[i0 + 1], bz = vArr[i2 + 2] - vArr[i0 + 2];
-    const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
-    const nx = vArr[i0 + 3] + vArr[i1 + 3] + vArr[i2 + 3];
-    const ny = vArr[i0 + 4] + vArr[i1 + 4] + vArr[i2 + 4];
-    const nz = vArr[i0 + 5] + vArr[i1 + 5] + vArr[i2 + 5];
-    const d = cx * nx + cy * ny + cz * nz;
-    if (Math.abs(d) < 1e-10) deg++;
-    else if (d > 0) ccw++;
-    else cw++;
-  }
-  const forceNoCull = (name === 'foliage' || name === 'bike_wheel');
-  const backCull = !forceNoCull && cw === 0 && vCount > 0 && triCount > 0;
-  return { ccw, cw, deg, backCull };
-}
-
-function encodeFzmsV4({ mapId, mapRevision, bounds, entries, rig, lamps, cover }) {
-  const HEADER_SIZE = 156;
-  const ENTRY_SIZE = 64;
-  const LAMP_TABLE_OFFSET = HEADER_SIZE + entries.length * ENTRY_SIZE;
-  const LAMP_TABLE_BYTES = lamps.length * 12;
-  let dataOffset = LAMP_TABLE_OFFSET + LAMP_TABLE_BYTES;
-
-  const packed = entries.map(item => {
-    const vArr = item.shape.vertices;
-    const iArr = item.shape.indices;
-    const vCount = item.shape.vertexCount ?? Math.floor(vArr.length / 11);
-    const iCount = item.shape.indexCount ?? iArr.length;
-    assert.ok(vCount > 0 && iCount > 0, `Empty submesh: ${item.name}`);
-
-    const f32 = vArr instanceof Float32Array
-      ? vArr.subarray(0, vCount * 11)
-      : Float32Array.from(vArr.slice(0, vCount * 11));
-    const rawU32 = iArr instanceof Uint32Array
-      ? iArr.subarray(0, iCount)
-      : Uint32Array.from(iArr.slice(0, iCount));
-
-    let u32 = rawU32;
-    if (item.name === 'terrain' || item.name === 'road' || item.name === 'pavement' || item.name === 'water') {
-      u32 = new Uint32Array(rawU32);
-      const triCount = Math.floor(iCount / 3);
-      for (let t = 0; t < triCount; t++) {
-        const i0 = u32[t * 3] * 11;
-        const i1 = u32[t * 3 + 1] * 11;
-        const i2 = u32[t * 3 + 2] * 11;
-        const ax = f32[i1] - f32[i0], ay = f32[i1 + 1] - f32[i0 + 1], az = f32[i1 + 2] - f32[i0 + 2];
-        const bx = f32[i2] - f32[i0], by = f32[i2 + 1] - f32[i0 + 1], bz = f32[i2 + 2] - f32[i0 + 2];
-        const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
-        const nx = f32[i0 + 3] + f32[i1 + 3] + f32[i2 + 3];
-        const ny = f32[i0 + 4] + f32[i1 + 4] + f32[i2 + 4];
-        const nz = f32[i0 + 5] + f32[i1 + 5] + f32[i2 + 5];
-        if (cx * nx + cy * ny + cz * nz < -1e-10) {
-          const tmp = u32[t * 3 + 1];
-          u32[t * 3 + 1] = u32[t * 3 + 2];
-          u32[t * 3 + 2] = tmp;
-        }
-      }
-    }
-
-    const winding = auditWinding(item.name, f32, vCount, u32, iCount);
-    const flags = winding.backCull ? FLAG_BACK_CULL : 0;
-
-    const vOff = dataOffset;
-    dataOffset += f32.byteLength;
-    const iOff = dataOffset;
-    dataOffset += u32.byteLength;
-    return { ...item, vCount, iCount, vOff, iOff, f32, u32, flags, winding };
-  });
-
-  const coverSize = cover ? cover.size : 0;
-  const coverOffset = cover ? dataOffset : 0;
-  if (cover) {
-    assert.equal(cover.pixels.byteLength, coverSize * coverSize, 'groundCover byte length mismatch');
-    dataOffset += cover.pixels.byteLength;
-  }
-
-  const buf = Buffer.alloc(dataOffset);
-  buf.write('FZMS', 0, 'ascii');
-  buf.writeUInt32LE(4, 4);
-  buf.writeUInt32LE(packed.length, 8);
-  let hOff = 12;
-  for (const v of [REAR[0], REAR[1], REAR[2], FRONT[0], FRONT[1], FRONT[2], rig.pivot[0], rig.pivot[1], rig.pivot[2], TYRE_RADIUS]) {
-    buf.writeFloatLE(v, hOff);
-    hOff += 4;
-  }
-  buf.writeUInt32LE(lamps.length, 52);
-  buf.write(mapId.slice(0, 31), 56, 'ascii');
-  buf.write(mapRevision.slice(0, 31), 88, 'ascii');
-  buf.writeFloatLE(bounds.minX, 120);
-  buf.writeFloatLE(bounds.maxX, 124);
-  buf.writeFloatLE(bounds.minZ, 128);
-  buf.writeFloatLE(bounds.maxZ, 132);
-  buf.writeFloatLE(cover ? cover.originX : 0, 140);
-  buf.writeFloatLE(cover ? cover.originZ : 0, 144);
-  buf.writeUInt32LE(coverSize, 148);
-  buf.writeUInt32LE(coverOffset, 152);
-
-  packed.forEach((m, idx) => {
-    const base = HEADER_SIZE + idx * ENTRY_SIZE;
-    buf.write(m.name.slice(0, 31), base, 'ascii');
-    buf.writeUInt32LE(m.materialId, base + 32);
-    buf.writeUInt32LE(m.vCount, base + 36);
-    buf.writeUInt32LE(m.iCount, base + 40);
-    buf.writeUInt32LE(m.flags, base + 44);
-    buf.writeBigUInt64LE(BigInt(m.vOff), base + 48);
-    buf.writeBigUInt64LE(BigInt(m.iOff), base + 56);
-
-    Buffer.from(m.f32.buffer, m.f32.byteOffset, m.f32.byteLength).copy(buf, m.vOff);
-    Buffer.from(m.u32.buffer, m.u32.byteOffset, m.u32.byteLength).copy(buf, m.iOff);
-  });
-
-  for (let i = 0; i < lamps.length; i++) {
-    const lOff = LAMP_TABLE_OFFSET + i * 12;
-    buf.writeFloatLE(lamps[i][0], lOff);
-    buf.writeFloatLE(lamps[i][1], lOff + 4);
-    buf.writeFloatLE(lamps[i][2], lOff + 8);
-  }
-
-  if (cover) {
-    Buffer.from(cover.pixels.buffer, cover.pixels.byteOffset, cover.pixels.byteLength).copy(buf, coverOffset);
-  }
-
-  // CRC32 over header [0..135] + payload [140..EOF]
-  let crc = crc32Update(0xffffffff, buf, 0, 136);
-  crc = (crc32Update(crc, buf, 140, buf.byteLength - 140) ^ 0xffffffff) >>> 0;
-  buf.writeUInt32LE(crc, 136);
-
-  return { buf, packed, crc };
-}
-
-class BinWriter {
-  constructor() {
-    this.chunks = [];
-    this.bytes = 0;
-  }
-  pushBuf(b) {
-    this.chunks.push(b);
-    this.bytes += b.byteLength;
-  }
-  u8(v) { const b = Buffer.alloc(1); b.writeUInt8(v, 0); this.pushBuf(b); }
-  u16(v) { const b = Buffer.alloc(2); b.writeUInt16LE(v, 0); this.pushBuf(b); }
-  u32(v) { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0, 0); this.pushBuf(b); }
-  i32(v) { const b = Buffer.alloc(4); b.writeInt32LE(v | 0, 0); this.pushBuf(b); }
-  f64(v) { const b = Buffer.alloc(8); b.writeDoubleLE(v, 0); this.pushBuf(b); }
-  fixedStr(s, len) {
-    const b = Buffer.alloc(len);
-    const enc = Buffer.from(String(s ?? ''), 'utf8');
-    enc.subarray(0, Math.min(enc.length, len - 1)).copy(b, 0);
-    this.pushBuf(b);
-  }
-  pad(n) { this.pushBuf(Buffer.alloc(n)); }
-  finish() { return Buffer.concat(this.chunks, this.bytes); }
-}
-
-function encodeFzwqV1(w) {
-  const out = new BinWriter();
-  const hasTunnels = Array.isArray(w.tunnels) && w.tunnels.length > 0;
-  out.pushBuf(Buffer.from('FZWQ', 'ascii'));
-  out.u32(hasTunnels ? 2 : 1);
-  out.u32(0); // CRC placeholder at offset 8
-  out.fixedStr(w.id, 32);
-  out.fixedStr(w.mapRevision, 32);
-  out.f64(w.mapColliderMargin);
-  out.f64(w.bounds.minX);
-  out.f64(w.bounds.maxX);
-  out.f64(w.bounds.minZ);
-  out.f64(w.bounds.maxZ);
-  out.u32(w.terrainInterp); // 0=bilinear, 1=nw_se_diag
-  out.f64(w.terrainWest);
-  out.f64(w.terrainNorth);
-  out.f64(w.terrainDx);
-  out.f64(w.terrainDz);
-  out.u32(w.terrainCols);
-  out.u32(w.terrainRows);
-  out.u32(w.flags ?? 0);
-
-  // 1. Spawns
-  out.u32(w.spawns.length);
-  for (const sp of w.spawns) {
-    out.fixedStr(sp.id, 32);
-    out.fixedStr(sp.name, 64);
-    out.f64(sp.x);
-    out.f64(sp.z);
-    out.f64(sp.heading);
-  }
-
-  // 2. Terrain heights
-  out.u32(w.heights.length);
-  const hb = Buffer.alloc(w.heights.length * 8);
-  for (let i = 0; i < w.heights.length; i++) hb.writeDoubleLE(w.heights[i], i * 8);
-  out.pushBuf(hb);
-
-  // 3. Roads
-  out.u32(w.roads.length);
-  for (const rd of w.roads) {
-    out.u8(rd.mode); // 0=catmull_rom, 1=polyline
-    out.u8(surfaceCode(rd.surface));
-    out.u16(rd.cliffMarginCm ?? 0);
-    out.f64(rd.halfWidth);
-    out.u32(rd.points.length);
-    const pb = Buffer.alloc(rd.points.length * 16);
-    for (let i = 0; i < rd.points.length; i++) {
-      pb.writeDoubleLE(rd.points[i][0], i * 16);
-      pb.writeDoubleLE(rd.points[i][1], i * 16 + 8);
-    }
-    out.pushBuf(pb);
-  }
-
-  const writeRings = rings => {
-    out.u32(rings.length);
-    for (const pr of rings) {
-      out.f64(pr.x0);
-      out.f64(pr.x1);
-      out.f64(pr.z0);
-      out.f64(pr.z1);
-      out.u32(pr.pts.length);
-      const pb = Buffer.alloc(pr.pts.length * 16);
-      for (let i = 0; i < pr.pts.length; i++) {
-        pb.writeDoubleLE(pr.pts[i][0], i * 16);
-        pb.writeDoubleLE(pr.pts[i][1], i * 16 + 8);
-      }
-      out.pushBuf(pb);
-    }
-  };
-
-  // 4. Water boxes
-  out.u32(w.waterBoxes.length);
-  for (const b of w.waterBoxes) {
-    out.f64(b.minX); out.f64(b.maxX); out.f64(b.minZ); out.f64(b.maxZ); out.f64(b.level);
-  }
-
-  // 5. Water polys + islands
-  writeRings(w.waterPolys);
-  writeRings(w.waterIslands);
-
-  // 6. Grass polys
-  writeRings(w.grassPolys);
-
-  // 7. Paved triangles
-  out.u32(w.pavedTris.length);
-  if (w.pavedTris.length > 0) {
-    const tb = Buffer.alloc(w.pavedTris.length * 48);
-    for (let i = 0; i < w.pavedTris.length; i++) {
-      const t = w.pavedTris[i];
-      const o = i * 48;
-      tb.writeDoubleLE(t[0], o); tb.writeDoubleLE(t[1], o + 8);
-      tb.writeDoubleLE(t[2], o + 16); tb.writeDoubleLE(t[3], o + 24);
-      tb.writeDoubleLE(t[4], o + 32); tb.writeDoubleLE(t[5], o + 40);
-    }
-    out.pushBuf(tb);
-  }
-
-  // 8. Cliffs
-  out.u32(w.cliffs.length);
-  for (const cl of w.cliffs) {
-    out.f64(cl.minX); out.f64(cl.maxX); out.f64(cl.minZ); out.f64(cl.maxZ); out.f64(0);
-  }
-
-  // 9. HK Bridges
-  out.u32(w.bridges.length);
-  for (const br of w.bridges) {
-    out.f64(br.x); out.f64(br.z); out.f64(br.yaw);
-    out.f64(br.half); out.f64(br.w); out.f64(br.run); out.f64(br.top);
-    out.f64(br.feet[0]); out.f64(br.feet[1]);
-  }
-
-  // 10. Flyover deck segments
-  out.u32(w.flyoverDecks.length);
-  for (const seg of w.flyoverDecks) {
-    out.f64(seg.ax); out.f64(seg.az); out.f64(seg.bx); out.f64(seg.bz);
-    out.f64(seg.ratio); out.f64(seg.halfWidth);
-    out.f64(seg.y0); out.f64(seg.y1);
-    out.f64(seg.leftSlope0); out.f64(seg.leftSlope1);
-    out.f64(seg.rightSlope0); out.f64(seg.rightSlope1);
-    out.f64(seg.fx0); out.f64(seg.fz0);
-    out.f64(seg.fx1); out.f64(seg.fz1);
-    out.u8(seg.flags);
-    out.pad(7);
-  }
-
-  // 11. Footprints
-  out.u32(w.footprints.length);
-  for (const fp of w.footprints) {
-    out.f64(fp.x); out.f64(fp.z); out.f64(fp.w); out.f64(fp.depth);
-    out.f64(fp.yaw ?? 0); out.f64(fp.low ?? -Infinity); out.f64(fp.height ?? Infinity);
-    out.f64(fp.c ?? 1); out.f64(fp.s ?? 0);
-    out.i32(fp.bridgeIndex ?? -1);
-    out.i32(fp.round ? 1 : 0);
-  }
-
-  // 12. Polygon building lots
-  out.u32(w.polyLots.length);
-  for (const lot of w.polyLots) {
-    out.f64(lot.x); out.f64(lot.z); out.f64(lot.w); out.f64(lot.depth);
-    out.f64(lot.low); out.f64(lot.roof);
-    out.u32(lot.rings.length);
-    for (const ring of lot.rings) {
-      out.u32(ring.length);
-      const pb = Buffer.alloc(ring.length * 16);
-      for (let i = 0; i < ring.length; i++) {
-        pb.writeDoubleLE(ring[i][0], i * 16);
-        pb.writeDoubleLE(ring[i][1], i * 16 + 8);
-      }
-      out.pushBuf(pb);
-    }
-  }
-
-  // 13. Tree trunks
-  out.u32(w.trees.length);
-  if (w.trees.length > 0) {
-    const trb = Buffer.alloc(w.trees.length * 24);
-    for (let i = 0; i < w.trees.length; i++) {
-      const t = w.trees[i];
-      trb.writeDoubleLE(t.x, i * 24);
-      trb.writeDoubleLE(t.z, i * 24 + 8);
-      trb.writeDoubleLE(t.r, i * 24 + 16);
-    }
-    out.pushBuf(trb);
-  }
-
-  // 14. Puddles
-  out.u32(w.puddles.length);
-  for (const p of w.puddles) {
-    out.f64(p.x); out.f64(p.z); out.f64(p.r2);
-  }
-
-  // 15. Optional underpass tunnels (FZWQ v2)
-  if (hasTunnels) {
-    out.u32(w.tunnels.length);
-    for (const t of w.tunnels) {
-      out.f64(t.ax); out.f64(t.az); out.f64(t.bx); out.f64(t.bz);
-      out.f64(t.half); out.f64(t.apron); out.f64(t.ramp); out.f64(t.drop);
-      out.f64(t.shoulder); out.f64(t.wall);
-    }
-  }
-
-  const buf = out.finish();
-  const crc = crc32Bytes(buf, 12, buf.byteLength - 12);
-  buf.writeUInt32LE(crc, 8);
-  return { buf, crc };
-}
-
 function collectSceneSubmeshes(mapId, rig) {
   const ridgeShape = ridgelines(mapId, true);
   const puddles = rainPuddleShape(mapId);
+  expandPuddleOuterRing(puddles, rainPuddleSites(mapId), mapId);
   if (mapId === 'tai-tam-tuk') {
     // map-package-scene.js raises the lane above ROAD_Y. Preserve the
     // original puddle clearance relative to that lane, including its rim.
@@ -679,7 +306,7 @@ function buildYuehaiCrossingsData(layout) {
     }
   }
 
-  // Cross-validate exported deck segments directly against FORZERO-6's layout.crossings.flyoverAt
+  // Cross-validate exported deck segments directly against layout.crossings.flyoverAt
   let maxDeckErr = 0;
   let checked = 0;
   for (let i = 0; i < flyoverDecks.length; i += 4) {
@@ -694,7 +321,7 @@ function buildYuehaiCrossingsData(layout) {
     checked++;
   }
   assert.ok(checked > 50, `Too few Yuehai deck checks: ${checked}`);
-  assert.ok(maxDeckErr < 1e-4, `Yuehai flyover deck mismatch vs FORZERO-6: maxErr=${maxDeckErr}`);
+  assert.ok(maxDeckErr < 1e-4, `Yuehai flyover deck mismatch vs campus layout: maxErr=${maxDeckErr}`);
   return { flyoverDecks, bridgeFootprints, maxDeckErr, checked };
 }
 
@@ -704,7 +331,7 @@ function makeCourseSpawn(id, name, course, safeCheck) {
   assert.ok(pt, `Missing start point for course ${id}`);
   const x = pt[0], z = pt[2];
   const heading = pt2 ? Math.atan2(pt2[2] - z, pt2[0] - x) : (course.heading ?? 0);
-  assert.ok(safeCheck(x, z), `Spawn ${id} (${x}, ${z}) is not safeToRide in FORZERO-6!`);
+  assert.ok(safeCheck(x, z), `Spawn ${id} (${x}, ${z}) failed safeToRide!`);
   return { id, name, x, z, heading };
 }
 
@@ -903,64 +530,17 @@ async function exportMap(mapId, rig) {
 
   let worldData;
   if (mapId === 'tai-tam-tuk') {
-    const rawBuf = await readFile(join(FORZERO6_ROOT, 'src/world/maps/packs/tai-tam-tuk.json'));
+    const rawBuf = await readFile(join(MAP_SOURCE, 'src/world/maps/packs/tai-tam-tuk.json'));
     const pack = validateMapPackage(JSON.parse(rawBuf.toString('utf8')));
     const scene = createMapPackageScene(pack);
-    const bridgeSpecs = pack.assets.filter(a => a.id === 'cycle-footbridge');
-    const bridges = scene.authoring.bridges.map((br, idx) => {
-      const spec = bridgeSpecs[idx];
-      return {
-        x: spec.x, z: spec.z, yaw: br.yaw, half: br.half, w: br.w, run: br.run, top: br.top,
-        feet: [br.height(-1, br.run), br.height(1, br.run)],
-      };
-    });
-    const pierBridgeIndex = [];
-    scene.authoring.bridges.forEach((br, bIdx) => {
-      for (let p = 0; p < br.piers.length; p++) pierBridgeIndex.push(bIdx);
-    });
-    const footprints = scene.authoring.footprints.map((lot, idx) => ({
-      x: lot.x, z: lot.z, w: lot.w, depth: lot.depth,
-      yaw: lot.yaw ?? 0, low: -Infinity, height: lot.height ?? Infinity,
-      c: lot.c ?? 1, s: lot.s ?? 0,
-      bridgeIndex: idx < pierBridgeIndex.length ? pierBridgeIndex[idx] : -1,
-    }));
-    const dx = (pack.bounds.maxX - pack.bounds.minX) / (pack.terrain.columns - 1);
-    const dz = (pack.bounds.maxZ - pack.bounds.minZ) / (pack.terrain.rows - 1);
     const spawns = [
       { id: 'dam', name: 'Tai Tam Dam', x: -70.20842888112685, z: 116.66043727046285, heading: 0.09078166799256228 },
       { id: 'bend', name: 'Dam Exit Bend', x: 44.01181980057087, z: 155.92305033593516, heading: 0.6383393881110514 },
       { id: 'ridge', name: 'Mt. Parker Ridge', x: -183.91276346157375, z: -180.2608588223959, heading: 1.6083649067782826 },
     ];
     for (const sp of spawns) assert.ok(prov.safeToRide(sp.x, sp.z, false, false), `HK spawn ${sp.id} unsafe`);
-    worldData = {
-      id: pack.id,
-      mapRevision: pack.mapRevision,
-      mapColliderMargin,
-      bounds: pack.bounds,
-      terrainInterp: 0,
-      terrainWest: pack.bounds.minX,
-      terrainNorth: pack.bounds.minZ,
-      terrainDx: dx,
-      terrainDz: dz,
-      terrainCols: pack.terrain.columns,
-      terrainRows: pack.terrain.rows,
-      flags: 0,
-      spawns,
-      heights: pack.terrain.heights,
-      roads: pack.roads.map(r => ({ mode: 0, surface: r.surface, halfWidth: r.halfWidth, points: r.points })),
-      waterBoxes: pack.water ?? [],
-      waterPolys: [],
-      waterIslands: [],
-      grassPolys: [],
-      pavedTris: [],
-      cliffs: pack.cliffs ?? [],
-      bridges,
-      flyoverDecks: [],
-      footprints,
-      polyLots: [],
-      trees: [],
-      puddles: rainPuddleSites('tai-tam-tuk').map(p => ({ x: p.x, z: p.z, r2: p.r2 })),
-    };
+    worldData = packageWorld(pack,scene,mapColliderMargin,spawns,
+      rainPuddleSites('tai-tam-tuk').map(p => ({ x: p.x, z: p.z, r2: p.r2 })));
   } else if (mapId === 'bloomsbury') {
     const layout = makeBloomsburyLayout();
     const { west, north, pitch, rows } = bTerrainGrid;
@@ -974,7 +554,7 @@ async function exportMap(mapId, rig) {
       const [x, , z] = entrance.p(u, 0, v);
       return { ...campusFootprint(x, z, w, d, bData.engineering.yaw, h), low: -Infinity, bridgeIndex: -1 };
     });
-    const { x: cx, z: cz, yaw } = bData.wilkinsSite ?? (await import('../../FORZERO-6/src/data/bloomsbury-wilkins.js')).wilkinsSite;
+    const { x: cx, z: cz, yaw } = bData.wilkinsSite ?? (await import('./map-kit/src/data/bloomsbury-wilkins.js')).wilkinsSite;
     for (const { u, v, w, depth, height } of quadObstacles) {
       footprints.push({
         ...campusFootprint(cx + u * Math.cos(yaw) + v * Math.sin(yaw), cz - u * Math.sin(yaw) + v * Math.cos(yaw), w, depth, yaw, height),
@@ -1136,11 +716,13 @@ async function exportMap(mapId, rig) {
       yaw: fp.yaw ?? 0, low: -Infinity, height: fp.height ?? Infinity,
       c: fp.c ?? 1, s: fp.s ?? 0, bridgeIndex: -1,
     }));
-    footprints.push({ x: parkTower[0], z: parkTower[1], w: 30, depth: 28, yaw: 0, low: -Infinity, height: 40, c: 1, s: 0, bridgeIndex: -1 });
+    const polyLots = [
+      buildEllipsePolyLot(parkTower[0], parkTower[1], 15, 14, -Infinity, 40, 16),
+    ];
     for (const [hx, hz, rx, rz] of parkHills) {
       if (hx + rx * 0.7 < bounds.minX || hx - rx * 0.7 > bounds.maxX ||
           hz + rz * 0.7 < bounds.minZ || hz - rz * 0.7 > bounds.maxZ) continue;
-      footprints.push({ x: hx, z: hz, w: rx * 1.4, depth: rz * 1.4, yaw: 0, low: -Infinity, height: Infinity, c: 1, s: 0, bridgeIndex: -1 });
+      polyLots.push(buildEllipsePolyLot(hx, hz, rx * 0.7, rz * 0.7, -Infinity, Infinity, 16));
     }
 
     const safeCheck = (x, z) => prov.safeToRide(x, z, false, false);
@@ -1178,7 +760,7 @@ async function exportMap(mapId, rig) {
       bridges: [],
       flyoverDecks: [],
       footprints,
-      polyLots: [],
+      polyLots,
       trees: trunks(0.28),
       puddles: rainPuddleSites('shunde').map(p => ({ x: p.x, z: p.z, r2: p.r2 })),
     };
@@ -1417,7 +999,7 @@ async function exportMap(mapId, rig) {
   if (process.argv.includes('--world-only')) {
     const path = join(outDir, 'world.fzwq');
     const temp = path + '.' + process.pid + '.tmp';
-    const world = encodeFzwqV1(worldData);
+    const world = encodeWorld(worldData);
     await writeFile(temp, world.buf);
     await rename(temp, path);
     console.log('[OK]', mapId, 'world only, bytes:', world.buf.length);
@@ -1445,16 +1027,17 @@ async function exportMap(mapId, rig) {
   const entries = collectSceneSubmeshes(mapId, rig);
   const leaves=entries.find(e=>e.name==='foliage');
   if(leaves)leaves.shape=pruneDecks(leaves.shape,worldData.flyoverDecks)??leaves.shape;
-  const fzms = encodeFzmsV4({
+  if(leaves && mapId==='tai-tam-tuk')leaves.shape=fixPalmTips(leaves.shape)??leaves.shape;
+  const fzms = encodeMesh({
     mapId,
     mapRevision: worldData.mapRevision,
     bounds: worldData.bounds,
     entries,
-    rig,
+    mounts: [...REAR, ...FRONT, ...rig.pivot, TYRE_RADIUS],
     lamps: lampSites,
     cover,
   });
-  const fzwq = encodeFzwqV1(worldData);
+  const fzwq = encodeWorld(worldData);
 
   const meshPath = join(outDir, 'scene.fzmesh');
   const worldPath = join(outDir, 'world.fzwq');
@@ -1492,6 +1075,7 @@ async function main() {
   const arg = process.argv.find(a => a.startsWith('--map='))?.slice(6) ?? 'all';
   const allMaps = ['tai-tam-tuk', 'bloomsbury', 'yuehai', 'shunde', 'shunde2', 'gdut', 'zzu', 'whut'];
   const targets = arg === 'all' ? allMaps : arg.split(',').map(s => s.trim()).filter(Boolean);
+  if (!targets.length || targets.some(id => !allMaps.includes(id))) throw Error('Unknown map: '+arg);
   const check = process.argv.includes('--check-map');
   if (check && ['--world-only', '--scene-only', '--props-only', '--check-props'].some(k => process.argv.includes(k)))
     throw new Error('Use --check-map on a complete map');
@@ -1499,7 +1083,7 @@ async function main() {
   for (const id of targets) {
     await exportMap(id, rig);
   }
-  if (!process.argv.includes('--check-props'))
+  if (!process.argv.includes('--check-props') && !process.argv.includes('--defer-bake'))
     bakeContent('bake_content.py', check, ['--map=' + (arg === 'all' ? arg : targets.join(','))]);
 }
 

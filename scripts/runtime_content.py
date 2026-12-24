@@ -10,6 +10,8 @@ WORKSHOP = tuple(m for m in MAPS if m not in {"tai-tam-tuk", "shunde"})
 DESIGNED = ("bloomsbury", "zzu", "whut")
 PAINTS = ("amethyst", "bay", "classic", "obsidian", "red", "shared", "white")
 PALETTES = tuple(name for name in PAINTS if name not in ("classic", "shared"))
+RIDE_AUDIO_SOURCES = tuple("assets/ride-audio/"+name for name in
+                           ("road.pcm","stones.pcm","wheel.pcm","idle.pcm","cruise.pcm","pull.pcm","README.md"))
 
 
 def assets() -> Iterator[str]:

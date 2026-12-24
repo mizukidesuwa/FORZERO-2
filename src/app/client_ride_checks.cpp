@@ -4,6 +4,7 @@
 #include "platform/memory_stats.hpp"
 #include "race/player_profile.hpp"
 #include "race/practice_session.hpp"
+#include "race/route_store.hpp"
 #include "render/ride_transform.hpp"
 #include "render/trail_pose.hpp"
 #include "sim/input.hpp"
@@ -51,7 +52,7 @@ int CheckSession::time_trial() const {
               << " weather=" << weather_str << " " << init_w << "x" << init_h << ") ===\n";
 
     // 1. Bike build parity vs params.json stock_bike
-    const BikeTuning rebuilt = build_bike(BikeParts{}, params.cornering.landing_stability_cap);
+    const BikeTuning rebuilt = build_vehicle_tuning(VehicleId::Bike, BikeParts{}, params.cornering.landing_stability_cap);
     const BikeTuning& ref = params.stock_bike;
     auto check_eq = [](const char* name, double a, double b) {
         if (std::abs(a - b) > 1e-12) {
@@ -80,7 +81,7 @@ int CheckSession::time_trial() const {
     std::cout << "[PASS] Bike build parity: build_bike(stock) matches params.stock_bike (< 1e-12)\n";
 
     // 1b. Neutral DrivingTuning bit-exact parity
-    const BikeTuning neutral_tuned = build_tuned_bike(BikeParts{}, DrivingTuning{}, params.cornering.landing_stability_cap);
+    const BikeTuning neutral_tuned = build_tuned_vehicle(VehicleId::Bike, BikeParts{}, DrivingTuning{}, params.cornering.landing_stability_cap);
     check_eq("neutral.road_speed", neutral_tuned.road_speed, ref.road_speed);
     check_eq("neutral.road_grip", neutral_tuned.road_grip, ref.road_grip);
     check_eq("neutral.brake_power", neutral_tuned.brake_power, ref.brake_power);
@@ -89,14 +90,14 @@ int CheckSession::time_trial() const {
     std::cout << "[PASS] Driving tuning parity: neutral tuning is bit-exact P0 stock\n";
 
     // 2. Budget validation checks
-    const auto presets = bike_presets();
+    const auto presets = vehicle_presets(VehicleId::Bike);
     const BikeParts& stock_parts = presets[0].parts;
     const BikeParts& budget400_parts = presets[1].parts;
     const BikeParts& aero_parts = presets[4].parts;
     BikeParts illegal_parts; illegal_parts.tyres = "glue";
-    const auto s400 = summarize_budget(budget400_parts, BudgetClass::Cap400);
-    const auto s_over = summarize_budget(aero_parts, BudgetClass::Cap400);
-    const auto s_ill = summarize_budget(illegal_parts, BudgetClass::Open);
+    const auto s400 = summarize_budget(VehicleId::Bike, budget400_parts, BudgetClass::Cap400);
+    const auto s_over = summarize_budget(VehicleId::Bike, aero_parts, BudgetClass::Cap400);
+    const auto s_ill = summarize_budget(VehicleId::Bike, illegal_parts, BudgetClass::Open);
     if (!s400.valid || s400.total_price != 400) throw std::runtime_error("Cap400 budget400 preset check failed");
     if (s_over.valid || s_over.over <= 0) throw std::runtime_error("Cap400 aero over-budget rejection failed");
     if (s_ill.valid || !s_ill.illegal) throw std::runtime_error("Illegal glue tyre rejection failed");
@@ -126,7 +127,7 @@ int CheckSession::time_trial() const {
     const BikeParts& climb_parts = presets[3].parts;
     auto measure_flat = [&](const BikeParts& p, const DrivingTuning& tun, int ticks, bool sprint) {
         Rider r = make_cyclist(params, flat_world);
-        r.bike = build_tuned_bike(p, tun, params.cornering.landing_stability_cap);
+        r.bike = build_tuned_vehicle(VehicleId::Bike, p, tun, params.cornering.landing_stability_cap);
         DriveInput in;
         in.gas = true;
         in.sprint = sprint;
@@ -154,8 +155,8 @@ int CheckSession::time_trial() const {
         throw std::runtime_error("Expected aero cruise faster than stock (stock=" +
                                  std::to_string(cruise_stock) + " aero=" + std::to_string(cruise_aero) + ")");
     }
-    const BikeTuning bt_rain = build_tuned_bike(stock_parts, tun_rain, params.cornering.landing_stability_cap);
-    const BikeTuning bt_speed = build_tuned_bike(stock_parts, tun_speed, params.cornering.landing_stability_cap);
+    const BikeTuning bt_rain = build_tuned_vehicle(VehicleId::Bike, stock_parts, tun_rain, params.cornering.landing_stability_cap);
+    const BikeTuning bt_speed = build_tuned_vehicle(VehicleId::Bike, stock_parts, tun_speed, params.cornering.landing_stability_cap);
     if (!(cruise_speed_tun > cruise_stock + 0.3) || !(bt_rain.road_grip > bt_speed.road_grip + 0.5)) {
         throw std::runtime_error("Driving tuning physics check failed");
     }
@@ -169,6 +170,7 @@ int CheckSession::time_trial() const {
               << " > SPEED grip=" << bt_speed.road_grip << "\n";
 
     // 4. Multi-route library CRUD + Workshop -> Run 1 (fast climb PB) -> Run 2 (stock chases ghost ahead!) -> Disk Round-Trip
+    RouteStore route_store(save_dir);
     TimeTrialSession tt;
     tt.set_save_root(save_dir);
     std::error_code ec;
@@ -207,17 +209,17 @@ int CheckSession::time_trial() const {
     if (custom1_id != "custom-1" || custom2_id != "custom-2") {
         throw std::runtime_error("Expected sequential custom route IDs custom-1/custom-2, got " + custom1_id + "/" + custom2_id);
     }
-    auto listed_routes = tt.list_routes_for_map(world, params, BudgetClass::Open, weather_str);
+    auto listed_routes = route_store.list_routes(world, params, BudgetClass::Open, weather_str, VehicleId::Bike);
     if (listed_routes.size() != 3) {
         throw std::runtime_error("Expected 3 routes in library (starter + 2 custom), got " + std::to_string(listed_routes.size()));
     }
-    if (!tt.delete_custom_route(world.campus(), custom2_id)) {
+    if (!route_store.delete_route(world.campus(), custom2_id)) {
         throw std::runtime_error("Failed to delete custom-2");
     }
-    if (tt.delete_custom_route(world.campus(), listed_routes.front().route.id)) {
+    if (route_store.delete_route(world.campus(), listed_routes.front().route.id)) {
         throw std::runtime_error("Built-in starter route must not be deletable");
     }
-    listed_routes = tt.list_routes_for_map(world, params, BudgetClass::Open, weather_str);
+    listed_routes = route_store.list_routes(world, params, BudgetClass::Open, weather_str, VehicleId::Bike);
     if (listed_routes.size() != 2) {
         throw std::runtime_error("Expected 2 routes after delete, got " + std::to_string(listed_routes.size()));
     }
@@ -256,53 +258,53 @@ int CheckSession::time_trial() const {
         const bool apply_paint = (bp.id != "classic");
 
         HudState hs;
-        hs.map_label = short_map_label(world.campus());
-        hs.is_rain = is_rain;
-        hs.speed_kmh = rider.speed * 3.6;
-        hs.energy01 = rider.energy;
-        hs.sprinting = rider.sprinting;
-        hs.parts = (tt.phase() == TrialPhase::Racing || tt.phase() == TrialPhase::Finished) ? tt.active_parts() : stock_parts;
-        if (garage_open) hs.parts = aero_parts;
-        hs.budget_class = garage_open ? BudgetClass::Cap700 : BudgetClass::Open;
-        hs.paint_name = bp.name;
-        hs.paint_swatch = {bp.r, bp.g, bp.b, 1.0f};
-        hs.garage_open = garage_open;
-        hs.garage_tab = garage_tab;
-        hs.garage_slot = 5;
-        hs.tuning = tun;
-        hs.tuning_row = 1;
-        hs.tuning_preset_label = detect_tuning_preset_label(tun);
-        hs.audio_volume = 0.85f;
-        hs.audio_use_custom = true;
-        hs.custom_wav_count = loaded_wavs;
-        hs.audio_row = 2;
-        hs.audio_preview_slot = 0;
-        hs.routes_open = routes_open;
-        hs.route_cursor = 1;
+        hs.ride.map_label = short_map_label(world.campus());
+        hs.env.is_rain = is_rain;
+        hs.ride.speed_kmh = rider.speed * 3.6;
+        hs.ride.energy01 = rider.energy;
+        hs.ride.sprinting = rider.sprinting;
+        hs.garage.parts = (tt.phase() == TrialPhase::Racing || tt.phase() == TrialPhase::Finished) ? tt.active_parts() : stock_parts;
+        if (garage_open) hs.garage.parts = aero_parts;
+        hs.garage.budget_class = garage_open ? BudgetClass::Cap700 : BudgetClass::Open;
+        hs.garage.paint_name = bp.name;
+        hs.garage.paint_swatch = {bp.r, bp.g, bp.b, 1.0f};
+        hs.garage.open = garage_open;
+        hs.garage.tab = garage_tab;
+        hs.garage.slot = 5;
+        hs.garage.tuning = tun;
+        hs.garage.tuning_row = 1;
+        hs.garage.tuning_preset_label = detect_tuning_preset_label(tun);
+        hs.garage.audio_volume = 0.85f;
+        hs.garage.audio_use_custom = true;
+        hs.garage.custom_wav_count = loaded_wavs;
+        hs.garage.audio_row = 2;
+        hs.garage.audio_preview_slot = 0;
+        hs.race.routes_open = routes_open;
+        hs.race.route_cursor = 1;
         std::vector<RouteLibraryEntry> entries;
         if (routes_open) {
-            entries = tt.list_routes_for_map(world, params, BudgetClass::Open, weather_str);
-            hs.route_cursor = std::min(hs.route_cursor,int(entries.size())-1);
-            hs.route_preview = &entries.at(hs.route_cursor).route;
-            hs.route_items = entries;
+            entries = route_store.list_routes(world, params, BudgetClass::Open, weather_str, VehicleId::Bike);
+            hs.race.route_cursor = std::min(hs.race.route_cursor,int(entries.size())-1);
+            hs.race.route_preview = &entries.at(hs.race.route_cursor).route;
+            hs.race.route_items = entries;
         }
-        hs.trial_phase = tt.phase();
-        hs.route_name = tt.active_route().name;
-        hs.gate_index = tt.next_gate();
-        hs.first_timed_gate = tt.active_route().first_timed_gate();
-        hs.gate_total = tt.active_route().timed_gate_count();
-        hs.workshop_gate_count = static_cast<int>(tt.workshop_gates().size());
-        hs.countdown_ticks = tt.countdown_ticks();
-        hs.elapsed_ms = tt.elapsed_ms();
-        if (tt.pb_record().has_value()) hs.pb_ms = tt.pb_record()->time_ms;
-        hs.last_split_delta_ms = tt.last_split_delta_ms();
-        hs.last_finish_delta_ms = tt.last_finish_delta_ms();
-        hs.last_finish_ms = tt.last_finish_ms();
-        hs.last_new_pb = tt.last_was_new_pb();
-        hs.ghost_enabled = true;
-        hs.ghost_active = ghost.has_value();
-        hs.ghost_gap_m = tt.ghost_gap_meters(rider, world);
-        hs.toast_text = toast;
+        hs.race.phase = tt.phase();
+        hs.race.route_name = tt.active_route().name;
+        hs.race.gate_index = tt.next_gate();
+        hs.race.first_timed_gate = tt.active_route().first_timed_gate();
+        hs.race.gate_total = tt.active_route().timed_gate_count();
+        hs.race.workshop_gate_count = static_cast<int>(tt.workshop_gates().size());
+        hs.race.countdown_ticks = tt.countdown_ticks();
+        hs.race.elapsed_ms = tt.elapsed_ms();
+        if (tt.pb_record().has_value()) hs.race.pb_ms = tt.pb_record()->time_ms;
+        hs.race.last_split_delta_ms = tt.last_split_delta_ms();
+        hs.race.last_finish_delta_ms = tt.last_finish_delta_ms();
+        hs.race.last_finish_ms = tt.last_finish_ms();
+        hs.race.last_new_pb = tt.last_was_new_pb();
+        hs.race.ghost_enabled = true;
+        hs.race.ghost_active = ghost.has_value();
+        hs.race.ghost_gap_m = tt.ghost_gap_meters(rider, world);
+        hs.ride.toast_text = toast;
 
         const auto hud = build_game_hud(hs, pw, ph);
         const bool ws_mode = (tt.phase() == TrialPhase::Workshop);
@@ -310,14 +312,17 @@ int CheckSession::time_trial() const {
         const std::string cap = (!capture_dir.empty() && !bmp_name.empty())
             ? (fs::path(capture_dir) / bmp_name).string()
             : "";
-        renderer.render_frame(
-            cam, rider, is_rain ? WeatherKind::Rain : WeatherKind::Day, sim_t, nullptr, cap, GpuProfileMode::Off,
-            ghost.has_value() ? &(*ghost) : nullptr,
-            gate_list.empty() ? nullptr : &gate_list,
-            ws_mode ? -1 : tt.next_gate(),
-            ws_mode,
-            &hud,
-            apply_paint ? paint_rgb : nullptr);
+        renderer.render_frame({
+            .cam = &cam, .rider = &rider,
+            .weather = is_rain ? WeatherKind::Rain : WeatherKind::Day,
+            .time_sec = sim_t, .capture_bmp_path = cap,
+            .bike_paint_rgb = apply_paint ? paint_rgb : nullptr,
+            .ghost = ghost.has_value() ? &(*ghost) : nullptr,
+            .gates = gate_list.empty() ? nullptr : &gate_list,
+            .active_gate_index = ws_mode ? -1 : tt.next_gate(),
+            .workshop_mode = ws_mode,
+            .hud_verts = &hud,
+        });
     };
 
     // Capture workshop gates view
@@ -403,8 +408,8 @@ int CheckSession::time_trial() const {
     fs::remove_all(tmp_audio_dir, ec);
 
     // 5. Disk round-trip checks (route, record, player profile)
-    const auto reloaded_route = load_route_json(tt.route_path_for(tt.active_route()));
-    const auto reloaded_rec = load_record_json(tt.record_path_for(tt.active_route(), BudgetClass::Open, weather_str));
+    const auto reloaded_route = route_store.load_route(tt.active_route().campus, tt.active_route().id);
+    const auto reloaded_rec = route_store.load_best(tt.active_route(), BudgetClass::Open, weather_str, VehicleId::Bike);
     if (!reloaded_route.has_value() || reloaded_route->gates.size() != 3) {
         throw std::runtime_error("Route JSON round-trip failed");
     }
@@ -533,36 +538,40 @@ int CheckSession::practice() const {
         const auto ghost = practice.practice_ghost(world);
 
         HudState hs;
-        hs.map_label = short_map_label(world.campus());
-        hs.is_rain = is_rain;
-        hs.ride_mode = mode;
-        hs.speed_kmh = rider.speed * 3.6;
-        hs.energy01 = rider.energy;
-        hs.sprinting = rider.sprinting;
-        hs.parts = stock_parts;
-        hs.budget_class = BudgetClass::Open;
-        hs.ghost_enabled = true;
-        hs.ghost_active = ghost.has_value();
-        hs.ghost_gap_m = practice.practice_ghost_gap_m(rider, world);
-        hs.practice_phase = practice.phase();
-        hs.practice_is_section = practice.is_section_drill();
-        hs.practice_lead_in_sec = practice.lead_in_remaining_sec();
-        hs.practice_elapsed_ms = practice.elapsed_ms();
-        hs.practice_stats = practice.stats();
-        hs.practice_entry_offset_sec = practice.entry_section_sec();
-        hs.practice_entry_lean_deg = rider.lean * (180.0 / kPi);
-        hs.toast_text = toast;
+        hs.ride.map_label = short_map_label(world.campus());
+        hs.env.is_rain = is_rain;
+        hs.ride.mode = mode;
+        hs.ride.speed_kmh = rider.speed * 3.6;
+        hs.ride.energy01 = rider.energy;
+        hs.ride.sprinting = rider.sprinting;
+        hs.garage.parts = stock_parts;
+        hs.garage.budget_class = BudgetClass::Open;
+        hs.race.ghost_enabled = true;
+        hs.race.ghost_active = ghost.has_value();
+        hs.race.ghost_gap_m = practice.practice_ghost_gap_m(rider, world);
+        hs.practice.phase = practice.phase();
+        hs.practice.is_section = practice.is_section_drill();
+        hs.practice.lead_in_sec = practice.lead_in_remaining_sec();
+        hs.practice.elapsed_ms = practice.elapsed_ms();
+        hs.practice.stats = practice.stats();
+        hs.practice.entry_offset_sec = practice.entry_section_sec();
+        hs.practice.entry_lean_deg = rider.lean * (180.0 / kPi);
+        hs.ride.toast_text = toast;
 
         const auto hud = build_game_hud(hs, pw, ph);
         const auto& pgates = practice.practice_gates();
         const std::string cap = (!capture_dir.empty() && !bmp_name.empty())
             ? (fs::path(capture_dir) / bmp_name).string()
             : "";
-        renderer.render_frame(
-            cam, rider, is_rain ? WeatherKind::Rain : WeatherKind::Day, sim_t, nullptr, cap, GpuProfileMode::Off,
-            ghost.has_value() ? &(*ghost) : nullptr,
-            pgates.empty() ? nullptr : &pgates,
-            0, false, &hud);
+        renderer.render_frame({
+            .cam = &cam, .rider = &rider,
+            .weather = is_rain ? WeatherKind::Rain : WeatherKind::Day,
+            .time_sec = sim_t, .capture_bmp_path = cap,
+            .ghost = ghost.has_value() ? &(*ghost) : nullptr,
+            .gates = pgates.empty() ? nullptr : &pgates,
+            .active_gate_index = 0,
+            .hud_verts = &hud,
+        });
     };
 
     // 2. Anchor section (lookback=3.0s, lead_in=0.8s) and verify bit-exact reconstruction at takeover
@@ -773,51 +782,56 @@ int CheckSession::trail() const {
                            const PracticeSession* pr = nullptr, double time_sec = 2.0) {
         const CameraFrame& cam = camera.update_third_person(r, world, aspect, 0.0);
         HudState hs;
-        hs.visible = true;
-        hs.map_label = short_map_label(world.campus());
-        hs.is_rain = is_rain;
-        hs.ride_mode = RideMode::Advanced;
-        hs.vehicle = r.vehicle;
-        hs.gear = r.gear;
-        hs.rpm = r.rpm;
-        hs.skill_active = !r.skill.empty();
-        hs.skill_label = (r.skill == "rocket") ? "ROCKET" : "BOOST";
-        hs.boost_locked = r.boost_locked;
-        hs.speed_kmh = r.speed * 3.6;
-        hs.energy01 = r.energy;
-        hs.parts = parts;
-        hs.budget_class = bcls;
-        hs.garage_open = garage_open;
-        hs.garage_tab = 0;
-        hs.garage_slot = 0;
+        hs.ride.visible = true;
+        hs.ride.map_label = short_map_label(world.campus());
+        hs.env.is_rain = is_rain;
+        hs.ride.mode = RideMode::Advanced;
+        hs.ride.vehicle = r.vehicle;
+        hs.ride.gear = r.gear;
+        hs.ride.rpm = r.rpm;
+        hs.ride.skill_active = !r.skill.empty();
+        hs.ride.skill_label = (r.skill == "rocket") ? "ROCKET" : "BOOST";
+        hs.ride.boost_locked = r.boost_locked;
+        hs.ride.speed_kmh = r.speed * 3.6;
+        hs.ride.energy01 = r.energy;
+        hs.garage.parts = parts;
+        hs.garage.budget_class = bcls;
+        hs.garage.open = garage_open;
+        hs.garage.tab = 0;
+        hs.garage.slot = 0;
         if (tt) {
-            hs.trial_phase = tt->phase();
-            hs.route_name = tt->active_route().name;
-            hs.gate_index = tt->next_gate();
-            hs.first_timed_gate = tt->active_route().first_timed_gate();
-            hs.gate_total = tt->active_route().timed_gate_count();
-            hs.elapsed_ms = tt->elapsed_ms();
-            if (tt->pb_record().has_value()) hs.pb_ms = tt->pb_record()->time_ms;
-            hs.ghost_enabled = true;
-            hs.ghost_active = (ghost != nullptr);
-            hs.ghost_gap_m = tt->ghost_gap_meters(r, world);
+            hs.race.phase = tt->phase();
+            hs.race.route_name = tt->active_route().name;
+            hs.race.gate_index = tt->next_gate();
+            hs.race.first_timed_gate = tt->active_route().first_timed_gate();
+            hs.race.gate_total = tt->active_route().timed_gate_count();
+            hs.race.elapsed_ms = tt->elapsed_ms();
+            if (tt->pb_record().has_value()) hs.race.pb_ms = tt->pb_record()->time_ms;
+            hs.race.ghost_enabled = true;
+            hs.race.ghost_active = (ghost != nullptr);
+            hs.race.ghost_gap_m = tt->ghost_gap_meters(r, world);
         }
         if (pr) {
-            hs.practice_phase = pr->phase();
-            hs.practice_is_section = pr->is_section_drill();
-            hs.practice_lead_in_sec = pr->lead_in_remaining_sec();
-            hs.practice_elapsed_ms = pr->elapsed_ms();
-            hs.practice_stats = pr->stats();
-            hs.practice_entry_offset_sec = pr->entry_section_sec();
+            hs.practice.phase = pr->phase();
+            hs.practice.is_section = pr->is_section_drill();
+            hs.practice.lead_in_sec = pr->lead_in_remaining_sec();
+            hs.practice.elapsed_ms = pr->elapsed_ms();
+            hs.practice.stats = pr->stats();
+            hs.practice.entry_offset_sec = pr->entry_section_sec();
             if (const auto* atk = pr->anchored_takeover_tick()) {
-                hs.practice_entry_lean_deg = atk->lean * (180.0 / kPi);
+                hs.practice.entry_lean_deg = atk->lean * (180.0 / kPi);
             }
         }
-        hs.toast_text = toast;
+        hs.ride.toast_text = toast;
         const auto hud = build_game_hud(hs, pix_w, pix_h);
         const std::string out_path = capture_dir.empty() ? "" : (fs::path(capture_dir) / fname).string();
-        renderer.render_frame(cam, r, is_rain ? WeatherKind::Rain : WeatherKind::Day, time_sec, nullptr, out_path, GpuProfileMode::Off,
-                              ghost, gates, active_gate, false, &hud, nullptr);
+        renderer.render_frame({
+            .cam = &cam, .rider = &r,
+            .weather = is_rain ? WeatherKind::Rain : WeatherKind::Day,
+            .time_sec = time_sec, .capture_bmp_path = out_path,
+            .ghost = ghost, .gates = gates, .active_gate_index = active_gate,
+            .hud_verts = &hud,
+        });
     };
 
     // Shot 1: Garage with Trail Moto selected
@@ -866,8 +880,9 @@ int CheckSession::trail() const {
                                  " boost=" + std::to_string(saw_boost) + " maxGear=" + std::to_string(max_gear));
     }
     const double run1_ms = tt.last_finish_ms();
-    const std::string trail_rec = tt.record_path_for(dam_route, BudgetClass::Open, is_rain ? "rain" : "day", VehicleId::Trail);
-    const std::string bike_rec = tt.record_path_for(dam_route, BudgetClass::Open, is_rain ? "rain" : "day", VehicleId::Bike);
+    const RouteStore trail_store(save_dir);
+    const std::string trail_rec = trail_store.record_path(dam_route, BudgetClass::Open, is_rain ? "rain" : "day", VehicleId::Trail);
+    const std::string bike_rec = trail_store.record_path(dam_route, BudgetClass::Open, is_rain ? "rain" : "day", VehicleId::Bike);
     if (!fs::exists(trail_rec) || fs::exists(bike_rec)) {
         throw std::runtime_error("Trail PB isolation check failed!");
     }

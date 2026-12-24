@@ -22,8 +22,5 @@ struct BikeBenchResult {
 // Braking: start at 30 km/h and hold digital brake to zero, up to 10 s.
 BikeBenchResult run_vehicle_bench(const SimParams& params, VehicleId vehicle, const BikeParts& parts,
                                   const DrivingTuning& tuning);
-inline BikeBenchResult run_bike_bench(const SimParams& params, const BikeParts& parts, const DrivingTuning& tuning) {
-    return run_vehicle_bench(params,VehicleId::Bike,parts,tuning);
-}
 
 } // namespace forzero

@@ -1,9 +1,9 @@
 // Work on the exporter’s in-memory scene, never the 6.x source assets.
 import assert from 'node:assert/strict';
-import {transitSites} from '../../../FORZERO-6/src/world/geometry.js';
-import {survey} from '../../../FORZERO-6/src/data/bloomsbury.js';
-import {elevation} from '../../../FORZERO-6/src/world/maps/bloomsbury-terrain.js';
-import {buildingAt, surfaceKindAt} from '../../../FORZERO-6/src/world/query.js';
+import {transitSites} from '../map-kit/src/world/geometry.js';
+import {survey} from '../map-kit/src/data/bloomsbury.js';
+import {elevation} from '../map-kit/src/world/maps/bloomsbury-terrain.js';
+import {buildingAt, surfaceKindAt} from '../map-kit/src/world/query.js';
 
 function triangleLookup({points,faces}) {
   const cells = new Map();

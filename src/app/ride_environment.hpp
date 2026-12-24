@@ -82,13 +82,13 @@ inline void adjust_environment(RideSky& sky, UiAction action, int step) {
 }
 
 inline void describe_environment(HudState& hud,const RideSky& sky) {
-    hud.clock_label=sky.time_label();
-    hud.clock_minute=int(sky.minute);
-    hud.cycle_label=sky.day_minutes?std::to_string(sky.day_minutes)+" 分钟":"固定";
-    hud.weather_label=sky_label(sky.mode);
-    hud.wind_speed=sky.wind.speed ? std::to_string(sky.wind.speed)+" m/s":"无风";
-    hud.wind_direction=sky.wind.label();
-    hud.gusts=sky.wind.gusts;
+    hud.env.clock_label=sky.time_label();
+    hud.env.clock_minute=int(sky.minute);
+    hud.env.cycle_label=sky.day_minutes?std::to_string(sky.day_minutes)+" 分钟":"固定";
+    hud.env.weather_label=sky_label(sky.mode);
+    hud.env.wind_speed=sky.wind.speed ? std::to_string(sky.wind.speed)+" m/s":"无风";
+    hud.env.wind_direction=sky.wind.label();
+    hud.env.gusts=sky.wind.gusts;
 }
 
 inline RideSky standard_sky(bool rain) {

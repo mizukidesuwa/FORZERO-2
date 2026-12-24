@@ -13,7 +13,7 @@ struct RoadsideLandmark {
 };
 
 // Coordinates are the original roadside entrances or course gates in metres.
-// The returned views and their strings have static lifetime.
+// Local views live until their map is unloaded.
 std::span<const RoadsideLandmark> roadside_landmarks(
     std::string_view map_id, std::string_view revision = {});
 

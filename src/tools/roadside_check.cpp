@@ -130,39 +130,165 @@ void check_spray(MapWorldQuery& world) {
     require(particles.empty(), "stale spray after reduced motion or airborne emission");
 }
 
-void check_tree_ride(MapWorldQuery& world,double x,double z,double radius) {
+void check_tree_ride(MapWorldQuery& world, double x, double z, double radius, bool check_frustum = false) {
+    const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
+    for (auto vehicle : {VehicleId::Bike, VehicleId::Trail}) {
+        auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), params, world);
+        const auto& axles = params.axles_for(vehicle);
+        const bool is_trail = (vehicle == VehicleId::Trail);
+        const double tyre = is_trail ? params.trail_tyre_radius : params.tyre_radius;
+        const double front = axles[1] + tyre, rear = axles[0] - tyre;
+        const WorldQuery::TrunkEnvelope env{
+            is_trail ? 0.32 : 0.35,
+            is_trail ? 0.04 : 0.025,
+            1.05,
+            -0.38,
+            0.52,
+            is_trail ? 0.10 : 0.08,
+            true,
+        };
+        const auto wc = world.tree_circle_at(x, z, env.wheel_y).value_or(MapWorldQuery::TreeCircle{x, z, radius});
+        const auto bc = world.tree_circle_at(x, z, env.body_y).value_or(MapWorldQuery::TreeCircle{x, z, radius});
+        const double ground = world.ride_elevation(x - 4, z);
+        relocate_rider(rider, {x - 4, ground + params.course.spawn.y, z}, 0, params);
+        rider.speed = 0;
+        const auto& weather = params.weather_for("day");
+        auto step = [&](int tick, bool right) {
+            DriveInput in{};
+            in.tick = tick;
+            in.t_ms = tick * params.clock.step_ms;
+            in.gas = in.has_steering = true;
+            in.gas_pressure = 1;
+            in.steering = right ? 1 : 0;
+            move_cyclist(rider, in, params.clock.physics_step, false, tick * params.clock.physics_step,
+                         in.t_ms, weather, RideMode::Standard, true, world, params);
+        };
+        for (int tick = 0; tick < 260; ++tick) step(tick, false);
+        const double wheel_stop_x = wc.x - wc.r - env.wheel_half_w - front;
+        const double body_stop_x = bc.x - bc.r - env.body_half_w - env.body_front;
+        const double expected_stop_x = std::min(wheel_stop_x, body_stop_x);
+        const double gap = expected_stop_x - rider.position.x;
+        require(gap >= -0.02 && gap < 0.04 && rider.speed == 0, "front contact did not stop at height-sliced trunk");
+        const double side_clear_z = std::max(wc.z + wc.r + env.wheel_half_w, bc.z + bc.r + env.body_half_w) + 0.03;
+        require(!world.hits_trunk({x - front - .5, ground, side_clear_z}, {x, ground, side_clear_z},
+                                  1, 0, rear, front, &env), "clear side pass blocked by trunk");
+        require(world.hits_trunk({wc.x - rear + wc.r + .1, ground, wc.z},
+                                 {wc.x - rear + wc.r - .01, ground, wc.z},
+                                 1, 0, rear, front, &env), "missing rear tyre contact");
+        if (check_frustum) {
+            // Confirm leaning frustum differs between wheel (0.35m) and body (1.05m).
+            const double lean_shift = std::hypot(bc.x - wc.x, bc.z - wc.z);
+            require(lean_shift > 0.04 && bc.r < wc.r, "expected tapered leaning trunk slice");
+        }
+        const auto stop = rider.position;
+        for (int tick = 260; tick < 1180 && std::hypot(stop.x - rider.position.x, stop.z - rider.position.z) < 2; ++tick)
+            step(tick, true);
+        require(std::hypot(stop.x - rider.position.x, stop.z - rider.position.z) >= 2, "unable to steer off trunk");
+    }
+}
+
+void check_oblique_tree_slide(MapWorldQuery& world, double tx, double tz) {
+    const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto& weather = params.weather_for("day");
+    const auto& axles = params.axles_for(VehicleId::Bike);
+    const double front = axles[1] + params.tyre_radius;
+    const auto wc = world.tree_circle_at(tx, tz, 0.35);
+    require(wc.has_value(), "missing oblique test tree");
+    // Approach at 30 deg incidence (offset = 50% of effective radius, impact ~ 0.866 < 0.88)
+    // across 0, 30, 45, 60 deg world headings — analytical normal must slide on ALL headings.
+    for (double deg : {0.0, 30.0, 45.0, 60.0}) {
+        const double hdg = deg * 3.141592653589793 / 180.0;
+        const double fx = std::cos(hdg), fz = std::sin(hdg);
+        const double lx = -fz, lz = fx;
+        const double eff_r = wc->r + 0.025;
+        const double start_dist = eff_r + front + 0.35;
+        const double sx = wc->x - fx * start_dist + lx * (eff_r * 0.52);
+        const double sz = wc->z - fz * start_dist + lz * (eff_r * 0.52);
+        auto rider = make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), params, world);
+        relocate_rider(rider, {sx, world.ride_elevation(sx, sz) + params.course.spawn.y, sz}, hdg, params);
+        rider.speed = 6.0;
+        double min_speed = 6.0;
+        for (int tick = 0; tick < 20; ++tick) {
+            DriveInput in{};
+            in.tick = tick;
+            in.t_ms = tick * params.clock.step_ms;
+            in.gas = in.has_steering = true;
+            in.gas_pressure = 1;
+            move_cyclist(rider, in, params.clock.physics_step, false, tick * params.clock.physics_step,
+                         in.t_ms, weather, RideMode::Standard, true, world, params);
+            min_speed = std::min(min_speed, rider.speed);
+        }
+        require(min_speed > 0.5, "heading-dependent dead-stop on oblique tree graze");
+    }
+}
+
+void check_pass(MapWorldQuery& world, double x, double z, double distance, double heading=0) {
+    const double dx=std::cos(heading), dz=std::sin(heading);
     const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
     for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
-        auto rider=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),params,world);
-        const auto& axles=params.axles_for(vehicle);
-        const double tyre=vehicle==VehicleId::Trail ? params.trail_tyre_radius : params.tyre_radius;
-        const double front=axles[1]+tyre, rear=axles[0]-tyre;
-        const double ground=world.ride_elevation(x-4,z);
-        relocate_rider(rider,{x-4,ground+params.course.spawn.y,z},0,params);
-        rider.speed=0;
-        const auto& weather=params.weather_for("day");
-        auto step=[&](int tick,bool right) {
+        auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),params,world);
+        relocate_rider(r,{x,world.ride_elevation(x,z)+params.course.spawn.y,z},heading,params);
+        auto progress=[&] { return (r.position.x-x)*dx+(r.position.z-z)*dz; };
+        r.speed=2;
+        for (int i=0;i<240 && progress()<distance;++i) {
             DriveInput in{};
-            in.tick=tick;
-            in.t_ms=tick*params.clock.step_ms;
-            in.gas=in.has_steering=true;
+            in.tick=i;
+            in.t_ms=i*params.clock.step_ms;
+            in.gas=true;
             in.gas_pressure=1;
-            in.steering=right?1:0;
-            move_cyclist(rider,in,params.clock.physics_step,false,tick*params.clock.physics_step,
-                         in.t_ms,weather,RideMode::Standard,true,world,params);
-        };
-        for(int tick=0; tick<260; ++tick) step(tick,false);
-        const double gap=x-rider.position.x-front-radius;
-        require(gap>=-1e-6 && gap<.01 && rider.speed==0,"front tyre did not stop at trunk");
-        require(!world.hits_trunk({x-front-.5,ground,z+radius+.03},{x,ground,z+radius+.03},
-                                  1,0,rear,front),"clear side pass blocked by trunk");
-        require(world.hits_trunk({x-rear+radius+.1,ground,z},{x-rear+radius-.01,ground,z},
-                                 1,0,rear,front),"missing rear tyre contact");
-        const auto stop=rider.position;
-        for(int tick=260;tick<1180 && std::hypot(stop.x-rider.position.x,stop.z-rider.position.z)<2; ++tick)
-            step(tick,true);
-        require(std::hypot(stop.x-rider.position.x,stop.z-rider.position.z)>=2,"unable to steer off trunk");
+            move_cyclist(r,in,params.clock.physics_step,false,i*params.clock.physics_step,in.t_ms,
+                         params.weather_for("day"),RideMode::Standard,true,world,params);
+        }
+        require(progress()>=distance && std::abs((r.position.z-z)*dx-(r.position.x-x)*dz)<.01 && r.speed>0 && !r.hazard,
+                "clear passage blocked or rider diverted");
     }
+}
+
+void check_tree_gap(MapWorldQuery& world, double x, double z, double heading) {
+    // Start 2.5 m before the gap and clear it by 2 m with both vehicles.
+    check_pass(world,x-2.5*std::cos(heading),z-2.5*std::sin(heading),4.5,heading);
+}
+
+void check_tai_tam_tuk_rocks_and_dam(MapWorldQuery& world) {
+    // 5A: formerly-empty OBB corners on cliff-outcrops must be rideable, solid cores blocked.
+    struct OutcropCheck { double core_x, core_z, free_x, free_z; };
+    for (const auto& oc : std::initializer_list<OutcropCheck>{
+            {-176.0, -80.0, -170.18, -78.12}, // #6 worst gap (2.50 m free from PolyLot)
+            {14.28, -173.33, 15.43, -171.00}, // #14 near road (1.18 m free)
+            {41.73, 8.23, 40.64, 6.51},       // #15 near road (0.93 m free)
+            {-11.43, -169.20, -10.05, -172.34}, // #20 near road (1.50 m free)
+        }) {
+        require(!world.safe_to_ride(oc.core_x, oc.core_z, true, true), "cliff-outcrop solid core rideable");
+        require(world.safe_to_ride(oc.free_x, oc.free_z, true, true), "cliff-outcrop empty corner still blocked");
+    }
+    // Check analytical normal returned on rock collision.
+    const auto rn = world.obstacle_normal(
+        {-176.0, world.ride_elevation(-176.0, -72.0), -72.0},
+        {-176.0, world.ride_elevation(-176.0, -80.0), -80.0},
+        0.0, -1.0, -0.9, 0.9, false, false, nullptr);
+    require(rn.has_value() && std::abs(std::hypot(rn->x, rn->z) - 1.0) < 1e-6,
+            "missing unit analytical normal on rock PolyLot");
+    check_pass(world,-63,126.8,1.15);
+    require(world.safe_to_ride(-61.85,126.8,true,false),"blocked below quarry overhang");
+    require(!world.safe_to_ride(-61.5,126.8,true,true),"adjacent solid block missing");
+    // Batch 6 Definite Bug 1: buried quarry-block#130 at (-35.0, 131.75) (terrain_y > top).
+    require(world.safe_to_ride(-35.0, 131.75, true, true), "buried quarry-block#130 still blocks slope");
+    // Batch 6 T2a upper terrace #109 top surface stays blocked (not converted to deck).
+    require(!world.safe_to_ride(-70.5, 124.8, true, true), "upper terrace quarry-block#109 unexpectedly opened");
+}
+
+void check_shunde_ellipses(MapWorldQuery& world) {
+    check_pass(world,71,67,5);
+    check_pass(world,282,298,5);
+    require(world.safe_to_ride(72,67,true,false) && world.safe_to_ride(75,55,true,false) &&
+            !world.safe_to_ride(73,55,true,true) && !world.safe_to_ride(59,55,true,true),
+            "parkTower ellipse corner or solid edge");
+    require(world.safe_to_ride(287,263,true,false) && !world.safe_to_ride(284,263,true,true),
+            "parkHill ellipse edge");
+    // Former rectangle corner of parkHills (252, 263, rx=48*0.7, rz=52*0.7) is now clear.
+    require(world.safe_to_ride(252.0 + 48.0 * 0.7 - 1.0, 263.0 + 52.0 * 0.7 - 1.0, true, true),
+            "shunde parkHill ellipse corner still blocked");
+    require(!world.safe_to_ride(252.0, 263.0, true, true), "shunde parkHill center unexpectedly rideable");
 }
 
 void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
@@ -180,7 +306,11 @@ void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
     if (world.campus() == "whut") {
         check_spray(world);
         require(!world.is_tree_blocked(879.2565,-285.631,0),"tree on athletics track");
-        check_tree_ride(world,1267.5030916114144,-856.2987380436042,.5852037930575101);
+        check_tree_gap(world,726.663152,-725.599076,1.464566);
+        check_tree_ride(world,1267.5030916114144,-856.2987380436042,.5852037930575101,true);
+        check_oblique_tree_slide(world,1267.5030916114144,-856.2987380436042);
+    } else if (world.campus()=="tai-tam-tuk") {
+        check_tai_tam_tuk_rocks_and_dam(world);
     } else if (world.campus()=="yuehai") {
         // The clump beside the lake has a clear centre and offset stalks.
         require(!world.is_tree_blocked(-36,128,0),"solid centre in a bamboo clump");
@@ -193,8 +323,16 @@ void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
         check_tree_ride(world,x,z,.651);
     } else if (world.campus()=="shunde") {
         require(!world.safe_to_ride(142.848577,67.366119,false,true),"missing mountain trunk");
+        check_shunde_ellipses(world);
     } else if (world.campus()=="shunde2") {
+        // Qiai uses height-limited round footprints, not the generic tree sites.
+        check_tree_gap(world,395.7914,562.686382,2.717624);
+        check_tree_ride(world,-162.78419317373496,607.3762551720321,.15);
         require(world.safe_to_ride(-162.418693,607.741755,false,true),"false corner hit on lakeside tree");
+    } else if (world.campus()=="bloomsbury") {
+        // Offset from the midpoint to miss the third trunk just beyond the pair.
+        check_tree_gap(world,292.4877816,91.88778161,2.35619449);
+        check_tree_ride(world,176.2252251553975,835.7992729817884,.31);
     }
     const auto scene = load_mesh_pack((root / map.id / "scene.fzmesh").string());
     const auto* puddles = scene.find("rain_puddles");

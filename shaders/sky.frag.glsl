@@ -70,12 +70,16 @@ void main() {
     float height = smoothstep(.018,.13,above);
     float threshold = .533+.031*noon-.235*storm;
     float mask = smoothstep(threshold,threshold+.127,d) * height;
-    float silver = clamp(.46 + 4.4*(d-toward),0.0,1.0);
+    float silver = clamp(.44 + 5.6*(d-toward),0.0,1.0);
     float wisp = smoothstep(.54,.8,high)*.24*height;
-    vec3 top = uCloudColor.rgb * (1.0+.24*silver);
-    vec3 under = mix(uSkyLow.rgb * .59, uCloudColor.rgb*.58, .2+.52*storm);
-    vec3 cloud = mix(under,top,clamp(.48+silver*.69-.18*mask,0.0,1.0));
-    cloud += uSunGlow.rgb * (broad*(.22+.71*silver*silver) + crown*(1.0-mask)*1.5);
+    float lit = smoothstep(.08,.92,silver);
+    float shadeBand = mask * (1.0 - lit);
+    vec3 top = uCloudColor.rgb * mix(0.95, 1.18, lit);
+    vec3 coolShadow = mix(uSkyLow.rgb * .56, uSkyHigh.rgb * .62, .35 * (1.0 - storm));
+    vec3 under = mix(coolShadow, uCloudColor.rgb * .52, .22 + .52 * storm);
+    float topMix = clamp(.28 + .78 * lit - .24 * shadeBand + .08 * (high - .5), 0.0, 1.0);
+    vec3 cloud = mix(under, top, topMix);
+    cloud += uSunGlow.rgb * (broad * (.14 + .62 * lit * lit) + crown * (1.0 - mask) * 1.5);
     float opacity = uParams2.x * mix(.91,.56,noon);
     sky = mix(sky,cloud,clamp((mask+wisp)*opacity,0.0,1.0));
 

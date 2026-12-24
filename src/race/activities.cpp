@@ -1,4 +1,5 @@
 #include "race/activities.hpp"
+#include "world/map_library.hpp"
 #include "race/rivals.hpp"
 
 #include <bit>
@@ -242,7 +243,7 @@ bool ActivitySession::start_chase(MapWorldQuery& world, const OfficialCourse& co
     loop_ = course.loop;
     rng_ = seed ? seed : 1;
     countdown_ms_ = 3000;
-    key_ = campus_ + ":" + course.base_id + (vehicle == VehicleId::Bike ? ":bike" : ":trail");
+    key_ = destination(campus_,revision_) + ":" + course.base_id + (vehicle == VehicleId::Bike ? ":bike" : ":trail");
     if (course.reverse) key_ += ":rev";
     if (course.laps > 1) key_ += ":" + std::to_string(course.laps) + "lap";
     key_ += strong ? ":v3:strong" : ":v3:standard";
@@ -272,6 +273,7 @@ bool ActivitySession::start_chase(MapWorldQuery& world, const OfficialCourse& co
     } else {
         // An older time can still set the pace, but not the runner's position on this map.
         if (own && pb->can_replay(route,vehicle)) reference_ = *pb;
+        else if(!route.package_distances.empty()) reference_=package_benchmark(route,world,vehicle);
         else reference_ = rival_benchmark(route, vehicle);
         if (!reference_ || reference_->samples.size() < 2 || !(reference_->time_ms > 0)) {
             stop();
@@ -353,6 +355,11 @@ struct SafePose { Vec3 p; double heading; };
 // maps. The three campus surveys instead store distance along each lane,
 // resetting to zero at every new lane so segments never join across streets.
 std::optional<SafePose> safe_road(MapWorldQuery& world, Vec3 from) {
+    if (world.preview()) {
+        auto pose=world.preview_recovery(from);
+        if (!pose) return {};
+        return SafePose{{pose->x,world.ride_elevation(pose->x,pose->z)+kRoadY,pose->z},pose->heading};
+    }
     static_assert(std::endian::native == std::endian::little);
     const auto& map = world.campus();
     if (map.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos) return {};
@@ -520,7 +527,7 @@ bool ActivitySession::rejoin(Rider& rider, MapWorldQuery& world) {
 // delivery. Avoid short hops when possible and bias toward unvisited stops.
 void ActivitySession::replenish(Vec3 pos, const ActivityProgress& progress, Site exclude) {
     const auto sites = roadside_landmarks(campus_, revision_);
-    const auto discovered = progress.discovered.find(campus_);
+    const auto discovered = progress.discovered.find(destination(campus_,revision_));
     while (orders_.size() < 3) {
         std::vector<Site> pool, distant, unseen;
         for (const auto& site : sites) {
@@ -604,7 +611,7 @@ ActivityEvent ActivitySession::step_courier(double dt, const Rider& rider, MapWo
         increment(deliveries_);
         increment(progress.total_deliveries);
         progress.best_streak = std::max(progress.best_streak, deliveries_);
-        if (campus_ != "bloomsbury") progress.discovered[campus_].insert(std::string(delivered->id));
+        if (campus_ != "bloomsbury") progress.discovered[destination(campus_,revision_)].insert(std::string(delivered->id));
         orders_.erase(arrived);
         if (!fixed_) replenish(pos, progress, delivered);
         if (!orders_.empty()) {

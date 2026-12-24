@@ -11,7 +11,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from bake_content import build_host
 from prepare_content import prepare as restore_content
 from release_version import APPLE
-from runtime_content import ROOT, checked, content, digest
+from runtime_content import ROOT, RIDE_AUDIO_SOURCES, checked, content, digest
 from mobile_tools import TOOLS,SDL,obtain,prepare_cross
 
 SDL_SHA="9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3"
@@ -63,12 +63,15 @@ def package(build: Path, cross: Path, sdl: Path):
     plistlib.loads((ROOT/"platform/ios/Info.plist.in").read_bytes())
     files=content(build,metal=True)
     files["licenses/miniz.txt"]=checked(ROOT/"third_party/miniz/LICENSE")
+    files["licenses/quickjs.txt"]=checked(ROOT/"third_party/quickjs/LICENSE")
     target=ROOT/"build/delivery"/APPLE
     target.parent.mkdir(exist_ok=True,parents=True)
     with ZipFile(target.with_suffix(".tmp"),"w",compression=ZIP_DEFLATED,compresslevel=6) as z:
+        for name in RIDE_AUDIO_SOURCES:
+            z.write(checked(ROOT/name),name)
         for file in [ROOT/"version.json",ROOT/"CMakeLists.txt",ROOT/"third_party/stb/stb_truetype.h",ROOT/"scripts/check-ui-copy.cmake"]:
             z.write(checked(file),file.relative_to(ROOT).as_posix())
-        for file in sorted((ROOT/"third_party/miniz").iterdir()):
+        for file in sorted([*(ROOT/"third_party/miniz").iterdir(), *(ROOT/"third_party/quickjs").iterdir()]):
             if file.name=="LICENSE" or file.suffix in {".c",".h",".md"}:
                 z.write(checked(file),file.relative_to(ROOT).as_posix())
         for folder in ("src","platform/ios"):

@@ -1,8 +1,8 @@
 // Both flags on Euston Road represent one choice of destinations.
-import { busFlags, londonLines } from '../../../FORZERO-6/src/data/bloomsbury-traffic.js';
-import { ROAD_Y } from '../../../FORZERO-6/src/core/math.js';
-import { timetable } from '../../../FORZERO-6/src/world/traffic-timetable.js';
-import { commuteRules } from '../../../FORZERO-6/src/data/commute.js';
+import { busFlags, londonLines } from '../map-kit/src/data/bloomsbury-traffic.js';
+import { ROAD_Y } from '../map-kit/src/core/math.js';
+import { timetable } from '../map-kit/src/world/traffic-timetable.js';
+import { commuteRules } from '../map-kit/src/data/commute.js';
 
 const line=londonLines.find(l=>l.route===390);
 const names=['尤斯顿路西站','尤斯顿路中站','尤斯顿路东站'];

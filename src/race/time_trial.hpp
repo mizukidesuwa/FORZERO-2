@@ -43,6 +43,8 @@ struct CustomRoute {
     int laps = 1;
     bool reversed = false;
     bool official = false;
+    bool package_deck = false;
+    std::vector<double> package_distances, package_gates;
     int current_lap(int next_gate) const {
         const int stride = laps > 0 ? (int(gates.size())-1)/laps : 0;
         return next_gate > 0 && stride > 0 ? std::min(laps,1+(next_gate-1)/stride) : 1;

@@ -5,7 +5,10 @@ import android.graphics.Color;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.TextView;
-import android.widget.Toast;
+import android.app.AlertDialog;
+import android.content.pm.PackageManager;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.libsdl.app.SDLActivity;
 import java.io.IOException;
 
@@ -32,23 +35,70 @@ public class RideActivity extends SDLActivity {
                 status.setTextSize(19);
                 addContentView(status, new ViewGroup.LayoutParams(-1,-1));
             }
-            status.setText("FORZERO 2\n\n正在准备八张地图   " + percent + "%");
+            status.setText("FORZERO 2\n\n" + (percent==0 ? "正在检查官方资源…" : "正在更新官方资源   " + percent + "%"));
         });
     }
 
-    @Override protected void main() {
+    private int install(boolean full) throws IOException {
         try {
-            ContentInstall.ensure(getFilesDir().toPath(), name -> getAssets().open(name), this::progress);
-        } catch (IOException e) {
-            android.util.Log.e("FORZERO", "Content installation failed", e);
-            runOnUiThread(() -> Toast.makeText(getApplicationContext(),
-                "地图安装失败，请检查存储空间后重新启动", Toast.LENGTH_LONG).show());
-            return;
+            long build=getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode();
+            return ContentInstall.ensure(getFilesDir().toPath(), name -> getAssets().open(name), this::progress,build,full);
+        } catch (PackageManager.NameNotFoundException e) {
+            throw new IOException(e);
+        } finally {
+            runOnUiThread(() -> {
+                if (status != null && status.getParent() instanceof ViewGroup)
+                    ((ViewGroup)status.getParent()).removeView(status);
+                status=null;
+            });
         }
+    }
+
+    // JNI entry point for the settings action and one automatic startup retry.
+    public int repairContent() {
+        try {
+            int count=install(true);
+            android.util.Log.i("FORZERO","Official resource check, repaired="+count);
+            return count;
+        } catch (IOException e) {
+            android.util.Log.e("FORZERO","Resource repair failed",e);
+            return -1;
+        }
+    }
+
+    private boolean retryInstall() {
+        CountDownLatch choice=new CountDownLatch(1);
+        boolean[] retry={false};
         runOnUiThread(() -> {
-            if (status != null && status.getParent() instanceof ViewGroup)
-                ((ViewGroup)status.getParent()).removeView(status);
+            if (isFinishing() || isDestroyed()) { choice.countDown(); return; }
+            new AlertDialog.Builder(this).setTitle("官方资源更新未完成")
+                .setMessage("请检查剩余存储空间，再重试。个人存档和作品已保留，请勿卸载或清除应用数据。")
+                .setPositiveButton("重新检查并修复",(dialog,button) -> retry[0]=true)
+                .setNegativeButton("退出",null)
+                .setOnDismissListener(dialog -> choice.countDown()).show();
         });
+        try {
+            while (!choice.await(250,TimeUnit.MILLISECONDS))
+                if (isFinishing() || isDestroyed()) return false;
+            return retry[0];
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    @Override protected void main() {
+        boolean retry=false;
+        while (true) {
+            try {
+                install(retry);
+                break;
+            } catch (IOException e) {
+                android.util.Log.e("FORZERO", "Content installation failed", e);
+                if (!retryInstall()) return;
+                retry=true;
+            }
+        }
         super.main();
     }
 }

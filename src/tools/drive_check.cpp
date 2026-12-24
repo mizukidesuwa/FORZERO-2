@@ -82,6 +82,8 @@ int main() try {
     MapWorldQuery world("assets/maps/tai-tam-tuk/world.fzwq",params.flyover_clearance);
     ghost_check(world);
     auto fixture=parse_json_file("build/drive-v8.json");
+    const auto collision=parse_json_file("baselines/hk-dam-r5/drive-collision.json");
+    int revised=0;
     int failures=0,total=0;
     std::set<std::string> coverage;
     for (auto& test:fixture.as_array()) {
@@ -97,7 +99,16 @@ int main() try {
         bool failed=false;
         std::map<std::string,double> maxima;
         int tick=0;
-        for (const auto& row:test.at("steps").as_array()) {
+        // v8 supplies every input and unchanged field. Only the rotated parapet
+        // slide and the smaller cliff hull have reviewed post-contact overrides.
+        const auto& steps=test.at("steps").as_array();
+        const int first=name=="sprint-pro" ? 624 : name=="wall-trail" ? 19 : -1;
+        const auto* changes=first<0 ? nullptr : &collision.at(name).as_array();
+        if (changes) {
+            require(first+changes->size()==steps.size(),"collision suffix length");
+            ++revised;
+        }
+        for (const auto& row:steps) {
             DriveInput in{};
             in.tick=tick; in.t_ms=tick*params.clock.step_ms;
             in.gas_pressure=row.at("gas").as_number();
@@ -110,7 +121,24 @@ int main() try {
             in.left=in.steering<0;
             in.right=in.steering>0;
             in.sprint=row.at("sprint").as_int()!=0;
+            const auto before=r.position;
             move_cyclist(r,in,params.clock.physics_step,false,tick*params.clock.physics_step,in.t_ms,weather,mode,true,world,params);
+            // Geometry checks independent of recorded state values.
+            if (name=="sprint-pro" && tick==624) {
+                const double dx=r.position.x-before.x, dz=r.position.z-before.z;
+                require(dx>0 && std::abs(std::atan2(dz,dx)-.37615)<=1e-11,"parapet tangent");
+            }
+            if (name=="wall-trail" && tick>=19 && tick<=24) {
+                const double dx=r.position.x-before.x, dz=r.position.z-before.z;
+                if (tick<24) require(dx>0 && std::abs(std::atan2(dz,dx)-1.3)<=1e-11,"empty cliff corner");
+                else require(r.speed==0 && dx==0 && dz==0,"solid cliff face");
+            }
+            auto expected_field=[&](const char* key) -> const JsonValue& {
+                if (changes && tick>=first) {
+                    if (auto* field=changes->at(tick-first).find(key)) return *field;
+                }
+                return row.at(key);
+            };
             auto compare=[&](const char* key,double value,double expected) {
                 const auto err=std::abs(value-expected);
                 maxima[key]=std::max(maxima[key],err);
@@ -121,10 +149,10 @@ int main() try {
                 }
             };
             auto number=[&](const char* key,double value) {
-                compare(key,value,row.at(key).as_number());
+                compare(key,value,expected_field(key).as_number());
                 if (value>0) coverage.insert(key);
             };
-            const auto& p=row.at("p").as_array();
+            const auto& p=expected_field("p").as_array();
             compare("x",r.position.x,p[0].as_number());
             compare("y",r.position.y,p[1].as_number());
             compare("z",r.position.z,p[2].as_number());
@@ -133,9 +161,9 @@ int main() try {
             number("crash",r.crash_time); number("air",r.airtime); number("wall",std::max(0.,r.wall_until));
             number("pitch",r.terrain_contact.pitch);
             number("front",r.suspension.front.travel); number("rear",r.suspension.rear.travel);
-            compare("puddle",r.in_puddle,row.at("puddle").as_bool());
-            compare("surface",r.surface_kind==row.at("surface").as_string(),1);
-            compare("hazard",r.hazard.value_or("")==row.at("hazard").as_string(),1);
+            compare("puddle",r.in_puddle,expected_field("puddle").as_bool());
+            compare("surface",r.surface_kind==expected_field("surface").as_string(),1);
+            compare("hazard",r.hazard.value_or("")==expected_field("hazard").as_string(),1);
             coverage.insert(r.surface_kind);
             if (r.in_puddle) coverage.insert("puddle");
             if (r.hazard && coverage.insert("hazard").second) {
@@ -170,6 +198,7 @@ int main() try {
     }
     for(auto id:{"gravel","grass","paved","air","wall","crash","puddle","stand","tuck","hazard"})
         require(coverage.contains(id),id);
+    require(revised==2 && total==4970,"drive coverage");
     require(failures==0,"v8 divergence");
     std::cout<<"[PASS] v8 "<<total<<" steps and multiplayer contacts\n";
     return 0;

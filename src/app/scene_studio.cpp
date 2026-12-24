@@ -1,4 +1,5 @@
 #include "app/scene_studio.hpp"
+#include "world/map_library.hpp"
 #include "render/gpu_renderer.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -32,7 +33,7 @@ void SceneStudio::replace(Document next,MapWorldQuery& world,GpuRenderer& gpu,bo
 std::string SceneStudio::bind(const fs::path& root,MapWorldQuery& world,GpuRenderer& gpu) {
     if(!baked_.model.submeshes.empty()) gpu.clear_external_model();
     *this={};
-    path_=root/"scenes"/(world.campus()+".fzscene");
+    path_=root/"scenes"/(map_stem(world.campus(),world.map_revision())+".fzscene");
     work_.project=saved_=Scenery(world);
     try {
         if(!fs::exists(path_)) return {};

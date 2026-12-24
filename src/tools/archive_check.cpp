@@ -3,7 +3,7 @@
 #include "race/player_profile.hpp"
 #include "race/profile_archive.hpp"
 #include "race/time_trial.hpp"
-#include "sim/bike_assembly.hpp"
+#include "sim/bike_build.hpp"
 #include "world/map_world_query.hpp"
 #include "world/scenery.hpp"
 

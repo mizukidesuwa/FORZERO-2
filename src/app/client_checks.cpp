@@ -45,7 +45,7 @@ bool CheckRequest::parse(std::string_view arg) {
         {"route",C::Route,Ui}, {"traffic-stop",C::TrafficStop,Ui}, {"hazard",C::Hazard,Ui},
         {"controller",C::Controller,Ui}, {"pin",C::Pin,Ui}, {"courses",C::Courses,Ui},
         {"designed",C::Designed,Ui}, {"story",C::Story,ProfileUi}, {"phone",C::Phone,ProfileUi},
-        {"arcade",C::Arcade,ProfileUi}, {"storage",C::Storage,ProfileUi}, {"scenery",C::Scenery,ProfileUi},
+        {"arcade",C::Arcade,ProfileUi}, {"storage",C::Storage,ProfileUi}, {"library",C::Library,ProfileUi}, {"scenery",C::Scenery,ProfileUi},
         {"environment",C::Environment,ProfileUi}, {"assembly",C::Assembly,ProfileUi}, {"trail-assembly",C::TrailAssembly,ProfileUi},
         {"bike-lab",C::BikeLab,ProfileUi}, {"trail-lab",C::TrailLab,ProfileUi}, {"style",C::Style,ProfileUi},
         {"skin",C::Skin,ProfileUi}, {"playback",C::Playback,ProfileUi}, {"host",C::Host,ProfileUi},
@@ -54,9 +54,14 @@ bool CheckRequest::parse(std::string_view arg) {
         {"delivery",C::Delivery,ProfileUi}, {"workshop",C::Workshop,ProfileUi},
         {"workshop-reopen",C::Reopen,ProfileUi},
     };
+    if(name=="map-dialog" && eq==arg.npos) {
+        task_=C::Library;
+        mode_=ProfileUi;
+        return true;
+    }
     for (const auto& spec : checks) {
         if (spec.name!=name) continue;
-        if (spec.task==C::Route || spec.task==C::Reopen) {
+        if (spec.task==C::Route || spec.task==C::Reopen || spec.task==C::Library) {
             if (eq==arg.npos || eq+1==arg.size()) throw std::runtime_error("Missing verification source");
             source_=arg.substr(eq+1);
         } else if (eq!=arg.npos) throw std::runtime_error("Unexpected verification value");
@@ -81,6 +86,18 @@ std::string CheckRequest::scratch(const std::string& save_dir) const {
     const auto name="verify-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     auto dir=root/name;
     for (std::size_t i=1; !fs::create_directory(dir); ++i) dir=root/(name+"-"+std::to_string(i));
+    if(task_==ClientCheck::Library && !source_.empty()) {
+        const fs::path source=source_;
+        if(fs::is_directory(source)) {
+            for(auto file:{"profile.json","maps.json"}) fs::copy_file(source/file,dir/file);
+            fs::create_directory(dir/"records");
+            for(const auto& e:fs::directory_iterator(source/"records"))
+                if(e.is_regular_file() && e.path().extension()==".json") fs::copy_file(e.path(),dir/"records"/e.path().filename());
+        } else {
+            fs::create_directory(dir/"exchange");
+            fs::copy_file(source,dir/"exchange"/"FORZERO-map.json");
+        }
+    }
     if (task_==ClientCheck::Reopen) {
         const fs::path source=source_;
         fs::copy_file(source/"profile.json",dir/"profile.json");

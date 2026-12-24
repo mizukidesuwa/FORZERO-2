@@ -55,7 +55,7 @@ int main(int argc,char** argv) try {
     pack.model.front[0]=.65f;
     pack.model.front[1]=pack.model.rear[1]=.347f;
     pack.model.pivot[0]=.483f; pack.model.pivot[1]=.756f;
-    auto kit=split_bike({},{});
+    auto kit=split_vehicle_assembly(VehicleId::Bike,{},{});
     GarageModels projection;
     auto select=[&](BikeStyle look={}) {
         check(pack.select(look,{},"classic",{},&kit),"assembly changed");
@@ -128,7 +128,7 @@ int main(int argc,char** argv) try {
     check(select()==0 && projection.bike.empty(),"empty workbench");
     for (const auto& finish:bike_paints()) {
         for (const auto& item:default_loadouts().bike) {
-            const auto pieces=split_bike(item.parts,{});
+            const auto pieces=split_vehicle_assembly(VehicleId::Bike,item.parts,{});
             pack.select(item.look,item.parts,finish.id,{},&pieces);
             const auto& v=mesh("bike_frame").vertices;
             for (size_t j=0;j<v.size();j+=11) {

@@ -1,6 +1,6 @@
 # 摩托车自由组装
 
-在车库切到摩托车，按 X 或点「自由组装」。从源码目录运行 `scripts\play-trail-lab.cmd` 可直接进入伦敦车库，独立试玩存档在 `build/trail-lab-play`。Windows 试玩包内双击「试玩摩托车.cmd」。原来的快捷换件和自动挡仍可直接使用。
+自由骑行时按 F1 切换到摩托车，按 Tab 打开车库，再按 X 或点「自由组装」。也可以直接在车库切换车型。原来的快捷换件和自动挡仍可直接使用。
 
 | 数字键 | 页面 | 可以做什么 |
 | --- | --- | --- |
@@ -27,7 +27,7 @@
 在已备好资源的二代根目录运行。把下方构建目录改成实际位置即可。
 
 ```powershell
-$build = 'build/trail-lab/final'
+$build = 'build'
 cmake --build $build --parallel 8
 ctest --test-dir $build --output-on-failure -R 'trail_assembly|bike_bench|garage|career|friends|playback'
 & "$build/FORZERO 2.exe" --map=bloomsbury --verify-trail-assembly --width=1280 --height=720 --capture-dir=build/trail-check-full

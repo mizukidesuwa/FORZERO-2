@@ -1,0 +1,222 @@
+"""Run with python -B -X utf8 scripts/test_quick_check.py. Uses only isolated fixtures."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import quick_check as qc
+
+
+class QuickCheckTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+
+    def write(self, rel: str, content: str) -> Path:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def test_layer_boundaries_clean_and_violations(self):
+        self.write("src/core/math.hpp", '#pragma once\n#include <cmath>\n#include "core/crc32.hpp"\n')
+        self.write("src/career/runtime.hpp", '#pragma once\n#include <string>\n#include "career/itinerary.hpp"\n')
+        self.write("src/sim/rider.cpp", '#include "core/math.hpp"\n#include "world/traffic.hpp"\n')
+        self.write("src/race/skin.cpp", '#include "render/skin_geometry.hpp"\n#include "sim/params.hpp"\n')
+        self.write("src/online/friends.cpp", '#include "race/time_trial.hpp"\n')
+        self.write("CMakeLists.txt", "target_link_libraries(forzero_sim PRIVATE forzero_zip)\n")
+        self.assertEqual(qc.check_layer_boundaries(self.root), [])
+
+        self.write("src/core/bad.hpp", '#include "sim/params.hpp"\n')
+        self.write("src/career/bad.hpp", '#include "race/phone.hpp"\n')
+        self.write("src/sim/bad.cpp", '#include <SDL3/SDL.h>\n#include "render/gpu_renderer.hpp"\n')
+        self.write("src/race/bad.cpp", '#include "platform/input_actions.hpp"\n#include "render/gpu_renderer.hpp"\n')
+        self.write("src/online/bad.cpp", "#include <SDL3/SDL.h>\n")
+        self.write("CMakeLists.txt", "target_link_libraries(forzero_sim PRIVATE forzero_zip SDL3::SDL3)\n")
+
+        errs = qc.check_layer_boundaries(self.root)
+        joined = "\n".join(errs)
+        self.assertEqual(len(errs), 8, joined)
+        self.assertIn("src/core/bad.hpp:1", joined)
+        self.assertIn("src/career/bad.hpp:1", joined)
+        self.assertIn("src/sim/bad.cpp:1", joined)
+        self.assertIn("src/sim/bad.cpp:2", joined)
+        self.assertIn("src/race/bad.cpp:1", joined)
+        self.assertIn("src/race/bad.cpp:2", joined)
+        self.assertIn("src/online/bad.cpp:1", joined)
+        self.assertIn("CMakeLists.txt: forzero_sim must not link SDL3", joined)
+
+    def test_no_runtime_shell_exec(self):
+        self.write(
+            "src/app/clean.cpp",
+            '// system("node foo.mjs")\n'
+            '/* popen("ls") \n CreateProcessA(0) */\n'
+            "void f() { obj.system(); ptr->popen(); }\n",
+        )
+        self.write("src/tools/helper.cpp", 'int main() { return std::system("echo ok"); }\n')
+        self.assertEqual(qc.check_no_runtime_shell_exec(self.root), [])
+
+        self.write(
+            "src/app/bad.cpp",
+            'void a() { std::system("node foo.mjs"); }\n'
+            'void b() { popen("cmd", "r"); }\n'
+            "void c() { CreateProcessA(nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr); }\n",
+        )
+        errs = qc.check_no_runtime_shell_exec(self.root)
+        joined = "\n".join(errs)
+        self.assertEqual(len(errs), 3, joined)
+        self.assertIn("src/app/bad.cpp:1", joined)
+        self.assertIn("src/app/bad.cpp:2", joined)
+        self.assertIn("src/app/bad.cpp:3", joined)
+
+    def test_no_plans_runtime_dep(self):
+        self.write("CMakeLists.txt", "project(forzero2)\n")
+        self.write("src/app/clean.cpp", 'const char* p = "assets/maps/yuehai/world.fzwq";\n')
+        self.write("scripts/quick_check.py", 'PLAN = "plans/PLAN.md"\n')
+        self.write("tools/clean.mjs", 'export const x = "baselines/hk-dam-r5/params.json";\n')
+        self.assertEqual(qc.check_no_plans_runtime_dep(self.root), [])
+
+        self.write("CMakeLists.txt", 'file(READ "plans/data.json" x)\n')
+        self.write("src/app/bad.cpp", 'const char* p = "plans/data.json";\n')
+        self.write("tools/bad.mjs", 'const p = "plans/data.json";\n')
+        self.write("scripts/bad.py", 'p = "plans/data.json"\n')
+
+        errs = qc.check_no_plans_runtime_dep(self.root)
+        joined = "\n".join(errs)
+        self.assertEqual(len(errs), 4, joined)
+        self.assertIn("CMakeLists.txt:1", joined)
+        self.assertIn("src/app/bad.cpp:1", joined)
+        self.assertIn("tools/bad.mjs:1", joined)
+        self.assertIn("scripts/bad.py:1", joined)
+
+    def test_check_docs_links_and_anchors(self):
+        self.write(
+            "AGENTS.md",
+            "See [Plan](plans/PLAN.md#current-stage) and [Verify](docs/VERIFY.md#maps-and-assets).\n",
+        )
+        self.write("CHANGELOG.md", "# Changelog\n\nSee [README](README.md).\n")
+        self.write("GLOSSARY.md", "# Glossary\n")
+        self.write("README.md", "See [Agents](AGENTS.md) and [Workshop](docs/TRAIL_WORKSHOP.md#复验).\n")
+        self.write(
+            "docs/VERIFY.md",
+            "# Verify\n\n## Maps and Assets\n\nSee [README](../README.md) and [Maps](#maps-and-assets).\n",
+        )
+        self.write("docs/TRAIL_WORKSHOP.md", "# Trail\n\n## 复验\n")
+        self.write("docs/CAREER_STORIES.md", "# Stories\n")
+        self.write("platform/ios/README.md", "# iOS\n")
+        self.write("tools/playback/README.md", "# Playback\n")
+        self.write("tools/skin/README.md", "# Skin\n")
+        self.write("plans/PLAN.md", "# Plan\n\n## Current Stage\n")
+        self.assertEqual(qc.check_docs(self.root), [])
+
+        self.write(
+            "AGENTS.md",
+            "Bad [missing](docs/NOPE.md), [plan](plans/PLAN.md#missing-anchor), "
+            "and [verify](docs/VERIFY.md#no-such-section).\n",
+        )
+        self.write("docs/VERIFY.md", "# Verify\n\nBad [self](#no-such-heading).\n")
+        errs = qc.check_docs(self.root)
+        joined = "\n".join(errs)
+        self.assertEqual(len(errs), 4, joined)
+        self.assertIn("broken relative link -> docs/NOPE.md", joined)
+        self.assertIn("missing anchor #missing-anchor in plans/PLAN.md", joined)
+        self.assertIn("missing anchor #no-such-section in docs/VERIFY.md", joined)
+        self.assertIn("docs/VERIFY.md:3: missing anchor #no-such-heading in docs/VERIFY.md", joined)
+
+    def test_check_shader_deps(self):
+        self.write("src/render/map_vertex.h", "// shared vertex layout\n")
+        self.write("src/render/extra.h", "// extra header\n")
+        self.write("shaders/world.vert.glsl", '#version 450\n#include "../src/render/map_vertex.h"\n#include "../src/render/extra.h"\n')
+        self.write("shaders/field_depth.vert.glsl", '#version 450\n#include "../src/render/map_vertex.h"\n')
+        self.write("shaders/sky.vert.glsl", "#version 450\nvoid main() {}\n")
+        self.write(
+            "CMakeLists.txt",
+            'foreach(SHADER_SPEC\n'
+            '    "world.vert.glsl:vert:world.vert.spv:"\n'
+            '    "field_depth.vert.glsl:vert:field_depth.vert.spv:"\n'
+            '    "sky.vert.glsl:vert:sky.vert.spv:"\n'
+            ')\n'
+            '    if(SRC_NAME STREQUAL "world.vert.glsl" OR SRC_NAME STREQUAL "field_depth.vert.glsl")\n'
+            '        list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/render/map_vertex.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/render/extra.h")\n'
+            '    endif()\n'
+            'endforeach()\n',
+        )
+        self.assertEqual(qc.check_shader_deps(self.root), [])
+
+        # Regression: commented-out SHADER_DEPS & SHADER_SPEC, opaque if() not crediting sky.vert.glsl, unregistered shader
+        self.write("shaders/orphan.frag.glsl", "#version 450\nvoid main() {}\n")
+        self.write("shaders/sky.vert.glsl", '#version 450\n#include "../src/render/extra.h"\n')
+        self.write(
+            "CMakeLists.txt",
+            'foreach(SHADER_SPEC\n'
+            '    "world.vert.glsl:vert:world.vert.spv:"\n'
+            '    "field_depth.vert.glsl:vert:field_depth.vert.spv:"\n'
+            '    "sky.vert.glsl:vert:sky.vert.spv:"\n'
+            '    # "orphan.frag.glsl:frag:orphan.frag.spv:"\n'
+            ')\n'
+            '    if(SRC_NAME STREQUAL "world.vert.glsl" OR SRC_NAME STREQUAL "field_depth.vert.glsl")\n'
+            '        list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/render/map_vertex.h")\n'
+            '        # list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/render/extra.h")\n'
+            '    elseif(SOME_UNKNOWN_FLAG)\n'
+            '        list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/render/extra.h")\n'
+            '    endif()\n'
+            'endforeach()\n',
+        )
+        errs = qc.check_shader_deps(self.root)
+        joined = "\n".join(errs)
+        self.assertEqual(len(errs), 3, joined)
+        self.assertIn("shaders/orphan.frag.glsl", joined)
+        self.assertIn("shaders/world.vert.glsl:3", joined)
+        self.assertIn("shaders/sky.vert.glsl:2", joined)
+
+    def test_check_doc_commands(self):
+        self.write(
+            "CMakeLists.txt",
+            "add_test(NAME ui_copy COMMAND true)\n"
+            "add_content_check(drive build/drive-v8.json)\n"
+            "add_content_check(grades build/drive-grades.json)\n",
+        )
+        self.write(
+            "scripts/verify.py",
+            'import argparse\n'
+            'SUITES = ("core", "launch", "maps")\n'
+            'p = argparse.ArgumentParser()\n'
+            'p.add_argument("--build", action="store_true")\n'
+            'p.add_argument("--full", action="store_true")\n'
+            'p.add_argument("--suite", nargs="+")\n',
+        )
+        self.write(
+            "docs/VERIFY.md",
+            '| a | `verify.py --suite launch maps` | `ctest -R "drive\\|grades"` |\n'
+            "```powershell\n"
+            "python -X utf8 scripts/verify.py --build\n"
+            "python -X utf8 scripts/verify.py --suite=core\n"
+            "python -X utf8 scripts/verify.py --suite core launch\n"
+            "python -X utf8 scripts/verify.py --help -- --passthrough-arg\n"
+            "ctest --test-dir build -R 'ui_copy|drive' --output-on-failure\n"
+            "```\n",
+        )
+        self.assertEqual(qc.check_doc_commands(self.root), [])
+
+        self.write(
+            "docs/VERIFY.md",
+            "| a | `verify.py --no-such-flag` |\n"
+            "```powershell\n"
+            "python -X utf8 scripts/verify.py --suite core --suite bogus\n"
+            "python -X utf8 scripts/verify.py --help; python -X utf8 scripts/verify.py --bogus\n"
+            "python -X utf8 scripts/does_not_exist.py --check\n"
+            "ctest --test-dir build -R 'no_such_test'\n"
+            "```\n",
+        )
+        errs = qc.check_doc_commands(self.root)
+        joined = "\n".join(errs)
+        self.assertEqual(len(errs), 5, joined)
+        self.assertIn("docs/VERIFY.md:1: unknown flag '--no-such-flag' for scripts/verify.py", joined)
+        self.assertIn("unknown verify.py --suite 'bogus'", joined)
+        self.assertIn("unknown flag '--bogus' for scripts/verify.py", joined)
+        self.assertIn("scripts/does_not_exist.py", joined)
+        self.assertIn("ctest -R 'no_such_test' matches no test", joined)
+
+
+if __name__ == "__main__":
+    unittest.main()

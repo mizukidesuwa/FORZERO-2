@@ -1,4 +1,5 @@
 #pragma once
+#include "world/map_library.hpp"
 #include "app/bike_mesh.hpp"
 #include "render/mesh_pack.hpp"
 #include "render/garage_parts.hpp"
@@ -47,6 +48,16 @@ struct PaintAwards {
                     const auto saved=load_record_json(path.string());
                     if (!saved) continue; // Retry unreadable or incomplete files next time.
                     medal.file=current;
+                    if(auto map=installed_map(saved->campus,saved->map_revision)) {
+                        for(auto& c:map->courses) if(c.route.id==saved->route_id && c.awards_medals() &&
+                           eligible(*saved) && saved->can_replay(c.route,saved->vehicle)) {
+                            const auto& t=c.targets(saved->vehicle);
+                            auto id=map->desc.id+":"+c.base_id;
+                            if(t.eligible && saved->time_ms<=t.gold_ms) golds.insert(id);
+                            if(t.eligible && saved->time_ms<=t.author_ms) authors.insert(id);
+                        }
+                        continue;
+                    }
                     if (eligible(*saved)) tally(*saved,table_for(saved->campus),medal);
                 }
                 if (medal.gold) golds.insert(medal.route);

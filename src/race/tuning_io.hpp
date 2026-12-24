@@ -1,6 +1,6 @@
 #pragma once
 #include "core/json.hpp"
-#include "sim/bike_assembly.hpp"
+#include "sim/bike_build.hpp"
 #include <algorithm>
 
 namespace forzero {
@@ -86,7 +86,6 @@ inline DrivingTuning read_tuning(const JsonValue& obj, VehicleId vehicle,
     return t;
 }
 inline BudgetSummary build_cost(VehicleId v,const BikeParts& parts,BudgetClass budget,const DrivingTuning& t) {
-    if(t.assembly && t.assembly->vehicle!=v) return {0,-1,0,true,false,"WRONG VEHICLE"};
-    return v==VehicleId::Bike || t.assembly?summarize_build(parts,budget,t):summarize_budget(v,parts,budget);
+    return summarize_build(v,parts,budget,t);
 }
 }

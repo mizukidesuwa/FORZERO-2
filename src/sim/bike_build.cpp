@@ -1,5 +1,4 @@
 #include "sim/bike_build.hpp"
-#include "sim/bike_assembly.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -266,10 +265,6 @@ bool budget_allows_illegal(BudgetClass cls) {
     return cls == BudgetClass::Party;
 }
 
-const char* slot_label(int slot_index) {
-    return slot_label(VehicleId::Bike, slot_index);
-}
-
 const char* slot_label(VehicleId vehicle, int slot_index) {
     if (vehicle == VehicleId::Trail) {
         switch (slot_index) {
@@ -293,10 +288,6 @@ bool part_is_illegal(const std::string& key) {
     return key == "rocket" || key == "glue" || key == "gravity" || key == "capacitor";
 }
 
-int part_price(int slot_index, const std::string& key) {
-    return part_price(VehicleId::Bike, slot_index, key);
-}
-
 int part_price(VehicleId vehicle, int slot_index, const std::string& key) {
     if (vehicle == VehicleId::Trail) {
         return find_trail_def(slot_index, key).price;
@@ -310,10 +301,6 @@ int part_price(VehicleId vehicle, int slot_index, const std::string& key) {
     }
 }
 
-std::string part_display_name(int slot_index, const std::string& key) {
-    return part_display_name(VehicleId::Bike, slot_index, key);
-}
-
 std::string part_display_name(VehicleId vehicle, int slot_index, const std::string& key) {
     if (vehicle == VehicleId::Trail) {
         return find_trail_def(slot_index, key).name;
@@ -325,10 +312,6 @@ std::string part_display_name(VehicleId vehicle, int slot_index, const std::stri
         case 3: return find_def(kFrames, key).name;
         default: return find_def(kSprints, key).name;
     }
-}
-
-std::vector<std::string> slot_option_keys(int slot_index) {
-    return slot_option_keys(VehicleId::Bike, slot_index);
 }
 
 std::vector<std::string> slot_option_keys(VehicleId vehicle, int slot_index) {
@@ -353,10 +336,6 @@ std::vector<std::string> slot_option_keys(VehicleId vehicle, int slot_index) {
     return out;
 }
 
-std::string cycle_part_option(int slot_index, const std::string& current, int dir, bool allow_illegal) {
-    return cycle_part_option(VehicleId::Bike, slot_index, current, dir, allow_illegal);
-}
-
 std::string cycle_part_option(VehicleId vehicle, int slot_index, const std::string& current, int dir, bool allow_illegal) {
     const auto all = slot_option_keys(vehicle, slot_index);
     std::vector<std::string> keys;
@@ -376,10 +355,6 @@ std::string cycle_part_option(VehicleId vehicle, int slot_index, const std::stri
     return keys[static_cast<std::size_t>(idx)];
 }
 
-BikeParts sanitize_bike_parts(const BikeParts& parts) {
-    return sanitize_parts(VehicleId::Bike, parts);
-}
-
 BikeParts sanitize_parts(VehicleId vehicle, const BikeParts& parts) {
     BikeParts clean;
     if (vehicle == VehicleId::Trail) {
@@ -394,10 +369,6 @@ BikeParts sanitize_parts(VehicleId vehicle, const BikeParts& parts) {
     clean.frame  = find_def(kFrames, parts.frame).key;
     clean.sprint = find_def(kSprints, parts.sprint).key;
     return clean;
-}
-
-BudgetSummary summarize_budget(const BikeParts& parts, BudgetClass cls) {
-    return summarize_budget(VehicleId::Bike, parts, cls);
 }
 
 static BudgetSummary check_budget(BudgetSummary out, BudgetClass cls) {
@@ -436,15 +407,17 @@ BudgetSummary summarize_budget(VehicleId vehicle, const BikeParts& parts, Budget
     return price_build(vehicle, parts, cls, {});
 }
 
-BudgetSummary summarize_build(const BikeParts& parts, BudgetClass cls, const DrivingTuning& tuning) {
+BudgetSummary summarize_build(VehicleId vehicle, const BikeParts& parts, BudgetClass cls, const DrivingTuning& tuning) {
     if (tuning.assembly) {
+        if (tuning.assembly->vehicle != vehicle) return {0, -1, 0, true, false, "WRONG VEHICLE"};
         const auto m = resolve_assembly(*tuning.assembly);
         BudgetSummary out;
         out.total_price = m.price;
         out.illegal = m.illegal;
         return check_budget(out, cls);
     }
-    return price_build(VehicleId::Bike, parts, cls, tuning.rear_tyre);
+    if (vehicle == VehicleId::Bike) return price_build(VehicleId::Bike, parts, cls, tuning.rear_tyre);
+    return price_build(vehicle, parts, cls, {});
 }
 
 double fitted_drive_ratio(const BikeParts& parts) {
@@ -456,7 +429,7 @@ double fitted_drive_ratio(const BikeParts& parts) {
 // then minimize the cost sacrificed. Slot order breaks any remaining tie.
 std::optional<BikeParts> budget_swap(VehicleId vehicle, const BikeParts& parts, int keep, BudgetClass cls,const DrivingTuning& tuning) {
     if (tuning.assembly) return std::nullopt;
-    const auto summary = vehicle==VehicleId::Bike?summarize_build(parts,cls,tuning):summarize_budget(vehicle,parts,cls);
+    const auto summary = summarize_build(vehicle, parts, cls, tuning);
     if (summary.illegal || !summary.over) return std::nullopt;
     std::optional<BikeParts> best;
     int fewest = 6, highest = -1;
@@ -470,7 +443,7 @@ std::optional<BikeParts> budget_swap(VehicleId vehicle, const BikeParts& parts, 
         if (vehicle==VehicleId::Bike && (mask&1u) && !tuning.rear_tyre.empty()) {
             auto reverted=parts;
             reverted.tyres="stock";
-            total+=part_price(0,parts.tyres)+summarize_build(reverted,cls,tuning).total_price-summary.total_price;
+            total+=part_price(VehicleId::Bike,0,parts.tyres)+summarize_build(VehicleId::Bike,reverted,cls,tuning).total_price-summary.total_price;
         }
         if (total > summary.limit || (count == fewest && total <= highest)) continue;
         fewest = count;
@@ -482,7 +455,7 @@ std::optional<BikeParts> budget_swap(VehicleId vehicle, const BikeParts& parts, 
     return best;
 }
 
-BikeTuning build_bike(const BikeParts& parts, double landing_stability_cap) {
+static BikeTuning build_bike(const BikeParts& parts, double landing_stability_cap) {
     const auto& t = find_def(kTyres, parts.tyres);
     const auto& g = find_def(kGears, parts.gears);
     const auto& b = find_def(kBrakes, parts.brakes);
@@ -701,10 +674,6 @@ BikeTuning build_vehicle_tuning(VehicleId vehicle, const BikeParts& parts, doubl
     return out;
 }
 
-std::vector<BikePreset> bike_presets() {
-    return vehicle_presets(VehicleId::Bike);
-}
-
 std::vector<BikePreset> vehicle_presets(VehicleId vehicle) {
     if (vehicle == VehicleId::Trail) {
         return {
@@ -838,7 +807,7 @@ static void fit_components(BikeTuning& bike, const AssemblyResult& m) {
     }
 }
 
-BikeTuning build_tuned_bike(const BikeParts& legacy, const DrivingTuning& tuning, double landing_stability_cap) {
+static BikeTuning build_tuned_bike(const BikeParts& legacy, const DrivingTuning& tuning, double landing_stability_cap) {
     std::optional<AssemblyResult> assembly;
     if (tuning.assembly) assembly = resolve_assembly(*tuning.assembly);
     const auto& parts = assembly ? assembly->parts : legacy;
@@ -1017,6 +986,279 @@ std::string cycle_bike_paint(const std::string& current_id, int dir) {
     const int n = static_cast<int>(paints.size());
     idx = (idx + dir % n + n) % n;
     return paints[static_cast<std::size_t>(idx)].id;
+}
+
+namespace trail {
+
+const Engine& engine(std::string_view id) {
+    for (const auto& e : engines) {
+        if (e.key == id) return e;
+    }
+    return engines[0];
+}
+
+int gear_index(std::string_view mount) {
+    for (int i = 0; i < 5; ++i) {
+        if (mount == gear_mount[i]) return i;
+    }
+    return -1;
+}
+
+int slot(std::string_view mount) {
+    if (mount == "frontTyre" || mount == "rearTyre") return 0;
+    if (mount == "gearbox") return 1;
+    if (mount == "chassis" || mount == "fork" || mount == "shock") return 2;
+    if (mount == "frontBrake" || mount == "rearBrake") return 3;
+    if (mount == "boost") return 4;
+    return -1;
+}
+
+std::vector<std::string> options(std::string_view mount) {
+    if (mount == "chassis") return {"stock", "usedFrame", "gravity"};
+    if (mount == "fork" || mount == "shock") return {"stock", "soft", "stiff"};
+    if (mount == "engine") {
+        std::vector<std::string> keys;
+        for (const auto& e : engines) keys.emplace_back(e.key);
+        return keys;
+    }
+    const int s = slot(mount);
+    if (s >= 0) return slot_option_keys(VehicleId::Trail, s);
+    if (mount == "chain") return {"stock"};
+    return {};
+}
+
+int price(const BikeComponent& item) {
+    if (item.mount == "engine") return engine(item.key).price;
+    if (item.mount == "final") return item.teeth == stock_final ? 0 : final_price;
+    const int g = gear_index(item.mount);
+    if (g >= 0) return item.teeth == stock_teeth[g] ? 0 : gear_price;
+    const int s = slot(item.mount);
+    if (s < 0) return 0;
+    const int cost = part_price(VehicleId::Trail, s, item.key);
+    return s == 0 || s == 3 || item.mount == "fork" || item.mount == "shock" ? cost / 2 : cost;
+}
+
+bool valid(const BikeAssembly& kit) {
+    if (kit.vehicle != VehicleId::Trail || kit.items.size() > 17 || kit.engaged < 0 || kit.engaged > 5) return false;
+    bool gearbox = false, custom = false;
+    auto teeth = stock_teeth;
+    for (auto it = kit.items.begin(); it != kit.items.end(); ++it) {
+        const auto& [mount, key, n] = *it;
+        if (std::any_of(kit.items.begin(), it, [&](const auto& part) { return part.mount == mount; })) return false;
+        const int g = gear_index(mount);
+        if (g >= 0) {
+            if (key != "stock" || n < 1 || n > 56 || n == stock_teeth[g] || std::abs(n - stock_teeth[g]) > stock_teeth[g] / 5) return false;
+            teeth[g] = n;
+            custom = true;
+        } else if (mount == "final") {
+            if (key != "stock" || n < min_final || n > max_final) return false;
+        } else {
+            if (n != 0) return false;
+            const auto keys = options(mount);
+            if (std::find(keys.begin(), keys.end(), key) == keys.end()) return false;
+            gearbox |= mount == "gearbox";
+        }
+    }
+    if (!gearbox && (custom || kit.engaged)) return false;
+    for (int i = 0; i < 2; ++i) {
+        const auto& trim = kit.suspension[i];
+        if (!valid_trim(trim.stiffness) || !valid_trim(trim.damping)) return false;
+        if (trim != SpringTrim{} && std::none_of(kit.items.begin(), kit.items.end(), [i](const auto& part) {
+            return part.mount == (i ? "shock" : "fork");
+        })) return false;
+    }
+    for (int g = 1; g < 5; ++g) {
+        if (teeth[g] >= teeth[g - 1]) return false;
+    }
+    return true;
+}
+
+BikeAssembly split(const BikeParts& p) {
+    const auto& suspension = p.slot(2);
+    const bool spring = suspension == "soft" || suspension == "stiff";
+    const auto& rate = spring ? suspension : "stock";
+    return {{{"chassis", spring ? "stock" : suspension}, {"frontTyre", p.tyres}, {"rearTyre", p.tyres},
+             {"frontBrake", p.slot(3)}, {"rearBrake", p.slot(3)}, {"fork", rate}, {"shock", rate},
+             {"engine", "stock"}, {"gearbox", p.gears}, {"chain", "stock"}, {"final", "stock", stock_final},
+             {"boost", p.slot(4)}},
+            0, VehicleId::Trail};
+}
+
+} // namespace trail
+
+int component_slot(std::string_view mount) {
+    if (mount == "frontTyre" || mount == "rearTyre") return 0;
+    if (mount == "frontBrake" || mount == "rearBrake") return 2;
+    if (mount == "frame") return 3;
+    if (mount == "sprint") return 4;
+    return -1;
+}
+
+int component_price(const BikeComponent& item) {
+    const int slot = component_slot(item.mount);
+    if (slot >= 0) {
+        const int price = part_price(VehicleId::Bike, slot, item.key);
+        return slot == 0 || slot == 2 ? (price + 1) / 2 : price;
+    }
+    // A custom transmission is priced from the existing short/long gear sets.
+    if (item.mount == "ring" && item.teeth != stock_ring) {
+        return part_price(VehicleId::Bike, 1, item.teeth < stock_ring ? "short" : "long") / 2;
+    }
+    if (item.mount == "cog" && item.teeth != stock_cog) {
+        return part_price(VehicleId::Bike, 1, item.teeth > stock_cog ? "short" : "long") / 2;
+    }
+    return 0;
+}
+
+const BikeComponent* find_component(const BikeAssembly& kit, std::string_view mount) {
+    for (const auto& i : kit.items) {
+        if (i.mount == mount) return &i;
+    }
+    return nullptr;
+}
+
+bool valid_assembly(const BikeAssembly& kit) {
+    if (kit.vehicle == VehicleId::Trail) return trail::valid(kit);
+    if (kit.vehicle != VehicleId::Bike || kit.items.size() > 8 + max_sprockets ||
+        kit.suspension[0] != SpringTrim{} || kit.suspension[1] != SpringTrim{}) {
+        return false;
+    }
+    int n = 0;
+    bool found = false;
+    for (const auto& item : kit.items) {
+        const auto& m = item.mount;
+        const int slot = component_slot(m);
+        if (slot >= 0) {
+            const auto keys = slot_option_keys(VehicleId::Bike, slot);
+            if (item.teeth != 0 || std::find(keys.begin(), keys.end(), item.key) == keys.end()) return false;
+        } else if (m == "cog") {
+            if (item.teeth < min_cog || item.teeth > max_cog || ++n > max_sprockets) return false;
+            found |= item.teeth == kit.engaged;
+        } else if (m == "ring") {
+            if (item.teeth < min_ring || item.teeth > max_ring) return false;
+        } else if (m != "chain" || item.teeth != 0) {
+            return false;
+        }
+        if (slot < 0 && item.key != "stock") return false;
+        for (const auto& other : kit.items) {
+            if (&other == &item) break;
+            if (m == other.mount && (m != "cog" || item.teeth == other.teeth)) return false;
+        }
+    }
+    return n ? found : kit.engaged == 0;
+}
+
+AssemblyResult resolve_trail(const BikeAssembly& kit) {
+    AssemblyResult m;
+    auto& motor = m.motor;
+    for (const auto& i : kit.items) {
+        if (i.mount == "chassis") { m.frame = true; motor.chassis = i.key; }
+        else if (i.mount == "frontTyre") { m.front_wheel = true; m.parts.tyres = i.key; }
+        else if (i.mount == "rearTyre") { m.rear_wheel = true; m.rear_tyre = i.key; }
+        else if (i.mount == "frontBrake") m.front_brake = i.key;
+        else if (i.mount == "rearBrake") m.rear_brake = i.key;
+        else if (i.mount == "fork") motor.fork = i.key;
+        else if (i.mount == "shock") motor.shock = i.key;
+        else if (i.mount == "engine") motor.engine = i.key;
+        else if (i.mount == "gearbox") motor.gearbox = m.parts.gears = i.key;
+        else if (i.mount == "chain") m.chain = true;
+        else if (i.mount == "final") motor.final_teeth = i.teeth;
+        else if (i.mount == "boost") { m.sprint = true; m.parts.slot(4) = i.key; }
+        else if (int g = trail::gear_index(i.mount); g >= 0) motor.teeth[g] = i.teeth;
+        m.price += trail::price(i);
+        m.illegal |= part_is_illegal(i.key);
+    }
+    if (!motor.fork.empty()) m.parts.slot(2) = motor.fork;
+    if (!motor.chassis.empty() && motor.chassis != "stock") m.parts.slot(2) = motor.chassis;
+    if (!m.front_brake.empty()) m.parts.slot(3) = m.front_brake;
+    else if (!m.rear_brake.empty()) m.parts.slot(3) = m.rear_brake;
+    m.chain = m.chain && !motor.engine.empty() && !motor.gearbox.empty() && motor.final_teeth;
+    m.rideable = m.frame && m.front_wheel && m.rear_wheel && !motor.fork.empty() && !motor.shock.empty();
+    return m;
+}
+
+AssemblyResult resolve_assembly(const BikeAssembly& kit) {
+    if (kit.vehicle == VehicleId::Trail) return resolve_trail(kit);
+    AssemblyResult m;
+    for (const auto& i : kit.items) {
+        if (i.mount == "frame") { m.frame = true; m.parts.frame = i.key; }
+        if (i.mount == "frontTyre") { m.front_wheel = true; m.parts.tyres = i.key; }
+        if (i.mount == "rearTyre") { m.rear_wheel = true; m.rear_tyre = i.key; }
+        if (i.mount == "frontBrake") m.front_brake = i.key;
+        if (i.mount == "rearBrake") m.rear_brake = i.key;
+        if (i.mount == "chain") m.chain = true;
+        if (i.mount == "ring") m.ring = i.teeth;
+        if (i.mount == "cog") m.cogs.push_back(i.teeth);
+        if (i.mount == "sprint") { m.sprint = true; m.parts.sprint = i.key; }
+        m.price += component_price(i);
+        m.illegal |= part_is_illegal(i.key);
+    }
+    std::sort(m.cogs.begin(), m.cogs.end());
+    if (!m.cogs.empty()) {
+        m.cog = std::binary_search(m.cogs.begin(), m.cogs.end(), kit.engaged) ? kit.engaged : m.cogs.front();
+    }
+    if (m.ring && m.cog) m.ratio = double(m.ring) / m.cog;
+    if (!m.front_brake.empty()) m.parts.brakes = m.front_brake;
+    else if (!m.rear_brake.empty()) m.parts.brakes = m.rear_brake;
+    m.chain = m.chain && m.ratio > 0;
+    m.rideable = m.frame && m.front_wheel && m.rear_wheel;
+    return m;
+}
+
+int ring_for_ratio(double ratio, int cog) {
+    return std::clamp(int(std::lround(cog * ratio)), min_ring, max_ring);
+}
+
+BikeAssembly split_bike(const BikeParts& p, const DrivingTuning& t) {
+    if (t.assembly) return *t.assembly;
+    const double ratio = t.drive_ratio > 0 ? t.drive_ratio : fitted_drive_ratio(p);
+    const int ring = ring_for_ratio(ratio, stock_cog);
+    return {{{"frame", p.frame}, {"frontTyre", p.tyres}, {"rearTyre", t.rear_tyre.empty() ? p.tyres : t.rear_tyre},
+             {"frontBrake", p.brakes}, {"rearBrake", p.brakes}, {"chain", "stock"}, {"ring", "stock", ring},
+             {"cog", "stock", stock_cog}, {"sprint", p.sprint}},
+            stock_cog};
+}
+
+BikeAssembly split_vehicle_assembly(VehicleId vehicle, const BikeParts& p, const DrivingTuning& t) {
+    if (t.assembly && t.assembly->vehicle == vehicle) return *t.assembly;
+    return vehicle == VehicleId::Trail ? trail::split(p) : split_bike(p, t);
+}
+
+BikeParts project_assembly(DrivingTuning& t) {
+    const auto m = resolve_assembly(*t.assembly);
+    t.rear_tyre = m.rear_tyre;
+    t.drive_ratio = 0;
+    return m.parts;
+}
+
+bool is_rideable(const DrivingTuning& tuning) {
+    return !tuning.assembly || resolve_assembly(*tuning.assembly).rideable;
+}
+
+BikeParts canonicalize_build(VehicleId vehicle, const BikeParts& parts, DrivingTuning& tuning) {
+    if (tuning.assembly) return project_assembly(tuning);
+    return sanitize_parts(vehicle, parts);
+}
+
+bool validate_build_projection(VehicleId vehicle, const BikeParts& parts, const DrivingTuning& tuning) {
+    if (sanitize_parts(vehicle, parts) != parts) return false;
+    if (tuning.assembly) {
+        if (vehicle != tuning.assembly->vehicle || !valid_assembly(*tuning.assembly)) return false;
+        const auto resolved = resolve_assembly(*tuning.assembly);
+        if (!resolved.rideable || resolved.parts != parts ||
+            tuning.rear_tyre != resolved.rear_tyre || tuning.drive_ratio != 0.0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool build_within_limits(VehicleId vehicle, const BikeParts& parts, const DrivingTuning& tuning,
+                         int price_limit, bool allow_illegal, BudgetSummary* out_summary) {
+    if (!validate_build_projection(vehicle, parts, tuning)) return false;
+    const auto cost = summarize_build(vehicle, parts, BudgetClass::Open, tuning);
+    if (out_summary) *out_summary = cost;
+    return (allow_illegal || !cost.illegal) && (price_limit < 0 || cost.total_price <= price_limit);
 }
 
 } // namespace forzero

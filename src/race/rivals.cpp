@@ -73,6 +73,19 @@ struct Course {
 };
 
 std::optional<Course> network_course(const CustomRoute& route, VehicleId vehicle, MapWorldQuery& world) {
+    if (!route.package_distances.empty()) {
+        Course c;
+        c.width=3.52;
+        c.deck=route.package_deck;
+        c.path=route.preview;
+        c.distances=route.package_distances;
+        c.gates=route.package_gates;
+        c.run.vehicle=vehicle;
+        c.run.campus=route.campus;
+        c.run.map_revision=route.map_revision;
+        c.run.route_id=route.id;
+        return c;
+    }
     if (route.waypoints.size()<2 || route.gates.size()<2 || route.laps<1 || route.laps>3) return {};
     WorkshopRoute layout;
     try {
@@ -213,6 +226,20 @@ GhostSample replay(const std::vector<GhostSample>& samples, double ms) {
 std::optional<RunRecord> rival_benchmark(const CustomRoute& route, VehicleId vehicle) {
     auto c=load(route,vehicle);
     if (!c) return {};
+    return std::move(c->run);
+}
+
+std::optional<RunRecord> package_benchmark(const CustomRoute& route, MapWorldQuery& world, VehicleId vehicle) {
+    if(route.package_distances.empty()) return {};
+    auto c=network_course(route,vehicle,world);
+    RivalRace race;
+    race.deck_=c->deck;
+    race.start_=route.gates.front();
+    race.start_.pos.y=kRoadY;
+    race.path_=std::move(c->path);
+    race.distances_=std::move(c->distances);
+    race.gates_=std::move(c->gates);
+    if(!race.build_benchmark(world,vehicle,c->run,c->gold,c->climb)) return {};
     return std::move(c->run);
 }
 
@@ -368,9 +395,10 @@ bool RivalRace::build_benchmark(MapWorldQuery& world, VehicleId vehicle, RunReco
         }
         if (speed<=0 || !std::isfinite(distance)) return false;
     }
+    if(run.splits_ms.empty() || run.splits_ms.size()!=gates_.size()) return false;
     run.time_ms=run.splits_ms.back();
     record(length,0,run.time_ms);
-    gold=std::round(run.time_ms*(bike?.965:.985)/10)*10;
+    gold=std::round(run.time_ms*(bike?(world.preview()?.93:.965):.985)/10)*10;
     if (pace_only) return true;
     if (world.campus()=="bloomsbury") {
         const double edge=body(vehicle).width+.16;
@@ -398,7 +426,8 @@ bool RivalRace::start(const CustomRoute& route, MapWorldQuery& world, VehicleId 
                       int difficulty, double best_ms, bool rain) {
     clear();
     if (count<=0 || route.campus!=world.campus() || route.map_revision!=world.map_revision()) return false;
-    auto c=route.official?load(route,vehicle):network_course(route,vehicle,world);
+    const bool baked=route.official && route.package_distances.empty();
+    auto c=baked?load(route,vehicle):network_course(route,vehicle,world);
     if (!c) return false;
     count=std::min(count,3);
     rain_=rain;
@@ -412,7 +441,7 @@ bool RivalRace::start(const CustomRoute& route, MapWorldQuery& world, VehicleId 
     path_=std::move(c->path);
     distances_=std::move(c->distances);
     for (auto [turn,left,right]:c->room) room_.push_back({turn,left,right});
-    if (!route.official && !build_benchmark(world,vehicle,c->run,c->gold,c->climb)) {
+    if (!baked && !build_benchmark(world,vehicle,c->run,c->gold,c->climb)) {
         clear();
         return false;
     }

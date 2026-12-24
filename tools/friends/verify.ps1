@@ -6,6 +6,7 @@ param(
     [switch]$Custom,
     [switch]$District,
     [switch]$SameMap,
+    [switch]$SharedMap,
     [switch]$IsolatedBinary,
     [string]$CaseDirectory
 )
@@ -25,6 +26,11 @@ if ($Custom) {
     if ($Chase) { throw 'Use -Custom for races or -Chase for tag.' }
     Set-Content -LiteralPath "$out/scenario.txt" -Value 'custom' -Encoding ascii
 }
+if ($SharedMap) {
+    if ($Chase -or $Custom -or $District -or $SameMap) { throw 'Use -SharedMap on its own.' }
+    Set-Content -LiteralPath "$out/scenario.txt" -Value 'map' -Encoding ascii
+    Copy-Item -LiteralPath "$root/tools/map-kit/scripts/fixtures/cycle-crossing-ugc.json" -Destination "$out/room-map.json"
+}
 if (!$SameMap) { Set-Content -LiteralPath "$out/cross-map.txt" -Value 'whut' -Encoding ascii }
 Write-Host "Captures and logs in $out"
 if ($IsolatedBinary) {
@@ -43,6 +49,7 @@ try {
                        "--map=$map","--width=$Width","--height=$Height",'--no-audio')
         $jobs[$role] = Start-Process -FilePath $exe -WorkingDirectory $root -WindowStyle Hidden -PassThru `
             -ArgumentList $arguments -RedirectStandardOutput "$out/$role.log" -RedirectStandardError "$out/$role.err"
+        $null = $jobs[$role].Handle
     }
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($jobs.Count) {

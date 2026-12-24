@@ -1,3 +1,4 @@
+#include "race/route_store.hpp"
 #include "race/time_trial.hpp"
 #include "tools/workshop_driver.hpp"
 
@@ -87,7 +88,7 @@ void check(const WorkshopRoute &course, VehicleId vehicle, const SimParams &para
             run.splits_ms.front() <= 0 || run.splits_ms.back() != run.time_ms || (attempt == 2 && !ghost))
             throw std::runtime_error("Invalid timed finish or retry ghost");
         check_ghost(run, rider, endurance);
-        const auto pb = load_record_json(session.record_path_for(route, BudgetClass::Open, "day"));
+        const auto pb = RouteStore(save_root).load_best(route, BudgetClass::Open, "day", vehicle);
         if (!pb || pb->route_id != route.id || pb->campus != world.campus() || pb->vehicle != vehicle ||
             pb->splits_ms.size() != run.splits_ms.size())
             throw std::runtime_error("Missing saved PB");

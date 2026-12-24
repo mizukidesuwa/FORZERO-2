@@ -23,7 +23,7 @@
       ],
       "assets/maps/bloomsbury/scene.fzmesh": [
         72623500,
-        "f4d93c0130d36ab5d793ba381b9bdcc42d88e25c3b00da4042f561d016a73142"
+        "9505b07279a1551c46c19ff887efdf473bb59f4c0a987b0cdde999586dc6a1c9"
       ],
       "assets/maps/bloomsbury/signs.fzsg": [
         8360834,
@@ -38,7 +38,7 @@
         "5abc867538d1a9ff6f7ad725a90a7f64630969c96d51f10abbf29fb4888cc8b5"
       ]
     },
-    "sha256": "c7b5311f33f560e45135033a6d551a3b5c9c844e5526f1eedbf0d476f4e13c8f"
+    "sha256": "ced9131dee64c23691342d9873be88362cd60cea4edbaa4b5db4282a22508fd4"
   },
   "common": {
     "files": {
@@ -177,7 +177,7 @@
       ],
       "assets/maps/gdut/scene.fzmesh": [
         31794904,
-        "d87ed3d29fac957f0e8e071ced6015479ee6abeed8072349ed81b680ed07cff4"
+        "9bfddf1ceef49dd362527470022b7aad95d34505c73ff81434da4a673547b244"
       ],
       "assets/maps/gdut/signs.fzsg": [
         2586496,
@@ -192,7 +192,7 @@
         "f415f1490a0000e27692f7b9f52907eedec246cb03b2f08fcebefb9c079f9a50"
       ]
     },
-    "sha256": "c19dd51e1dee2308bdbc74c3917aea4bc477d6407a539cec449c5785f66aec6c"
+    "sha256": "cddc15abe6425eb1328a561b242c55c77c0996085679e762a8efefd2c960beab"
   },
   "references": {
     "files": {
@@ -351,18 +351,18 @@
       ],
       "assets/maps/shunde/scene.fzmesh": [
         10478368,
-        "f42ee430620e004f095939cbf8438b0a3a600dd6bc402b7b79dbe26157cc0cc1"
+        "74a21505fa8dfb7946846db99c28fdf5701d00c819ccba4b71c829a3eaded51f"
       ],
       "assets/maps/shunde/signs.fzsg": [
         1911184,
         "c3723ea5866e6c4aa153825640f5f9c4cc3efcbbb095aef52cb4ff1fedbabf17"
       ],
       "assets/maps/shunde/world.fzwq": [
-        7262992,
-        "506b585eaea8bf477681b6546b1f2fa086973466b73cc4b4c87306cb4d4a3a87"
+        7263456,
+        "87bee0f7269cf9bea7629e72d90ee9a923f226c14ea95034f45c423298e95740"
       ]
     },
-    "sha256": "dfab238a5b049eacd63a34c4a8f728bba00e60bca0c8756849d2aed605b996c0"
+    "sha256": "3bea23b21556569b4a45c2817f45f2edd04c15ca03a308226e533bd2931934e5"
   },
   "shunde2": {
     "files": {
@@ -384,7 +384,7 @@
       ],
       "assets/maps/shunde2/scene.fzmesh": [
         27715664,
-        "1b0874d709dd16ea70d3a3005275a38369ab33e717d5b70025760f31490f804f"
+        "08714df14ceb6c37deda0bb79b1091c96ab2cda31ca62f6c01825e0143dd9de6"
       ],
       "assets/maps/shunde2/signs.fzsg": [
         1724968,
@@ -399,7 +399,7 @@
         "f010d8e4b03d9781e3e68c6c4ed64db19d5f14f676d40d70b6b3bdf1327fb720"
       ]
     },
-    "sha256": "895b5a834651e8374f21cf9380cffcfdb8fd1520e949e8c0310a0aa5ebe28f02"
+    "sha256": "23ded7ee8c8fece9f8a0562767baae76f5e0b6c52f30bc57ead259eecab09139"
   },
   "tai-tam-tuk": {
     "files": {
@@ -420,19 +420,19 @@
         "ebefd2c4b4ed76aa46aa0b1a038a0d1b4e19e1c0d11a1fe28bea68f55a5c2ec3"
       ],
       "assets/maps/tai-tam-tuk/scene.fzmesh": [
-        19250556,
-        "0d9518c9961fd3eba589730444c29e0361a6b4ba0815e5051261ccd14fca7a52"
+        19322556,
+        "5cb8b828931219bac7d983af7b092830724947ebd8be72b84f5191c55cefc8f4"
       ],
       "assets/maps/tai-tam-tuk/signs.fzsg": [
         16,
         "6a634431f40554554c1a4ffdc397eee73cf5fdbf11b4e57d776bfa1988e9422d"
       ],
       "assets/maps/tai-tam-tuk/world.fzwq": [
-        123600,
-        "e6b68d4cb4f32db854a8d0533dcdc1a5da0f398761a08587aedf14e61a210ebd"
+        139632,
+        "321f682243031cf066e65c4dfa74f15bcf00959ab7aa71fc41afc5bca1560aea"
       ]
     },
-    "sha256": "f36cf8268a3d93f5299fd02b39e60b8db9e16036a75c614c8ae73742299b370d"
+    "sha256": "fc669a74e44189fe261317f5a972792410a2a75e15139bd459dc3bcccabd7958"
   },
   "whut": {
     "files": {
@@ -445,8 +445,8 @@
         "b901492fb55375a5e1798670dde6bc9e0f655f9c650d730bca36dcbf3a47ab33"
       ],
       "assets/maps/whut/props.fzpr": [
-        1346172,
-        "5fa8f1d5057446d588499f097b1a0e43fe202b8c0cd678489ffa69dd8042a1c8"
+        1354020,
+        "1243e04339e00f1930ff02ce617983e90daeac845ca3472e7eae055513a01ace"
       ],
       "assets/maps/whut/rejoin.fzsp": [
         12994,
@@ -458,7 +458,7 @@
       ],
       "assets/maps/whut/scene.fzmesh": [
         19425856,
-        "04203138f29e963db3aee9d294dcdf7031d3774c657039911610198cc7c93ccb"
+        "aa7c3b8bd050adbf3d9448dec95abcd9171d9dc93b1ca4cd88a930ad60576fb9"
       ],
       "assets/maps/whut/signs.fzsg": [
         16384672,
@@ -469,11 +469,11 @@
         "9b3590a668e555332eacccafc8057446131ab3191428366a32406635a6dc4580"
       ],
       "assets/maps/whut/world.fzwq": [
-        334804,
-        "3095277a469f5497bd6d42912587280beeb9465df29ff92e3a59cae624b1c793"
+        404072,
+        "6fcb469f1cff01738a4a6dbc5cdfa5308888ccd8b0f86b3850e277ab32a2cd96"
       ]
     },
-    "sha256": "5330f3638c05178f10ab81a2ca39dc5cd3d5e8ce000a9f227c4e0b034bd67075"
+    "sha256": "c035ab7741bc8d1076b0ad975bc26088be011e837412e180a27b32618efda54a"
   },
   "yuehai": {
     "files": {
@@ -495,7 +495,7 @@
       ],
       "assets/maps/yuehai/scene.fzmesh": [
         132052268,
-        "edb5b2c1428fe95df24c4b3c05f3aef868267ab98ff2c2935e4dc776ad68c487"
+        "90bffaab34ac8ce1e363cadf4cbb6603abf2a0538318e8f4c8603e4070609983"
       ],
       "assets/maps/yuehai/signs.fzsg": [
         18580910,
@@ -510,7 +510,7 @@
         "a4723d1b569d85717dc041ec9a4bd02ee7f724ba8d1f30d0eeda6c67cb538252"
       ]
     },
-    "sha256": "c9e0ca4ddff70b5cf7a5229f7c06a07002c44de4002d7b09fa6cd5c6999e4c7d"
+    "sha256": "6dfdb42a147f8acd2a0a8a9e288b9f509ca2a933fb7d3a85e621c36b89d20958"
   },
   "zzu": {
     "files": {
@@ -536,7 +536,7 @@
       ],
       "assets/maps/zzu/scene.fzmesh": [
         30600520,
-        "0a9e476088b8e6b6fcfbe9382a7f4c839c49a45e549358b0ea8dc2ba2298ff02"
+        "a5a7f65ab509abb63f10b23ca313e1ff6f0b2d66e946f30015193d1179732b74"
       ],
       "assets/maps/zzu/signs.fzsg": [
         2586496,
@@ -551,6 +551,6 @@
         "4817da1ecf903525f997647e7183b6e24367ee92015418824f4a15002d7db584"
       ]
     },
-    "sha256": "4c84b6c8e35341d1cab0f1bd61e74183e863622f291a4ca969c436e671377355"
+    "sha256": "30df8e2d80a72e7ed3c20615cf73aec7fbd454d084f17f24e29409672f2f92fe"
   }
 }

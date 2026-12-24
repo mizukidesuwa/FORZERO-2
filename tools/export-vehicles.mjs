@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-import { placement, transform } from '../../FORZERO-6/src/core/math.js';
-import { poweredRiderPose, riderSkinBodyCache, uploadPoweredRig } from '../../FORZERO-6/src/ride/models.js';
-import { skinForProfile } from '../../FORZERO-6/src/ride/rider-skin.js';
+import { placement, transform } from './map-kit/src/core/math.js';
+import { poweredRiderPose, riderSkinBodyCache, uploadPoweredRig } from './map-kit/src/ride/models.js';
+import { skinForProfile } from './map-kit/src/ride/rider-skin.js';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 const FLAG_BACK_CULL = 1 << 0;

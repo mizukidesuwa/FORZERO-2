@@ -121,6 +121,45 @@ int main(int argc, char** argv) {
         require(peak(coasting) > .001f, "Silent bicycle");
         auto tail = render(audio, rider, 48000, false);
         require(peak(tail) > 0 && std::abs(tail.back()) < 1e-7f, "Pause fade");
+        // Compare sustained ride layers without menu tones, gates or other one-shots.
+        auto audition = [](Rider state) {
+            AudioEngine mixer;
+            mixer.set_use_custom_wavs(false);
+            return render(mixer, state, 48000, true, 137);
+        };
+        auto rms = [](const Samples& pcm) {
+            double energy = 0;
+            for (float x : pcm) energy += x * x;
+            return std::sqrt(energy / pcm.size());
+        };
+        Rider test{};
+        test.vehicle = VehicleId::Bike;
+        test.speed = 12;
+        test.throttle = 1;
+        const auto road = audition(test);
+        require(rms(road) > .001 && rms(road) < .004, "Asphalt mix");
+        test.cadence = 90;
+        require(audition(test) != road, "Missing pedal detail");
+        test.cadence = 0;
+        test.surface_kind = "gravel";
+        const auto gravel = audition(test);
+        require(rms(gravel) > rms(road) && rms(gravel) < .007, "Gravel mix");
+        test.surface_kind = "grass";
+        const auto grass = audition(test);
+        require(grass != gravel && grass != road, "Grass mix");
+        test.has_terrain_contact = true;
+        test.terrain_contact.front = test.terrain_contact.rear = false;
+        const auto air = ride_audio_targets(test);
+        require(!air.road_gain && !air.grass_gain && !air.gravel_gain, "Airborne tyre noise");
+        test.vehicle = VehicleId::Trail;
+        test.speed = test.rpm = 0;
+        require(peak(audition(test)) == 0, "Stopped motor");
+        test.rpm = TrailDrive::idle_rpm;
+        require(rms(audition(test)) > .001, "Silent idle");
+        test.rpm = 6500;
+        const auto loaded = rms(audition(test));
+        test.throttle = 0;
+        require(loaded < .007 && loaded > rms(audition(test)), "Engine load mix");
         Samples demo;
         auto append = [&](int frames, bool active = true) {
             auto part = render(audio, rider, frames, active);

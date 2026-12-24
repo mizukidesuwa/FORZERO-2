@@ -1,9 +1,16 @@
+#include "race/player_profile.hpp"
 #include "race/practice_session.hpp"
 #include "sim/bike_build.hpp"
 #include "sim/ride_sky.hpp"
 #include "render/graphics.hpp"
+#include "render/tire_effects.hpp"
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 using namespace forzero;
 
@@ -36,10 +43,21 @@ void weather(const SimParams& params) {
     check(key!=sky.record_key(),"wind direction lost from PB key");
 }
 
-void graphics() {
+bool same_except_air_motes(const RenderChoice& a, const RenderChoice& b) {
+    const auto ba=a.budget(), bb=b.budget();
+    return a.quality==b.quality && a.scale==b.scale && a.custom==b.custom &&
+           ba.near_shadow==bb.near_shadow && ba.far_shadow==bb.far_shadow &&
+           ba.mirror_scale==bb.mirror_scale && ba.mirror_edge==bb.mirror_edge &&
+           ba.mirror_interval==bb.mirror_interval && ba.fade_start==bb.fade_start &&
+           ba.fade_end==bb.fade_end && ba.ao_step==bb.ao_step &&
+           ba.volume==bb.volume && ba.full_bloom==bb.full_bloom && ba.far_focus==bb.far_focus;
+}
+
+void graphics(const SimParams& params, MapWorldQuery& map) {
     GraphicsSettings settings;
     settings.load(95,0,-4);
     check(settings==GraphicsSettings{},"invalid graphics settings did not fall back");
+    check(settings.air_motes,"default graphics did not enable air motes");
     AutoGraphics automatic;
     auto drive=[](AutoGraphics& a,double seconds,double interval,bool active=true) {
         for(double t=0;t<seconds;t+=interval) a.sample(interval,.005,1./60.,active);
@@ -53,9 +71,150 @@ void graphics() {
     check(automatic.choice().quality!=start.quality,"render budget did not adapt to sustained pressure");
     drive(automatic,60,1./60.);
     check(automatic.choice()==start,"render budget did not recover");
-    AutoGraphics fixed({GraphicsMode::Ultra,85,90});
-    drive(fixed,30,.04);
-    check(fixed.choice()==RenderChoice{GraphicsMode::Ultra,85},"manual GPU selection changed");
+
+    // Differential trajectory: toggling air motes via toggle_air_motes must not
+    // disturb tier, scale, budgets, timers, or transition timing vs untouched control.
+    GraphicsSettings toggled_settings{};
+    AutoGraphics toggled(toggled_settings), control(toggled_settings);
+    for(int i=0;i<200;++i) {
+        toggled.sample(1./30.,1./30.,1./60.,true);
+        control.sample(1./30.,1./30.,1./60.,true);
+    }
+    const auto pre_toggle=control.choice();
+    check(pre_toggle.quality!=start.quality && pre_toggle.scale<start.scale,
+          "expected auto graphics to downgrade tier and scale before air motes toggle");
+    check(toggled.choice()==control.choice(),"identical auto controllers diverged before toggle");
+
+    toggle_air_motes(toggled_settings,toggled);
+    check(toggled_settings.mode==GraphicsMode::Auto && !toggled_settings.air_motes &&
+          !toggled.choice().air_motes && control.choice().air_motes,
+          "air motes toggle did not flip only preference and active flag");
+    check(same_except_air_motes(toggled.choice(),control.choice()),
+          "turning air motes off altered auto graphics state or budget");
+
+    std::vector<int> toggled_changes, control_changes;
+    auto prev_t=toggled.choice(), prev_c=control.choice();
+    int frame=0;
+    auto step_pair=[&](double interval,double work,bool expect_motes) {
+        toggled.sample(interval,work,1./60.,true);
+        control.sample(interval,work,1./60.,true);
+        const auto cur_t=toggled.choice(), cur_c=control.choice();
+        check(cur_t.air_motes==expect_motes && cur_c.air_motes,"air motes flag drifted during sampling");
+        check(same_except_air_motes(cur_t,cur_c),
+              "air motes toggle caused auto graphics trajectory to diverge");
+        if(cur_t.quality!=prev_t.quality || cur_t.scale!=prev_t.scale) toggled_changes.push_back(frame);
+        if(cur_c.quality!=prev_c.quality || cur_c.scale!=prev_c.scale) control_changes.push_back(frame);
+        prev_t=cur_t;
+        prev_c=cur_c;
+        ++frame;
+    };
+    for(int i=0;i<240;++i) step_pair(1./30.,1./30.,false);
+    check(!control_changes.empty() && toggled_changes==control_changes,
+          "continued-pressure tier transition timing changed after turning air motes off");
+
+    const auto off_pressure_changes=control_changes.size();
+    for(int i=0;i<300;++i) step_pair(1./60.,.005,false);
+    toggle_air_motes(toggled_settings,toggled);
+    check(toggled_settings.air_motes && toggled.choice()==control.choice(),
+          "turning air motes back on diverged from control during recovery");
+    prev_t=toggled.choice();
+    for(int i=0;i<6000;++i) step_pair(1./60.,.005,true);
+    check(control_changes.size()>off_pressure_changes && toggled_changes==control_changes,
+          "recovery transition timing changed after toggling air motes");
+    check(toggled.choice()==start && control.choice()==start,
+          "auto graphics did not fully recover after air motes toggles");
+
+    // Manual tiers remain locked when toggling air motes under pressure.
+    for(auto mode:{GraphicsMode::Economy,GraphicsMode::Standard,GraphicsMode::Clear,GraphicsMode::Ultra}) {
+        GraphicsSettings manual{mode,85,90};
+        AutoGraphics fixed(manual);
+        drive(fixed,15,.04);
+        toggle_air_motes(manual,fixed);
+        check(!manual.air_motes && fixed.choice()==RenderChoice{mode,85,{},false},
+              "manual tier changed unexpectedly when disabling air motes");
+        drive(fixed,15,.04);
+        toggle_air_motes(manual,fixed);
+        check(manual.air_motes && fixed.choice()==RenderChoice{mode,85,{},true},
+              "manual tier changed unexpectedly when restoring air motes");
+    }
+
+    // Custom preset preserves every detail field across air motes toggles.
+    GraphicsSettings custom{GraphicsMode::Custom,85,60};
+    custom.custom={GraphicsMode::Economy,GraphicsMode::Ultra,GraphicsMode::Standard,1,0,false,false};
+    AutoGraphics custom_ctrl(custom);
+    toggle_air_motes(custom,custom_ctrl);
+    drive(custom_ctrl,15,.04);
+    check(!custom.air_motes &&
+          custom_ctrl.choice()==RenderChoice{GraphicsMode::Custom,85,custom.custom,false},
+          "custom preset changed unexpectedly when disabling air motes");
+    toggle_air_motes(custom,custom_ctrl);
+    check(custom.air_motes &&
+          custom_ctrl.choice()==RenderChoice{GraphicsMode::Custom,85,custom.custom,true},
+          "custom preset changed unexpectedly when restoring air motes");
+
+    // Reset defaults restores Auto 100% with air motes enabled.
+    GraphicsSettings reset{};
+    AutoGraphics reset_ctrl(reset);
+    check(reset.mode==GraphicsMode::Auto && reset.scale==100 && reset.fps==0 && reset.air_motes &&
+          reset_ctrl.choice()==start,"reset defaults did not restore air motes and auto mode");
+
+    // Persistence round-trip and legacy save missing airMotes (defaults to true).
+    struct TempFile {
+        std::filesystem::path path;
+        ~TempFile() { std::error_code ec; std::filesystem::remove(path,ec); }
+    } tmp{std::filesystem::temp_directory_path() /
+          ("forzero_env_graphics_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json")};
+    PlayerProfile saved;
+    saved.graphics=custom;
+    saved.graphics.air_motes=false;
+    check(save_player_profile(saved,tmp.path.string()),"failed to save profile with airMotes=false");
+    PlayerProfile loaded;
+    check(load_player_profile(tmp.path.string(),loaded) && loaded.graphics==saved.graphics &&
+          !loaded.graphics.air_motes,"airMotes=false did not persist across reload");
+    saved.graphics.air_motes=true;
+    check(save_player_profile(saved,tmp.path.string()),"failed to save profile with airMotes=true");
+    check(load_player_profile(tmp.path.string(),loaded) && loaded.graphics.air_motes,
+          "airMotes=true did not persist across reload");
+    {
+        std::ofstream legacy(tmp.path);
+        legacy << "{\n  \"version\": 1,\n  \"quality\": 0,\n  \"renderScale\": 90,\n  \"fpsLimit\": 60\n}\n";
+    }
+    PlayerProfile legacy_loaded;
+    check(load_player_profile(tmp.path.string(),legacy_loaded,ProfileFormat::AllowLegacy) &&
+          legacy_loaded.graphics.mode==GraphicsMode::Auto &&
+          legacy_loaded.graphics.scale==90 &&
+          legacy_loaded.graphics.fps==60 &&
+          legacy_loaded.graphics.air_motes,
+          "legacy profile without airMotes did not default to enabled");
+
+    // Rain state and tire spray simulation are independent of air motes toggles.
+    RideSky sky;
+    sky.mode=SkyMode::Rain;
+    const auto rain_before=sky.sample();
+    auto rider_on=make_vehicle_rider(VehicleId::Bike,build_tuned_vehicle(VehicleId::Bike,{},{}),params,map);
+    rider_on.speed=10.;
+    rider_on.in_puddle=true;
+    auto rider_off=rider_on;
+    TireEffectsState spray_on, spray_off;
+    GraphicsSettings spray_settings{};
+    AutoGraphics spray_ctrl(spray_settings);
+    for(int i=0;i<20;++i) spray_on.step(params.clock.physics_step,rider_on,map,true,false);
+    toggle_air_motes(spray_settings,spray_ctrl);
+    for(int i=0;i<20;++i) spray_off.step(params.clock.physics_step,rider_off,map,true,false);
+    const auto rain_after=sky.sample();
+    check(rain_after.rain==rain_before.rain && rain_after.wet==rain_before.wet,
+          "rain precipitation state changed after toggling air motes");
+    check(!spray_on.active_particles().empty() &&
+          spray_on.active_particles().size()==spray_off.active_particles().size() &&
+          spray_on.mark_count()==spray_off.mark_count(),
+          "tire spray differed after toggling air motes");
+    for(std::size_t i=0;i<spray_on.active_particles().size();++i) {
+        const auto& a=spray_on.active_particles()[i];
+        const auto& b=spray_off.active_particles()[i];
+        for(int k=0;k<4;++k)
+            check(a.pos[k]==b.pos[k] && a.vel[k]==b.vel[k] && a.style[k]==b.style[k],
+                  "tire spray particle diverged after toggling air motes");
+    }
 }
 
 void riding(const SimParams& params, MapWorldQuery& map, VehicleId vehicle) {
@@ -102,7 +261,7 @@ void riding(const SimParams& params, MapWorldQuery& map, VehicleId vehicle) {
 int main() try {
     auto params=load_sim_params("baselines/hk-dam-r5/params.json");
     MapWorldQuery map("baselines/hk-dam-r5/world-tai-tam-tuk-r5.json",params.flyover_clearance);
-    graphics();
+    graphics(params,map);
     weather(params);
     for(auto vehicle:{VehicleId::Bike,VehicleId::Trail}) riding(params,map,vehicle);
     std::cout<<"[PASS] night weather, wet road, wind, PB separation and double takeover on both vehicles\n";

@@ -3,7 +3,8 @@ param(
     [string]$Config = 'Release',
     [switch]$LocalGcc,
     [ValidateRange(1, 128)] [int]$Jobs = 8,
-    [switch]$Clean
+    [switch]$Clean,
+    [switch]$RequireGame
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,6 +41,9 @@ if ($cmake) {
         }
         $prefix = $local.Replace('\','/')
         $genArgs += "-DCMAKE_CXX_FLAGS=-B$prefix/","-DCMAKE_C_FLAGS=-B$prefix/"
+    }
+    if ($RequireGame) {
+        $genArgs += '-DFORZERO_REQUIRE_GAME=ON'
     }
     Write-Host "[build] Using CMake ($($cmake.Source))$(if ($ninja) { ' + Ninja' }) [$Config]"
     & $cmake.Source -S $root -B $buildDir @genArgs "-DCMAKE_BUILD_TYPE=$Config" '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'

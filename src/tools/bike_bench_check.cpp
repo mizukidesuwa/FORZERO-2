@@ -23,7 +23,7 @@ int main(int argc, char** argv) try {
               << std::fixed << std::setprecision(3);
     auto run = [&](const std::string& label, const BikeParts& parts, const DrivingTuning& tuning = {}) {
         const auto start = std::chrono::steady_clock::now();
-        const auto r = run_bike_bench(params, parts, tuning);
+        const auto r = run_vehicle_bench(params, VehicleId::Bike, parts, tuning);
         const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         std::cout << std::left << std::setw(16) << label << std::right;
         bool valid = true;
@@ -42,7 +42,7 @@ int main(int argc, char** argv) try {
     const auto stock = run("stock", {});
     require(stock.climb_8_kmh < stock.flat_kmh && stock.sprint_peak_kmh > stock.flat_kmh, "stock speed ordering");
     require(stock.brake_30_m < stock.wet_brake_30_m, "stock wet braking");
-    for (const auto& preset : bike_presets()) run(preset.id, preset.parts);
+    for (const auto& preset : vehicle_presets(VehicleId::Bike)) run(preset.id, preset.parts);
     const auto low = run("short", {.gears = "short"});
     const auto high = run("long", {.gears = "long"});
     require(low.accel_0_20_s < high.accel_0_20_s && low.flat_kmh < high.flat_kmh &&
@@ -65,15 +65,15 @@ int main(int argc, char** argv) try {
     require(trail.flat_kmh>0 && trail.brake_30_m>0 && trail.wet_brake_30_m>0 &&
             trail.sprint_peak_kmh>0 && trail!=stock && climbing!=trail,"trail bench must run the selected vehicle");
     params.course = {};
-    require(stock == run_bike_bench(params, {}, {}), "course-independent repeat");
+    require(stock == run_vehicle_bench(params, VehicleId::Bike, {}, {}), "course-independent repeat");
     params.surface_physics.paved_force = 0;
     params.weathers.erase("rain");
-    const auto failed = run_bike_bench(params, {}, {});
+    const auto failed = run_vehicle_bench(params, VehicleId::Bike, {}, {});
     require(failed.accel_0_20_s < 0 && failed.wet_brake_30_m < 0 && failed.brake_30_m == stock.brake_30_m,
             "unreachable target and missing weather must not affect valid trials");
     params.bike_handling.brake_base = 0;
     params.contact_materials.at("road").rolling = 0;
-    require(run_bike_bench(params, {}, {}).brake_30_m < 0, "timed-out brake trial");
+    require(run_vehicle_bench(params, VehicleId::Bike, {}, {}).brake_30_m < 0, "timed-out brake trial");
     std::cout << "[PASS] bike bench\n";
     return 0;
 } catch (const std::exception& e) {

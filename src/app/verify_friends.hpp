@@ -1,5 +1,6 @@
 #pragma once
 #include "app/garage.hpp"
+#include "world/map_library.hpp"
 #include "app/journey.hpp"
 #include "app/verify_ride_ui.hpp"
 #include <fstream>
@@ -10,12 +11,12 @@ namespace forzero {
 // Two independent game processes. Only the verification clipboard and completion
 // acknowledgement use files. Joining, riding and all results use the game socket.
 struct FriendsCheck : RideUiCheck {
-    bool host=false;
+    bool host=false,shared_map=false;
     std::string clipboard;
     int step=-4, drawn_budget=0, stopped_tick=0;
     bool saw_peer=false,chase=false,district=false,custom=false,saw_loading=false,saw_outage=false;
     void advance(const RideNavigation& nav,Journey& j,const TimeTrialSession& trial,
-                 bool paused,int ticks,int w,int h,const std::string& dir,double ms) {
+                 const MapWorldQuery& world,const MapLibrary& library,bool paused,int ticks,int w,int h,const std::string& dir,double ms) {
         using A=UiAction;
         auto& room=j.friends;
         const auto role=std::string(host?"host":"guest");
@@ -61,7 +62,8 @@ struct FriendsCheck : RideUiCheck {
         case -4: {
             district=read("scenario.txt")=="district";
             chase=district || read("scenario.txt")=="chase";
-            custom=read("scenario.txt")=="custom";
+            shared_map=read("scenario.txt")=="map";
+            custom=shared_map || read("scenario.txt")=="custom";
             if (host) { step=0; return; }
             SDL_Event event{};
             event.type=SDL_EVENT_KEY_DOWN;
@@ -89,8 +91,20 @@ struct FriendsCheck : RideUiCheck {
             }
             if (!pick(host?"host":"join")) return;
             break;
+        case 70:
+            if(!pick("map:cycle-crossing@1")) {shot("01-map");return;}
+            break;
+        case 71:
+            if(world.campus()!="cycle-crossing") return;
+            expect(room.active() && saw_loading && library.maps().size()==1);
+            step=2;
+            return;
         case 2:
             expect(room.active());
+            if(shared_map && host && !world.preview()) {
+                if(pick("maps")) step=70;
+                return;
+            }
             if (host && chase && j.view.page.subtitle.find(district?"街区捉人":"多人捉人")==std::string::npos) {
                 pick("format");
                 return;
@@ -141,6 +155,11 @@ struct FriendsCheck : RideUiCheck {
                 write("invite.txt");
             }
             if (!pick("ready")) return;
+            if(shared_map) {
+                auto mounted=installed_map(world.campus(),world.map_revision());
+                expect(mounted && mounted->temporary!=host && world.campus()=="cycle-crossing" &&
+                       library.maps().size()==size_t(host));
+            }
             if (!host && read("cross-map.txt")=="whut") expect(saw_loading);
             shot("02-ready");
             break;
@@ -189,7 +208,7 @@ struct FriendsCheck : RideUiCheck {
                 return;
             }
             expect(trial.phase()==TrialPhase::Countdown && trial.isolated() && !trial.team() &&
-                   trial.active_route().route_code.starts_with("R1.bloomsbury.n."));
+                   trial.active_route().route_code.starts_with(shared_map?"R1.cycle-crossing.f.underpass-run.forward.1":"R1.bloomsbury.n."));
             if (host) expect(room.poses().front().skin && room.poses().front().skin->id=="sunset");
             else expect(!room.poses().front().skin);
             shot("03-countdown");
@@ -232,7 +251,27 @@ struct FriendsCheck : RideUiCheck {
             shot("05-standings");
             std::cout<<"["<<role<<"] "<<j.view.page.body<<'\n';
             break;
+        case 72:
+            if(world.preview()) return;
+            expect(!room.active() && world.campus()=="whut" && library.maps().empty() &&
+                   !installed_map("cycle-crossing","1"));
+            shot("06-return");
+            break;
+        case 73:
+            write("guest-complete.txt");
+            passed=true;
+            std::cout<<"[PASS] guest verified temporary map, raced, reconnected and returned to whut\n";
+            break;
         case 10:
+            if(shared_map) {
+                if(host && read("guest-complete.txt")!=clipboard) return;
+                if(!pick("leave")) return;
+                if(!host) {step=72;return;}
+                expect(library.maps().size()==1);
+                passed=true;
+                std::cout<<"[PASS] host shared installed map and finished multiplayer race\n";
+                break;
+            }
             expect(room.rival_parts().has_value());
             key(SDL_SCANCODE_F4);
             break;
@@ -332,10 +371,11 @@ struct FriendsCheck : RideUiCheck {
             step=24;
             return;
         case 24:
-            if (host) {
-                if (read("guest-complete.txt")!=clipboard) return;
-            } else write("guest-complete.txt");
+            if (host && read("guest-complete.txt")!=clipboard) return;
+            // Picking may need another frame to turn the page. Let the host
+            // leave only once the guest has queued its own leave action.
             if (!pick("leave")) return;
+            if (!host) write("guest-complete.txt");
             break;
         case 25:
             expect(!room.active());

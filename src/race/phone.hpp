@@ -9,6 +9,7 @@
 namespace forzero {
 struct VenueLedger;
 class BusRide;
+class VenueSession;
 enum class VenueAction;
 
 // Phone owns the WHUT journal, separate from free ride, even across map changes.
@@ -36,6 +37,8 @@ public:
     bool active() const;
     bool rain() const;
     int minute() const;
+    double exact_minute() const;
+    double spending_total() const;
     int unread() const;
     std::optional<Vec3> target() const;
     std::optional<Vec3> preview() const;
@@ -43,13 +46,15 @@ public:
     std::string alert() const;
     Vec3 position() const;
     double heading() const;
-    VenueLedger* ledger();
-    double& game_minute();
-    bool venue(VenueAction action);
     void track_bus(const BusRide& bus);
     bool resume_bus(BusRide& bus);
     void skip_bus(double dt);
 private:
+    friend class VenueSession;
+    const VenueLedger* active_ledger() const;
+    VenueLedger* mutable_ledger();
+    double* mutable_minute();
+    bool apply_venue_action(VenueAction action);
     struct Impl;
     std::unique_ptr<Impl> state_;
 };

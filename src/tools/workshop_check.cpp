@@ -1,11 +1,14 @@
 #include "core/json.hpp"
 #include "race/workshop_network.hpp"
-#include "race/route_exchange.hpp"
+#include "race/route_store.hpp"
 #include "race/time_trial.hpp"
 #include "render/gate_mesh.hpp"
 
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -173,12 +176,10 @@ void check_trial(const WorkshopRoute& route, MapWorldQuery& world, const JsonVal
     check_variant(true,1,example.at("reverseGates"));
     for (const auto& v : example.at("laps").as_array())
         check_variant(v.at("direction").as_string()=="reverse", int(v.at("laps").as_number()), v.at("gates"));
-    TimeTrialSession separate;
-    const auto previous=separate.record_path_for(trial,BudgetClass::Open,"day");
-    separate.set_traffic_density(1);
-    const auto sparse=separate.record_path_for(trial,BudgetClass::Open,"day");
-    separate.set_traffic_density(3);
-    if (previous==sparse || sparse==separate.record_path_for(trial,BudgetClass::Open,"day"))
+    RouteStore separate;
+    const auto previous=separate.record_path(trial,BudgetClass::Open,"day",VehicleId::Bike,0);
+    const auto sparse=separate.record_path(trial,BudgetClass::Open,"day",VehicleId::Bike,1);
+    if (previous==sparse || sparse==separate.record_path(trial,BudgetClass::Open,"day",VehicleId::Bike,3))
         throw std::runtime_error("Traffic record groups overlap");
     if (const auto* ground = example.find("ground")) compare_terrain(trial, *ground);
     double lowest = 1e9;
@@ -207,48 +208,45 @@ void check_trial(const WorkshopRoute& route, MapWorldQuery& world, const JsonVal
         || trial.length_m != route.path.back().distance || trial.preview.size() != example.at("polyline").as_array().size())
         throw std::runtime_error("Missing workshop metadata");
     if (save_dir.empty()) return;
-    TimeTrialSession session;
-    session.set_save_root(save_dir.string());
+    RouteStore store(save_dir.string());
     // A second player receives only the R1 code, in reverse and on three
     // laps for loops. The saved course stays forward, editable and PB-free.
-    TimeTrialSession other;
-    other.set_save_root((save_dir/"exchange").string());
+    RouteStore other((save_dir/"exchange").string());
     RouteLibraryEntry outgoing;
     outgoing.route=route.make_trial(world,trial.id,name,true,route.loop?3:1);
-    const auto code=share_route(outgoing);
-    auto received=collect_route(code,world,other,{},{});
-    auto location=trial;
-    location.id=received.selected;
+    const auto code=RouteStore::share_route(outgoing);
+    auto received=other.collect_route(code,world,{},{});
     if(received.selected.empty() || !received.reverse || received.laps!=outgoing.route.laps)
         throw std::runtime_error("Importing "+code+": "+received.message);
-    const auto imported=load_route_json(other.route_path_for(location));
+    const auto imported=other.load_route(world.campus(),received.selected);
     if(!imported || imported->route_code!=route.code || imported->gates.size()!=trial.gates.size() ||
        imported->reversed || imported->laps!=1 || imported->waypoints.empty())
         throw std::runtime_error("Forward route could not be rebuilt from shared code");
     RouteLibraryEntry row;
     row.route=*imported;
-    if(collect_route(code,world,other,{},{row}).selected!=row.route.id ||
-       !collect_route(code+",unknown~1",world,other,{},{}).selected.empty())
+    if(other.collect_route(code,world,{},{row}).selected!=row.route.id ||
+       !other.collect_route(code+",unknown~1",world,{},{}).selected.empty())
         throw std::runtime_error("Duplicate or unknown road accepted");
-    std::filesystem::remove(other.route_path_for(location));
+    if(!other.delete_route(world.campus(),received.selected))
+        throw std::runtime_error("Could not delete imported network route");
     if(world.campus()=="bloomsbury" && number==1) {
         RouteLibraryEntry hand;
         hand.route=make_starter_route(world,SimParams{});
         hand.route.name="手放门";
-        auto received_manual=collect_route(share_route(hand),world,other,{},{});
+        auto received_manual=other.collect_route(RouteStore::share_route(hand),world,{},{});
         if(received_manual.selected.empty()) throw std::runtime_error("Manual gate import: "+received_manual.message);
-        location.id=received_manual.selected;
-        const auto manual=load_route_json(other.route_path_for(location));
+        const auto manual=other.load_route(world.campus(),received_manual.selected);
         if(!manual || manual->gates.size()!=hand.route.gates.size() || manual->name!=hand.route.name ||
            manual->official || manual->starts_before_gate) throw std::runtime_error("Wrong manual course");
-        std::filesystem::remove(other.route_path_for(location));
+        if(!other.delete_route(world.campus(),received_manual.selected))
+            throw std::runtime_error("Could not delete imported manual route");
         hand.route.gates.front().pos.y+=9999;
-        if(!collect_route(share_route(hand),world,other,{},{}).selected.empty())
+        if(!other.collect_route(RouteStore::share_route(hand),world,{},{}).selected.empty())
             throw std::runtime_error("Unsupported starting height");
     }
-    const auto file = session.route_path_for(trial);
-    if (!save_route_json(trial, file)) throw std::runtime_error("Cannot write " + file);
-    const auto loaded = load_route_json(file);
+    const auto file = store.route_path(trial);
+    if (!store.save_route(trial)) throw std::runtime_error("Cannot write " + file);
+    const auto loaded = store.load_route(trial.campus, trial.id);
     if (!loaded || !loaded->starts_before_gate || loaded->gates.size() != trial.gates.size()
         || loaded->waypoints != trial.waypoints || loaded->route_code != trial.route_code
         || loaded->gate_names != trial.gate_names || loaded->gate_names.size()!=trial.gates.size()
@@ -321,10 +319,84 @@ void check_network(const std::filesystem::path& file, bool demo, const std::stri
         std::cout << "Repeated, short, disconnected, overlength and over-edge-limit checks passed\n";
     }
 }
+void check_route_store_crud() {
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() / ("forzero-route-store-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    try {
+        RouteStore store(dir.string());
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 8> kAllMapStarters{{
+            {"tai-tam-tuk", "dam-sprint"},
+            {"bloomsbury", "ucl-quad-dash"},
+            {"shunde", "qingyun-sprint"},
+            {"shunde2", "qiai-sprint"},
+            {"gdut", "gdut-sprint"},
+            {"zzu", "zzu-sprint"},
+            {"whut", "whut-sprint"},
+            {"yuehai", "wenshan-sprint"},
+        }};
+        for (const auto& [campus, id] : kAllMapStarters) {
+            if (!RouteStore::is_builtin_route_id(id))
+                throw std::runtime_error("Missing builtin protection for " + std::string(id));
+            CustomRoute planted;
+            planted.id = std::string(id);
+            planted.name = "Builtin";
+            planted.campus = std::string(campus);
+            planted.map_revision = "rev";
+            planted.gates = {make_gate_from_pose({0, 0, 0}, 0), make_gate_from_pose({20, 0, 0}, 0)};
+            if (!store.save_route(planted))
+                throw std::runtime_error("Could not stage builtin protection fixture");
+            if (store.delete_route(planted.campus, planted.id) || !fs::exists(store.route_path(planted)))
+                throw std::runtime_error("Builtin starter route deleted on " + planted.campus);
+            if (store.rename_route(planted, "Renamed"))
+                throw std::runtime_error("Builtin starter route renamed on " + planted.campus);
+        }
+        if (!RouteStore::is_builtin_route_id("official-test") || !RouteStore::is_builtin_route_id("designed-test"))
+            throw std::runtime_error("Catalog route IDs must be protected");
+
+        const std::vector<RouteGate> gates{make_gate_from_pose({0, 0, 0}, 0), make_gate_from_pose({25, 0, 0}, 0)};
+        auto r1 = store.create_manual_route("whut", "whut-rev", {0, 0, 0}, 0, gates);
+        auto r2 = store.create_manual_route("whut", "whut-rev", {0, 0, 0}, 0, gates);
+        if (!r1 || !r2 || r1->id != "custom-1" || r2->id != "custom-2")
+            throw std::runtime_error("Manual route sequential IDs failed");
+        if (!store.rename_route(*r1, "新路线名   ") || r1->name != "新路线名")
+            throw std::runtime_error("RouteStore rename failed");
+        const auto reloaded = store.load_route("whut", "custom-1");
+        if (!reloaded || reloaded->name != "新路线名")
+            throw std::runtime_error("Renamed route not persisted atomically");
+        if (!store.delete_route("whut", "custom-2") || store.delete_route("whut", "custom-2"))
+            throw std::runtime_error("RouteStore delete failed");
+
+        // Record left behind by deleted custom-2 must prevent ID reuse.
+        RunRecord orphan;
+        orphan.route_id = "custom-2";
+        orphan.campus = "whut";
+        orphan.map_revision = "whut-rev";
+        orphan.budget_class = budget_class_name(BudgetClass::Open);
+        orphan.weather = "day";
+        orphan.time_ms = 5000.0;
+        orphan.splits_ms = {0.0, 5000.0};
+        orphan.samples = {{0.0, 0, 0, 0, 0, 0, 0, 0}, {5000.0, 25, 0, 0, 0, 5, 25, 0}};
+        if (!store.save_best(*r2, orphan, BudgetClass::Open, "day", VehicleId::Bike))
+            throw std::runtime_error("Could not save orphan PB");
+        auto r3 = store.create_manual_route("whut", "whut-rev", {0, 0, 0}, 0, gates);
+        if (!r3 || r3->id != "custom-3")
+            throw std::runtime_error("Deleted manual route ID was reused despite existing PB");
+    } catch (...) {
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        throw;
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    std::cout << "[PASS] RouteStore CRUD, atomic rename, PB collision guard, and 8-map builtin delete protection\n";
+}
 } // namespace
 
 int main(int argc, char** argv) {
     try {
+        check_route_store_crud();
         const GateDraw original{{},true,false,false};
         const auto edit=[&](auto change){
             auto current=original;

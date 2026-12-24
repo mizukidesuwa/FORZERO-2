@@ -1,6 +1,8 @@
 #pragma once
 
+#include "app/ride_bindings.hpp"
 #include "app/verify_ride_ui.hpp"
+#include "race/practice_session.hpp"
 #include "sim/rider.hpp"
 #include <iostream>
 
@@ -59,12 +61,32 @@ public:
             throw std::runtime_error("Held controller input leaked through pause or disconnect");
     }
 
-    void advance(const RideNavigation& nav,const InputActions& actions,const Rider& rider,
+    void advance(const RideNavigation& nav,const InputActions& actions,const RideBindings& bindings,
+                 const PracticeSession& practice,const SectionEditor& trim,const Rider& rider,
                  int ticks,bool paused,bool routes,bool first,const std::string& dir,double elapsed) {
         capture.clear();
-        if(elapsed>30000) throw std::runtime_error("Controller check stalled at "+std::to_string(step));
+        if(elapsed>45000) throw std::runtime_error("Controller check stalled at "+std::to_string(step));
         auto save=[&](const char* name) {
             if(!dir.empty()) capture=(std::filesystem::path(dir)/name).string();
+        };
+        auto nav_tap=[&](UiAction action,int wanted=-1) {
+            const UiButton* from=nullptr,*to=nullptr;
+            const int cur=nav.nested()?nav.section_row:nav.settings?nav.settings_row:nav.row;
+            for(const auto& b:nav.buttons) {
+                if(b.index==cur) from=&b;
+                if(b.action==action && (wanted<0 || b.index==wanted)) to=&b;
+            }
+            if(!to) return false;
+            if(cur==to->index) { tap(SDL_GAMEPAD_BUTTON_SOUTH); return true; }
+            if(!nav.settings && !nav.nested() && from) {
+                const float dx=(to->x+to->w*.5f)-(from->x+from->w*.5f);
+                const float dy=(to->y+to->h*.5f)-(from->y+from->h*.5f);
+                if(std::abs(dx)>std::abs(dy)) tap(dx>0?SDL_GAMEPAD_BUTTON_DPAD_RIGHT:SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+                else tap(dy>0?SDL_GAMEPAD_BUTTON_DPAD_DOWN:SDL_GAMEPAD_BUTTON_DPAD_UP);
+                return false;
+            }
+            tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+            return false;
         };
         switch(step) {
         case 0:
@@ -158,7 +180,171 @@ public:
             break;
         case 19:
             if(!(last.gas && last.right && rider.steering>0)) return;
-            std::cout<<"[PASS] SDL virtual controller ride, brake, menu, resume, unplug and reconnect\n";
+            axis(SDL_GAMEPAD_AXIS_LEFTX,0);
+            axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,SDL_JOYSTICK_AXIS_MAX);
+            break;
+        case 20:
+            if(!practice.has_ride_segment()) return;
+            axis(SDL_GAMEPAD_AXIS_LEFTX,SDL_JOYSTICK_AXIS_MAX);
+            if(!last.right || !last.gas) return;
+            button(SDL_GAMEPAD_BUTTON_LEFT_STICK,true);
+            tap(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+            started=ticks;
+            break;
+        case 21:
+            if(trim.open || practice.phase()!=PracticePhase::Off)
+                throw std::runtime_error("Stick click interrupted steering");
+            if(ticks==started) return;
+            if(!last.right || !last.gas) throw std::runtime_error("Stick click released steering or throttle");
+            if(ticks<started+10) return;
+            if(started>=0) {
+                save("05-stick-turn.bmp");
+                started=-1;
+                return;
+            }
+            button(SDL_GAMEPAD_BUTTON_LEFT_STICK,false);
+            release();
+            tap(SDL_GAMEPAD_BUTTON_START);
+            break;
+        case 22:
+            if(!nav.root || nav.reveal<1) return;
+            tap(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+            tap(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+            break;
+        case 23:
+            if(!nav.root || trim.open || practice.phase()!=PracticePhase::Off)
+                throw std::runtime_error("Stick click interrupted pause menu");
+            if(!nav_tap(UiAction::Options)) return;
+            break;
+        case 24:
+            if(!nav.settings || nav.nested()) return;
+            if(!nav_tap(UiAction::Bindings)) return;
+            break;
+        case 25:
+            if(nav.section!=SettingsPage::Bindings) return;
+            if(!nav_tap(UiAction::Device)) return;
+            break;
+        case 26:
+            if(!bindings.pad || nav.buttons.empty()) return;
+            if(bindings.gamepad.size()<3 || bindings.gamepad[2].key!=RideBindings::kUnbound ||
+               bindings.gamepad[1].key!=SDL_GAMEPAD_BUTTON_WEST)
+                throw std::runtime_error("Unexpected default gamepad bindings");
+            save("05-bindings-pad.bmp");
+            if(!nav_tap(UiAction::Bind,3)) return;
+            break;
+        case 27:
+            if(bindings.waiting!=2) return;
+            tap(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+            break;
+        case 28:
+            if(bindings.waiting>=0) return;
+            if(bindings.gamepad[2].key!=SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)
+                throw std::runtime_error("Failed to bind segment practice to LB");
+            save("06-bindings-pad-lb.bmp");
+            tap(SDL_GAMEPAD_BUTTON_EAST);
+            break;
+        case 29:
+            if(nav.nested()) return;
+            tap(SDL_GAMEPAD_BUTTON_EAST);
+            break;
+        case 30:
+            if(nav.settings) return;
+            tap(SDL_GAMEPAD_BUTTON_EAST);
+            break;
+        case 31:
+            if(nav.root || trim.open) return;
+            tap(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+            break;
+        case 32:
+            if(!trim.open) return;
+            tap(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+            break;
+        case 33:
+            if(!trim.open) throw std::runtime_error("Unbound R3 closed section selector");
+            tap(SDL_GAMEPAD_BUTTON_EAST);
+            break;
+        case 34:
+            if(trim.open) return;
+            tap(SDL_GAMEPAD_BUTTON_START);
+            break;
+        case 35:
+            if(!nav.root || nav.settings || nav.nested()) return;
+            if(!nav_tap(UiAction::Options)) return;
+            break;
+        case 36:
+            if(!nav.settings || nav.nested()) return;
+            if(!nav_tap(UiAction::Bindings)) return;
+            break;
+        case 37:
+            if(nav.section!=SettingsPage::Bindings || !bindings.pad) return;
+            if(!nav_tap(UiAction::Bind,3)) return;
+            break;
+        case 38:
+            if(bindings.waiting!=2) return;
+            tap(SDL_GAMEPAD_BUTTON_BACK);
+            break;
+        case 39:
+            if(bindings.waiting>=0) return;
+            if(bindings.gamepad[2].key!=RideBindings::kUnbound)
+                throw std::runtime_error("View button did not clear segment practice binding");
+            tap(SDL_GAMEPAD_BUTTON_EAST);
+            break;
+        case 40:
+            if(nav.nested()) return;
+            tap(SDL_GAMEPAD_BUTTON_EAST);
+            break;
+        case 41:
+            if(nav.settings) return;
+            tap(SDL_GAMEPAD_BUTTON_EAST);
+            break;
+        case 42:
+            if(nav.root) return;
+            tap(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+            break;
+        case 43:
+            if(trim.open) throw std::runtime_error("Cleared LB binding still triggered segment practice");
+            tap(SDL_GAMEPAD_BUTTON_START);
+            break;
+        case 44:
+            if(!nav.root || nav.settings || nav.nested()) return;
+            if(!nav_tap(UiAction::RideTools)) return;
+            break;
+        case 45:
+            if(nav.section!=SettingsPage::RideTools) return;
+            if(!nav_tap(UiAction::Section)) return;
+            break;
+        case 46:
+            if(!trim.open) throw std::runtime_error("Pause menu segment practice failed via gamepad");
+            tap(SDL_GAMEPAD_BUTTON_EAST);
+            break;
+        case 47:
+            if(trim.open) return;
+            tap(SDL_GAMEPAD_BUTTON_EAST);
+            break;
+        case 48:
+            if(nav.nested()) return;
+            tap(SDL_GAMEPAD_BUTTON_EAST);
+            break;
+        case 49:
+            if(nav.root) return;
+            key(SDL_SCANCODE_F3);
+            break;
+        case 50:
+            if(!trim.open) throw std::runtime_error("Keyboard F3 failed to open segment practice");
+            key(SDL_SCANCODE_ESCAPE);
+            break;
+        case 51:
+            if(trim.open) return;
+            tap(SDL_GAMEPAD_BUTTON_WEST);
+            break;
+        case 52:
+            if(trim.open || practice.is_section_drill())
+                throw std::runtime_error("West button triggered segment practice instead of rewind");
+            if(practice.phase()!=PracticePhase::LeadInReplay) return;
+            save("07-rewind.bmp");
+            break;
+        case 53:
+            std::cout<<"[PASS] SDL virtual controller ride, brake, menu, resume, unplug, reconnect, unbound L3/R3, custom LB, View clear, pause menu, F3 and west button rewind\n";
             passed=true;
             break;
         }

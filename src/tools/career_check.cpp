@@ -1,4 +1,5 @@
 #include "race/career.hpp"
+#include "race/route_store.hpp"
 #include "race/tuning_io.hpp"
 #include "race/workshop_network.hpp"
 
@@ -41,7 +42,10 @@ void exercise(const fs::path& root) {
     for (const auto& c:courses) {
         ++count;
         const auto& code=c.route.route_code;
-        check(career_route_available(code,world.campus(),world.map_revision()) &&
+        const auto resolved=RouteStore::resolve_route_code(code,world,courses);
+        check(RouteStore::route_available(code,world.campus(),world.map_revision()) &&
+              resolved.has_value() && !resolved->layout.empty() &&
+              career_route_available(code,world.campus(),world.map_revision()) &&
               resolve_career_route(code,world,courses).has_value(),"missing "+code);
     }
     for (const auto& campus:{"whut","yuehai","gdut","shunde","shunde2","tai-tam-tuk","zzu"}) {
@@ -54,13 +58,17 @@ void exercise(const fs::path& root) {
         }
         for (const auto& c:catalog) {
             const auto& code=c.route.route_code;
-            check(career_route_available(code,campus,map.map_revision()) &&
+            const auto resolved=RouteStore::resolve_route_code(code,map,catalog);
+            check(RouteStore::route_available(code,campus,map.map_revision()) &&
+                  resolved.has_value() && !resolved->layout.empty() &&
+                  career_route_available(code,campus,map.map_revision()) &&
                   resolve_career_route(code,map,catalog).has_value(),"missing "+code);
             ++count;
         }
     }
     check(count==178,"challenge catalog variant count");
-    check(!career_route_available(courses.front().route.route_code,"whut",world.map_revision()),"wrong map");
+    check(!RouteStore::route_available(courses.front().route.route_code,"whut",world.map_revision()) &&
+          !career_route_available(courses.front().route.route_code,"whut",world.map_revision()),"wrong map");
     BudgetContext ctx{world,courses,&courses.front().route,VehicleId::Bike,{},true,2};
     BudgetChallenges session;
     auto dir=root/"challenges";
@@ -152,7 +160,8 @@ void exercise(const fs::path& root) {
     auto graph=WorkshopNetwork(parse_json_file(london+"workshop.json"));
     auto layout=graph.build({"560.1,361.3","669.2,512.6"});
     auto route=layout.make_trial(world,"team-bedford","贝德福德短程");
-    check(career_route_available(route.route_code,world.campus(),world.map_revision()),"network");
+    check(RouteStore::route_available(route.route_code,world.campus(),world.map_revision()) &&
+          career_route_available(route.route_code,world.campus(),world.map_revision()),"network");
     auto reverse=layout.make_trial(world,"team-bedford","贝德福德反向",true);
     for (const auto* selected : {&route,&reverse,&designed.front().route}) {
         ctx.selected=selected;

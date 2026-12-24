@@ -15,11 +15,11 @@ class Storage {
 public:
     Storage(ProfileArchive& profiles,DocumentTransfer& files):profiles_(profiles),files_(files){}
     void decorate(HudState& hud, bool read_only) const {
-        if(hud.section!=SettingsPage::Storage) return;
-        hud.current_profile=profiles_.current_label();
-        if(read_only) hud.current_profile+="（只读）";
-        hud.next_profile=profiles_.next_label();
-        hud.transfer_busy=files_.busy();
+        if(hud.menu.section!=SettingsPage::Storage) return;
+        hud.menu.current_profile=profiles_.current_label();
+        if(read_only) hud.menu.current_profile+="（只读）";
+        hud.menu.next_profile=profiles_.next_label();
+        hud.menu.transfer_busy=files_.busy();
     }
     void backup() {
         files_.save(Type::Archive,[source=profiles_](const auto& path){source.backup(path);},"已导出当前档案");

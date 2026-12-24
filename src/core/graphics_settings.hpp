@@ -24,7 +24,7 @@ struct GraphicsSettings {
     int scale=100;
     int fps=0;
     GraphicsDetail custom{};
-    bool show_fps=false, developer=false;
+    bool show_fps=false, developer=false, air_motes=true;
     bool operator==(const GraphicsSettings&) const = default;
 
     void load(double tier,double percent,double limit) {

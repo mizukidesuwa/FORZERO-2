@@ -2,7 +2,7 @@
 
 #include "render/bike_motion.hpp"
 #include "render/mesh_pack.hpp"
-#include "sim/bike_assembly.hpp"
+#include "sim/bike_build.hpp"
 #include <stdexcept>
 
 namespace forzero::bike_mesh {

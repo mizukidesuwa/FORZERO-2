@@ -584,6 +584,21 @@ Vec3 move_cyclist(
     };
     const double overlap_limit = std::max(max_step_up, terrain_overlap(p.x, p.z, height_before));
 
+    const auto& axles = params.axles_for(rider.vehicle);
+    const double tyre_radius = rider.vehicle == VehicleId::Trail ? params.trail_tyre_radius : params.tyre_radius;
+    const double trunk_rear = axles[0] - tyre_radius;
+    const double trunk_front = axles[1] + tyre_radius;
+    const bool is_trail = (rider.vehicle == VehicleId::Trail);
+    const WorldQuery::TrunkEnvelope trunk_env{
+        is_trail ? 0.32 : 0.35,
+        is_trail ? 0.04 : 0.025,
+        1.05,
+        -0.38,
+        0.52,
+        is_trail ? 0.10 : 0.08,
+        true,
+    };
+
     auto movement_at = [&](double px, double pz, const SupportPoint& support) -> std::string {
         if (!query.in_bounds(px, pz)) return "boundary";
         const double dx = px - p.x;
@@ -619,10 +634,8 @@ Vec3 move_cyclist(
         }
         if (!query.safe_to_ride(px, pz, exploring, true)) return "blocked";
         if (!support.use_deck && !flying) {
-            const auto& axles=params.axles_for(rider.vehicle);
-            const double radius=rider.vehicle==VehicleId::Trail ? params.trail_tyre_radius : params.tyre_radius;
-            if (query.hits_trunk(p,{px,support.height,pz},cosine,sine,
-                                 axles[0]-radius,axles[1]+radius)) return "blocked";
+            if (query.hits_trunk(p, {px, support.height, pz}, cosine, sine,
+                                 trunk_rear, trunk_front, &trunk_env)) return "blocked";
         }
         return "clear";
     };
@@ -647,36 +660,56 @@ Vec3 move_cyclist(
                 slid = true;
                 return true;
             };
-            const double axis_ratio = std::sqrt(1.0 - params.wall_slide.dead_stop_impact * params.wall_slide.dead_stop_impact);
-            struct AxisCand { double cx, cz, along, perp; };
-            std::array<AxisCand, 2> axes = (std::abs(step_x) >= std::abs(step_z))
-                ? std::array<AxisCand, 2>{{{x, p.z, std::abs(step_x), std::abs(step_z)}, {p.x, z, std::abs(step_z), std::abs(step_x)}}}
-                : std::array<AxisCand, 2>{{{p.x, z, std::abs(step_z), std::abs(step_x)}, {x, p.z, std::abs(step_x), std::abs(step_z)}}};
-            for (const auto& ax : axes) {
-                if (ax.along > step_len * axis_ratio && try_slide(ax.cx, ax.cz)) {
-                    front_impact = ax.perp / step_len;
-                    break;
+            const bool flying_target = !needs_deck && (p.y - target_support.height > max_step_up || (contact && contact->awaiting_landing));
+            const auto analytical_n = query.obstacle_normal(
+                p, {x, target_support.height, z}, cosine, sine,
+                trunk_rear, trunk_front, target_support.use_deck, flying_target, &trunk_env);
+            if (analytical_n.has_value()) {
+                const double nx = analytical_n->x;
+                const double nz_v = analytical_n->z;
+                const double dot_into = -(step_x * nx + step_z * nz_v);
+                const double impact = dot_into / step_len;
+                if (impact > 0.0 && impact < params.wall_slide.dead_stop_impact) {
+                    const double tx = step_x + dot_into * nx;
+                    const double tz = step_z + dot_into * nz_v;
+                    if (std::hypot(tx, tz) > 1e-6 &&
+                        (try_slide(p.x + tx, p.z + tz) ||
+                         try_slide(p.x + tx + nx * step_len * 0.05, p.z + tz + nz_v * step_len * 0.05))) {
+                        front_impact = impact;
+                    }
                 }
-            }
-            if (!slid) {
-                auto blocked_at = [&](double px, double pz) {
-                    return movement_at(px, pz, support_at(px, pz)) == "blocked" ? 1.0 : 0.0;
-                };
-                const double eps = std::max(step_len * 1.25, 0.08);
-                const double gx = blocked_at(x + eps, z) - blocked_at(x - eps, z);
-                const double gz = blocked_at(x, z + eps) - blocked_at(x, z - eps);
-                const double g_len = std::hypot(gx, gz);
-                if (g_len > 0.0) {
-                    const double nx = gx / g_len;
-                    const double nz_v = gz / g_len;
-                    const double dot_v = step_x * nx + step_z * nz_v;
-                    const double impact = dot_v / step_len;
-                    if (impact > 0.0 && impact < params.wall_slide.dead_stop_impact) {
-                        const double tx = step_x - dot_v * nx;
-                        const double tz = step_z - dot_v * nz_v;
-                        if (std::hypot(tx, tz) > 1e-6 &&
-                            (try_slide(p.x + tx, p.z + tz) || try_slide(p.x + tx - nx * step_len * 0.05, p.z + tz - nz_v * step_len * 0.05))) {
-                            front_impact = impact;
+            } else {
+                const double axis_ratio = std::sqrt(1.0 - params.wall_slide.dead_stop_impact * params.wall_slide.dead_stop_impact);
+                struct AxisCand { double cx, cz, along, perp; };
+                std::array<AxisCand, 2> axes = (std::abs(step_x) >= std::abs(step_z))
+                    ? std::array<AxisCand, 2>{{{x, p.z, std::abs(step_x), std::abs(step_z)}, {p.x, z, std::abs(step_z), std::abs(step_x)}}}
+                    : std::array<AxisCand, 2>{{{p.x, z, std::abs(step_z), std::abs(step_x)}, {x, p.z, std::abs(step_x), std::abs(step_z)}}};
+                for (const auto& ax : axes) {
+                    if (ax.along > step_len * axis_ratio && try_slide(ax.cx, ax.cz)) {
+                        front_impact = ax.perp / step_len;
+                        break;
+                    }
+                }
+                if (!slid) {
+                    auto blocked_at = [&](double px, double pz) {
+                        return movement_at(px, pz, support_at(px, pz)) == "blocked" ? 1.0 : 0.0;
+                    };
+                    const double eps = std::max(step_len * 1.25, 0.08);
+                    const double gx = blocked_at(x + eps, z) - blocked_at(x - eps, z);
+                    const double gz = blocked_at(x, z + eps) - blocked_at(x, z - eps);
+                    const double g_len = std::hypot(gx, gz);
+                    if (g_len > 0.0) {
+                        const double nx = gx / g_len;
+                        const double nz_v = gz / g_len;
+                        const double dot_v = step_x * nx + step_z * nz_v;
+                        const double impact = dot_v / step_len;
+                        if (impact > 0.0 && impact < params.wall_slide.dead_stop_impact) {
+                            const double tx = step_x - dot_v * nx;
+                            const double tz = step_z - dot_v * nz_v;
+                            if (std::hypot(tx, tz) > 1e-6 &&
+                                (try_slide(p.x + tx, p.z + tz) || try_slide(p.x + tx - nx * step_len * 0.05, p.z + tz - nz_v * step_len * 0.05))) {
+                                front_impact = impact;
+                            }
                         }
                     }
                 }

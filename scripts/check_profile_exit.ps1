@@ -24,6 +24,7 @@ foreach ($name in $cases.Keys) {
     $arguments = @('--no-audio', '--width=800', '--height=480', ('"--save-dir=' + $folder.Replace('\','/') + '"'))
     $client = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru -ArgumentList $arguments `
         -RedirectStandardOutput "$folder/client.log" -RedirectStandardError "$folder/client.err"
+    $null = $client.Handle
     try {
         $timer = [Diagnostics.Stopwatch]::StartNew()
         while (!$client.WaitForExit(150)) {
@@ -39,7 +40,7 @@ foreach ($name in $cases.Keys) {
         $client.Dispose()
     }
     if ($name -in 'fresh','legacy') {
-        $saved = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+        $saved = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($saved.schema -ne 'forzero-profile-v1' -or
             ($name -eq 'legacy' -and (!$saved.touchSwapped -or $saved.lastMap -ne 'whut'))) {
             throw "New or migrated profile invalid in $folder"

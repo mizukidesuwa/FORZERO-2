@@ -1,4 +1,5 @@
 #include "race/venues.hpp"
+#include "race/phone.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -90,6 +91,14 @@ const VenueLedger& VenueSession::ledger(std::string_view campus, const VenueLedg
 
 std::size_t VenueSession::count(std::string_view campus, const VenueLedger* story) const {
     return ledger(campus, story).purchases.size();
+}
+
+std::size_t VenueSession::count(std::string_view campus, const Phone& phone) const {
+    return count(campus, phone.active_ledger());
+}
+
+JourneyPage VenueSession::places(std::string_view campus, Vec3 pos, bool can_navigate, const Phone& phone) const {
+    return places(campus, pos, can_navigate, phone.active_ledger());
 }
 
 JourneyPage VenueSession::places(std::string_view campus, Vec3 pos, bool can_navigate, const VenueLedger* story) const {
@@ -252,5 +261,50 @@ VenueAction VenueSession::tick(double dt, double& minute, VenueLedger* story) {
         if (elapsed >= duration) return choose("skip", minute, story);
     }
     return VenueAction::Stay;
+}
+JourneyPage VenueSession::page(const Phone& phone, double free_minute) const {
+    return page(phone.active() ? phone.exact_minute() : free_minute, phone.active_ledger());
+}
+
+VenueOutcome VenueSession::choose(std::string_view row_id, Phone& phone, double free_minute) {
+    const std::string_view campus = active ? active->campus : std::string_view{};
+    const std::size_t before = campus.empty() ? std::size_t{0} : count(campus, phone);
+    VenueOutcome out;
+    if (phone.active()) {
+        out.action = choose(row_id, *phone.mutable_minute(), phone.mutable_ledger());
+        out.open_dialogue = phone.apply_venue_action(out.action);
+        out.story_dirty = true;
+    } else {
+        out.action = choose(row_id, free_minute, nullptr);
+    }
+    if (!campus.empty()) out.purchased = count(campus, phone) != before;
+    return out;
+}
+
+VenueOutcome VenueSession::tick(double dt, Phone& phone, double free_minute) {
+    const std::string_view campus = active ? active->campus : std::string_view{};
+    const std::size_t before = campus.empty() ? std::size_t{0} : count(campus, phone);
+    VenueOutcome out;
+    if (phone.active()) {
+        out.action = tick(dt, *phone.mutable_minute(), phone.mutable_ledger());
+        if (out.action != VenueAction::Stay) {
+            out.open_dialogue = phone.apply_venue_action(out.action);
+            out.story_dirty = true;
+        }
+    } else {
+        out.action = tick(dt, free_minute, nullptr);
+    }
+    if (!campus.empty()) out.purchased = count(campus, phone) != before;
+    return out;
+}
+
+VenueOutcome VenueSession::leave(Phone& phone) {
+    close();
+    VenueOutcome out{VenueAction::Close};
+    if (phone.active()) {
+        out.open_dialogue = phone.apply_venue_action(VenueAction::Close);
+        out.story_dirty = true;
+    }
+    return out;
 }
 } // namespace forzero

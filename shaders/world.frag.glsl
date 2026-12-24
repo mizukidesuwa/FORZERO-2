@@ -193,11 +193,12 @@ vec3 frontageColor(vec3 wall, vec3 baseVColor, vec3 n, vec3 viewDir, float wallS
     float interior = insetRect(q, size - vec2(0.009), aa);
     float seed = hash(floor(uv) + vec2(wallSeed, floor(baseVColor.r * 255.0 + 0.5)));
     float sky = smoothstep(-0.16, 0.32, -viewDir.y);
-    vec3 glass = mix(vec3(0.135, 0.209, 0.22), vec3(0.39, 0.51, 0.55), seed * 0.53 + sky * 0.32 + 0.12);
+    vec3 glass = mix(vec3(0.115, 0.180, 0.205), vec3(0.315, 0.425, 0.475), clamp(seed * 0.52 + sky * 0.30 + 0.08, 0.0, 1.0));
     if (curtain) glass = mix(glass, wall, 0.40);
     float blind = smoothstep(0.56, 0.78, seed) * smoothstep(0.18 - aa.y, 0.20 + aa.y, q.y + (seed - 0.74) * 0.8);
-    glass = mix(glass, vec3(0.61, 0.57, 0.49), blind * 0.72);
-    glass += vec3(0.10, 0.13, 0.16) * (1.0 - facing) * (1.0 - facing);
+    vec3 blindColor = mix(vec3(0.45, 0.41, 0.36), vec3(0.54, 0.49, 0.41), fract(seed * 7.3));
+    glass = mix(glass, blindColor, blind * 0.64);
+    glass += vec3(0.055, 0.085, 0.115) * (1.0 - facing) * (1.0 - facing) * (1.0 - 0.45 * blind);
 
     float headlight = uFillLow.w;
     float occupied = smoothstep(0.58, 0.82, seed) * headlight;
@@ -222,17 +223,17 @@ vec3 frontageColor(vec3 wall, vec3 baseVColor, vec3 n, vec3 viewDir, float wallS
         float floorShade=smoothstep(.29,.49,-room.y);
         float cornice=1.-smoothstep(.025,.04+aa.y,abs(depth-.54));
         float light=ceiling*cornice*(1.-smoothstep(.23,.28+aa.x,abs(room.x)));
-        float shade=.83+.18*depth-.18*side-.23*floorShade+.13*ceiling;
-        vec3 roomColor=glass*shade+light*vec3(.31,.25,.16)*(.3+occupied);
+        float shade=.68+.20*depth-.22*side-.24*floorShade+.14*ceiling;
+        vec3 roomColor=glass*shade+light*vec3(.31,.25,.16)*(.14+1.16*occupied);
         vec3 reflected=reflect(-viewDir,n);
         vec4 street=localSky(vWorld+reflected*17.,1.4);
-        vec3 reflection=mix(vec3(.22,.26,.32),vec3(.57,.69,.81),smoothstep(-.12,.32,reflected.y));
+        vec3 reflection=mix(vec3(.16,.20,.26),vec3(.46,.58,.70),smoothstep(-.12,.32,reflected.y));
         reflection=mix(reflection,street.rgb*.69,street.a*.81);
-        float glare=(.115+.31*(1.-facing))*(1.-.85*occupied);
+        float glare=(.08+.30*(1.-facing))*(1.-.85*occupied)*(1.-.30*blind);
         roomColor=mix(roomColor,reflection,glare);
         glass=mix(glass,roomColor,detail*(1.-.68*blind));
     }
-    glass *= 1.0 - 0.24 * smoothstep(size.y - 0.10 - aa.y, size.y + aa.y, p.y);
+    glass *= 1.0 - 0.30 * smoothstep(size.y - 0.10 - aa.y, size.y + aa.y, p.y);
     vec2 bars = abs(q - vec2(0.0, shop ? 0.19 : arch ? size.y - (arcade ? 0.78 : 0.50) * size.x : 0.034));
     if (family == 0.0 || arch) {
         bars.x = abs(bars.x - size.x / 3.0);
@@ -240,7 +241,7 @@ vec3 frontageColor(vec3 wall, vec3 baseVColor, vec3 n, vec3 viewDir, float wallS
     }
     vec2 rails = 1.0 - smoothstep(vec2(0.007, 0.010) - aa, vec2(0.007, 0.010) + aa, bars);
     glass = mix(glass, trim * 0.90, max(rails.x, rails.y) * (1.0 - smoothstep(0.02, 0.105, pitch)));
-    vec3 jamb = trim * (0.53 + 0.25 * step(0.0, p.x * recess.x));
+    vec3 jamb = trim * (0.45 + 0.26 * step(0.0, p.x * recess.x));
     wall = mix(wall, mix(jamb, glass, interior), pane);
     if (family == 5.0) {
         float fin = 1.0 - smoothstep(0.026 - aa.x * 3.0, 0.026 + aa.x * 3.0, abs(fract(uv.x * 3.0) - 0.5));
@@ -552,10 +553,13 @@ void main() {
         float broad = sin(dot(vWorld.xz, vec2(0.37, 0.79)) - 0.55 * timeSec);
         vec3 surface = normalize(vec3(0.013 * ripple + 0.008 * broad, 1.0, 0.014 * ripple2 - 0.009 * ripple));
         float bank = length(vUv);
-        float shore = smoothstep(0.46, 0.98, bank + 0.028 * broad);
-        vec3 deep = vec3(0.016, 0.174, 0.288);
-        vec3 shallow = vec3(0.078, 0.40, 0.318);
-        vec3 waterBase = mix(deep, shallow, shore);
+        float shore = smoothstep(0.44, 0.96, bank + 0.028 * broad);
+        float midBand = smoothstep(0.32, 0.72, shore);
+        vec3 deep = vec3(0.014, 0.148, 0.268);
+        vec3 midWater = vec3(0.028, 0.258, 0.302);
+        vec3 shallow = vec3(0.088, 0.405, 0.308);
+        vec3 waterBase = mix(deep, midWater, shore);
+        waterBase = mix(waterBase, shallow, midBand);
         vec2 screen = gl_FragCoord.xy / max(uScreenSize.xy, vec2(1.0));
         vec2 rippleShift = vec2(ripple * 0.0012 + broad * 0.0020, ripple2 * 0.0018 + ripple * 0.0010);
         vec3 reflected = hasReflect
@@ -565,14 +569,16 @@ void main() {
         float fresnel = 0.08 + 0.36 * pow(1.0 - NdotV, 3.6);
         float shimmer = pow(max(dot(reflect(-sunDir, surface), viewDir), 0.0), 150.0);
         float wash = bank + (ripple2 + broad) * 0.015;
-        float foamLine = smoothstep(0.945, 0.998, wash) * (0.62 + 0.38 * ripple);
-        float shelf = smoothstep(0.80, 0.93, wash) * (1.0 - smoothstep(0.93, 0.99, wash));
-        waterBase += shelf * vec3(0.04, 0.09, 0.055);
+        float foamFade = 1.0 - smoothstep(40.0, 120.0, dist);
+        float foamBreak = smoothstep(0.18, 0.85, 0.50 + 0.34 * ripple + 0.24 * (ripple2 - broad));
+        float foamLine = smoothstep(0.935, 0.996, wash) * foamBreak * foamFade;
+        float shelf = smoothstep(0.76, 0.92, wash) * (1.0 - smoothstep(0.92, 0.995, wash));
+        waterBase += shelf * vec3(0.032, 0.068, 0.044);
         float ambient = clamp(uFillHigh.g * 1.55 + uSunColor.g * 0.23, 0.14, 1.0);
         float lakeTone = ambient * mix(1.0, 0.85, wetness);
         vec3 lake = mix(waterBase * lakeTone, reflected * vec3(0.76, 0.92, 0.98) * mix(1.0, 0.76, wetness), fresnel)
                   + uSunColor.rgb * shimmer * 1.10 * (0.35 + 0.65 * shadow)
-                  + vec3(0.88, 0.94, 0.95) * foamLine * 0.55 * lakeTone;
+                  + vec3(0.84, 0.91, 0.92) * foamLine * 0.42 * lakeTone;
         lake *= 0.85 + 0.15 * shadow;
         outColor = vec4(applyFog(lake, viewDir, sunDir), 1.0);
         return;
@@ -616,11 +622,13 @@ void main() {
         float drift = smoothstep(0.43, 0.57, field.w + 0.14 * field.y);
         color *= mix(mix(coolSage, warmMeadow, sunMeadow) * (0.84 + 0.14 * drift + 0.12 * field.w), vec3(1.0), slope);
         if (cleanSurface && n.y > 0.60) {
-            vec3 turf = mix(vec3(0.061,0.143,0.049),vec3(0.179,0.255,0.065),
-                smoothstep(.22,.74,.84*field.z+.16*field.w));
-            float tuft = noise(vWorld.xz*vec2(1.32,1.07));
-            float turfVariation = .13*(field.w-.5)+.18*(tuft-.5);
-            turf *= 1.0+turfVariation*(1.0-smoothstep(36.0,106.0,dist));
+            float turfDist = 1.0 - smoothstep(36.0, 106.0, dist);
+            float turfTone = smoothstep(0.24, 0.73, 0.70 * field.z + 0.30 * field.w + 0.35 * field.x);
+            vec3 turf = mix(vec3(0.061,0.143,0.049),vec3(0.179,0.255,0.065), turfTone);
+            float turfVariation = .26*(field.w-.5)+.10*(field.z-.5)+.28*field.x;
+            vec3 turfTint = mix(vec3(0.94, 0.99, 1.06), vec3(1.07, 1.02, 0.90),
+                smoothstep(0.30, 0.70, field.w + 0.35 * field.x));
+            turf *= (1.0 + turfVariation * turfDist) * mix(vec3(1.0), turfTint, 0.60 * turfDist);
             color = mix(color,turf,.77*(1.0-slope)*surfaceMix);
         }
         if (uCoverDomain.z > 0.0 && n.y > 0.60) {
@@ -661,6 +669,19 @@ void main() {
             float roadEdge = smoothstep(0.89, 1.01, absU + 0.045 * (trackN - 0.5));
             float wheelPath = trackBand * (0.58 + 0.72 * cloud);
             color *= 1.0 - wheelPath * mix(0.105, 0.235, isEarth);
+            float dryPaved = (1.0 - isEarth) * (1.0 - wetness);
+            if (dryPaved > 0.001) {
+                float dryFade = 1.0 - smoothstep(0.035, 0.12, roadFootprint);
+                float broadFade = 1.0 - smoothstep(0.06, 0.24, roadFootprint);
+                float wearBreak = (cloud - 0.5) * 0.048 + (trackN - 0.5) * 0.036 * dryFade;
+                float wearLift = (wheelPath * 0.024 - trackBand * wearBreak) * broadFade;
+                float crown = (1.0 - smoothstep(0.0, 0.25, absU)) * (0.055 + 0.024 * (cloud - 0.5)) * broadFade;
+                float verge = smoothstep(0.62, 0.88, absU + 0.035 * (trackN - 0.5) * dryFade) * (1.0 - roadEdge) * broadFade;
+                float vergeDust = verge * (0.058 + 0.032 * (grain - 0.5) + 0.022 * (trackN - 0.5) * dryFade);
+                vec3 dryTint = mix(vec3(1.0), vec3(0.980, 0.994, 1.018), trackBand * 0.75 * broadFade);
+                dryTint *= mix(vec3(1.0), vec3(1.032, 1.012, 0.962), verge * 0.80);
+                color *= (1.0 + (wearLift + crown + vergeDust) * dryPaved) * mix(vec3(1.0), dryTint, dryPaved);
+            }
             vec3 shoulder = mix(vec3(0.212, 0.17, 0.115), color * 1.18, isEarth);
             color = mix(color, shoulder, roadEdge * (0.39 + 0.36 * grain));
             if (markedPaved) {
@@ -739,8 +760,14 @@ void main() {
         vec2 tileFootprint = fwidth(vWorld.xz) * vec2(2.22, 3.32);
         float aa = max(tileFootprint.x, tileFootprint.y);
         float joints = 1.0 - smoothstep(0.008, 0.04 + aa * 0.45, min(grout.x, grout.y));
-        float variation = (1.-surfaceMix) * 0.09 * (hash(floor(tiles)) - 0.5);
-        color *= 1.02 + (variation - 0.23 * joints) * (1.0 - smoothstep(0.13, 0.68, aa));
+        float tileSeed = hash(floor(tiles));
+        float tileTemp = fract(tileSeed * 7.31) - 0.5;
+        float jointFade = 1.0 - smoothstep(0.13, 0.68, aa);
+        float varFade = 1.0 - smoothstep(0.08, 0.34, aa);
+        float varAmp = mix(0.09, 0.115, surfaceMix) * mix(1.0, 0.72, wetness);
+        float variation = varAmp * (tileSeed - 0.5) * varFade;
+        vec3 tileTint = vec3(1.0) + vec3(0.055, 0.010, -0.060) * (tileTemp * surfaceMix * varFade * mix(1.0, 0.65, wetness));
+        color *= (1.02 + variation - 0.23 * joints * jointFade) * tileTint;
         if (wetness > 0.01) color *= mix(1.0, 0.68, wetness);
 #ifdef LABEL_PASS
     } else if (matId == 11) {
@@ -803,14 +830,17 @@ void main() {
     }
 
     if (isFoliageMat) {
-        float sss = pow(clamp(dot(viewDir, -sunDir), 0.0, 1.0), 3.0) * (0.30 + 0.70 * shadow);
+        float leafSun = dot(n, sunDir);
+        float sss = pow(clamp(dot(viewDir, -sunDir), 0.0, 1.0), 3.0) * (0.20 + 0.80 * shadow) * (1.0 - 0.45 * occ);
         float leafEdge = 1.0 - abs(dot(n, viewDir));
-        light += uSunColor.rgb * vec3(1.22, 1.08, 0.58) * sss * (0.12 + 0.40 * leafEdge);
-        light += uFillHigh.rgb * leafEdge * leafEdge * 0.19;
+        float rimMask = leafEdge * leafEdge * (1.0 - 0.55 * occ);
+        light += uSunColor.rgb * vec3(1.16, 1.04, 0.52) * sss * (0.08 + 0.30 * leafEdge);
+        light += uFillHigh.rgb * rimMask * 0.11;
         float crown = max(n.y, 0.0);
-        float rimSun = max(dot(n, sunDir) * 0.72 + 0.28, 0.0) * leafEdge;
-        light += vec3(1.0, 0.84, 0.33) * uSunColor.rgb * (0.12 * crown + 0.35 * rimSun * rimSun) * shadow;
-        light *= mix(vec3(0.84, 0.94, 1.05), vec3(1.06, 1.0, 0.91), crown);
+        float sunFacet = max(leafSun * 0.78 + 0.22, 0.0);
+        float rimSun = sunFacet * leafEdge * (1.0 - 0.50 * occ);
+        light += vec3(0.95, 0.82, 0.40) * uSunColor.rgb * (0.09 * crown * sunFacet + 0.16 * rimSun * rimSun) * shadow;
+        light *= mix(vec3(0.76, 0.88, 1.02), vec3(1.04, 0.99, 0.90), crown * (0.45 + 0.55 * shadow));
     }
 
     // Elliptical bicycle/motorcycle + tyre contact occlusion (FORZERO-6 shaders.js:729-751)
@@ -857,8 +887,9 @@ void main() {
 
     float rim = (!isFoliageMat && (matId == 0 || matId == 5)) ? pow(1.0 - max(dot(n, viewDir), 0.0), 3.8) * 0.11 : 0.0;
     if (isFoliageMat) {
-        light *= mix(vec3(0.64, 0.79, 0.90), vec3(1.26, 1.23, 0.94), smoothstep(-0.33, 0.9, n.y));
-        light += uFillHigh.rgb * vec3(0.29, 0.36, 0.09) * smoothstep(0.1, 1.0, n.y);
+        float topLit = smoothstep(-0.33, 0.9, n.y);
+        light *= mix(vec3(0.58, 0.74, 0.88), vec3(1.14, 1.12, 0.90), topLit);
+        light += uFillHigh.rgb * vec3(0.20, 0.27, 0.08) * smoothstep(0.1, 1.0, n.y) * (1.0 - 0.55 * occ) * (0.45 + 0.55 * shadow);
     }
 
     vec3 shaded = diffColor * light + uSunColor.rgb * specTint * specAmt + specLight + uFillHigh.rgb * rim;
@@ -870,31 +901,22 @@ void main() {
         shaded *= mix(vec3(1.0), vec3(0.52, 0.69, 0.94), wetness);
     }
     if (cleanSurface && isFoliageMat && vColor.g > vColor.r * 0.92) {
-        float planeLight = smoothstep(-0.48, 0.70, n.y * 0.60 + dot(sunDir, n) * 0.40);
-        vec3 tint=mix(vec3(0.65, 0.91, 1.44), vec3(0.70, 0.94, 0.74), planeLight);
+        float planeLight = smoothstep(-0.48, 0.70, n.y * 0.52 + dot(sunDir, n) * 0.48);
+        vec3 tint=mix(vec3(0.62, 0.86, 1.24), vec3(0.76, 0.95, 0.78), planeLight);
         shaded *= mix(vec3(1.),tint,surfaceMix);
-        shaded += vec3(0.010, 0.018, 0.03) * (1.0 - planeLight) * (1.0 - 0.68 * occ) * surfaceMix;
+        shaded += vec3(0.006, 0.013, 0.024) * (1.0 - planeLight) * (1.0 - 0.75 * occ) * surfaceMix;
     }
-    // Low sun reveals clumps and blade grain. As in 6.x, reuse the same
-    // world-space noise. Fade subpixel detail before it shimmers in motion.
-    if (!isMirror && surfaceMix < .999) {
+    // Low sun reveals foliage clumps while keeping grass free of fine grain
+    // (macro field.* patches, relief, canopy shade, and road shoulder stay).
+    if (!isMirror && surfaceMix < .999 && isFoliageMat) {
         float detail=1.-surfaceMix;
-        if (isFoliageMat) {
-            float edge=1.-abs(dot(n,viewDir));
-            if (dist<48.) {
-                vec2 leafUv=vWorld.xz+vec2(.82,-.32)*vWorld.y;
-                float patches=noise(leafUv*2.1);
-                shaded*=1.+.23*detail*(1.-smoothstep(16.,48.,dist))*(smoothstep(.42,.58,patches)-.5);
-            }
-            shaded+=vec3(.67,.83,.59)*uFillHigh.rgb*.12*edge*edge*detail;
-        } else if (matId==1 && n.y>.52 && dist<135.) {
-            float bank=noise(vWorld.xz*.64);
-            vec2 footprint=fwidth(vWorld.xz)*vec2(8.2,4.5);
-            float fine=1.-smoothstep(.31,1.,max(footprint.x,footprint.y));
-            float blade=noise(vWorld.xz*vec2(8.2,4.5));
-            float turf=.865+.33*smoothstep(.15,.85,bank)+.25*fine*(blade-.5);
-            shaded*=mix(1.,turf,detail*smoothstep(.52,.72,n.y)*(1.-smoothstep(64.,135.,dist)));
+        float edge=1.-abs(dot(n,viewDir));
+        if (dist<48.) {
+            vec2 leafUv=vWorld.xz+vec2(.82,-.32)*vWorld.y;
+            float patches=noise(leafUv*2.1);
+            shaded*=1.+.23*detail*(1.-smoothstep(16.,48.,dist))*(smoothstep(.42,.58,patches)-.5);
         }
+        shaded+=vec3(.67,.83,.59)*uFillHigh.rgb*.12*edge*edge*detail;
     }
 
 #ifndef OPAQUE_PASS

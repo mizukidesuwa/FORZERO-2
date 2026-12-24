@@ -8,6 +8,7 @@ import re
 from statistics import median, mean
 import subprocess
 import sys
+from capture_retention import rotate
 from runtime_content import ROOT, checked, digest, MAPS
 
 
@@ -198,6 +199,9 @@ def main():
         if case=='maps':
             print('First visit and repeats included, median worst transition interval',
                   round(median(r['transition_max'] for r in selected),3),'ms')
+    if args.capture:
+        series=json.dumps([args.adapter,args.gpu,args.weather,args.time,sorted(args.cases)])
+        rotate(folder,series=series)
     return 0
 
 

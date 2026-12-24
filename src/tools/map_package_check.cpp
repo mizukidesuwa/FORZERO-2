@@ -1,4 +1,8 @@
 #include "world/map_manager.hpp"
+#include "world/map_import.hpp"
+#include "tools/map_library_check.hpp"
+#include "race/time_trial.hpp"
+#include "sim/rider.hpp"
 #include "core/json.hpp"
 #include "core/crc32.hpp"
 #include "core/read_only_file.hpp"
@@ -254,9 +258,159 @@ void check_world_stream(const MapDescriptor& map,const fs::path& path) {
     cancel=false;
     check(MapWorldQuery(map.world_path,{},&cancel).campus()==map.id,"FZWQ retry");
 }
+
+void check_fzwq_v3(const MapDescriptor& whut, const fs::path& scratch_dir) {
+    std::ifstream input(whut.world_path, std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(input)), {});
+    check(bytes.size() > 168u, "whut FZWQ truncated");
+    std::uint32_t ver = 0;
+    std::memcpy(&ver, bytes.data() + 4, 4);
+    check(ver == 3u, "expected whut FZWQ v3");
+
+    // Verify valid v3 parses lean/taper frustum profiles on a known north-campus tree.
+    {
+        MapWorldQuery world(whut.world_path);
+        const auto c_low = world.tree_circle_at(1267.5030916114144, -856.2987380436042, 0.35);
+        const auto c_high = world.tree_circle_at(1267.5030916114144, -856.2987380436042, 1.05);
+        check(c_low && c_high, "missing whut tree frustum");
+        const double shift = std::hypot(c_high->x - c_low->x, c_high->z - c_low->z);
+        check(shift > 0.04 && c_high->r < c_low->r, "expected leaning tapered whut tree profile");
+    }
+
+    // Locate Section 16 offset by walking from header (validates v3 -> v2 downgrade compatibility too).
+    auto rd_u32 = [&](std::size_t p) { std::uint32_t v = 0; std::memcpy(&v, bytes.data() + p, 4); return v; };
+    std::size_t off = 168 + std::size_t(rd_u32(164)) * 120; // spawns
+    off += 4 + std::size_t(rd_u32(off)) * 8; // heights
+    const std::uint32_t nr = rd_u32(off); off += 4;
+    for (std::uint32_t i = 0; i < nr; ++i) {
+        const std::uint32_t np = rd_u32(off + 12);
+        off += 16 + std::size_t(np) * 16;
+    }
+    off += 4 + std::size_t(rd_u32(off)) * 40; // water boxes
+    for (int k = 0; k < 2; ++k) {
+        const std::uint32_t nc = rd_u32(off); off += 4;
+        for (std::uint32_t i = 0; i < nc; ++i) { off += 32; off += 4 + std::size_t(rd_u32(off)) * 16; }
+    }
+    { const std::uint32_t nc = rd_u32(off); off += 4;
+      for (std::uint32_t i = 0; i < nc; ++i) { off += 32; off += 4 + std::size_t(rd_u32(off)) * 16; } }
+    off += 4 + std::size_t(rd_u32(off)) * 48; // paved tris
+    off += 4 + std::size_t(rd_u32(off)) * 40; // cliffs
+    off += 4 + std::size_t(rd_u32(off)) * 72; // bridges
+    off += 4 + std::size_t(rd_u32(off)) * 136; // decks
+    off += 4 + std::size_t(rd_u32(off)) * 80; // footprints
+    { const std::uint32_t nl = rd_u32(off); off += 4;
+      for (std::uint32_t i = 0; i < nl; ++i) {
+          off += 48;
+          const std::uint32_t rc = rd_u32(off); off += 4;
+          for (std::uint32_t k = 0; k < rc; ++k) off += 4 + std::size_t(rd_u32(off)) * 16;
+      } }
+    const std::uint32_t n_trees = rd_u32(off); off += 4 + std::size_t(n_trees) * 24;
+    off += 4 + std::size_t(rd_u32(off)) * 24; // puddles
+    off += 4 + std::size_t(rd_u32(off)) * 80; // tunnels (v2)
+    const std::size_t sec16 = off;
+    check(sec16 + 4 + std::size_t(n_trees) * 16 == bytes.size(), "unexpected FZWQ v3 section 16 layout");
+
+    auto write_and_reject = [&](std::vector<char>& buf, const char* expected) {
+        const auto crc = crc32_bytes(buf.data() + 12, buf.size() - 12);
+        std::memcpy(buf.data() + 8, &crc, 4);
+        const auto out = scratch_dir / "v3_test.fzwq";
+        if (!std::ofstream(out, std::ios::binary).write(buf.data(), buf.size()))
+            throw std::runtime_error("Cannot write v3 test file");
+        auto desc = whut;
+        desc.world_path = out.string();
+        reject(desc, expected);
+    };
+
+    // 1. Backwards-compatible v2 parse (strip section 16, set version=2).
+    {
+        std::vector<char> v2(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(sec16));
+        const std::uint32_t two = 2u;
+        std::memcpy(v2.data() + 4, &two, 4);
+        const auto crc = crc32_bytes(v2.data() + 12, v2.size() - 12);
+        std::memcpy(v2.data() + 8, &crc, 4);
+        const auto out = scratch_dir / "v2_compat.fzwq";
+        if (!std::ofstream(out, std::ios::binary).write(v2.data(), v2.size()))
+            throw std::runtime_error("Cannot write v2 compat file");
+        MapWorldQuery w2(out.string());
+        const auto c0 = w2.tree_circle_at(1267.5030916114144, -856.2987380436042, 0.35);
+        const auto c1 = w2.tree_circle_at(1267.5030916114144, -856.2987380436042, 1.05);
+        check(c0 && c1 && std::abs(c1->x - c0->x) < 1e-9 && std::abs(c1->r - c0->r) < 1e-9,
+              "v2 fallback should have upright constant-radius trunks");
+    }
+
+    // 2. Profile count mismatch.
+    {
+        auto bad = bytes;
+        const std::uint32_t wrong = n_trees - 1;
+        std::memcpy(bad.data() + sec16, &wrong, 4);
+        write_and_reject(bad, "FZWQ tree profile count mismatch");
+    }
+
+    // 3. Invalid NaN lean.
+    {
+        auto bad = bytes;
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        std::memcpy(bad.data() + sec16 + 4, &nan, 4);
+        write_and_reject(bad, "FZWQ invalid tree profile");
+    }
+
+    // 4. Truncated section 16.
+    {
+        std::vector<char> bad(bytes.begin(), bytes.end() - 8);
+        write_and_reject(bad, "FZWQ invalid record count");
+    }
+}
+void check_preview(const std::string& folder, bool deck_fixture) {
+    const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    auto loaded=load_map_bundle(preview_map(folder),params.flyover_clearance);
+    auto& world=*loaded->world;
+    check(world.preview() && !world.spawns().empty(),"preview world identity");
+    check(loaded->mesh.find("terrain") && loaded->mesh.find("road") && loaded->mesh.find("bike_frame"),
+          "missing preview geometry");
+    TimeTrialSession trial;
+    auto rider=make_cyclist(params,world);
+    for (const auto& pose:world.spawns()) {
+        relocate_rider(rider,{pose.x,world.ride_elevation(pose.x,pose.z)+kRoadY,pose.z},pose.heading,params);
+        check(trial.return_to_road(rider,world,params),"return to author road failed");
+        check(world.safe_to_ride(rider.position.x,rider.position.z,true,false),"unsafe preview reset");
+    }
+    if (deck_fixture) {
+        const auto deck=world.flyover_at(0,0);
+        check(deck && *deck>world.ride_elevation(0,0)+2,"missing deck clearance");
+        check(world.surface_kind_at(0,0,true,false)=="gravel" &&
+              world.surface_kind_at(0,0,true,true)=="paved","bridge road layers");
+        check(world.safe_to_ride(0,0,true,false),"blocked underpass");
+        check(world.water_hazard_at(-90,0,{}) && !world.water_hazard_at(-90,0,deck),"water layers");
+        check(world.cliff_hazard_at(107,102,0,{}) && !world.cliff_hazard_at(90,102,0,{}),"cliff bounds");
+        for (const auto& [kind,p] : {std::pair{"water",Vec3{-90,0,0}},std::pair{"cliff",Vec3{107,0,102}}}) {
+            rider.position=p;
+            rider.recovery_origin=p;
+            rider.hazard=kind;
+            check(trial.recover_hazard(rider,world,params,false) && !rider.hazard &&
+                  world.safe_to_ride(rider.position.x,rider.position.z,true,false),"preview hazard recovery");
+        }
+    }
+    std::cout<<"[PASS] "<<world.campus()<<"@"<<world.map_revision()<<" spawns="<<world.spawns().size()
+             <<" rotation="<<world.preview_rotation()<<"\n";
+}
 } // namespace
 
-int main() try {
+int main(int argc,char** argv) try {
+    if(argc==3 && std::string(argv[1])=="--library") {check_library(argv[2]);return 0;}
+    if(argc==4 && std::string(argv[1])=="--compile") {
+        fs::create_directories(argv[3]);
+        std::ifstream file(argv[2],std::ios::binary);
+        auto data=compile_map(std::string(std::istreambuf_iterator<char>(file),{}),argv[3]);
+        check_preview(argv[3],false);
+        return 0;
+    }
+    if (argc>1) {
+        if ((argc!=3 && argc!=4) || std::string(argv[1])!="--preview" ||
+            (argc==4 && std::string(argv[3])!="--deck-fixture"))
+            throw std::runtime_error("Use --preview <folder> [--deck-fixture]");
+        check_preview(argv[2],argc==4);
+        return 0;
+    }
     check_checksums();
     check_cells();
     auto maps=build_map_catalog();
@@ -306,10 +460,11 @@ int main() try {
     try {
         check_baked(dam,folder);
         check_signs(select_start_map(maps,"shunde","","",""),folder/"signs");
+        check_fzwq_v3(select_start_map(maps,"whut","","",""),folder);
     }
     catch(...) { fs::remove_all(folder); throw; }
     fs::remove_all(folder);
-    std::cout<<"[PASS] Eight map pairs, ordered cells, FZMB and FZWQ corruption, retry and v4 fallback\n";
+    std::cout<<"[PASS] Eight map pairs, ordered cells, FZMB and FZWQ v1/v2/v3 corruption, retry and v4 fallback\n";
     return 0;
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

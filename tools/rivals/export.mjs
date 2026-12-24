@@ -4,18 +4,18 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import '../../../FORZERO-6/src/world/bundled-maps.js';
-import { mapDefinitions } from '../../../FORZERO-6/src/data/maps.js';
-import { rivalRules } from '../../../FORZERO-6/src/data/race.js';
-import { onlineContactRules } from '../../../FORZERO-6/src/data/traffic.js';
-import { vehicleBenchmark } from '../../../FORZERO-6/src/race/records.js';
-import { prepareRivals, stepRivals } from '../../../FORZERO-6/src/race/rivals.js';
-import { courseFrame } from '../../../FORZERO-6/src/world/geometry.js';
-import { makeLayout } from '../../../FORZERO-6/src/world/maps/bloomsbury-layout.js';
-import { createWorldQuery } from '../../../FORZERO-6/src/world/query.js';
-import { resolveRouteRef } from '../../../FORZERO-6/src/world/route-resolver.js';
-import { coursesByCampus } from '../../../FORZERO-6/src/world/scene-builder.js';
-import { makeNetworkCourse, networkForCampus } from '../../../FORZERO-6/src/world/seed-courses.js';
+import '../map-kit/src/world/bundled-maps.js';
+import { mapDefinitions } from '../map-kit/src/data/maps.js';
+import { rivalRules } from '../map-kit/src/data/race.js';
+import { onlineContactRules } from '../map-kit/src/data/traffic.js';
+import { vehicleBenchmark } from '../map-kit/src/race/records.js';
+import { prepareRivals, stepRivals } from '../map-kit/src/race/rivals.js';
+import { courseFrame } from '../map-kit/src/world/geometry.js';
+import { makeLayout } from '../map-kit/src/world/maps/bloomsbury-layout.js';
+import { createWorldQuery } from '../map-kit/src/world/query.js';
+import { resolveRouteRef } from '../map-kit/src/world/route-resolver.js';
+import { coursesByCampus } from '../map-kit/src/world/scene-builder.js';
+import { makeNetworkCourse, networkForCampus } from '../map-kit/src/world/seed-courses.js';
 
 const check = process.argv.includes('--check');
 const root = resolve(import.meta.dirname, '../../assets/maps');
@@ -24,7 +24,7 @@ const baseline = JSON.parse(await readFile(resolve(import.meta.dirname,'referenc
 /** @param {string|Buffer} data */
 const digest = data => createHash('sha256').update(data).digest('hex');
 for (const [file,expected] of Object.entries(baseline.sourceSha256)) {
-  const text=await readFile(resolve(import.meta.dirname,'../../../FORZERO-6/src',file),'utf8');
+  const text=await readFile(resolve(import.meta.dirname,'../map-kit/src',file),'utf8');
   const hash=digest(text.replaceAll('\r\n','\n'));
   if (hash!==expected) console.warn('Source differs from',baseline.commit,file,hash);
 }

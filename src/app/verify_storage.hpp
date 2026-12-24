@@ -35,7 +35,11 @@ public:
         case 4:expect(nav.section==SettingsPage::Storage);
             fs::create_directories(root/"exchange");
             fs::copy_file("tools/story/example.json",root/"exchange"/"FORZERO-story.json");
-            shot("storage.bmp");break;
+            shot("storage.bmp");
+#ifdef __ANDROID__
+            tap(A::RepairContent);
+#endif
+            break;
         case 5:tap(A::StoryImport);break;
         case 6:expect(fs::is_regular_file(root/"stories"/"morning-ride!V2_1.json"));tap(A::StoryImport);break;
         case 7:expect(std::distance(fs::directory_iterator(root/"stories"),fs::directory_iterator{})==1);

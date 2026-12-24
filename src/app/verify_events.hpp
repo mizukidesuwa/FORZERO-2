@@ -1,6 +1,7 @@
 #pragma once
 #include "app/verify_ride_ui.hpp"
 #include "app/ride_events.hpp"
+#include "race/route_store.hpp"
 
 namespace forzero {
 // Only the initial location of the stop and delivery fixtures is staged.
@@ -72,7 +73,7 @@ struct EventCheck : RideUiCheck {
                 int rank=e.pack.rank(rider,trial.next_gate(),true,trial.elapsed_ms());
                 auto id=e.win_id(trial.active_route(),trial.active_vehicle(),local.team_difficulty);
                 expect(local.team_size==1 && local.team_wins[id]==(rank==1?1:0));
-                expect(!std::filesystem::exists(trial.record_path_for(trial.active_route(),trial.active_budget(),trial.active_weather())));
+                expect(!RouteStore(trial.save_root()).load_best(trial.active_route(),trial.active_budget(),trial.active_weather(),trial.active_vehicle(),trial.traffic_density()).has_value());
                 std::cout<<"[PASS] Workshop team race "<<trial.elapsed_ms()<<" ms, rank "<<rank
                          <<", wins "<<local.team_wins[id]<<", solo record untouched\n";
                 shot("03-finish");

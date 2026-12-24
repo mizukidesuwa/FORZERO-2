@@ -1,4 +1,5 @@
 #include "race/profile_archive.hpp"
+#include "world/map_library.hpp"
 
 #include "core/json.hpp"
 #include "core/sound_slots.hpp"
@@ -85,6 +86,7 @@ std::uint64_t limit(string_view name) {
     if(stem=="CON" || stem=="AUX" || stem=="NUL" || stem=="PRN" || stem=="CONIN$" || stem=="CONOUT$" ||
        (stem.size()==4 && stem.back()>='0' && stem.back()<='9' && (stem.starts_with("COM") || stem.starts_with("LPT")))) return 0;
 
+    if(name=="maps.json") return 15000000;
     if(name=="skins/library.json") return 32*MiB;
     if(name=="profile.json" || name=="phone.json" || name=="activities.json" ||
        name=="challenges/archive.json") return 16*MiB;
@@ -163,12 +165,14 @@ void validate_entry(const fs::path& p,const string& name) {
             !r->id.starts_with("official-") && !r->id.starts_with("designed-"),"备份中的自定路线无效");
     } else if(name.starts_with("scenes/")) {
         const auto scene=Scenery::read(p);
-        require(name=="scenes/"+scene.campus+".fzscene","地图布置与地图不匹配");
+        require(name=="scenes/"+scene.campus+".fzscene" ||
+                name=="scenes/"+local_stem(scene.campus,scene.revision)+".fzscene","地图布置与地图不匹配");
     } else if(name.starts_with("stories/") && !name.starts_with("stories/progress/")) {
-        read_story(p);
+        validate_archived_story(p);
     } else if(name.starts_with("playback/")) {
         auto ride=read_playback(p);
-        require(name=="playback/"+ride.campus+"_"+ride.kind+".jsonl","回放与地图不匹配");
+        require(name=="playback/"+ride.campus+"_"+ride.kind+".jsonl" ||
+                name=="playback/"+local_stem(ride.campus,ride.record.revision)+"_"+ride.kind+".jsonl","回放与地图不匹配");
     } else if(name.starts_with("records/")) {
         require(load_record_json(p.string()).has_value(),"备份中的计时纪录无效");
     } else if(name.ends_with(".json")) {
@@ -220,7 +224,12 @@ void extract(const fs::path& path,const fs::path& temporary) {
         auto output=open_file(destination,true);
         require(output && mz_zip_reader_extract_to_cfile(archive,i,output.get(),0) &&
                 std::fclose(output.release())==0,"解压失败，原档案已保留");
-        validate_entry(destination,name);
+    }
+    MapLibrary library(temporary);
+    library.load();
+    MapValidationScope scope(library.maps());
+    for(auto& name:paths) if(name!=marker) {
+        validate_entry(temporary/fs::path(std::u8string(reinterpret_cast<const char8_t*>(name.c_str()))),name);
     }
 }
 } // namespace
@@ -273,6 +282,9 @@ void ProfileArchive::cycle(int direction) {
 }
 
 void ProfileArchive::backup(const fs::path& path) const {
+    MapLibrary library(active());
+    library.load();
+    MapValidationScope scope(library.maps());
     const auto entries=contents(active());
     const auto info=to_json_string(J::make_object({{"schema",J::make_string("forzero-backup-v1")},
         {"entries",J::make_number(double(entries.size()))}}));

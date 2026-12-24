@@ -125,14 +125,13 @@ void exercise(VehicleId v, PlayerProfile &p) {
     }
 }
 void check_advice() {
-    using E=AssemblyEditor;
     using G=GarageState;
     constexpr auto bike=VehicleId::Bike;
     const RideFeedback gravel{3500,0},hill{0,3500};
     PlayerProfile p;
-    p.tuning.assembly=split_bike(p.parts,p.tuning);
+    p.tuning.assembly=split_vehicle_assembly(bike,p.parts,p.tuning);
     p.tuning.front_brake_share=.6;
-    p.parts=project_assembly(p.tuning);
+    p.parts=canonicalize_build(bike,p.parts,p.tuning);
     const auto original=p.tuning;
     GarageState g;
     int row=0;
@@ -143,25 +142,26 @@ void check_advice() {
         const auto tip=feedback.advice(bike,p.parts,10000,p.tuning);
         check(tip && tip->tuning.assembly && tip->percent==35,"assembly advice");
         g.stage_advice(*tip,row,p.parts,p.tuning);
-        const auto q=build_cost(bike,tip->parts,BudgetClass::Open,tip->tuning);
+        const auto q=summarize_build(bike,tip->parts,BudgetClass::Open,tip->tuning);
         const auto kit=resolve_assembly(*tip->tuning.assembly);
         if (tip->slot==0) {
-            check(kit.parts.tyres=="traction" && kit.rear_tyre=="traction" && g.editor.page==0 &&
-                  q.total_price==part_price(0,"traction"),"quote both traction tyres");
+            check(kit.parts.tyres=="traction" && kit.rear_tyre=="traction" && g.editor_page()==0 &&
+                  q.total_price==part_price(bike,0,"traction"),"quote both traction tyres");
         } else {
-            const auto expected=resolve_assembly(split_bike({.gears="short"},{}));
-            check(kit.ring==expected.ring && kit.cogs==expected.cogs && g.editor.page==2 &&
+            const auto expected=resolve_assembly(split_vehicle_assembly(bike,{.gears="short"},{}));
+            check(kit.ring==expected.ring && kit.cogs==expected.cogs && g.editor_page()==2 &&
                   q.total_price==expected.price && q.total_price>0,"quote fitted climbing ring");
         }
         check(g.preview(bike,p.parts,row-1)==tip->parts && g.candidate_tuning(bike,p.tuning)==tip->tuning &&
               p.tuning==original && p.parts==BikeParts{},"non-destructive advice preview");
-        edit(E::undo);
-        check(g.draft==original,"undo suggestion in one step");
-        edit(E::redo);
-        auto installed=edit(E::install);
+        check(g.can_undo(p.tuning) && !g.can_redo(p.tuning),"unified staged history before undo");
+        edit(G::undo_setup);
+        check(g.draft==original && !g.can_undo(p.tuning) && g.can_redo(p.tuning),"undo suggestion in one step");
+        edit(G::redo_setup);
+        auto installed=edit(G::asm_install);
         check(installed.install==tip->parts && installed.tuning==tip->tuning &&
               installed.tuning->front_brake_share==original.front_brake_share,"install quoted assembly");
-        const auto ride=build_tuned_bike(*installed.install,*installed.tuning);
+        const auto ride=build_tuned_vehicle(bike,*installed.install,*installed.tuning);
         check(ride.tyres==kit.parts.tyres && ride.drive_ratio==kit.ratio,"suggested hardware on road");
         check(!feedback.advice(bike,*installed.install,10000,*installed.tuning),"no repeat suggestion");
     }
@@ -177,19 +177,19 @@ void check_advice() {
         if (item.mount=="frontTyre") item.key="traction";
         if (item.mount=="sprint") item.key="endurance";
     }
-    p.parts=project_assembly(p.tuning);
+    p.parts=canonicalize_build(bike,p.parts,p.tuning);
     const auto mixed=RideFeedback{2500,4000}.advice(bike,p.parts,10000,p.tuning);
     check(mixed && mixed->slot==0 && mixed->tuning.rear_tyre=="traction","fallback for mixed tyres");
     const GarageLoadout unfinished{"预选",{},p.paint_id,p.look,original};
     p.bike_draft=unfinished;
     g.resume_draft(p,bike);
     g.stage_advice(*mixed,row,p.parts,p.tuning);
-    const auto price=build_cost(bike,mixed->parts,BudgetClass::Cap400,mixed->tuning);
-    check(build_cost(bike,p.parts,BudgetClass::Cap400,p.tuning).valid && price.over>0 &&
-          !edit(E::install,BudgetClass::Cap400).install && g.draft==mixed->tuning,
+    const auto price=summarize_build(bike,mixed->parts,BudgetClass::Cap400,mixed->tuning);
+    check(summarize_build(bike,p.parts,BudgetClass::Cap400,p.tuning).valid && price.over>0 &&
+          !edit(G::asm_install,BudgetClass::Cap400).install && g.draft==mixed->tuning,
           "over-budget suggestion remains a preview");
     check(!g.save_draft(p,bike,p.parts,p.tuning) && p.bike_draft==unfinished,"preserve earlier draft");
-    edit(E::discard);
+    edit(G::asm_discard);
     check(!g.draft && g.candidate_tuning(bike,p.tuning)==p.tuning,"discard suggested build");
     check(!g.save_draft(p,bike,p.parts,p.tuning),"discard doesn't erase earlier work");
     g.resume_draft(p,bike);
@@ -267,10 +267,10 @@ int main() try {
     {
         auto example=default_loadouts().bike.front();
         example.tuning=p.tuning;
-        example.tuning.assembly=split_bike(example.parts,example.tuning);
+        example.tuning.assembly=split_vehicle_assembly(VehicleId::Bike,example.parts,example.tuning);
         example.tuning.assembly->items.push_back({"cog","stock",16});
         example.tuning.assembly->engaged=16;
-        example.parts=project_assembly(example.tuning);
+        example.parts=canonicalize_build(VehicleId::Bike,example.parts,example.tuning);
         const auto text=share_loadout(VehicleId::Bike,example);
         const auto shared=read_shared_loadout(text);
         check(shared && shared->vehicle==VehicleId::Bike && shared->build==example,

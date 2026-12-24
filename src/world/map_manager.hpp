@@ -6,6 +6,7 @@
 #include "world/map_world_query.hpp"
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -20,11 +21,14 @@ struct MapDescriptor {
     std::string mesh_path;
     std::string world_path;
     bool explicit_mesh = false;
+    bool preview = false;
+    std::function<void()> ensure_mesh{};
 
     bool available() const;
 };
 
 std::vector<MapDescriptor> build_map_catalog();
+MapDescriptor preview_map(const std::string& folder);
 const MapDescriptor* find_map_desc(const std::vector<MapDescriptor>& catalog, const std::string& id);
 MapDescriptor select_start_map(const std::vector<MapDescriptor>& catalog, const std::string& requested,
                                const std::string& last_map, const std::string& mesh, const std::string& world);

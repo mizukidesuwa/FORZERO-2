@@ -78,6 +78,7 @@ def pack(build: Path, ndk: Path, sdl: Path, platform: Path, bt: Path, out: Path,
         z.write(checked(sdl/f"prefab/modules/SDL3-shared/libs/android.{ABI}/libSDL3.so"),
                 f"lib/{ABI}/libSDL3.so", compress_type=ZIP_STORED)
         z.write(checked(ROOT/"third_party/miniz/LICENSE"),"assets/licenses/miniz.txt")
+        z.write(checked(ROOT/"third_party/quickjs/LICENSE"),"assets/licenses/quickjs.txt")
         z.write(checked(TOOLS/"SDL3-devel-3-zip/LICENSE.txt"), "assets/licenses/SDL3.txt")
         z.writestr("assets/licenses/stb.txt", (ROOT/"third_party/stb/stb_truetype.h").read_text().split("ALTERNATIVE A - ")[-1].split("ALTERNATIVE B - ")[0])
         manifest = []

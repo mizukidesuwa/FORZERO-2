@@ -56,7 +56,7 @@ class TestDevice:
                     raise ValueError("Capture altered in transit: "+name)
                 (self.report/name).write_bytes(blob)
 
-    def run(self, args: list[str], friends=False, timeout=160):
+    def run(self, args: list[str], friends=False, timeout=160, *, shared_map=False, picker=None):
         self.shell("am force-stop "+PACKAGE)
         self.private("mkdir -p "+self.path)
         capture=self.private("pwd").decode().strip()+"/"+self.path
@@ -66,7 +66,10 @@ class TestDevice:
         reverse=None
         try:
             if friends:
-                for name,body in [("cross-map.txt","whut\n"),("scenario.txt","custom\n")]:
+                if shared_map:
+                    source=ROOT/"tools/map-kit/scripts/fixtures/cycle-crossing-ugc.json"
+                    (self.report/"room-map.json").write_bytes(source.read_bytes())
+                for name,body in [("cross-map.txt","whut\n"),("scenario.txt","map\n" if shared_map else "custom\n")]:
                     self.put(name,body)
                     (self.report/name).write_text(body,encoding="utf-8")
                 with (self.report/"host.log").open("wb") as stream:
@@ -91,6 +94,7 @@ class TestDevice:
             pid=self.shell("pidof -s "+PACKAGE,check=False).decode().strip()
             if not pid.isdigit(): raise RuntimeError("Missing Android process")
             print("Launched",pid,settings,flush=True)
+            if picker: picker(self)
             limit=time.monotonic()+timeout
             sent=False
             while time.monotonic()<limit:

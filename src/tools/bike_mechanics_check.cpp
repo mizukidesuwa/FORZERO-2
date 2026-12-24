@@ -14,21 +14,23 @@ void check(bool condition, const char* message) {
 }
 
 void pricing() {
-    for (const auto& front : slot_option_keys(0)) {
+    for (const auto& front : slot_option_keys(VehicleId::Bike, 0)) {
         BikeParts parts{.tyres = front, .gears = "long"};
-        for (const auto& rear : slot_option_keys(0)) {
+        for (const auto& rear : slot_option_keys(VehicleId::Bike, 0)) {
             DrivingTuning tuning{.rear_tyre = rear};
-            const int price = 220 + (part_price(0, front) + part_price(0, rear) + 1) / 2;
+            const int price = 220 + (part_price(VehicleId::Bike, 0, front) + part_price(VehicleId::Bike, 0, rear) + 1) / 2;
             const bool illegal = front == "glue" || rear == "glue";
-            const auto summary = summarize_build(parts, BudgetClass::Cap400, tuning);
+            const auto summary = summarize_build(VehicleId::Bike, parts, BudgetClass::Cap400, tuning);
             check(summary.total_price == price && summary.over == std::max(0, price - 400) &&
                   summary.illegal == illegal && summary.valid == (!illegal && price <= 400), "two tyre budget");
-            check(summarize_build(parts, BudgetClass::Party, tuning).valid &&
-                  build_tuned_bike(parts, tuning).illegal == illegal, "glue on either axle");
+            check(summarize_build(VehicleId::Bike, parts, BudgetClass::Party, tuning).valid &&
+                  build_tuned_vehicle(VehicleId::Bike, parts, tuning).illegal == illegal, "glue on either axle");
+            check(build_within_limits(VehicleId::Bike, parts, tuning, 400, false) == (!illegal && price <= 400),
+                  "canonical limit check");
         }
         for (const auto* rear : {"", "unknown"})
-            check(summarize_build(parts, BudgetClass::Cap400, {.rear_tyre = rear}).total_price ==
-                  summarize_budget(parts, BudgetClass::Cap400).total_price, "missing rear follows front");
+            check(summarize_build(VehicleId::Bike, parts, BudgetClass::Cap400, {.rear_tyre = rear}).total_price ==
+                  summarize_budget(VehicleId::Bike, parts, BudgetClass::Cap400).total_price, "missing rear follows front");
     }
     auto trail = build_tuned_vehicle(VehicleId::Trail, {}, {.rear_tyre = "glue", .front_brake_share = .5, .drive_ratio = 2});
     check(!trail.illegal && !trail.rear_tyre && trail.front_brake_share == 0 && trail.drive_ratio == 0,
@@ -54,12 +56,12 @@ struct Dam {
 };
 
 void legacy(Dam& dam, RideMode mode) {
-    for (const auto& preset : bike_presets()) {
+    for (const auto& preset : vehicle_presets(VehicleId::Bike)) {
         for (const auto& trim : tuning_presets()) {
             auto same = trim.tuning;
             same.rear_tyre = preset.parts.tyres;
             same.drive_ratio = fitted_drive_ratio(preset.parts);
-            auto old = dam.start(apply_driving_tuning(build_bike(preset.parts), trim.tuning));
+            auto old = dam.start(apply_driving_tuning(build_vehicle_tuning(VehicleId::Bike, preset.parts), trim.tuning));
             auto bike = dam.start(build_tuned_vehicle(VehicleId::Bike, preset.parts, same));
             for (int tick = 0; tick < 120; ++tick) {
                 DriveInput input;
@@ -104,7 +106,7 @@ void braking(Dam& dam, RideMode mode) {
 
 void tyres(Dam& dam) {
     auto usage = [&](const char* front, const char* rear) {
-        auto rider = dam.start(build_tuned_bike({.tyres = front}, {.tyre_pressure = .5, .rear_tyre = rear, .front_brake_share = .5}));
+        auto rider = dam.start(build_tuned_vehicle(VehicleId::Bike, {.tyres = front}, {.tyre_pressure = .5, .rear_tyre = rear, .front_brake_share = .5}));
         DriveInput input;
         input.brake = true;
         dam.step(rider, input, RideMode::Pro, "rain");
@@ -114,8 +116,8 @@ void tyres(Dam& dam) {
     check(mixed.front.brake_use == race.front.brake_use && mixed.rear.brake_use == traction.rear.brake_use &&
           mixed.front.brake_use != traction.front.brake_use && mixed.rear.brake_use != race.rear.brake_use,
           "wet braking must use each tyre independently");
-    auto bike = build_tuned_bike({.tyres = "race"}, {.rear_tyre = "traction"});
-    auto swapped = build_tuned_bike({.tyres = "traction"}, {.rear_tyre = "race"});
+    auto bike = build_tuned_vehicle(VehicleId::Bike, {.tyres = "race"}, {.rear_tyre = "traction"});
+    auto swapped = build_tuned_vehicle(VehicleId::Bike, {.tyres = "traction"}, {.rear_tyre = "race"});
     check(bike.rolling == swapped.rolling && bike.road_speed < swapped.road_speed, "rolling pair and driven wheel");
     auto a = dam.start(bike), b = dam.start(swapped);
     for (auto* rider : {&a, &b}) {
@@ -129,7 +131,7 @@ void gearing(Dam& dam) {
     const auto low = fitted_drive_ratio({.gears = "short"}), high = fitted_drive_ratio({.gears = "long"});
     check(low == 1.8832 && high == 2.3968 && fitted_drive_ratio({}) == 2.14, "v8 gear range");
     auto run = [&](double ratio) {
-        auto rider = dam.start(build_tuned_bike({}, {.gear_trim = .5, .drive_ratio = ratio}));
+        auto rider = dam.start(build_tuned_vehicle(VehicleId::Bike, {}, {.gear_trim = .5, .drive_ratio = ratio}));
         DriveInput input;
         input.gas = true;
         const double target = 60 * rider.speed / (kTau * dam.params.tyre_radius * ratio);
@@ -140,7 +142,7 @@ void gearing(Dam& dam) {
     };
     const auto a = run(low), b = run(high);
     check(a.speed > b.speed && a.cadence > b.cadence && a.pedal_phase < b.pedal_phase, "wheel torque and crank phase");
-    check(a.bike.road_speed == b.bike.road_speed && a.bike.road_speed != build_bike({}).road_speed,
+    check(a.bike.road_speed == b.bike.road_speed && a.bike.road_speed != build_vehicle_tuning(VehicleId::Bike, {}).road_speed,
           "legacy gear trim remains independent");
 }
 } // namespace

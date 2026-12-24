@@ -246,6 +246,7 @@ bool ProfileFile::save(const PlayerProfile& p) const {
         << "  \"fpsLimit\": " << p.graphics.fps << ",\n"
         << "  \"showFps\": " << (p.graphics.show_fps?"true":"false") << ",\n"
         << "  \"developerHud\": " << (p.graphics.developer?"true":"false") << ",\n"
+        << "  \"airMotes\": " << (p.graphics.air_motes?"true":"false") << ",\n"
         << "  \"fxaa\": " << (p.graphics.custom.fxaa?"true":"false") << ",\n"
         << "  \"shadowQuality\": " << int(p.graphics.custom.shadows) << ",\n"
         << "  \"reflectionQuality\": " << int(p.graphics.custom.reflections) << ",\n"
@@ -343,7 +344,7 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
             p.parts.brakes = pj.string_or("brakes", "stock");
             p.parts.frame = pj.string_or("frame", "stock");
             p.parts.sprint = pj.string_or("sprint", "stock");
-            p.parts = sanitize_bike_parts(p.parts);
+            p.parts = sanitize_parts(VehicleId::Bike, p.parts);
         }
         if (root.has("trailParts") && root.at("trailParts").is_object()) {
             const auto& tj = root.at("trailParts");
@@ -375,6 +376,7 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
         p.graphics.load(root.number_or("quality",0),root.number_or("renderScale",100),root.number_or("fpsLimit",0));
         p.graphics.show_fps=root.bool_or("showFps",false);
         p.graphics.developer=root.bool_or("developerHud",false);
+        p.graphics.air_motes=root.bool_or("airMotes",true);
         auto level=[&](const char* key,int low,int high,int fallback) {
             const double v=root.number_or(key,fallback);
             return v>=low && v<=high && v==std::floor(v)?int(v):fallback;

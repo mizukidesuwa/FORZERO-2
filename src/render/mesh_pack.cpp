@@ -349,11 +349,11 @@ static MeshPack read_mesh_pack(
     };
 
     const std::uint32_t version = read_u32(4);
-    if (version != 1 && version != 2 && version != 3 && version != 4) {
+    if (version != 1 && version != 2 && version != 3 && version != 4 && version != 5) {
         throw std::runtime_error("Unsupported mesh pack version: " + std::to_string(version));
     }
 
-    const std::size_t header_size = (version >= 4) ? 156u : ((version == 3) ? 140u : ((version == 2) ? 56u : 52u));
+    const std::size_t header_size = version == 5 ? 280u : (version >= 4) ? 156u : ((version == 3) ? 140u : ((version == 2) ? 56u : 52u));
     if (file_size < header_size) throw std::runtime_error("Mesh pack header truncated: " + path);
     bytes.resize(header_size);
     read(bytes.data()+52,header_size-52);
@@ -377,6 +377,11 @@ static MeshPack read_mesh_pack(
         pack.bounds[2] = read_f32(128);
         pack.bounds[3] = read_f32(132);
         pack.crc32 = read_u32(136);
+        if (version == 5) {
+            pack.map_id = read_fixed_cstr(bytes.data()+156,52);
+            pack.map_revision = read_fixed_cstr(bytes.data()+208,68);
+            pack.preview_world_crc = read_u32(276);
+        }
 
     }
     if (version >= 4) {

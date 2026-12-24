@@ -1,6 +1,6 @@
 #include "race/practice_session.hpp"
-#include "sim/bike_assembly.hpp"
 #include "sim/bike_bench.hpp"
+#include "sim/bike_build.hpp"
 #include "sim/rider.hpp"
 #include "world/map_world_query.hpp"
 
@@ -59,7 +59,7 @@ void brakes(Dam& dam) {
     stop.brake = true;
     stop.brake_press = 1;
     auto brake = [&](const char* front, const char* rear, double share = .6) {
-        auto kit = split_bike({}, {});
+        auto kit = split_vehicle_assembly(VehicleId::Bike, {}, {});
         if (front) find(kit, "frontBrake").key = front;
         else remove_part(kit, "frontBrake");
         if (rear) find(kit, "rearBrake").key = rear;
@@ -82,7 +82,7 @@ void brakes(Dam& dam) {
     const auto automatic = brake("power", "control", 0);
     require(automatic.front.brake_use > 0 && automatic.rear.brake_use > 0, "automatic split dropped an axle");
 
-    auto kit = split_bike({}, {});
+    auto kit = split_vehicle_assembly(VehicleId::Bike, {}, {});
     remove_part(kit, "frontBrake");
     remove_part(kit, "rearBrake");
     for (double speed : {0., 8.}) {
@@ -99,13 +99,13 @@ void brakes(Dam& dam) {
 void drivetrain(Dam& dam) {
     DriveInput gas;
     gas.gas = true;
-    auto kit = split_bike({}, {});
+    auto kit = split_vehicle_assembly(VehicleId::Bike, {}, {});
     find(kit, "ring").teeth = 36;
     kit.items.push_back({"cog", "stock", 12});
     auto low = dam.start(kit);
     auto high = low;
     kit.engaged = 12;
-    high.bike = build_tuned_bike({}, setup(kit));
+    high.bike = build_tuned_vehicle(VehicleId::Bike, {}, setup(kit));
     require(low.bike.drive_ratio == 36. / stock_cog && high.bike.drive_ratio == 3, "gear selection or clamp");
     dam.step(low, gas);
     dam.step(high, gas);
@@ -136,7 +136,7 @@ void drivetrain(Dam& dam) {
 }
 
 void rewind_shifts(Dam& dam) {
-    auto kit = split_bike({}, {});
+    auto kit = split_vehicle_assembly(VehicleId::Bike, {}, {});
     kit.items.push_back({"cog", "stock", 15});
     auto rider = dam.start(kit, 4);
     PracticeSession practice;
@@ -150,7 +150,7 @@ void rewind_shifts(Dam& dam) {
     for (int tick = 0; tick <= 480; ++tick) {
         if (tick == 131 || tick == 144 || tick == 145 || tick == 202 || tick == 239 || tick == 240) {
             kit.engaged = kit.engaged == 15 ? stock_cog : 15;
-            rider.bike = build_tuned_bike({}, setup(kit));
+            rider.bike = build_tuned_vehicle(VehicleId::Bike, {}, setup(kit));
         }
         if (tick >= 144 && tick <= 240) before.push_back(rider);
         practice.record_pre_step(tick, tick * params.clock.physics_step, tick * params.clock.step_ms,
@@ -189,7 +189,7 @@ void rewind_shifts(Dam& dam) {
     for (int tick = 0; tick < int(PracticeSession::kMaxHistoryTicks) + 17; ++tick) {
         if (tick == 8) {
             kit.engaged = 15;
-            rider.bike = build_tuned_bike({}, setup(kit));
+            rider.bike = build_tuned_vehicle(VehicleId::Bike, {}, setup(kit));
         }
         if (tick == 17) oldest = rider;
         DriveInput input;
@@ -204,44 +204,49 @@ void rewind_shifts(Dam& dam) {
 }
 
 void price_and_bench(const SimParams& params) {
-    auto kit = split_bike({.tyres = "race", .brakes = "power", .frame = "agile"}, {.rear_tyre = "traction"});
+    auto kit = split_vehicle_assembly(VehicleId::Bike, {.tyres = "race", .brakes = "power", .frame = "agile"}, {.rear_tyre = "traction"});
     find(kit, "rearBrake").key = "control";
     kit.items.push_back({"cog", "stock", 28});
     auto tuning = setup(kit);
+    const auto projected = canonicalize_build(VehicleId::Bike, {}, tuning);
+    require(validate_build_projection(VehicleId::Bike, projected, tuning), "canonical projection");
     require(!tuning.is_neutral() && detect_tuning_preset_label(tuning) == "CUSTOM", "assembly preset");
-    const auto budget = summarize_build({}, BudgetClass::Cap400, tuning);
-    const int price = part_price(3, "agile") + (part_price(0, "race") + part_price(0, "traction") +
-        part_price(2, "power") + part_price(2, "control") + part_price(1, "short")) / 2;
+    const auto budget = summarize_build(VehicleId::Bike, projected, BudgetClass::Cap400, tuning);
+    const int price = part_price(VehicleId::Bike, 3, "agile") + (part_price(VehicleId::Bike, 0, "race") +
+        part_price(VehicleId::Bike, 0, "traction") + part_price(VehicleId::Bike, 2, "power") +
+        part_price(VehicleId::Bike, 2, "control") + part_price(VehicleId::Bike, 1, "short")) / 2;
     require(budget.total_price == price && budget.over == budget.total_price - 400 &&
             !budget.valid && !budget.illegal && !budget_swap(VehicleId::Bike, {}, 0, BudgetClass::Cap400, tuning),
             "charge installed components including spare cogs");
-    auto bike = build_tuned_bike({}, tuning);
+    auto bike = build_tuned_vehicle(VehicleId::Bike, projected, tuning);
     require(bike.tyres == "race" && bike.rear_tyre && bike.frame == "agile", "tyres or frame lost");
     find(kit, "rearTyre").key = "glue";
-    require(!summarize_build({}, BudgetClass::Open, setup(kit)).valid &&
-            summarize_build({}, BudgetClass::Party, setup(kit)).valid && build_tuned_bike({}, setup(kit)).illegal,
+    require(!summarize_build(VehicleId::Bike, {}, BudgetClass::Open, setup(kit)).valid &&
+            summarize_build(VehicleId::Bike, {}, BudgetClass::Party, setup(kit)).valid &&
+            build_tuned_vehicle(VehicleId::Bike, {}, setup(kit)).illegal,
             "illegal rear tyre");
-    auto front = split_bike({}, {}), rear = front;
+    auto front = split_vehicle_assembly(VehicleId::Bike, {}, {}), rear = front;
     remove_part(front, "rearBrake");
     remove_part(rear, "frontBrake");
-    auto a = run_bike_bench(params, {}, setup(front)), b = run_bike_bench(params, {}, setup(rear));
+    auto a = run_vehicle_bench(params, VehicleId::Bike, {}, setup(front)),
+         b = run_vehicle_bench(params, VehicleId::Bike, {}, setup(rear));
     require(a.brake_30_m > 0 && b.brake_30_m > 0 && a.brake_30_m != b.brake_30_m &&
             a.wet_brake_30_m > 0 && b.wet_brake_30_m > 0 && a.wet_brake_30_m != b.wet_brake_30_m,
             "one-axle braking must affect stopping distance");
     std::cout << "30 km/h to rest (dry, wet) front only " << a.brake_30_m << ", " << a.wet_brake_30_m
               << " m, rear only " << b.brake_30_m << ", " << b.wet_brake_30_m << " m\n";
-    kit = split_bike({}, {});
+    kit = split_vehicle_assembly(VehicleId::Bike, {}, {});
     remove_part(kit, "chain");
-    auto no_chain = run_bike_bench(params, {}, setup(kit));
+    auto no_chain = run_vehicle_bench(params, VehicleId::Bike, {}, setup(kit));
     require(no_chain.accel_0_20_s < 0 && no_chain.flat_kmh < 0 && no_chain.climb_8_kmh < 0 &&
             no_chain.sprint_peak_kmh < 0 && no_chain.brake_30_m > 0, "chainless bench");
-    kit = split_bike({}, {});
+    kit = split_vehicle_assembly(VehicleId::Bike, {}, {});
     for (auto part : {"frontBrake", "rearBrake", "sprint"}) remove_part(kit, part);
-    auto bare = run_bike_bench(params, {}, setup(kit));
+    auto bare = run_vehicle_bench(params, VehicleId::Bike, {}, setup(kit));
     require(bare.accel_0_20_s > 0 && bare.brake_30_m < 0 && bare.wet_brake_30_m < 0 &&
             bare.sprint_peak_kmh < 0, "brakeless bench");
     remove_part(kit, "frame");
-    require(run_bike_bench(params, {}, setup(kit)) == BikeBenchResult{}, "missing frame");
+    require(!is_rideable(setup(kit)) && run_vehicle_bench(params, VehicleId::Bike, {}, setup(kit)) == BikeBenchResult{}, "missing frame");
 }
 } // namespace
 

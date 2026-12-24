@@ -1,18 +1,6 @@
 // Private to Playback. The archive is only a source of presentation tracks.
 // No profile, ranking, workshop, or installed skin is changed by a file drop.
 namespace {
-struct ArchivedLayout {
-    std::string_view campus,revision;
-    bool legacy;
-    std::string_view id,hash;
-    size_t gates;
-    std::string_view name,code,direction;
-    int laps;
-};
-constexpr ArchivedLayout layouts[]{
-#include "playback_layouts.inc"
-};
-
 PlaybackRecord archived_ride(const J& file,MapWorldQuery& world) {
     require(file.at("format").as_string()=="litchi-ghost" && file.at("version").as_number()==1);
     const auto& course=file.at("course");
@@ -20,38 +8,11 @@ PlaybackRecord archived_ride(const J& file,MapWorldQuery& world) {
     const auto& run=file.at("run");
     const auto& times=run.at("splits").as_array();
     const auto& name=rider.at("name").as_string();
-    const auto& id=course.at("id").as_string();
-    const auto& hash=course.at("layout").as_string();
-    const auto& campus=course.at("campus").as_string();
-    const auto* rev=course.find("mapRevision");
-    const auto code=course.has("routeCode")?course.at("routeCode").as_string():"";
-    const auto* variant=course.find("variant");
-    const auto direction=variant?variant->at("direction").as_string():"forward";
-    const auto laps=variant?variant->at("laps").as_number():1.;
-    require(!course.has("seed") || course.at("seed").is_null());
-    require(!name.empty() && name.size()<=192 && campus==world.campus());
-    const auto* layout=std::find_if(std::begin(layouts),std::end(layouts),[&](const auto& row){
-        return row.campus==campus && row.revision==world.map_revision() && row.id==id &&
-               row.hash==hash && row.gates==times.size() && row.code==code &&
-               row.direction==direction && row.laps==laps &&
-               (rev?rev->as_string()==row.revision:row.legacy);
-    });
+    require(!name.empty() && name.size()<=192);
+    const auto matched=RouteStore::match_archived_course(course,times.size(),world);
+    require(matched.has_value());
     PlaybackRecord rec;
-    if(layout!=std::end(layouts)) rec.title=name+"  "+std::string(layout->name);
-    else {
-        // Verify the original R1 edge sequence and full geometry, even for
-        // routes that have never been installed in the local workshop.
-        const std::string prefix="R1."+campus+".n.";
-        require(code.starts_with(prefix) && code.size()<=12288 && !times.empty() &&
-                (rev?rev->as_string()==world.map_revision():std::any_of(std::begin(layouts),std::end(layouts),
-                    [&](const auto& row){return row.legacy && row.campus==campus && row.revision==world.map_revision();})));
-        std::string fingerprint;
-        const auto route=resolve_career_route(code,world,{},&fingerprint);
-        require(route && route->id==id && fingerprint==hash && route->gates.size()==times.size() &&
-                route_variant_code(*route)==code);
-        if(variant) require(direction==(route->reversed?"reverse":"forward") && route->laps==laps);
-        rec.title=name+"  工坊路线"+(route->reversed?"  反向":"")+"  "+std::to_string(route->laps)+" 圈";
-    }
+    rec.title=name+"  "+matched->title;
     rec.revision=world.map_revision();
     rec.finish="已完赛";
     const auto& vehicle=rider.at("vehicle").as_string();

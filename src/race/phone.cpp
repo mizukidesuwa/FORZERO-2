@@ -65,10 +65,13 @@ Phone& Phone::operator=(Phone&&) noexcept = default;
 bool Phone::active() const { return state_->running; }
 bool Phone::rain() const { return active() && state_->day().cal.rain; }
 int Phone::minute() const { return active()?int(state_->day().minute):-1; }
+double Phone::exact_minute() const { return active()?state_->day().minute:-1.; }
+double Phone::spending_total() const { return active()?state_->day().ledger.total():0.; }
 Vec3 Phone::position() const { return state_->day().pos; }
 double Phone::heading() const { return state_->day().heading; }
-double& Phone::game_minute() { return state_->day().minute; }
-VenueLedger* Phone::ledger() { return active()?&state_->day().ledger:nullptr; }
+const VenueLedger* Phone::active_ledger() const { return active()?&state_->day().ledger:nullptr; }
+VenueLedger* Phone::mutable_ledger() { return active()?&state_->day().ledger:nullptr; }
+double* Phone::mutable_minute() { return active()?&state_->day().minute:nullptr; }
 void Phone::open(bool story) { state_->pages={story?"story":"home"}; state_->current={}; }
 bool Phone::dialogue() const { return state_->pages.back()=="scene"; }
 bool Phone::home() const { return state_->pages.back()=="home"; }
@@ -153,7 +156,7 @@ void Phone::skip_bus(double dt) {
     auto& d=state_->day();
     d.step(dt,0,d.meter,true);
 }
-bool Phone::venue(VenueAction action) {
+bool Phone::apply_venue_action(VenueAction action) {
     if (!active()) return false;
     auto& d=state_->day();
     if (d.scene=="arcade" || d.scene=="replay") {

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <span>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -105,24 +107,38 @@ struct Oscillator {
         return current;
     }
 
-    double triangle() {
-        const double p = next_phase();
-        return 4 * (p < 0.25 ? p : p < 0.75 ? 0.5 - p : p - 1);
-    }
+};
 
-    double sawtooth() {
-        // Web Audio's ramp crosses zero at phase 0. Smooth the discontinuity
-        // at half a cycle with a two-sample polynomial step (polyBLEP).
-        const double step = frequency.value / kRate;
-        const double p = next_phase() - 0.5;
-        const double ramp = p < 0 ? 2 * p + 1 : 2 * p - 1;
-        if (std::abs(p) >= step) return ramp;
-        const double offset = 1 - std::abs(p) / step;
-        return ramp + (p < 0 ? -1 : 1) * offset * offset;
+#include "ride_bank.inc"
+
+// Loops are crossfaded offline. Keep fractional positions across SDL blocks.
+struct Loop {
+    double position = 0;
+    double next(std::span<const std::uint16_t> pcm, double rate) {
+        const auto i = static_cast<std::size_t>(position);
+        const auto j = i + 1 == pcm.size() ? 0 : i + 1;
+        const double a = std::bit_cast<std::int16_t>(pcm[i]);
+        const double b = std::bit_cast<std::int16_t>(pcm[j]);
+        const double value = a + (b - a) * (position - i);
+        position += rate / 3;
+        if (position >= pcm.size()) position -= pcm.size();
+        return value / 32768;
     }
 };
 
 } // namespace
+
+std::vector<float> freehub_tick() {
+    Loop wheel;
+    std::vector<float> tick(1152);
+    double soft = 0;
+    for (std::size_t i = 0; i < tick.size(); ++i) {
+        soft += .34 * (wheel.next(wheel_pcm, .84) - soft);
+        const double t = double(i) / tick.size();
+        tick[i] = float(.046 * soft * std::min(1., t * 14) * (1-t) * (1-t));
+    }
+    return tick;
+}
 
 // Match campusClick in FORZERO-6 src/ui/audio.js, including the shared noise source.
 std::vector<float> campus_click(bool message) {
@@ -138,44 +154,57 @@ std::vector<float> campus_click(bool message) {
 
 struct RideSynth::State {
     std::size_t cursor = 0;
-    Biquad wind{{420}, 0.9}, surface{{320}}, slip{{350}, 1.4}, landing{{480}, 0.7}, motor_filter{{350}};
-    Oscillator grain{{440}}, thump{{104}}, motor{{440}};
-    bool saw = false;
-    Param master{kRideGain}, wind_gain{0}, surface_gain{0}, grain_depth{0}, slip_gain{0};
-    Param thump_gain{0}, landing_gain{0}, motor_gain{0};
+    Biquad wind{{420}, .68}, slip{{350}, 1.1}, landing{{480}, .7};
+    Oscillator thump{{104}};
+    Loop road, stones, grass, chain, idle, cruise, pull;
+    Param rolling{1}, asphalt{0}, grit{0}, turf{0}, cadence{1}, drive{0};
+    Param revs{0}, load{0}, engine{0};
+    Param master{kRideGain}, wind_gain{0}, slip_gain{0};
+    Param thump_gain{0}, landing_gain{0};
+    double grass_low = 0;
 
-    // FORZERO-6 src/ui/audio.js updateRideAudio. Frequency automation continues
-    // while paused. A bicycle has no motor and a trail bike has no twin voice.
     void update(const RideAudioTargets& t, bool active) {
-        master.set(active ? kRideGain : 0, 0.05);
-        if (!active) {
-            wind_gain.set(0, 0.05);
-            surface_gain.set(0, 0.05);
-            grain_depth.set(0, 0.05);
-            slip_gain.set(0, 0.05);
-            thump_gain.set(0, 0.025);
-            landing_gain.set(0, 0.025);
-            motor_gain.set(0, 0.025);
-            return;
-        }
-
-        wind.frequency.set(t.wind_frequency, 0.08);
-        wind_gain.set(t.wind_gain, 0.08);
-        surface.frequency.set(t.surface_frequency, 0.025);
-        surface_gain.set(t.surface_gain, t.surface_gain ? 0.025 : 0.055);
-        grain.frequency.set(t.grain_rate, 0.025);
-        grain_depth.set(t.grain_depth, t.surface_gain ? 0.025 : 0.055);
-        slip.frequency.set(t.slip_frequency, 0.055);
-        slip_gain.set(t.slip_gain, 0.055);
+        master.set(active ? kRideGain : 0, .05);
+        rolling.set(t.rolling_rate, .06);
+        asphalt.set(active ? t.road_gain : 0, .034);
+        grit.set(active ? t.gravel_gain : 0, .034);
+        turf.set(active ? t.grass_gain : 0, .034);
+        cadence.set(t.chain_rate, .07);
+        drive.set(active ? t.chain_gain : 0, .045);
+        engine.set(active && t.running ? 1 : 0, .045);
+        revs.set(t.revs, .055);
+        load.set(t.load, .035);
+        wind.frequency.set(t.wind_frequency * .73, .1);
+        wind_gain.set(active ? t.wind_gain * .29 : 0, .09);
+        slip.frequency.set(t.slip_frequency * .87, .055);
+        slip_gain.set(active ? t.slip_gain * .49 : 0, .055);
         thump.frequency.set(t.thump_frequency, kLandingAttack);
-        thump_gain.set(t.thump, t.thump > thump_gain.value ? kLandingAttack : kLandingRelease);
-        landing_gain.set(t.landing_noise, t.landing_noise > landing_gain.value ? kLandingAttack : kLandingRelease);
-        motor_gain.set(t.motor_gain, 0.05);
-        if (t.motor_frequency > 0) {
-            saw = true;
-            motor.frequency.set(t.motor_frequency, 0.04);
-            motor_filter.frequency.set(320 + t.motor_frequency * 2.25, 0.04);
+        thump_gain.set(active ? t.thump * .58 : 0, t.thump > thump_gain.value ? kLandingAttack : kLandingRelease);
+        landing_gain.set(active ? t.landing_noise * .72 : 0, t.landing_noise > landing_gain.value ? kLandingAttack : kLandingRelease);
+    }
+
+    double ride() {
+        const double speed = rolling.next();
+        const double chain_speed = cadence.next();
+        const double a = asphalt.next(), g = grit.next(), h = turf.next(), c = drive.next();
+        double sample = 0;
+        if (a) sample += a * road.next(road_pcm, speed);
+        if (g) sample += g * stones.next(stones_pcm, speed);
+        if (h) {
+            grass_low += .12 * (grass.next(stones_pcm, .66 * speed) - grass_low);
+            sample += h * grass_low;
         }
+        if (c) sample += c * chain.next(wheel_pcm, chain_speed);
+        const double r = revs.next(), power = load.next(), gain = engine.next();
+        if (gain) {
+            const double moving = std::min(1., r * 4);
+            const double slow = idle.next(idle_pcm, .8 + r * .83);
+            const double steady = cruise.next(cruise_pcm, .64 + .88 * r);
+            const double loaded = pull.next(pull_pcm, .57 + .83 * r);
+            sample += gain * ((1 - moving) * slow * .026 +
+                              moving * (steady * (.041 - .016 * power) + loaded * .044 * power));
+        }
+        return sample;
     }
 };
 
@@ -197,14 +226,11 @@ void RideSynth::render(float* samples, int count, const RideAudioTargets& target
     for (int i = 0; i < count; ++i) {
         const double noise = lut.noise[s.cursor++];
         if (s.cursor == lut.noise.size()) s.cursor = 0;
-        const double surface = s.surface_gain.next() + s.grain.triangle() * s.grain_depth.next();
-        const double motor = s.saw ? s.motor.sawtooth() : lut.sin_cycle(s.motor.next_phase());
-        double sample = s.wind.process(noise, lut) * s.wind_gain.next();
-        sample += s.surface.process(noise, lut) * surface;
+        double sample = s.ride();
+        sample += s.wind.process(noise, lut) * s.wind_gain.next();
         sample += s.slip.process(noise, lut) * s.slip_gain.next();
         sample += lut.sin_cycle(s.thump.next_phase()) * s.thump_gain.next();
         sample += s.landing.process(noise, lut) * s.landing_gain.next();
-        sample += s.motor_filter.process(motor, lut) * s.motor_gain.next();
         samples[i] = static_cast<float>(sample * s.master.next());
     }
 }

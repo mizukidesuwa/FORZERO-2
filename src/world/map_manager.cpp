@@ -9,6 +9,13 @@
 
 namespace forzero {
 namespace {
+#if defined(__ANDROID__)
+// APKs ship only baked scenes. Older installs can leave loose sources behind.
+constexpr bool check_loose_sources = false;
+#else
+constexpr bool check_loose_sources = true;
+#endif
+
 // Shipping builds contain only the bake. When an editable source is next to
 // it, compare its stored checksum without streaming the scene a second time.
 bool matches_source(const std::filesystem::path& path,const char* magic,std::uint32_t version,
@@ -47,9 +54,14 @@ const MapDescriptor* find_map_desc(const std::vector<MapDescriptor>& catalog, co
     return nullptr;
 }
 
+MapDescriptor preview_map(const std::string& folder) {
+    const auto dir=std::filesystem::path(folder);
+    return {"","",(dir/"scene.fzmesh").string(),(dir/"world.fzwq").string(),false,true};
+}
+
 bool MapDescriptor::available() const {
     std::error_code ec;
-    return std::filesystem::is_regular_file(mesh_path, ec) && std::filesystem::is_regular_file(world_path, ec);
+    return (ensure_mesh || std::filesystem::is_regular_file(mesh_path, ec)) && std::filesystem::is_regular_file(world_path, ec);
 }
 
 MapDescriptor select_start_map(const std::vector<MapDescriptor>& catalog, const std::string& requested,
@@ -76,6 +88,7 @@ std::unique_ptr<LoadedMapBundle> load_map_bundle(const MapDescriptor& desc, Flyo
     if (!desc.available())
         throw std::runtime_error("Incomplete map package " + desc.id + ": " + desc.mesh_path + ", " + desc.world_path);
 
+    if(desc.ensure_mesh) desc.ensure_mesh();
     auto bundle = std::make_unique<LoadedMapBundle>();
     bundle->desc = desc;
     bundle->world = std::make_unique<MapWorldQuery>(desc.world_path, clearance, cancel,
@@ -83,7 +96,17 @@ std::unique_ptr<LoadedMapBundle> load_map_bundle(const MapDescriptor& desc, Flyo
     if (cancel && cancel->load(std::memory_order_relaxed)) return {};
     const auto& world = *bundle->world;
     bundle->world_ms=bundle->read_ms+bundle->decode_ms;
-    if (world.campus() != desc.id || world.map_revision().empty())
+    if (desc.preview != world.preview()) throw std::runtime_error("Expected a matching preview world and loader");
+    if (desc.preview) {
+        const auto installed=build_map_catalog();
+        if (find_map_desc(installed,world.campus()))
+            throw std::runtime_error("Reserved official map ID. Change id in your copy: "+world.campus());
+        if(!desc.id.empty() && desc.id!=world.campus()+"@"+world.map_revision())
+            throw std::runtime_error("Installed map identity mismatch");
+        if(desc.id.empty()) bundle->desc.id=world.campus();
+        bundle->desc.title=world.preview_name();
+    }
+    if ((!desc.preview && world.campus() != bundle->desc.id) || world.map_revision().empty())
         throw std::runtime_error("Map world mismatch: requested=" + desc.id + " world=" + world.campus());
 
     double read_ms = 0, decode_ms = 0;
@@ -105,18 +128,29 @@ std::unique_ptr<LoadedMapBundle> load_map_bundle(const MapDescriptor& desc, Flyo
         throw std::runtime_error("Missing map identity: " + desc.mesh_path);
     }
 
+    if (desc.preview) {
+        if (mesh.version!=5 || mesh.preview_world_crc!=world.crc32() || !world.matches_bounds(mesh.bounds))
+            throw std::runtime_error("Preview mesh/world mismatch: re-export both files together");
+        for (const auto& spawn : world.spawns()) {
+            if (!bundle->world->safe_to_ride(spawn.x,spawn.z,false,false) ||
+                bundle->world->surface_kind_at(spawn.x,spawn.z,false,false)=="grass")
+                throw std::runtime_error("Unsafe preview spawn: "+spawn.id);
+        }
+    } else if (mesh.version==5) throw std::runtime_error("Preview mesh requires --preview-map");
+
     const auto start=std::chrono::steady_clock::now();
     const auto folder = fs::path(desc.mesh_path).parent_path();
     const auto signs = folder / "signs.fzsg";
-    if (!mesh.baked && fs::is_regular_file(signs)) bundle->signs = load_sign_pack(signs.string());
-    bundle->props = load_prop_pack((folder / "props.fzpr").string());
+    if (!desc.preview && !mesh.baked && fs::is_regular_file(signs)) bundle->signs = load_sign_pack(signs.string());
+    if (!desc.preview) bundle->props = load_prop_pack((folder / "props.fzpr").string());
     bundle->extras_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     if (mesh.baked) {
         // Explicit comparison worlds in JSON have no binary checksum.
         if ((world.binary() && pair.world!=world.crc32()) ||
             pair.props!=bundle->props.crc32 ||
-            !matches_source(folder/"scene.fzmesh","FZMS",4,136,mesh.crc32) ||
-            !matches_source(signs,"FZSG",1,8,pair.signs))
+            (check_loose_sources &&
+             (!matches_source(folder/"scene.fzmesh","FZMS",4,136,mesh.crc32) ||
+              !matches_source(signs,"FZSG",1,8,pair.signs))))
             throw std::runtime_error("Map package mismatch: stale baked scene "+desc.id);
     } else {
         const auto grid=std::chrono::steady_clock::now();
@@ -145,6 +179,7 @@ void MapAsyncLoader::cancel() {
     }
     ++generation_;
     ready_.reset();
+    if(state_==AsyncLoadState::Failed) state_=AsyncLoadState::Idle;
     if (state_ == AsyncLoadState::Loading || state_ == AsyncLoadState::Ready) {
         state_ = AsyncLoadState::Cancelled;
     }

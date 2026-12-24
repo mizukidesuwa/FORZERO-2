@@ -1,4 +1,5 @@
 #include "race/venues.hpp"
+#include "race/phone.hpp"
 #include "race/arcade.hpp"
 #include "world/city_map.hpp"
 
@@ -137,13 +138,69 @@ void story() {
     restored.load(parse_json(R"([{},null,{"venueId":"none","itemId":"none","price":-5}])"));
     check(restored.purchases.empty(), "invalid receipt");
 }
+
+void phone_integration() {
+    Phone phone;
+    VenueSession session;
+
+    // Free-ride purchase stays in free tab and never dirties story.
+    check(session.enter("whut", {-478, 0, 186}, 0), "free library enter");
+    auto free_res = session.choose("library-coffee", phone, 860);
+    check(free_res.action == VenueAction::Stay && free_res.purchased && !free_res.story_dirty &&
+          !free_res.open_dialogue && session.count("whut", phone) == 1 && phone.spending_total() == 0,
+          "free ride venue purchase");
+    auto free_leave = session.leave(phone);
+    check(free_leave.action == VenueAction::Close && !free_leave.story_dirty && !free_leave.open_dialogue,
+          "free ride venue leave");
+
+    // Start story mode and verify integrated clock + ledger + action routing.
+    phone.open(true);
+    phone.page("whut", 0, 0);
+    check(phone.select("start") == "start" && phone.active(), "start story");
+    const double start_min = phone.exact_minute();
+    check(session.count("whut", phone) == 0, "story tab isolated from free tab");
+    check(session.enter("whut", {-478, 0, 186}, 0), "story library enter");
+    check(!session.page(phone).rows.empty(), "story library page");
+    auto coffee = session.choose("library-coffee", phone);
+    check(coffee.action == VenueAction::Stay && coffee.purchased && coffee.story_dirty &&
+          !coffee.open_dialogue && phone.exact_minute() > start_min &&
+          phone.spending_total() == 12 && session.count("whut", phone) == 1,
+          "story library purchase");
+    auto study = session.choose("study", phone);
+    check(study.action == VenueAction::Library && !study.purchased && study.story_dirty &&
+          study.open_dialogue && phone.dialogue() && phone.page("whut", 0, 0).title == "南湖图书馆",
+          "story library study routing");
+
+    // Arcade leave & tick finish through Phone.
+    session.play_arcade(false);
+    auto cancelled = session.leave(phone);
+    check(cancelled.action == VenueAction::Close && cancelled.story_dirty && !cancelled.purchased &&
+          phone.spending_total() == 12, "story arcade cancel");
+    session.play_arcade(false);
+    VenueOutcome tick_res;
+    for (int i = 0; i < 420; ++i) {
+        tick_res = session.tick(.051, phone);
+        if (tick_res.action != VenueAction::Stay) break;
+    }
+    check(tick_res.action == VenueAction::ArcadeFinished && tick_res.purchased && tick_res.story_dirty &&
+          tick_res.open_dialogue && phone.spending_total() == 16 && session.count("whut", phone) == 2,
+          "story arcade tick finish");
+
+    // Dorm sleep routes directly into recap dialogue and advances to 23:00.
+    check(session.enter("whut", {-853, 0, 70}, 0), "story dorm enter");
+    auto sleep = session.choose("sleep", phone);
+    check(sleep.action == VenueAction::Sleep && sleep.story_dirty && sleep.open_dialogue &&
+          phone.minute() == 1380 && phone.page("whut", 0, 0).title == "今日小结",
+          "story dorm sleep routing");
+}
 } // namespace
 
 int main() try {
     performance();
     catalog();
     story();
-    std::cout << "50 venue entrances, 92 items, map tabs, story clock, diary reload and arcade checked\n";
+    phone_integration();
+    std::cout << "50 venue entrances, 92 items, map tabs, story clock, diary reload, arcade and phone integration checked\n";
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
