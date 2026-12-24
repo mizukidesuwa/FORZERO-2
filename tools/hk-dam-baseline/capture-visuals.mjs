@@ -39,6 +39,8 @@ function instrumentPage(campus, preludeEpoch) {
   const raf = requestAnimationFrame.bind(window);
   const lab = window.baselineVisuals = {
     active: false,
+    realNow: clock,
+    callbackStart: 0,
     frame: null,
     readyAt: null,
     arrivedAt: null,
@@ -140,6 +142,7 @@ function instrumentPage(campus, preludeEpoch) {
     lab.observed = null;
     lab.scene = null;
     lab.lastTimestamp = lab.origin + lab.sequence * (1000 / 60);
+    lab.callbackStart = clock();
     callback(lab.lastTimestamp);
     const frameDone = lab.frame;
     lab.frame = null;
@@ -149,7 +152,7 @@ function instrumentPage(campus, preludeEpoch) {
   });
 }
 
-async function openVisualPage(rpc, campus) {
+export async function openVisualPage(rpc, campus) {
   const { browserContextId } = await rpc('Target.createBrowserContext', { disposeOnDetach: true });
   const { targetId } = await rpc('Target.createTarget', { url: 'about:blank', browserContextId });
   const { sessionId } = await rpc('Target.attachToTarget', { targetId, flatten: true });
@@ -185,17 +188,24 @@ async function openVisualPage(rpc, campus) {
   return { browserContextId, call, evaluate, wait };
 }
 
-async function setupRidePage(page, weather) {
+export async function setupRidePage(page, weather, quality = "standard", campus = "tai-tam-tuk") {
   const { call, evaluate, wait } = page;
   await call('Page.navigate', {
     url: pathToFileURL(join(DESKTOP_DIR, 'index.html')).href + `?baseline=${weather}`,
   });
+  await wait('globalThis.baselineVisuals?.readyAt > 0');
+  if (await evaluate('__FORZERO__.activeCampus') !== campus) {
+    await evaluate('(()=>{const {ui}=__FORZERO__; ui.exitActivity.click(); ui.travel.click(); if (!ui.travelDialog.open) ui.travel.click();})()');
+    const selector = JSON.stringify('[data-destination="' + campus + '"]:not(:disabled)');
+    await wait('__FORZERO__.ui.travelChoices.querySelector(' + selector + ') !== null');
+    await evaluate('__FORZERO__.ui.travelChoices.querySelector(' + selector + ').click()');
+  }
   await wait('globalThis.baselineVisuals?.arrivedAt > 0');
 
   const meta = await evaluate(`(() => {
     const f = __FORZERO__;
     Object.assign(f.preferences, {
-      graphicsQuality: 'standard',
+      graphicsQuality: ${JSON.stringify(quality)},
       resolution: 'sharp',
       aa: 'fxaa',
       weather: ${JSON.stringify(weather)},
@@ -208,8 +218,10 @@ async function setupRidePage(page, weather) {
       sound: false,
     });
     const picker = f.ui.coursePicker;
-    picker.value = 'tai-tam-endurance';
-    picker.dispatchEvent(new Event('change'));
+    if (f.activeCampus === 'tai-tam-tuk') {
+      picker.value = 'tai-tam-endurance';
+      picker.dispatchEvent(new Event('change'));
+    }
     f.setActiveWeather(${JSON.stringify(weather)});
     f.race.abandon();
     const gl = f.canvas.getContext('webgl2');
@@ -224,9 +236,11 @@ async function setupRidePage(page, weather) {
     };
   })()`);
 
-  assert.equal(meta.campus, 'tai-tam-tuk');
-  assert.equal(meta.courseId, 'tai-tam-endurance');
-  assert.equal(meta.mapRevision, '5');
+  assert.equal(meta.campus, campus);
+  if (campus === 'tai-tam-tuk') {
+    assert.equal(meta.courseId, 'tai-tam-endurance');
+    assert.equal(meta.mapRevision, '5');
+  }
   assert.equal(meta.vehicle, 'bike');
   assert.ok(meta.canvas[0] > 0 && meta.canvas[1] > 0);
   return meta;
@@ -626,7 +640,7 @@ async function main() {
   }
 }
 
-main().catch(err => {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main().catch(err => {
   console.error(err);
   process.exit(1);
 });

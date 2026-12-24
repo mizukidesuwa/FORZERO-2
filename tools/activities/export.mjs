@@ -3,17 +3,17 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import '../../../FORZERO-6/src/world/bundled-maps.js';
-import { ROAD_Y } from '../../../FORZERO-6/src/core/math.js';
-import { campusGeometry } from '../../../FORZERO-6/src/data/campus-survey.js';
-import { mapDefinitions } from '../../../FORZERO-6/src/data/maps.js';
-import { courseFrame, travelTable } from '../../../FORZERO-6/src/world/geometry.js';
-import { getCampusProvider } from '../../../FORZERO-6/src/world/registry.js';
-import { campusLayout } from '../../../FORZERO-6/src/world/maps/campuses/layout.js';
-import { mountainUp, mountainDown, parkPath } from '../../../FORZERO-6/src/world/maps/shunde.js';
-import { makeLayout as london } from '../../../FORZERO-6/src/world/maps/bloomsbury-layout.js';
-import { makeLayout as yuehai } from '../../../FORZERO-6/src/world/maps/yuehai-layout.js';
-import { coursesByCampus } from '../../../FORZERO-6/src/world/scene-builder.js';
+import '../map-kit/src/world/bundled-maps.js';
+import { ROAD_Y } from '../map-kit/src/core/math.js';
+import { campusGeometry } from '../map-kit/src/data/campus-survey.js';
+import { mapDefinitions } from '../map-kit/src/data/maps.js';
+import { courseFrame, travelTable } from '../map-kit/src/world/geometry.js';
+import { getCampusProvider } from '../map-kit/src/world/registry.js';
+import { campusLayout } from '../map-kit/src/world/maps/campuses/layout.js';
+import { mountainUp, mountainDown, parkPath } from '../map-kit/src/world/maps/shunde.js';
+import { makeLayout as london } from '../map-kit/src/world/maps/bloomsbury-layout.js';
+import { makeLayout as yuehai } from '../map-kit/src/world/maps/yuehai-layout.js';
+import { coursesByCampus } from '../map-kit/src/world/scene-builder.js';
 
 const root = resolve(import.meta.dirname, '../../assets/maps');
 const check = process.argv[2] === '--check';

@@ -116,7 +116,15 @@ struct PlaybackCheck : RideUiCheck {
             key(SDL_SCANCODE_ESCAPE);
             shot("09-pause");
             break;
-        case 25: click(nav,A::Playback,true,w,h); break;
+        case 25: if(nav.section==SettingsPage::Root){click(nav,A::RideTools,true,w,h);return;}
+            click(nav,A::Playback,true,w,h);step=40;return;
+        case 40: if(!pick("share:timed"))return;break;
+        case 41: if(!pick("import"))return;break;
+        case 42: if(!pick("friend:0"))return;break;
+        case 43:
+            check(player.active() && player.comparing() && player.ghost() && trial.last_finish_ms()==finish);
+            tap(P::Exit);break;
+        case 44: check(!player.active());key(SDL_SCANCODE_F2);step=26;return;
         case 26: {
             check(j.screen==Journey::PlaybackMenu);
             SDL_Event e{}; e.type=SDL_EVENT_DROP_FILE;

@@ -1,0 +1,128 @@
+{
+  "format": "forzero-map",
+  "schemaVersion": 1,
+  "assetVersion": 1,
+  "id": "alderwick-riverworks",
+  "mapRevision": "1",
+  "name": "Alderwick Riverworks",
+  "station": "Sluice Halt",
+  "bounds": {
+    "minX": -65,
+    "maxX": 160,
+    "minZ": -48,
+    "maxZ": 58
+  },
+  "terrain": {
+    "columns": 3,
+    "rows": 3,
+    "heights": [
+      0.10, 0.45, 1.10,
+      0.15, 0.55, 1.35,
+      0.35, 0.70, 1.50
+    ],
+    "color": "#748778"
+  },
+  "spawn": {
+    "point": [-49, -16],
+    "heading": 0
+  },
+  "resetPoints": [
+    {
+      "point": [-45, -16],
+      "heading": 0
+    },
+    {
+      "point": [143, 33.5],
+      "heading": -2.677945044588987
+    },
+    {
+      "point": [24, 7],
+      "heading": 1.5707963267948966
+    }
+  ],
+  "roads": [
+    {
+      "id": "sluice-road",
+      "halfWidth": 4.8,
+      "surface": "paved",
+      "points": [
+        [-56, -16],
+        [12, -16],
+        [44, -16]
+      ]
+    },
+    {
+      "id": "tailrace-road",
+      "halfWidth": 5,
+      "surface": "paved",
+      "points": [
+        [44, -16],
+        [84, 4],
+        [152, 38]
+      ]
+    },
+    {
+      "id": "winch-track",
+      "halfWidth": 3.5,
+      "surface": "gravel",
+      "points": [
+        [12, -16],
+        [21, -9],
+        [24, 0],
+        [24, 43]
+      ]
+    }
+  ],
+  "courses": [
+    {
+      "id": "tailrace-sprint",
+      "name": "Tailrace Sprint",
+      "description": "Follow the works road from the sluice apron to the stilling basin.",
+      "sections": [
+        {
+          "road": "sluice-road",
+          "start": 0.2,
+          "end": 1
+        },
+        {
+          "road": "tailrace-road",
+          "start": 0,
+          "end": 0.75
+        }
+      ],
+      "gates": [
+        {
+          "at": 0,
+          "name": "Sluice Apron",
+          "halfWidth": 3.8
+        },
+        {
+          "at": 0.22,
+          "name": "Staff Gauge",
+          "halfWidth": 2
+        },
+        {
+          "at": 0.7,
+          "name": "Tailrace Bend",
+          "halfWidth": 3.25
+        },
+        {
+          "at": 1,
+          "name": "Stilling Basin",
+          "halfWidth": 3.8
+        }
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "id": "barrier",
+      "x": 24,
+      "z": 25,
+      "width": 8.5,
+      "yaw": 0,
+      "kind": "works",
+      "collides": true
+    }
+  ]
+}

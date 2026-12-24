@@ -1,4 +1,5 @@
 #include "world/city_map.hpp"
+#include "world/map_library.hpp"
 #include "world/roadside.hpp"
 #include <array>
 
@@ -32,6 +33,7 @@ std::span<const CityLabel> city_labels(const MapWorldQuery& world) {
         }
         return maps;
     }();
+    if(auto map=installed_map(world.campus(),world.map_revision())) return map->labels;
     if (auto set = dataset(world)) return all[set - label_sets];
     return {};
 }

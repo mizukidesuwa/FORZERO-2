@@ -92,6 +92,18 @@ struct IndependentBrakes {
     AxleBrake rear;
 };
 
+// Baked once on install. The simulation never looks up assembly components.
+struct TrailDrive {
+    static constexpr double idle_rpm=1300., redline_rpm=9500.;
+    std::array<double,5> reduction{1,1,1,1,1};
+    int manual_start=0;
+    double low_torque=1, high_torque=1;
+    bool custom_ratios=false;
+    enum Spring { Paired, Stock, Soft, Stiff } rear_spring=Paired;
+    struct Response { double frequency=1, damping=1; };
+    std::array<Response,2> suspension{};
+};
+
 struct BikeTuning : TyreGrip {
     std::string tyres;
     std::string gears;
@@ -137,6 +149,7 @@ struct BikeTuning : TyreGrip {
     double front_brake_share = 0.0;
     double drive_ratio = 0.0;
     std::optional<IndependentBrakes> independent_brakes;
+    TrailDrive trail{};
     bool drive_enabled = true;
     bool sprint_enabled = true;
 
@@ -300,6 +313,11 @@ struct AxleRules {
     double tucked_drop = 0.0;
     double stiff_rate = 0.0;
     double soft_rate = 0.0;
+    double spring_rate(const std::string& spring,TrailDrive::Spring override_rate=TrailDrive::Paired) const {
+        if(override_rate!=TrailDrive::Paired)
+            return override_rate==TrailDrive::Soft?soft_rate:override_rate==TrailDrive::Stiff?stiff_rate:1.;
+        return spring=="soft"?soft_rate:spring=="stiff"?stiff_rate:1.;
+    }
     double braking_stiffness = 0.0;
     double brake_slide_loss = 0.0;
     double lock_threshold = 0.0;
@@ -320,6 +338,9 @@ struct TractionRules {
     double gravity_lift = 0.0;
     double engine_brake = 0.0;
     std::array<double, 5> gears = {0.0, 6.0, 10.5, 15.0, 19.0};
+    double stock_redline_speed(int gear) const {
+        return gear+1<int(gears.size())?gears[gear+1]:23.;
+    }
     double shift_time = 0.115;
     double downshift_gap = 1.4;
     double wind_push = 0.0;
@@ -467,11 +488,16 @@ struct BicycleSprintParams {
     double stand_force = 0.0;
 };
 
+struct WindSample {
+    double x=0, z=0; // metres per second, positive x points east
+};
+
 struct WeatherParams {
     double wetness = 0.0;
     double grip_scale = 1.0;
     double brake_scale = 1.0;
     bool rain = false;
+    WindSample wind{};
 };
 
 struct FlyoverClearance {
@@ -517,6 +543,7 @@ struct SimParams {
 
     // Static constants from FORZERO-6/src/data/vehicles.js & traffic.js
     double tyre_radius = 0.347;
+    double trail_tyre_radius = 0.317; // assets/vehicles/trail.fzmesh
     double wheel_teeth_ratio = kWheelTeethRatio;
     FlyoverClearance flyover_clearance;
     double powered_default_grass_rolling = 2.15;

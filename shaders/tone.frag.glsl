@@ -9,8 +9,8 @@ layout(set = 2, binding = 2) uniform sampler2D uBloom;
 layout(set = 2, binding = 3) uniform sampler2D uDepth;
 
 layout(set = 3, binding = 0) uniform ToneUBO {
-    vec4 uParams;   // x = exposure, y = bloomStrength, z = clipNear (0 disables focusFar), w = clipFar
-    vec4 uAoParams; // x = aoStrength, yzw = unused
+    vec4 uParams;   // x = exposure, y = bloomStrength, z = clipNear, w = clipFar
+    vec4 uAoParams; // x = aoStrength, y = far focus weight
 };
 
 // Exact FORZERO-6 AgX tone mapping, restrained Dual Kawase Bloom, & far focus (post-process.js)
@@ -39,12 +39,14 @@ float linearize(float d) {
 }
 
 vec3 focusFar(vec2 uv, vec3 center) {
-    if (uParams.z <= 0.0) return center;
+    if (uAoParams.y <= .001) return center;
     ivec2 sz = textureSize(uSource, 0);
     ivec2 dsz = textureSize(uDepth, 0);
     ivec2 dpx = clamp(ivec2(uv * vec2(dsz)), ivec2(0), dsz - ivec2(1));
-    float z = linearize(texelFetch(uDepth, dpx, 0).r);
-    float amount = smoothstep(38.0, 148.0, z);
+    float depth = texelFetch(uDepth, dpx, 0).r;
+    if (depth >= 1.0) return center; // Sky has no optical depth.
+    float z = linearize(depth);
+    float amount = uAoParams.y * smoothstep(38.0, 148.0, z);
     if (amount < 0.01) return center;
     vec2 scale = vec2(1.0 / float(max(sz.x, 1)), 1.0 / float(max(sz.y, 1)));
     vec2 radius = scale * (1.45 * amount / 900.0) / scale.y;
@@ -65,7 +67,7 @@ vec3 focusFar(vec2 uv, vec3 center) {
 void main() {
     vec3 hdr = textureLod(uSource, vUv, 0.0).rgb;
     hdr = focusFar(vUv, hdr);
-    float ao = texture(uAo, vUv).r;
+    float ao = uAoParams.x > 0.0 ? textureLod(uAo, vUv, 0.0).r : 1.0;
     float lumaHdr = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
     float aoMix = mix(1.0, ao, uAoParams.x * (1.0 - 0.35 * clamp(lumaHdr, 0.0, 1.0)));
     hdr = hdr * aoMix + texture(uBloom, vUv).rgb * uParams.y;

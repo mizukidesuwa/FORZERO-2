@@ -1,32 +1,28 @@
 #include "render/ride_font.hpp"
+#include "core/read_only_file.hpp"
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "../../third_party/stb/stb_truetype.h"
 #include <array>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <stdexcept>
 #include <unordered_map>
 
 namespace forzero {
 namespace {
 struct Typeface {
-    std::vector<unsigned char> bytes;
+    ReadOnlyFile bytes;
     stbtt_fontinfo font{};
-    void open(std::initializer_list<std::filesystem::path> locations) {
+    void open(std::initializer_list<std::filesystem::path> locations, const Typeface* fallback=nullptr) {
         for (const auto& path : locations) {
-            std::ifstream f(path, std::ios::binary | std::ios::ate);
-            if (!f)
-                continue;
-            bytes.resize(static_cast<size_t>(f.tellg()));
-            f.seekg(0);
-            if (bytes.size() < 12 || !f.read(reinterpret_cast<char*>(bytes.data()), bytes.size()))
-                continue;
+            if (!bytes.open(path) || bytes.size()<12) continue;
             int offset = stbtt_GetFontOffsetForIndex(bytes.data(), 0);
-            if (offset >= 0 && stbtt_InitFont(&font, bytes.data(), offset))
+            if (offset >= 0 && std::size_t(offset)<=bytes.size()-12 && stbtt_InitFont(&font, bytes.data(), offset))
                 return;
         }
-        throw std::runtime_error("Missing Chinese UI font. Install Microsoft YaHei or provide assets/fonts/ui.ttf");
+        // Share the face bytes when only the packaged font is available.
+        if (fallback) { font=fallback->font; return; }
+        throw std::runtime_error("Missing Chinese UI font in assets/fonts");
     }
 };
 
@@ -41,11 +37,11 @@ struct Atlas {
         const auto dir = std::filesystem::path(root ? root : "C:/Windows") / "Fonts";
         const auto cjk = "/system/fonts/NotoSansCJK-Regular.ttc";
         const auto linux_cjk = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
-        faces[0].open({dir / "msyh.ttc", cjk, linux_cjk, "assets/fonts/ui.ttf"});
+        faces[0].open({dir / "msyh.ttc", "assets/fonts/ui.ttf", "assets/fonts/NotoSansSC-Regular.otf", cjk, linux_cjk});
         faces[1].open(
-            {dir / "msyhbd.ttc", "/system/fonts/NotoSansCJK-Bold.ttc", cjk, linux_cjk, "assets/fonts/ui.ttf"});
+            {dir / "msyhbd.ttc"}, &faces[0]);
         faces[2].open({dir / "segoeuib.ttf", dir / "seguisb.ttf", "/system/fonts/Roboto-Bold.ttf", linux_cjk,
-                       "assets/fonts/ui.ttf"});
+                       "assets/fonts/ui.ttf"}, &faces[1]);
         sheet.mask.resize(FontSheet::side * FontSheet::side);
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 3; ++j)
@@ -59,6 +55,8 @@ struct Atlas {
     }
 
     HudGlyph get(char32_t cp, Face face) {
+        // Display shares the large numeric glyphs without the racing HUD slant.
+        if (face==Face::Display) face=Face::Sport;
         if (cp > 127 && face == Face::Sport)
             face = Face::Bold;
         const unsigned key = static_cast<unsigned>(face) * 0x110000u + cp;
@@ -71,7 +69,12 @@ struct Atlas {
         int advance, left, x0, y0, x1, y1;
         stbtt_GetGlyphHMetrics(&font, glyph, &advance, &left);
         stbtt_GetGlyphBitmapBox(&font, glyph, scale, scale, &x0, &y0, &x1, &y1);
-        const int w = x1 - x0, h = y1 - y0;
+        // Mobile builds ship one regular CJK face. Add weight once while
+        // caching a glyph if the platform did not supply the bold face.
+        // Keep the advance and the visual centre, including around digits.
+        const bool regular=font.data==faces[0].font.data;
+        const int grow=regular && face!=Face::Body && x1>x0 && y1>y0 ? (face==Face::Sport?3:1) : 0;
+        const int w = x1 - x0 + grow, h = y1 - y0 + grow;
         constexpr int side = FontSheet::side;
         if (x + w + 2 >= side) {
             x = 4;
@@ -80,9 +83,17 @@ struct Atlas {
         }
         if (y + h + 2 >= side)
             return glyphs.at(0xfffd);
-        stbtt_MakeGlyphBitmap(&font, sheet.mask.data() + y * side + x, w, h, side, scale, scale, glyph);
-        const HudGlyph result{x0 / size,
-                              y0 / size,
+        auto* data=sheet.mask.data() + y * side + x;
+        stbtt_MakeGlyphBitmap(&font, data, w-grow, h-grow, side, scale, scale, glyph);
+        for(int pass=0;pass<grow;++pass) {
+            for(int j=h-1;j>=0;--j) for(int i=w-1;i>=0;--i) {
+                auto* p=data+j*side+i;
+                if(i) *p=std::max(*p,p[-1]);
+                if(j) *p=std::max(*p,p[-side]);
+            }
+        }
+        const HudGlyph result{(x0-grow*.5f) / size,
+                              (y0-grow*.5f) / size,
                               w / size,
                               h / size,
                               advance * scale / size,
@@ -90,9 +101,9 @@ struct Atlas {
                               float(y) / side,
                               float(x + w) / side,
                               float(y + h) / side};
+        sheet.additions.push_back({std::uint16_t(x),std::uint16_t(y),std::uint16_t(w),std::uint16_t(h)});
         x += w + 3;
         row = std::max(row, h);
-        ++sheet.version;
         glyphs.emplace(key, result);
         return result;
     }
@@ -105,6 +116,20 @@ Atlas& atlas() {
 } // namespace
 
 const FontSheet& ride_font_sheet() { return atlas().sheet; }
+std::vector<FontSheet::Rect> FontSheet::changes_since(unsigned uploaded) const {
+    std::vector<Rect> rows;
+    for(unsigned i=uploaded;i<version();++i) {
+        const auto r=additions[i];
+        if (!r.w || !r.h) continue;
+        if (rows.empty() || rows.back().y!=r.y) rows.push_back(r);
+        else {
+            auto& row=rows.back();
+            row.w=std::uint16_t(r.x+r.w-row.x);
+            row.h=std::max(row.h,r.h);
+        }
+    }
+    return rows;
+}
 HudGlyph ride_glyph(char32_t cp, Face face) { return atlas().get(cp, face); }
 
 char32_t next_character(std::string_view& s) {

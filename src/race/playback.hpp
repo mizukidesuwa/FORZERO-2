@@ -5,6 +5,7 @@
 #include "race/rivals.hpp"
 #include "race/skin.hpp"
 #include "sim/bike_style.hpp"
+#include "sim/ride_sky.hpp"
 
 #include <array>
 #include <deque>
@@ -23,6 +24,7 @@ struct PlaybackFrame {
     double front, rear, brake_pitch, yaw, slide;
     bool disconnected = false;
     double foot=0;
+    std::optional<SkySample> sky{};
 };
 
 struct PlaybackTrack {
@@ -50,21 +52,31 @@ struct PlaybackRecord {
     DrivingTuning tuning{};
     VehicleId vehicle = VehicleId::Bike;
     WeatherKind weather{};
+    std::optional<SkySample> sky;
     std::shared_ptr<const TrafficSystem> traffic;
     PlaybackTrack main, reference;
     std::vector<PlaybackPeer> peers;
     double duration() const { return std::max(main.duration(),reference.duration()); }
 };
 
+struct PlaybackFile {
+    std::string campus,kind;
+    PlaybackRecord record;
+};
+// Decode personal, shared and backup copies with the same bounded reader.
+PlaybackFile read_playback(const std::filesystem::path& path);
+
 class Playback {
 public:
     void bind(const std::string& root, const MapWorldQuery& world);
     void import_file(const std::filesystem::path& path,MapWorldQuery& world);
+    std::filesystem::path share_path(const std::string& kind) const;
     void record(double dt, const Rider& rider, double scene_sec, double traffic_sec,
                 const TimeTrialSession& trial, const ActivitySession& event, MapWorldQuery& world,
                 const std::string& paint="classic", WeatherKind weather={}, double brake_pitch=0,
                 const TrafficSystem* traffic=nullptr,SkinPtr skin={},const RivalPose* peer=nullptr,
-                BikeStyle look={},const BikeParts& parts={},std::span<const RivalPose> peers={},bool chasing=false,const DrivingTuning& tuning={});
+                BikeStyle look={},const BikeParts& parts={},std::span<const RivalPose> peers={},bool chasing=false,const DrivingTuning& tuning={},
+                std::optional<SkySample> sky={});
     void finish_chase(int round,int hunter,int me,const std::array<int,4>& results,const std::string& caption={});
     void clear_clip();
     JourneyPage menu() const;
@@ -86,6 +98,7 @@ public:
     double traffic_time() const { return traffic_; }
     double brake_pitch() const { return brake_pitch_; }
     const std::string& paint_id() const { return selected_peer()?selected_peer()->paint:current_->paint; }
+    const SkySample* sky() const { return shown_sky_ ? &*shown_sky_ : nullptr; }
     WeatherKind weather() const { return current_->weather; }
     const TrafficSystem* traffic() const { return current_->traffic.get(); }
     SkinPtr skin() const { return selected_peer()?selected_peer()->skin:current_->skin; }
@@ -106,6 +119,7 @@ private:
     enum class Kind { None, Timed, Delivery, Chase };
     std::string root_, campus_, revision_, warning_;
     std::deque<PlaybackFrame> ring_;
+    std::optional<SkySample> shown_sky_;
     double clip_clock_=0, due_=0;
     PlaybackRecord clip_, timed_, delivery_, attempt_;
     std::array<PlaybackRecord,5> chases_;

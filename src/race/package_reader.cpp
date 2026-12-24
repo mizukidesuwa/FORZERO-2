@@ -1,4 +1,5 @@
 #include "race/package_reader.hpp"
+#include "world/map_library.hpp"
 #include "race/career.hpp"
 #include "world/roadside.hpp"
 
@@ -82,8 +83,22 @@ void add_id(Ids& ids, const J& row, string_view key = "id") {
     require(valid_id(id) && ids.insert(id).second, "标识无效或重复 " + id);
 }
 
+} // namespace
+
+career::Facts story_facts(const JsonValue& row, std::string_view field) {
+    career::Facts facts;
+    if (const auto* obj = row.find(field)) {
+        for (const auto& [key, value] : obj->as_object()) {
+            require(valid_id(key) && value.is_string() && nonempty(value.str_val) &&
+                    facts.emplace(key, value.str_val).second, "状态键或值无效 " + key);
+        }
+    }
+    return facts;
+}
+
+namespace {
 class StoryValidator {
-    bool modern = false;
+    bool modern = false, archive_only=false;
     Ids apps, people, threads, schedule, mail, nodes;
     std::map<string, MapWorldQuery> worlds;
 
@@ -92,13 +107,23 @@ class StoryValidator {
         require(modern && apps.contains(app), "未声明应用 " + app);
     }
 
-    MapWorldQuery& map(const J& p, bool check_site) {
+    MapWorldQuery* map(const J& p, bool check_site) {
         auto id = field(p, "mapId"), rev = field(p, "mapRevision");
         // The native landmark catalog covers all eight bundled maps. Check
         // membership before ever constructing an asset path from a package.
         auto sites = roadside_landmarks(id, rev);
-        require(valid_id(id) && valid_id(rev, true) && !sites.empty(), "地图或修订不可用 " + id + " " + rev);
-        auto& world = worlds.try_emplace(id, "assets/maps/" + id + "/world.fzwq").first->second;
+        auto local=installed_map(id,rev);
+        require(valid_id(id) && valid_id(rev,true),"地图标识或修订无效");
+        if(!local && sites.empty()) {
+            // A removed optional map must not prevent backup of unrelated work.
+            // Opening or installing the story still requires the exact revision.
+            require(archive_only && !find_map_desc(build_map_catalog(),id) && id.size()<=48 &&
+                id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")==id.npos,
+                "请先安装地图 "+id+"@"+rev);
+            if(check_site) require(valid_id(field(p,"landmarkId")),"地标标识无效");
+            return nullptr;
+        }
+        auto& world = worlds.try_emplace(id+"@"+rev, local?local->desc.world_path:"assets/maps/" + id + "/world.fzwq").first->second;
         require(world.campus() == id && world.map_revision() == rev, "地图修订不匹配 " + id);
         if (check_site) {
             auto landmark = field(p, "landmarkId");
@@ -106,7 +131,7 @@ class StoryValidator {
                 return s.id == landmark;
             }), "地标不可用 " + landmark);
         }
-        return world;
+        return &world;
     }
 
     void place(const J& row) {
@@ -120,13 +145,32 @@ class StoryValidator {
         require(nodes.contains(id), "找不到本章节点 " + id);
     }
 
+    enum class Site { Other, Node, Notification, Reply, Choice, Branch };
+    void rules(const J& row, Site site) const {
+        Ids seen;
+        for (const auto& [key, value] : row.as_object()) {
+            if (key != "when" && key != "setFacts" && key != "afterSeconds" && key != "stay") continue;
+            require(modern && site != Site::Other && seen.insert(key).second, "字段位置、版本或数量无效 " + key);
+            if (key == "afterSeconds") {
+                const double delay = value.is_number() ? value.as_number() : -1;
+                require(site == Site::Notification && delay >= 0 && delay <= 86400 && std::floor(delay) == delay, "通知延时无效");
+            } else if (key == "stay") {
+                require(site == Site::Reply && value.is_bool() && value.bool_val != row.has("next"), "原地回复与后继冲突");
+            } else {
+                require((key != "when" || site != Site::Node) && value.is_object() &&
+                        !story_facts(row,key).empty(), "条件或状态无效 " + key);
+            }
+        }
+    }
+
     void options(const J& row, bool replies) const {
         Ids seen;
         for (const auto& opt : rows(row, "options", 12, true)) {
             add_id(seen, opt, "optionId");
             require(nonempty(field(opt, "text")) && (!replies || !opt.has("decline") || opt.at("decline").is_bool()),
                     "回复或选项无效");
-            next(opt);
+            rules(opt, replies ? Site::Reply : Site::Choice);
+            if (!opt.bool_or("stay",false)) next(opt);
         }
     }
 
@@ -147,6 +191,7 @@ class StoryValidator {
         if (node.has("notifications")) need("messages");
         for (const auto& message : rows(node, "notifications", 96)) {
             add_id(mail, message);
+            rules(message, Site::Notification);
             double expiry = message.number_or("expiresAfter", message.has("expiresAfter") ? 0 : 1);
             require(type != "end" && threads.contains(field(message, "conversation")) &&
                     nonempty(field(message, "text")) && mail.size() <= 96 &&
@@ -162,7 +207,7 @@ class StoryValidator {
         require((trial || site || action == "travel") && node.has("parameters"), "未登记的活动或缺少参数 " + action);
         if (action == "visit") need("map");
         const auto& p = node.at("parameters");
-        auto& world = map(p, site);
+        auto* world = map(p, site);
         if (modern)
             for (const auto& [key,value] : p.as_object())
                 require(key == "mapId" || key == "mapRevision" || (site && key == "landmarkId") ||
@@ -173,7 +218,9 @@ class StoryValidator {
         }
         if (trial) {
             auto code = field(p, "routeCode");
-            require(nonempty(code) && career_route_available(code, world.campus(), world.map_revision()), "路线不可用 " + code);
+            require(nonempty(code) && (world ? career_route_available(code,world->campus(),world->map_revision()) :
+                code.starts_with("R1."+field(p,"mapId")+".f.") &&
+                (code.ends_with(".forward.1") || code.ends_with(".reverse.1"))), "路线不可用 " + code);
         }
         if (node.has("next")) {
             require(!node.has("branches") && !node.has("fallback"), "固定后继与分支冲突");
@@ -181,6 +228,7 @@ class StoryValidator {
         }
         next(node, "fallback");
         for (const auto& branch : rows(node, "branches", 16, true)) {
+            rules(branch, Site::Branch);
             auto status = field(branch, "status"), fact = field(branch, "fact");
             require(status == "completed" || status == "failed" || status == "cancelled", "结果状态无效");
             bool limit = branch.has("atMost"), equals = branch.has("equals");
@@ -195,6 +243,7 @@ class StoryValidator {
 
     void check_node(const J& node, const Ids& later) {
         auto type = field(node, "type");
+        rules(node, Site::Node);
         presentation(node, type);
         if (type == "dialogue") {
             require(nonempty(field(node, "text")) && (!node.has("speaker") || nonempty(field(node, "speaker"))),
@@ -217,9 +266,11 @@ class StoryValidator {
     }
 
 public:
-    void validate(const J& story) {
+    void validate(const J& story,bool archive) {
+        archive_only=archive;
         const auto version = story.number_or("schemaVersion", 0);
         modern = version == 2;
+        rules(story, Site::Other);
         require((modern || version == 1) && valid_id(field(story, "id")) && valid_id(field(story, "version"), true) &&
                 ((!modern && !story.has("format")) || field(story, "format") == "forzero-story"), "剧情格式或版本无效");
         if (!modern)
@@ -248,6 +299,7 @@ public:
         Ids later, all;
         for (const auto& chapter : chapters) add_id(later, chapter);
         for (const auto& chapter : chapters) {
+            rules(chapter, Site::Other);
             auto chapter_id = field(chapter, "id");
             later.erase(chapter_id);
             nodes.clear();
@@ -269,7 +321,7 @@ public:
 };
 } // namespace
 
-JsonValue read_story(const std::filesystem::path& path) {
+static JsonValue parse_story(const std::filesystem::path& path,bool archive) {
     std::ifstream input(path, std::ios::binary);
     require(input.good(), "无法打开剧情文件");
     string bytes(max_bytes + 1, '\0');
@@ -290,7 +342,32 @@ JsonValue read_story(const std::filesystem::path& path) {
     } catch (const std::runtime_error&) {
         throw std::runtime_error("剧情文件的 JSON 格式无效");
     }
-    StoryValidator{}.validate(story);
+    StoryValidator{}.validate(story,archive);
     return story;
+}
+JsonValue read_story(const std::filesystem::path& path) {return parse_story(path,false);}
+void validate_archived_story(const std::filesystem::path& path) {parse_story(path,true);}
+void install_story(const std::filesystem::path& path,const std::filesystem::path& root) {
+    namespace fs=std::filesystem;
+    const auto story=read_story(path);
+    const auto& id=story.at("id").as_string();
+    const auto& rev=story.at("version").as_string();
+    const auto dir=root/"stories";
+    fs::create_directories(dir);
+    if(!fs::is_directory(fs::symlink_status(dir))) throw std::runtime_error("剧情目录不可用");
+    for(const auto& e:fs::directory_iterator(dir)) {
+        if(!fs::is_regular_file(e.symlink_status()) || e.path().extension()!=".json") continue;
+        JsonValue old;
+        try { old=read_story(e.path()); }
+        catch(const std::exception&) { continue; } // Unrelated invalid manual drops remain untouched.
+        if(old.at("id").as_string()!=id || old.at("version").as_string()!=rev) continue;
+        if(to_json_string(old)==to_json_string(story)) return;
+        throw std::runtime_error("已有同版本剧情，请更换版本号");
+    }
+    // Construct a single safe leaf from validated ids only.
+    auto leaf=id+"!"+rev;
+    for(char& c:leaf) if(c=='.') c='_';
+    const auto target=dir/(leaf+".json");
+    fs::copy_file(path,target,fs::copy_options::none);
 }
 } // namespace forzero

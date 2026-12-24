@@ -250,7 +250,7 @@ const CameraFrame& RideCamera::update(
     double aspect,
     double dt,
     CameraView view,
-    bool postcard) {
+    bool postcard, bool passenger) {
     const bool portrait = aspect < 1.0;
     const Vec3 f = {std::cos(rider.heading), 0.0, std::sin(rider.heading)};
     const Vec3 s = {-f.z, 0.0, f.x};
@@ -345,6 +345,9 @@ const CameraFrame& RideCamera::update(
     if (view == CameraView::Second) {
         eye = v_add(p, v_add(v_scale(f, 6.0), v_add(v_scale(s, 0.7), {0.0, 2.65, 0.0})));
         target = v_add(p, {0.0, 1.30, 0.0});
+    } else if (passenger) {
+        eye=v_add(p,v_add(v_scale(f,portrait?-15.:-12.),v_add(v_scale(s,portrait?1.3:3.2),{0,6.9,0})));
+        target=v_add(p,v_add(v_scale(f,4.),{0,1.35,0}));
     } else if (use_postcard) {
         side_comp(portrait ? 0.0 : -1.05, eye, target);
     } else {

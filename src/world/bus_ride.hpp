@@ -24,6 +24,9 @@ class BusRide {
         Vec3 position;
     };
 
+    // A dedicated route can use its own bus even with ambient traffic disabled.
+    std::optional<std::size_t> model;
+    double half_length=0;
     void reset(MapWorldQuery&);
     int nearby(Vec3) const;
     bool choosing() const { return origin_ >= 0 && !active(); }

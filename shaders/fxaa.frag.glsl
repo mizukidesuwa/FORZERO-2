@@ -2,44 +2,47 @@
 
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
-
-layout(set = 2, binding = 0) uniform sampler2D uTone; // rgb = tonemapped sRGB, a = perceptual luma
+layout(set = 2, binding = 0) uniform sampler2D uTone; // perceptual luma in alpha
 
 layout(set = 3, binding = 0) uniform FxaaUBO {
-    vec4 uParams; // x = invWidth, y = invHeight, z = fxaaEnabled, w = unused
+    vec4 uParams; // inverse world size, enabled, upscale amount
 };
 
-float luma(vec3 c) {
-    return dot(c, vec3(0.299, 0.587, 0.114));
-}
-
 void main() {
-    vec4 center = texture(uTone, vUv);
-    if (uParams.z < 0.5) {
-        outColor = vec4(center.rgb, 1.0);
+    vec4 center=texture(uTone,vUv);
+    if (uParams.z<.5 && uParams.w==0.) {
+        outColor=vec4(center.rgb,1.);
         return;
     }
 
-    vec2 texel = uParams.xy;
-    float m  = center.a;
-    float nw = texture(uTone, vUv + vec2(-1.0, -1.0) * texel).a;
-    float ne = texture(uTone, vUv + vec2( 1.0, -1.0) * texel).a;
-    float sw = texture(uTone, vUv + vec2(-1.0,  1.0) * texel).a;
-    float se = texture(uTone, vUv + vec2( 1.0,  1.0) * texel).a;
+    vec2 d=uParams.xy;
+    vec4 nw=texture(uTone,vUv-d);
+    vec4 ne=texture(uTone,vUv+vec2(d.x,-d.y));
+    vec4 sw=texture(uTone,vUv+vec2(-d.x,d.y));
+    vec4 se=texture(uTone,vUv+d);
+    float lo=min(center.a,min(min(nw.a,ne.a),min(sw.a,se.a)));
+    float hi=max(center.a,max(max(nw.a,ne.a),max(sw.a,se.a)));
+    float contrast=hi-lo;
+    vec4 mean=.25*(nw+ne+sw+se);
+    vec3 detail=center.rgb-mean.rgb;
+    vec3 value=center.rgb;
 
-    float lo = min(m, min(min(nw, ne), min(sw, se)));
-    float hi = max(m, max(max(nw, ne), max(sw, se)));
-    if (hi - lo < max(0.024, hi * 0.115)) {
-        outColor = vec4(center.rgb, 1.0);
-        return;
+    if (uParams.z>=.5 && contrast>max(.024,.115*hi)) {
+        // UV increases downwards. Sample along the tangent (-dy,dx) so a
+        // lane marking is not averaged with asphalt on either side.
+        vec2 tangent=vec2(nw.a+ne.a-sw.a-se.a,ne.a+se.a-nw.a-sw.a);
+        vec2 magnitude=abs(tangent);
+        float softness=max(.012,mean.a*.056);
+        vec2 span=tangent/(min(magnitude.x,magnitude.y)+softness);
+        vec2 offset=clamp(span,vec2(-5.),vec2(5.))*d*.27;
+        vec3 along=.5*(textureLod(uTone,vUv-offset,0.).rgb+textureLod(uTone,vUv+offset,0.).rgb);
+        // At thin spokes, isolated points or corners, opposite gradients
+        // cancel. Keep coverage local instead of extending an arbitrary line.
+        float edge=smoothstep(.05,.85,max(magnitude.x,magnitude.y)/contrast);
+        value=mix(center.rgb-detail*(.31*(1.-edge)),along,edge*(.69-.13*uParams.w));
     }
-
-    vec2 direction = vec2(nw + sw - ne - se, sw + se - nw - ne);
-    float softness = max(0.008, (nw + ne + sw + se) * 0.028);
-    direction = clamp(direction / (min(abs(direction.x), abs(direction.y)) + softness), vec2(-6.0), vec2(6.0)) * texel;
-
-    vec3 a = (texture(uTone, vUv - direction * 0.162).rgb + texture(uTone, vUv + direction * 0.162).rgb) * 0.5;
-    vec3 b = a * 0.5 + (texture(uTone, vUv - direction * 0.495).rgb + texture(uTone, vUv + direction * 0.495).rgb) * 0.25;
-    float ba = luma(b);
-    outColor = vec4(ba < lo || ba > hi ? a : b, 1.0);
+    // Only compensate for the bilinear enlargement of a reduced world.
+    // Limit overshoot and leave the full-resolution instrument layer alone.
+    value+=clamp(detail*(.10*uParams.w),vec3(-.027),vec3(.027));
+    outColor=vec4(value,1.);
 }

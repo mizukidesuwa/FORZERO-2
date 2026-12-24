@@ -12,6 +12,13 @@ inline const char *slot_name(bool bike, int i) {
 }
 
 inline std::string part_name(VehicleId v, int slot, const std::string &key) {
+    if (v==VehicleId::Trail) {
+        if (key=="stock" && slot==1) return "原厂五速";
+        if (key=="climb") return "攀爬短齿比";
+        if (key=="speed") return "高速长齿比";
+        if (key=="frontDisc") return "强力碟刹";
+        if (key=="usedFrame") return "二手轻量车架";
+    }
     if (key == "stock")
         return "原厂" + std::string(slot_name(v == VehicleId::Bike, slot));
     if (key == "rocket")
@@ -24,8 +31,8 @@ inline std::string part_name(VehicleId v, int slot, const std::string &key) {
         {"control", "渐进刹车"},     {"power", "强力刹车"},         {"usedFrame", "二手改装轻框"},
         {"agile", "轻量爬坡架"},     {"aero", "气动车架"},          {"burst", "爆发冲刺"},
         {"endurance", "耐力巡航"},   {"capacitor", "无限电容"},     {"mud", "泥地钉胎"},
-        {"road", "公路半热熔"},      {"climb", "攀爬大牙盘"},       {"speed", "高速小牙盘"},
-        {"stiff", "竞技硬避震"},     {"soft", "长行程越野避震"},    {"frontDisc", "前轮强刹"},
+        {"road", "公路半热熔"},
+        {"stiff", "竞技硬避震"},     {"soft", "长行程越野避震"},
         {"linked", "联动制动"},      {"quickEngage", "快响应增压"}, {"longDrive", "长效高转"}};
     for (const auto &[id, name] : labels)
         if (key == id)

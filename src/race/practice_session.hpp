@@ -4,9 +4,11 @@
 #include "race/time_trial.hpp"
 #include "sim/input.hpp"
 #include "sim/params.hpp"
+#include "sim/ride_sky.hpp"
 #include "sim/rider.hpp"
 #include "world/map_world_query.hpp"
 
+#include <cstdint>
 #include <deque>
 #include <optional>
 #include <string>
@@ -21,11 +23,28 @@ enum class PracticePhase {
     SectionFinished,
 };
 
+// Compare fitted hardware directly. A cog shift is sampled in RecordedTick,
+// while changing a motorcycle's starting gear or suspension begins a new run.
+class PracticeSetup {
+public:
+    const std::string& key(const std::string& map,VehicleId vehicle,SkyMode sky,RideMode mode,
+                           const BikeParts& parts,const DrivingTuning& tuning);
+private:
+    VehicleId vehicle_=VehicleId::Bike;
+    SkyMode sky_=SkyMode::Clear;
+    RideMode mode_=RideMode::Standard;
+    BikeParts parts_;
+    DrivingTuning tuning_;
+    std::string map_,key_;
+    std::uint64_t revision_=0;
+};
+
 struct RecordedTick {
     int sim_tick = 0;
     double clock_sec = 0.0;
     double now_ms = 0.0;
     DriveInput input;
+    std::optional<SkySample> sky;
     Vec3 pos;
     double heading = 0.0;
     double speed = 0.0;
@@ -37,7 +56,14 @@ struct RecordedTick {
     double force = 0.0;
     double high_force = 0.0;
 
-    void restore_gear(BikeTuning& bike) const {
+    int gear = 0;
+    double shift = 0;
+    void restore_gear(Rider& rider) const {
+        auto& bike=rider.bike;
+        if(bike.trail.manual_start) {
+            rider.gear=gear;
+            rider.shift=shift;
+        }
         bike.drive_ratio = drive_ratio;
         bike.force = force;
         bike.high_force = high_force;
@@ -56,6 +82,7 @@ struct RiderSnapshot {
 struct PracticeSectionStats {
     double section_ms = 0.0;
     double orig_section_ms = 0.0;
+    double orig_min_kmh=0, orig_exit_kmh=0;
     std::optional<double> best_ms;
     double entry_speed_kmh = 0.0;
     double min_apex_kmh = 0.0;
@@ -91,6 +118,14 @@ public:
         return std::abs(end.travel-start.travel)>1.;
     }
     std::size_t history_ticks() const { return ticks_.size(); }
+    // Selection uses immutable recorded indices. Scrubbing never advances simulation.
+    size_t source_size() const { return is_section_drill_?anchored_ticks_.size():ticks_.size(); }
+    const RecordedTick& source(size_t i) const { return is_section_drill_?anchored_ticks_.at(i):ticks_.at(i); }
+    size_t section_start() const { return takeover_idx_; }
+    size_t section_end() const { return exit_idx_; }
+    static constexpr size_t min_section_ticks=120;
+    static constexpr size_t approach_ticks=96;
+    bool select_section(size_t first,size_t last,Rider&,MapWorldQuery&,const WeatherParams&,RideMode,const SimParams&);
     int takeover_sim_tick() const;
     const RecordedTick* recorded_tick_at_cursor() const;
     const RecordedTick* recorded_tick_by_sim_tick(int sim_tick) const;
@@ -105,7 +140,7 @@ public:
         double now_ms,
         const Rider& rider_before_step,
         const DriveInput& input,
-        const std::string& context_key);
+        const std::string& context_key, std::optional<SkySample> sky = {});
 
     bool start_quick_rewind(
         double rewind_sec,

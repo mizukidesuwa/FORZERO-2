@@ -35,7 +35,7 @@ inline std::optional<PlaybackCommand> playback_key(SDL_Scancode key,int pad) {
     if (pad==SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) return P::Map;
     if (pad==SDL_GAMEPAD_BUTTON_SOUTH) return P::Toggle;
     switch(key) {
-    case SDL_SCANCODE_ESCAPE: return P::Exit;
+    case SDL_SCANCODE_F2: case SDL_SCANCODE_ESCAPE: return P::Exit;
     case SDL_SCANCODE_RETURN: case SDL_SCANCODE_SPACE: return P::Toggle;
     case SDL_SCANCODE_LEFT: return P::Previous;
     case SDL_SCANCODE_RIGHT: return P::Next;

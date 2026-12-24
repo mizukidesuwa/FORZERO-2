@@ -1,9 +1,16 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "../src/render/map_vertex.h"
 
 layout(location = 0) in vec3 aPos;
+#ifdef MAP_TABLE
+layout(location = 1) in uint aEntry;
+layout(set = 0, binding = 1, std430) readonly buffer MapAttributes { vec2 attributes[]; };
+#else
 layout(location = 1) in vec3 aNorm;
 layout(location = 2) in vec3 aCol;
 layout(location = 3) in vec2 aUv;
+#endif
 #ifdef PROP_INSTANCES
 layout(location = 4) in vec4 aPropPos;  // xyz = world pos, w = scale
 layout(location = 5) in vec4 aPropMeta; // x = yaw, y = phase, z = tint, w = kind
@@ -20,7 +27,8 @@ layout(set = 1, binding = 0) uniform VertUBO {
     mat4 uNearLightVp;
     vec4 uVertParams; // x = timeSec, y = isFoliage (1 or 0), z = propFadeStart, w = propFadeEnd
     vec4 uGrid;       // xyz = radiance grid origin, w = enabled (1 or 0)
-    vec4 uEye;        // xyz = eye pos, w = unused
+    vec4 uEye;
+    vec4 uWind;        // xyz = eye pos, w = unused
 };
 
 layout(location = 0) out vec3 vWorld;
@@ -52,20 +60,30 @@ vec4 volumeLight(vec3 p) {
 }
 
 void main() {
+#ifdef MAP_TABLE
+    uint offset = (aEntry / FZ_MAP_UVS)*3u;
+    vec2 middle = attributes[offset+1u];
+    vec3 aNorm = vec3(attributes[offset],middle.x);
+    vec3 aCol = vec3(middle.y,attributes[offset+2u]);
+    vec2 aUv = attributes[aEntry % FZ_MAP_UVS];
+#endif
 #ifdef PROP_INSTANCES
     float c = cos(aPropMeta.x);
     float s = sin(aPropMeta.x);
     vec3 localPos = aPos * aPropPos.w;
     float kind = aPropMeta.w;
+    vec2 bend = vec2(0.0);
     if (kind == 1.0) {
         float gust = sin(uVertParams.x * 2.1 + aPropMeta.y + aPropPos.x * 0.31)
                    + 0.4 * cos(uVertParams.x * 3.6 + aPropMeta.y * 1.7);
         float hWeight = clamp(aPos.y * 1.4, 0.0, 1.0);
+        bend = uWind.xy * (0.008 + gust * 0.003) * hWeight * aPropPos.w;
         localPos.x += gust * 0.030 * hWeight * aPropPos.w;
         localPos.z += gust * 0.018 * hWeight * aPropPos.w;
     }
     vec3 rotatedPos = vec3(localPos.x * c - localPos.z * s, localPos.y, localPos.x * s + localPos.z * c);
     vec4 world = vec4(aPropPos.xyz + rotatedPos, 1.0);
+    world.xz += bend;
     vec3 worldNorm = normalize(vec3(aNorm.x * c - aNorm.z * s, aNorm.y, aNorm.x * s + aNorm.z * c));
     float dProp = length(aPropPos.xz - uEye.xz);
     float coverage = 1.0;
@@ -83,6 +101,7 @@ void main() {
     if (uVertParams.y > 0.5) {
         float sway = sin(uVertParams.x * 1.85 + pos.x * 0.42 + pos.z * 0.37)
                    + 0.45 * cos(uVertParams.x * 3.05 + pos.x * 1.15 - pos.z * 0.85);
+        pos.xz += uWind.xy * (0.009 + 0.004 * sway);
         pos += vec3(0.028, 0.006, 0.018) * sway;
     }
     vec4 world = uModel * vec4(pos, 1.0);

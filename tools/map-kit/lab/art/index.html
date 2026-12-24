@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; connect-src blob: data:">
+<title>FORZERO 6.0 · 校园长椅</title>
+<link rel="stylesheet" href="art.css">
+<script defer src="viewer.js"></script>
+</head>
+<body>
+<header>
+  <strong><i></i>FORZERO <small>6.0</small></strong>
+  <span class="divider"></span>
+  <span class="section">校园家具</span>
+  <div class="grow"></div>
+  <button id="load">导入 glTF / GLB</button>
+  <input hidden id="file" type="file" accept=".gltf,.glb">
+  <a href="courtyard.glb" download>下载 B 款 ↓</a>
+</header>
+<main>
+  <div class="heading">
+    <div><p class="eyebrow">01 / PARK BENCH</p><h1>长椅对照</h1></div>
+    <div class="toolbar" id="mode">
+      <button data-mode="compare" aria-pressed="true">并排</button>
+      <button data-mode="focus">单件</button>
+      <button data-mode="row">成排</button>
+    </div>
+  </div>
+  <section id="stage" data-mode="compare">
+    <canvas aria-label="拖动旋转模型，滚轮缩放"></canvas>
+    <div id="badge">正在读取模型…</div>
+  </section>
+  <section class="cards">
+    <button data-index="0">
+      <b>A</b><span><strong>原版木椅</strong><small>地图资产 · park-bench</small></span><em></em>
+    </button>
+    <button data-index="1" aria-pressed="true">
+      <b>B</b><span><strong>荔园木椅</strong><small>倒角木条 · 斜撑扶手</small></span><em></em>
+    </button>
+    <button data-index="2">
+      <b>C</b><span><strong>公园长椅</strong><small>Quaternius · CC0</small></span><em></em>
+    </button>
+  </section>
+  <div class="details">
+    <p id="status" role="status"></p>
+    <div class="toolbar">
+      <button id="wire" aria-pressed="false">线框</button>
+      <button id="light" aria-pressed="false">夕照</button>
+      <button id="back">背面</button>
+      <button id="reset">复位</button>
+    </div>
+  </div>
+</main>
+<footer><span>拖动旋转 · 滚轮缩放 · 双击复位</span><a href="budget.json" download>预算清单</a><a href="README.md" download>来源与制作说明</a></footer>
+</body>
+</html>

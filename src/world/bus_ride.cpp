@@ -94,7 +94,7 @@ struct BusRide::Network {
 void BusRide::reset(MapWorldQuery& world) {
     *this = {};
     const auto& id = world.campus();
-    if (id != "whut" && id != "yuehai") return;
+    if (id != "whut" && id != "yuehai" && id != "bloomsbury") return;
     const auto path = "assets/city-map/" + id + ".json";
     if (!std::filesystem::is_regular_file(path)) return;
     const auto data = parse_json_file(path);
@@ -102,6 +102,10 @@ void BusRide::reset(MapWorldQuery& world) {
     for (const auto& s : data.at("stops").as_array()) {
         const double x = s.at("x").as_number(), z = s.at("z").as_number();
         stops_.push_back({s.at("name").as_string(), {x, kRoadY + world.ride_elevation(x,z), z}});
+    }
+    if (id=="bloomsbury") {
+        model=data.at("rules").at("model").as_int();
+        half_length=data.at("rules").at("halfLength").as_number();
     }
     network_ = std::make_shared<Network>(data, int(stops_.size()));
     world_ = &world;
@@ -117,7 +121,11 @@ int BusRide::nearby(Vec3 p) const {
     return -1;
 }
 
-const char* BusRide::service() const { return network_ && network_->wait ? "荔园小巴" : "武理校车"; }
+const char* BusRide::service() const {
+    if (!network_) return "本站无线路";
+    if (model) return "390 路双层巴士";
+    return network_->wait ? "荔园小巴" : "武理校车";
+}
 
 double BusRide::seconds_left() const {
     if (!onboard()) return 0;
@@ -127,7 +135,7 @@ double BusRide::seconds_left() const {
 std::string BusRide::detail(int destination) const {
     if (!choosing() || destination < 0 || destination >= int(stops_.size()) || destination == origin_) return {};
     const auto& t = network_->trips[origin_][destination];
-    return (network_->wait ? std::to_string(t.legs.size()) + " 站  " : "直达  ") +
+    return (network_->wait || model ? std::to_string(t.legs.size()) + " 站  " : "直达  ") +
            std::to_string(std::lround(t.span)) + " 米";
 }
 
@@ -146,7 +154,7 @@ std::string BusRide::hint() const {
     const auto& t = network_->trips[origin_][destination_];
     const auto& leg = t.legs[leg_];
     const auto distance = std::to_string(int(std::ceil(remaining_))) + " 米";
-    if (network_->wait) {
+    if (network_->wait || model) {
         const auto& stop = stops_[leg.stop].name;
         return parked_ ? "到站  " + stop : "下一站  " + stop + "    距目的站 " + distance;
     }

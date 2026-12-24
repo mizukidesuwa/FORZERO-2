@@ -1,4 +1,5 @@
 #include "render/mesh_pack.hpp"
+#include "render/mesh_parts.hpp"
 
 #include "core/crc32.hpp"
 
@@ -60,6 +61,19 @@ struct CellBucket {
 };
 
 } // namespace
+
+void compute_mesh_aabb(std::span<const float> vertices, Vec3& out_lo, Vec3& out_hi, std::size_t stride) {
+    out_lo = {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+    out_hi = {-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+    for (std::size_t i = 0; i + 2u < vertices.size(); i += stride) {
+        out_lo.x = std::min(out_lo.x, static_cast<double>(vertices[i]));
+        out_lo.y = std::min(out_lo.y, static_cast<double>(vertices[i + 1u]));
+        out_lo.z = std::min(out_lo.z, static_cast<double>(vertices[i + 2u]));
+        out_hi.x = std::max(out_hi.x, static_cast<double>(vertices[i]));
+        out_hi.y = std::max(out_hi.y, static_cast<double>(vertices[i + 1u]));
+        out_hi.z = std::max(out_hi.z, static_cast<double>(vertices[i + 2u]));
+    }
+}
 
 const SubmeshData* MeshPack::find(const std::string& name) const {
     for (const auto& s : submeshes) {
@@ -283,31 +297,37 @@ void prepare_mesh_chunks(SubmeshData& sm, double cell_size) {
     sm.index_count = static_cast<std::uint32_t>(sm.indices.size());
 }
 
-MeshPack load_mesh_pack(
+static MeshPack read_mesh_pack(
+    std::ifstream& ifs,
     const std::string& path,
     const std::atomic<bool>* cancel_flag,
     bool build_chunks,
     double* out_read_ms,
-    double* out_decode_ms) {
+    double* out_decode_ms,
+    std::vector<MeshParts::Range>* parts) {
     using Clock = std::chrono::steady_clock;
     const auto t_read0 = Clock::now();
     if (is_cancelled(cancel_flag)) throw std::runtime_error("Map load cancelled");
 
-    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+    ifs.open(path, std::ios::binary | std::ios::ate);
     if (!ifs) throw std::runtime_error("Failed to open mesh pack: " + path);
     const std::streamsize size = ifs.tellg();
     if (size < 52) throw std::runtime_error("Mesh pack truncated: " + path);
     ifs.seekg(0, std::ios::beg);
 
-    std::vector<char> bytes(static_cast<std::size_t>(size));
-    if (!ifs.read(bytes.data(), size)) throw std::runtime_error("Failed to read mesh pack: " + path);
-    const auto t_read1 = Clock::now();
-    if (out_read_ms) {
-        *out_read_ms = std::chrono::duration<double, std::milli>(t_read1 - t_read0).count();
-    }
-    if (is_cancelled(cancel_flag)) throw std::runtime_error("Map load cancelled");
-
-    const auto t_dec0 = Clock::now();
+    // Read metadata first. The payload will go directly into its final vectors,
+    // with a single streaming checksum over the original byte order.
+    const auto file_size=static_cast<std::size_t>(size);
+    auto io=Clock::now()-t_read0;
+    auto read=[&](void* dst,std::size_t length) {
+        if(is_cancelled(cancel_flag)) throw std::runtime_error("Map load cancelled");
+        const auto start=Clock::now();
+        if(length && !ifs.read(static_cast<char*>(dst),std::streamsize(length)))
+            throw std::runtime_error("Failed to read mesh pack: "+path);
+        io+=Clock::now()-start;
+    };
+    std::vector<char> bytes(52);
+    read(bytes.data(),bytes.size());
     if (std::memcmp(bytes.data(), "FZMS", 4) != 0) {
         throw std::runtime_error("Invalid mesh pack magic in: " + path);
     }
@@ -329,16 +349,18 @@ MeshPack load_mesh_pack(
     };
 
     const std::uint32_t version = read_u32(4);
-    if (version != 1 && version != 2 && version != 3 && version != 4) {
+    if (version != 1 && version != 2 && version != 3 && version != 4 && version != 5) {
         throw std::runtime_error("Unsupported mesh pack version: " + std::to_string(version));
     }
 
-    const std::size_t header_size = (version >= 4) ? 156u : ((version == 3) ? 140u : ((version == 2) ? 56u : 52u));
-    if (bytes.size() < header_size) throw std::runtime_error("Mesh pack header truncated: " + path);
+    const std::size_t header_size = version == 5 ? 280u : (version >= 4) ? 156u : ((version == 3) ? 140u : ((version == 2) ? 56u : 52u));
+    if (file_size < header_size) throw std::runtime_error("Mesh pack header truncated: " + path);
+    bytes.resize(header_size);
+    read(bytes.data()+52,header_size-52);
 
     MeshPack pack;
     pack.version = version;
-    pack.file_bytes = bytes.size();
+    pack.file_bytes = file_size;
     const std::uint32_t count = read_u32(8);
     pack.rear[0] = read_f32(12); pack.rear[1] = read_f32(16); pack.rear[2] = read_f32(20);
     pack.front[0] = read_f32(24); pack.front[1] = read_f32(28); pack.front[2] = read_f32(32);
@@ -355,13 +377,12 @@ MeshPack load_mesh_pack(
         pack.bounds[2] = read_f32(128);
         pack.bounds[3] = read_f32(132);
         pack.crc32 = read_u32(136);
-
-        // CRC32 over header [0..135] + payload [140..EOF]
-        std::uint32_t c = crc32_update(0xFFFFFFFFu, bytes.data(), 136u);
-        c = crc32_update(c, bytes.data() + 140u, bytes.size() - 140u) ^ 0xFFFFFFFFu;
-        if (c != pack.crc32) {
-            throw std::runtime_error("Mesh pack CRC32 mismatch: " + path);
+        if (version == 5) {
+            pack.map_id = read_fixed_cstr(bytes.data()+156,52);
+            pack.map_revision = read_fixed_cstr(bytes.data()+208,68);
+            pack.preview_world_crc = read_u32(276);
         }
+
     }
     if (version >= 4) {
         pack.cover_origin_x = read_f32(140);
@@ -373,14 +394,25 @@ MeshPack load_mesh_pack(
 
     const std::size_t table_bytes = static_cast<std::size_t>(count) * 64u;
     const std::size_t lamp_bytes = static_cast<std::size_t>(lamp_count) * 12u;
-    if (header_size > bytes.size() || table_bytes > bytes.size() - header_size) {
+    if (table_bytes > file_size - header_size) {
         throw std::runtime_error("Mesh pack submesh table out of bounds: " + path);
     }
     const std::size_t table_end = header_size + table_bytes;
-    if (lamp_bytes > bytes.size() - table_end) {
+    if (lamp_bytes > file_size - table_end) {
         throw std::runtime_error("Mesh pack lamp table out of bounds: " + path);
     }
 
+    bytes.resize(table_end+lamp_bytes);
+    read(bytes.data()+header_size,bytes.size()-header_size);
+    struct Region {
+        std::size_t offset,length;
+        std::vector<float>* vertices=nullptr;
+        std::vector<std::uint32_t>* indices=nullptr;
+        std::uint32_t vertex_count=0;
+    };
+    // reserve keeps the member addresses in Region stable.
+    std::vector<Region> regions;
+    regions.reserve(2*std::size_t(count)+1);
     pack.submeshes.reserve(count);
     for (std::uint32_t i = 0; i < count; ++i) {
         if (is_cancelled(cancel_flag)) throw std::runtime_error("Map load cancelled");
@@ -403,26 +435,16 @@ MeshPack load_mesh_pack(
 
         const std::size_t v_bytes = static_cast<std::size_t>(sm.vertex_count) * 11u * sizeof(float);
         const std::size_t i_bytes = static_cast<std::size_t>(sm.index_count) * sizeof(std::uint32_t);
-        if (v_off > bytes.size() || v_bytes > bytes.size() - static_cast<std::size_t>(v_off) ||
-            i_off > bytes.size() || i_bytes > bytes.size() - static_cast<std::size_t>(i_off)) {
+        if (v_off > file_size || v_bytes > file_size - static_cast<std::size_t>(v_off) ||
+            i_off > file_size || i_bytes > file_size - static_cast<std::size_t>(i_off)) {
             throw std::runtime_error("Mesh pack buffer out of bounds for submesh: " + sm.name);
         }
 
-        sm.vertices.resize(static_cast<std::size_t>(sm.vertex_count) * 11u);
-        std::memcpy(sm.vertices.data(), bytes.data() + v_off, v_bytes);
-        sm.indices.resize(sm.index_count);
-        std::memcpy(sm.indices.data(), bytes.data() + i_off, i_bytes);
-
-        for (std::uint32_t idx : sm.indices) {
-            if (idx >= sm.vertex_count) {
-                throw std::runtime_error("Mesh pack index out of range in submesh: " + sm.name);
-            }
-        }
-
-        if (build_chunks && should_chunk_submesh(sm)) {
-            prepare_mesh_chunks(sm, 48.0);
-        }
         pack.submeshes.push_back(std::move(sm));
+        if(parts) parts->push_back({std::size_t(v_off),std::size_t(i_off)});
+        auto& last=pack.submeshes.back();
+        if(v_bytes) regions.push_back({std::size_t(v_off),v_bytes,&last.vertices,nullptr});
+        if(i_bytes) regions.push_back({std::size_t(i_off),i_bytes,nullptr,&last.indices,last.vertex_count});
     }
 
     pack.lamp_sites.reserve(lamp_count);
@@ -433,19 +455,102 @@ MeshPack load_mesh_pack(
 
     if (version >= 4 && pack.cover_size > 0u) {
         const std::size_t cover_bytes = static_cast<std::size_t>(pack.cover_size) * static_cast<std::size_t>(pack.cover_size);
-        if (static_cast<std::size_t>(cover_offset) > bytes.size() ||
-            cover_bytes > bytes.size() - static_cast<std::size_t>(cover_offset)) {
+        if (static_cast<std::size_t>(cover_offset) > file_size ||
+            cover_bytes > file_size - static_cast<std::size_t>(cover_offset)) {
             throw std::runtime_error("Mesh pack groundCover out of bounds: " + path);
         }
-        pack.cover_pixels.resize(cover_bytes);
-        std::memcpy(pack.cover_pixels.data(), bytes.data() + cover_offset, cover_bytes);
+        regions.push_back({cover_offset,cover_bytes});
     }
 
-    const auto t_dec1 = Clock::now();
-    if (out_decode_ms) {
-        *out_decode_ms = std::chrono::duration<double, std::milli>(t_dec1 - t_dec0).count();
+    std::sort(regions.begin(),regions.end(),[](const auto& a,const auto& b){return a.offset<b.offset;});
+    auto offset=bytes.size();
+    std::uint32_t crc=0xffffffffu;
+    if(version>=3) {
+        crc=crc32_update(crc,bytes.data(),136);
+        crc=crc32_update(crc,bytes.data()+140,bytes.size()-140);
     }
+    auto consume=[&](char* dst,std::size_t n) {
+        while(n) {
+            const auto part=std::min<std::size_t>(n,1024*1024);
+            read(dst,part);
+            if(version>=3) {
+                const auto start=Clock::now();
+                crc=crc32_update(crc,dst,part);
+                pack.check_ms+=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+            }
+            dst+=part;
+            n-=part;
+            offset+=part;
+        }
+    };
+    auto advance=[&](std::size_t pos) {
+        if(pos<offset) throw std::runtime_error("Overlapping mesh pack sections: "+path);
+        std::array<char,16384> padding;
+        while(offset<pos) consume(padding.data(),std::min(padding.size(),pos-offset));
+    };
+    std::vector<std::uint32_t> index_scratch;
+    for(const auto& region:regions) {
+        advance(region.offset);
+        auto fill=[&](auto& values) {
+            values.resize(region.length/sizeof(values[0]));
+            consume(reinterpret_cast<char*>(values.data()),region.length);
+        };
+        // Part libraries still checksum all ranges in file order. advance()
+        // streams unused vertex blocks through its bounded scratch buffer.
+        if(parts && region.vertices) advance(offset+region.length);
+        else if(parts && region.indices) {
+            fill(index_scratch);
+            for(auto index:index_scratch)
+                if(index>=region.vertex_count) throw std::runtime_error("Mesh part index out of range: "+path);
+        }
+        else if(region.vertices) fill(*region.vertices);
+        else if(region.indices) fill(*region.indices);
+        else fill(pack.cover_pixels);
+    }
+    advance(file_size);
+    if(version>=3 && (crc^0xffffffffu)!=pack.crc32)
+        throw std::runtime_error("Mesh pack CRC32 mismatch: "+path);
+
+    for(auto& sm:pack.submeshes) {
+        if(is_cancelled(cancel_flag)) throw std::runtime_error("Map load cancelled");
+        for(std::uint32_t idx:sm.indices) {
+            if(idx>=sm.vertex_count) throw std::runtime_error("Mesh pack index out of range in submesh: "+sm.name);
+        }
+        if(build_chunks && should_chunk_submesh(sm)) {
+            const auto start=Clock::now();
+            prepare_mesh_chunks(sm,48.);
+            pack.chunks_ms+=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+        }
+    }
+    const auto elapsed=Clock::now()-t_read0;
+    if(out_read_ms) *out_read_ms=std::chrono::duration<double,std::milli>(io).count();
+    if(out_decode_ms) *out_decode_ms=std::chrono::duration<double,std::milli>(elapsed-io).count();
     return pack;
+}
+
+MeshPack load_mesh_pack(const std::string& path,const std::atomic<bool>* cancel_flag,
+                        bool build_chunks,double* out_read_ms,double* out_decode_ms) {
+    std::ifstream file;
+    return read_mesh_pack(file,path,cancel_flag,build_chunks,out_read_ms,out_decode_ms,nullptr);
+}
+
+MeshParts::MeshParts(const std::string& path)
+    : layout_(read_mesh_pack(file_,path,nullptr,false,nullptr,nullptr,&offsets_)) {}
+
+SubmeshData MeshParts::part(std::size_t i) {
+    auto sm=layout_.submeshes.at(i);
+    const auto offsets=offsets_.at(i);
+    auto read=[&](std::size_t pos,auto& dst,std::size_t count) {
+        dst.resize(count);
+        file_.seekg(pos);
+        if (!file_.read(reinterpret_cast<char*>(dst.data()),count*sizeof(dst[0])))
+            throw std::runtime_error("Mesh part truncated: "+sm.name);
+    };
+    read(offsets.vertices,sm.vertices,std::size_t(sm.vertex_count)*11);
+    read(offsets.indices,sm.indices,sm.index_count);
+    if (std::any_of(sm.indices.begin(),sm.indices.end(),[&](auto index){return index>=sm.vertex_count;}))
+        throw std::runtime_error("Mesh part index out of range: "+sm.name);
+    return sm;
 }
 
 } // namespace forzero

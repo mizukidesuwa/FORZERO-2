@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <initializer_list>
 
 namespace fs = std::filesystem;
 
@@ -68,61 +69,135 @@ std::string json_escape(const std::string& s) {
     return out;
 }
 
-void write_library(std::ostream& out, const GarageLibrary& library) {
-    out << "  \"loadouts\": {";
-    for (auto vehicle : {VehicleId::Bike, VehicleId::Trail}) {
-        out << (vehicle == VehicleId::Bike ? "\"bike\": [" : ", \"trail\": [");
-        const auto& slots = library.slots(vehicle);
-        for (size_t i = 0; i < slots.size(); ++i) {
-            const auto& slot = slots[i];
-            out << (i ? ", " : "") << "{\"name\":\"" << json_escape(clean_loadout_name(slot.name)) << "\"";
-            if (vehicle == VehicleId::Bike) out << ",\"paint\":\"" << json_escape(slot.paint_id) << "\"";
-            if (vehicle == VehicleId::Bike) out << ",\"look\":" << to_json_string(write_style(slot.look));
-            out << ",\"parts\":[";
-            for (int j = 0; j < 5; ++j)
-                out << (j ? "," : "") << "\"" << json_escape(slot.parts.slot(j)) << "\"";
-            out << "],\"tuning\":" << to_json_string(write_tuning(slot.tuning)) << "}";
-        }
-        out << "]";
+JsonValue write_loadout(VehicleId vehicle,const GarageLoadout& item) {
+    auto parts=JsonValue::make_array();
+    for(int i=0;i<5;++i) parts.arr_val.push_back(JsonValue::make_string(item.parts.slot(i)));
+    auto row=JsonValue::make_object({
+        {"name",JsonValue::make_string(clean_loadout_name(item.name))},
+        {"parts",std::move(parts)},{"tuning",write_tuning(item.tuning)}});
+    if(vehicle==VehicleId::Bike || item.paint_id!="classic" || item.look!=BikeStyle{}) {
+        row.set("paint",JsonValue::make_string(item.paint_id));
+        row.set("look",write_style(item.look,vehicle));
     }
-    out << "},\n";
+    return row;
 }
 
-void read_library(const JsonValue& data, GarageLibrary& library) {
-    for (auto vehicle : {VehicleId::Bike, VehicleId::Trail}) {
-        const auto* list = data.find(vehicle_id_name(vehicle));
-        if (!list || !list->is_array()) continue;
-        auto& slots = library.slots(vehicle);
-        for (size_t i = 0; i < list->as_array().size(); ++i) {
-            const auto& entry = list->as_array()[i];
-            if (!entry.is_object()) continue;
-            if (i>=4 && vehicle!=VehicleId::Bike) break;
-            if (i>=4) slots.emplace_back();
-            auto& slot = i<4?slots[i]:slots.back();
-            slot.tuning=read_tuning(entry,vehicle);
-            auto name = clean_loadout_name(entry.string_or("name", ""));
-            if (!name.empty()) slot.name = name;
-            if (vehicle == VehicleId::Bike)
-                slot.paint_id = find_bike_paint(entry.string_or("paint", slot.paint_id)).id;
-            if (vehicle == VehicleId::Bike) slot.look=read_style(entry,slot.look);
-            auto* values = entry.find("parts");
-            if (!values || !values->is_array() || values->as_array().size() != 5) continue;
-            for (int j = 0; j < 5; ++j) {
-                const auto& key = values->as_array()[j];
-                if (key.is_string()) slot.parts.slot(j) = key.as_string();
-            }
-            slot.parts = sanitize_parts(vehicle, slot.parts);
-            if(slot.tuning.assembly) slot.parts=project_assembly(slot.tuning);
+GarageLoadout read_loadout(const JsonValue& entry,VehicleId vehicle,GarageLoadout item={}) {
+    item.tuning=read_tuning(entry,vehicle);
+    auto name=clean_loadout_name(entry.string_or("name",""));
+    if(!name.empty()) item.name=std::move(name);
+    if(vehicle==VehicleId::Bike || entry.has("paint") || entry.has("look")) {
+        item.paint_id=find_bike_paint(entry.string_or("paint",item.paint_id)).id;
+        item.look=read_style(entry,item.look,vehicle);
+    }
+    auto* parts=entry.find("parts");
+    if(parts && parts->is_array() && parts->as_array().size()==5) {
+        for(int i=0;i<5;++i) {
+            const auto& key=parts->as_array()[i];
+            if(key.is_string()) item.parts.slot(i)=key.as_string();
+        }
+        item.parts=sanitize_parts(vehicle,item.parts);
+    }
+    if(item.tuning.assembly) item.parts=project_assembly(item.tuning);
+    return item;
+}
+
+void write_library(std::ostream& out,const GarageLibrary& library) {
+    out<<"  \"loadouts\": {";
+    for(auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
+        out<<(vehicle==VehicleId::Bike?"\"bike\":[":",\"trail\":[");
+        bool first=true;
+        for(const auto& item:library.slots(vehicle)) {
+            if(!first) out<<',';
+            first=false;
+            out<<to_json_string(write_loadout(vehicle,item));
+        }
+        out<<']';
+    }
+    out<<"},\n";
+}
+
+void read_library(const JsonValue& data,GarageLibrary& library) {
+    for(auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
+        const auto* list=data.find(vehicle_id_name(vehicle));
+        if(!list || !list->is_array()) continue;
+        auto& slots=library.slots(vehicle);
+        const size_t presets=slots.size();
+        for(size_t i=0;i<list->as_array().size();++i) {
+            const auto& entry=list->as_array()[i];
+            if(!entry.is_object()) continue;
+            if(i<presets) slots[i]=read_loadout(entry,vehicle,slots[i]);
+            else slots.push_back(read_loadout(entry,vehicle));
         }
     }
+}
+
+// An import must survive validation unchanged, even if its JSON keys have
+// been reordered. Profile recovery may replace invalid values with defaults.
+bool unchanged(const JsonValue& data,const JsonValue& expected) {
+    if(data.type!=expected.type) return false;
+    if(data.is_object()) {
+        if(data.obj_val.size()!=expected.obj_val.size()) return false;
+        for(const auto& [key,value]:expected.obj_val) {
+            const auto* field=data.find(key);
+            if(!field || !unchanged(*field,value)) return false;
+        }
+        return true;
+    }
+    if(data.is_array()) return std::equal(data.arr_val.begin(),data.arr_val.end(),
+        expected.arr_val.begin(),expected.arr_val.end(),unchanged);
+    return data.str_val==expected.str_val && data.num_val==expected.num_val && data.bool_val==expected.bool_val;
 }
 } // namespace
 
-bool save_player_profile(const PlayerProfile& p, const std::string& path) {
+std::string share_loadout(VehicleId vehicle,const GarageLoadout& loadout) {
+    return to_json_string(JsonValue::make_object({
+        {"schema",JsonValue::make_string("forzero-loadout-v1")},
+        {"vehicle",JsonValue::make_string(vehicle_id_name(vehicle))},
+        {"build",write_loadout(vehicle,loadout)}}));
+}
+
+std::optional<SharedLoadout> read_shared_loadout(std::string_view text) {
+    if(text.empty() || text.size()>16384) return {};
+    try {
+        const auto root=parse_json(text);
+        if(root.string_or("schema","")!="forzero-loadout-v1") return {};
+        const auto id=root.string_or("vehicle","");
+        if(id!="bike" && id!="trail") return {};
+        const auto vehicle=id=="bike"?VehicleId::Bike:VehicleId::Trail;
+        const auto& entry=root.at("build");
+        auto item=read_loadout(entry,vehicle);
+        if(item.name.empty() || !unchanged(entry,write_loadout(vehicle,item))) return {};
+        return SharedLoadout{vehicle,std::move(item)};
+    } catch(const std::exception&) { return {}; }
+}
+
+ProfileFile::ProfileFile(std::string path, PlayerProfile& initial) {
+    if (path.empty()) return;
+    std::error_code ec;
+    const auto status = fs::symlink_status(path, ec);
+    if (fs::is_regular_file(status)) {
+        if (!load_player_profile(path, initial)) return;
+        loaded_ = true;
+    } else if (status.type() != fs::file_type::not_found) {
+        return; // A failed lookup, directory or symlink isn't a new profile.
+    }
+    path_ = std::move(path);
+}
+
+bool save_player_profile(const PlayerProfile& profile, const std::string& path) {
+    PlayerProfile previous;
+    return ProfileFile(path, previous).save(profile);
+}
+
+bool ProfileFile::save(const PlayerProfile& p) const {
+    if (!writable()) return false;
+    const auto& path = path_;
     std::error_code ec;
     const fs::path parent = fs::path(path).parent_path();
     if (!parent.empty()) fs::create_directories(parent, ec);
-    std::ofstream ofs(path, std::ios::trunc);
+    const auto temp=path+".tmp";
+    std::ofstream ofs(temp, std::ios::trunc);
     if (!ofs) return false;
     ofs << std::fixed << std::setprecision(6);
     ofs << "{\n"
@@ -131,13 +206,24 @@ bool save_player_profile(const PlayerProfile& p, const std::string& path) {
         << "  \"lastRoute\": \"" << json_escape(p.last_route) << "\",\n"
         << "  \"reverse\": " << (p.reverse ? "true" : "false") << ",\n"
         << "  \"laps\": " << p.laps << ",\n"
+        << "  \"minuteOfDay\": " << std::setprecision(16) << p.sky.minute << ",\n"
+        << "  \"dayMinutes\": " << p.sky.day_minutes << ",\n"
+        << "  \"skyMode\": " << int(p.sky.mode) << ",\n"
+        << "  \"windSpeed\": " << p.sky.wind.speed << ",\n"
+        << "  \"windDirection\": " << p.sky.wind.direction << ",\n"
+        << "  \"windGusts\": " << (p.sky.wind.gusts ? "true" : "false") << ",\n"
+        << "  \"weatherPhase\": " << p.sky.phase << ",\n" << std::setprecision(6)
         << "  \"isRain\": " << (p.is_rain ? "true" : "false") << ",\n"
         << "  \"rideMode\": \"" << ride_mode_name(p.ride_mode) << "\",\n"
         << "  \"vehicle\": \"" << vehicle_id_name(p.vehicle) << "\",\n"
         << "  \"budgetClass\": \"" << budget_class_name(p.budget_class) << "\",\n"
+        << "  \"trailLook\": " << to_json_string(write_style(p.trail_look,VehicleId::Trail)) << ",\n"
+        << "  \"trailPaintId\": \"" << json_escape(p.trail_paint_id) << "\",\n"
         << "  \"look\": " << to_json_string(write_style(p.look)) << ",\n"
         << "  \"paintId\": \"" << json_escape(p.paint_id) << "\",\n";
     write_library(ofs, p.loadouts);
+    if (p.bike_draft) ofs << "  \"bikeDraft\": " << to_json_string(write_loadout(VehicleId::Bike,*p.bike_draft)) << ",\n";
+    if (p.trail_draft) ofs << "  \"trailDraft\": " << to_json_string(write_loadout(VehicleId::Trail,*p.trail_draft)) << ",\n";
     ofs << "  \"parts\": {\"tyres\":\"" << json_escape(p.parts.tyres)
         << "\",\"gears\":\"" << json_escape(p.parts.gears)
         << "\",\"brakes\":\"" << json_escape(p.parts.brakes)
@@ -153,6 +239,23 @@ bool save_player_profile(const PlayerProfile& p, const std::string& path) {
         << "  \"traffic\": " << p.traffic << ",\n"
         << "  \"trafficHints\": " << (p.traffic_hints ? "true" : "false") << ",\n"
         << "  \"ghostEnabled\": " << (p.ghost_enabled ? "true" : "false") << ",\n"
+        << "  \"touchSize\": " << p.sizes.buttons << ",\n"
+        << "  \"stickSize\": " << p.sizes.stick << ",\n"
+        << "  \"quality\": " << int(p.graphics.mode) << ",\n"
+        << "  \"renderScale\": " << p.graphics.scale << ",\n"
+        << "  \"fpsLimit\": " << p.graphics.fps << ",\n"
+        << "  \"showFps\": " << (p.graphics.show_fps?"true":"false") << ",\n"
+        << "  \"developerHud\": " << (p.graphics.developer?"true":"false") << ",\n"
+        << "  \"airMotes\": " << (p.graphics.air_motes?"true":"false") << ",\n"
+        << "  \"fxaa\": " << (p.graphics.custom.fxaa?"true":"false") << ",\n"
+        << "  \"shadowQuality\": " << int(p.graphics.custom.shadows) << ",\n"
+        << "  \"reflectionQuality\": " << int(p.graphics.custom.reflections) << ",\n"
+        << "  \"sceneryQuality\": " << int(p.graphics.custom.scenery) << ",\n"
+        << "  \"aoQuality\": " << p.graphics.custom.ao << ",\n"
+        << "  \"bloomQuality\": " << p.graphics.custom.bloom << ",\n"
+        << "  \"volumeLight\": " << (p.graphics.custom.volume?"true":"false") << ",\n"
+        << "  \"hudScale\": " << p.sizes.hud << ",\n"
+        << "  \"rideBindings\": \"" << json_escape(p.ride_bindings) << "\",\n"
         << "  \"touchJoystick\": " << (p.touch_joystick ? "true" : "false") << ",\n"
         << "  \"touchSwapped\": " << (p.touch_swapped ? "true" : "false") << ",\n"
         << "  \"audioMuted\": " << (p.audio_muted ? "true" : "false") << ",\n"
@@ -177,13 +280,40 @@ bool save_player_profile(const PlayerProfile& p, const std::string& path) {
     }
     ofs << "  }\n}\n";
     ofs.close();
-    return static_cast<bool>(ofs);
+    if(!ofs) return false;
+    fs::rename(temp,path,ec);
+    return !ec;
 }
 
-bool load_player_profile(const std::string& path, PlayerProfile& out) {
-    if (!fs::exists(path)) return false;
+bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFormat format) {
     try {
         const JsonValue root = parse_json_file(path);
+        if (!root.is_object()) return false;
+        if (const auto* schema = root.find("schema")) {
+            if (!schema->is_string() || schema->as_string() != "forzero-profile-v1" ||
+                std::count_if(root.obj_val.begin(), root.obj_val.end(),
+                              [](const auto& item){ return item.first == "schema"; }) != 1)
+                return false;
+        } else {
+            if (format == ProfileFormat::CurrentOnly) return false;
+            // Older local profiles can contain just a garage or shared tuning.
+            // Don't turn an unrelated JSON object into a new player profile.
+            using Type = JsonValue::Type;
+            auto has_any = [&](Type type, std::initializer_list<const char*> keys) {
+                for (const char* key : keys)
+                    if (const auto* field = root.find(key); field && field->type == type) return true;
+                return false;
+            };
+            if (!has_any(Type::String, {"lastMap","lastRoute","rideMode","vehicle","budgetClass","paintId"}) &&
+                !has_any(Type::Object, {"parts","trailParts","tuning","trailTuning","mapPoses","loadouts",
+                                        "look","bikeDraft","trailDraft","teamWins"}) &&
+                !has_any(Type::Bool, {"reverse","isRain","windGusts","trafficHints","ghostEnabled",
+                                      "touchJoystick","touchSwapped","audioMuted","audioUseCustom"}) &&
+                !has_any(Type::Number, {"laps","minuteOfDay","dayMinutes","skyMode","weatherPhase",
+                                        "windSpeed","windDirection","traffic","teamSize","teamDifficulty",
+                                        "quality","renderScale","fpsLimit","touchSize","stickSize","hudScale","audioVolume"}))
+                return false;
+        }
         PlayerProfile p;
         p.last_map = root.string_or("lastMap", "tai-tam-tuk");
         p.last_route = root.string_or("lastRoute", "");
@@ -191,11 +321,21 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
         const double laps = root.number_or("laps",1);
         p.laps = laps==2 || laps==3 ? int(laps) : 1;
         p.is_rain = root.bool_or("isRain", false);
+        p.sky.set(root.number_or("minuteOfDay",720),root.number_or("dayMinutes",0),
+                  root.number_or("skyMode",p.is_rain ? int(SkyMode::Showers) : 0),root.number_or("weatherPhase",0));
+        p.sky.wind.load(root.number_or("windSpeed",0),root.number_or("windDirection",0),
+                        root.bool_or("windGusts",false));
         p.ride_mode = parse_ride_mode(root.string_or("rideMode", "standard"));
         p.vehicle = parse_vehicle_id(root.string_or("vehicle", "bike"));
         p.budget_class = parse_budget_class(root.string_or("budgetClass", "open"));
         p.look=read_style(root);
+        p.trail_look=read_style(root,{},VehicleId::Trail,"trailLook");
+        p.trail_paint_id=find_bike_paint(root.string_or("trailPaintId","classic")).id;
         p.paint_id = find_bike_paint(root.string_or("paintId", "classic")).id;
+        for (auto v:{VehicleId::Bike,VehicleId::Trail}) {
+            if (auto* item=root.find(v==VehicleId::Bike?"bikeDraft":"trailDraft"); item && item->is_object())
+                p.draft_for(v)=read_loadout(*item,v);
+        }
         if (const auto* data = root.find("loadouts"); data && data->is_object()) read_library(*data, p.loadouts);
         if (root.has("parts") && root.at("parts").is_object()) {
             const auto& pj = root.at("parts");
@@ -204,7 +344,7 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
             p.parts.brakes = pj.string_or("brakes", "stock");
             p.parts.frame = pj.string_or("frame", "stock");
             p.parts.sprint = pj.string_or("sprint", "stock");
-            p.parts = sanitize_bike_parts(p.parts);
+            p.parts = sanitize_parts(VehicleId::Bike, p.parts);
         }
         if (root.has("trailParts") && root.at("trailParts").is_object()) {
             const auto& tj = root.at("trailParts");
@@ -221,6 +361,10 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
             else {p.tuning={};p.parts={};}
         }
         p.trail_tuning=read_tuning(root,VehicleId::Trail,"trailTuning",read_tuning(root,VehicleId::Trail));
+        if(p.trail_tuning.assembly) {
+            if(resolve_assembly(*p.trail_tuning.assembly).rideable) p.trail_parts=project_assembly(p.trail_tuning);
+            else {p.trail_tuning={};p.trail_parts={};}
+        }
         p.traffic=int(std::clamp(root.number_or("traffic",1),0.,4.));
         p.traffic_hints=root.bool_or("trafficHints",true);
         p.team_size = int(std::clamp(root.number_or("teamSize",3),1.,3.));
@@ -229,6 +373,27 @@ bool load_player_profile(const std::string& path, PlayerProfile& out) {
             for (auto& [id,n] : root.at("teamWins").as_object())
                 if (n.is_number() && n.as_number()>0 && n.as_number()<1e9) p.team_wins[id] = int(n.as_number());
         p.ghost_enabled = root.bool_or("ghostEnabled", true);
+        p.graphics.load(root.number_or("quality",0),root.number_or("renderScale",100),root.number_or("fpsLimit",0));
+        p.graphics.show_fps=root.bool_or("showFps",false);
+        p.graphics.developer=root.bool_or("developerHud",false);
+        p.graphics.air_motes=root.bool_or("airMotes",true);
+        auto level=[&](const char* key,int low,int high,int fallback) {
+            const double v=root.number_or(key,fallback);
+            return v>=low && v<=high && v==std::floor(v)?int(v):fallback;
+        };
+        auto& detail=p.graphics.custom;
+        detail.fxaa=root.bool_or("fxaa",true);
+        detail.shadows=GraphicsMode(level("shadowQuality",1,4,3));
+        detail.reflections=GraphicsMode(level("reflectionQuality",1,4,3));
+        detail.scenery=GraphicsMode(level("sceneryQuality",1,4,3));
+        detail.ao=level("aoQuality",0,2,2);
+        detail.bloom=level("bloomQuality",0,2,2);
+        detail.volume=root.bool_or("volumeLight",true);
+        p.sizes.buttons=RideSizes::percent(root.number_or("touchSize",100));
+        p.sizes.stick=RideSizes::percent(root.number_or("stickSize",100),300);
+        double hud=root.number_or("hudScale",0);
+        p.sizes.hud=hud?RideSizes::percent(hud):0;
+        p.ride_bindings=root.string_or("rideBindings","");
         p.touch_joystick = root.bool_or("touchJoystick", false);
         p.touch_swapped = root.bool_or("touchSwapped", false);
         p.audio_muted = root.bool_or("audioMuted", false);

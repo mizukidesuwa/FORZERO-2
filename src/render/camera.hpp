@@ -59,7 +59,7 @@ public:
         double aspect,
         double dt,
         CameraView view = CameraView::Third,
-        bool postcard = false);
+        bool postcard = false, bool passenger = false);
     const CameraFrame& update_third_person(const Rider& rider, WorldQuery& query, double aspect, double dt);
     const CameraFrame& roadside(const Rider& anchor, const Rider& rider, int side, WorldQuery& query, double aspect);
     const CameraFrame& current() const { return state_; }

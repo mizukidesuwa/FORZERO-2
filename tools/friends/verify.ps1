@@ -6,13 +6,15 @@ param(
     [switch]$Custom,
     [switch]$District,
     [switch]$SameMap,
-    [switch]$IsolatedBinary
+    [switch]$SharedMap,
+    [switch]$IsolatedBinary,
+    [string]$CaseDirectory
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $binary = Join-Path $root $BuildDirectory
 $exe = Join-Path $binary 'FORZERO 2.exe'
-$case = "$BuildDirectory/friends-" + [Guid]::NewGuid().ToString('N')
+$case = if ($CaseDirectory) { $CaseDirectory } else { "$BuildDirectory/checks/friends-" + [Guid]::NewGuid().ToString('N') }
 $out = Join-Path $root $case
 New-Item -ItemType Directory -Path $out | Out-Null
 if ($Chase) { Set-Content -LiteralPath "$out/scenario.txt" -Value 'chase' -Encoding ascii }
@@ -23,6 +25,11 @@ if ($District) {
 if ($Custom) {
     if ($Chase) { throw 'Use -Custom for races or -Chase for tag.' }
     Set-Content -LiteralPath "$out/scenario.txt" -Value 'custom' -Encoding ascii
+}
+if ($SharedMap) {
+    if ($Chase -or $Custom -or $District -or $SameMap) { throw 'Use -SharedMap on its own.' }
+    Set-Content -LiteralPath "$out/scenario.txt" -Value 'map' -Encoding ascii
+    Copy-Item -LiteralPath "$root/tools/map-kit/scripts/fixtures/cycle-crossing-ugc.json" -Destination "$out/room-map.json"
 }
 if (!$SameMap) { Set-Content -LiteralPath "$out/cross-map.txt" -Value 'whut' -Encoding ascii }
 Write-Host "Captures and logs in $out"
@@ -42,6 +49,7 @@ try {
                        "--map=$map","--width=$Width","--height=$Height",'--no-audio')
         $jobs[$role] = Start-Process -FilePath $exe -WorkingDirectory $root -WindowStyle Hidden -PassThru `
             -ArgumentList $arguments -RedirectStandardOutput "$out/$role.log" -RedirectStandardError "$out/$role.err"
+        $null = $jobs[$role].Handle
     }
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($jobs.Count) {

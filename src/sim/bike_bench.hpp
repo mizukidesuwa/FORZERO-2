@@ -20,6 +20,7 @@ struct BikeBenchResult {
 // Full gas from rest, no sprint: first tick at 20 km/h and mean speed over
 // seconds 25–30 (level and +8%). Sprint: hold gas + sprint from rest for 10 s.
 // Braking: start at 30 km/h and hold digital brake to zero, up to 10 s.
-BikeBenchResult run_bike_bench(const SimParams& params, const BikeParts& parts, const DrivingTuning& tuning);
+BikeBenchResult run_vehicle_bench(const SimParams& params, VehicleId vehicle, const BikeParts& parts,
+                                  const DrivingTuning& tuning);
 
 } // namespace forzero

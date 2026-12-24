@@ -1,0 +1,18 @@
+{
+  "format":"forzero-map","schemaVersion":1,"assetVersion":3,
+  "id":"cycle-crossing","mapRevision":"1","name":"白石骑行天桥示范","station":"北侧坡脚",
+  "bounds":{"minX":-38,"maxX":38,"minZ":-36,"maxZ":72},
+  "terrain":{"columns":2,"rows":2,"heights":[0,0,0,0],"color":"#8d9b75"},
+  "spawn":{"point":[16,53],"heading":-1.5707963267948966},"resetPoints":[],
+  "roads":[
+    {"id":"underpass","surface":"paved","halfWidth":5,"points":[[0,-33],[0,0],[0,64]]},
+    {"id":"ramp-access","surface":"paved","halfWidth":2.6,"points":[[-31,53],[0,53],[30,53]]}
+  ],
+  "courses":[{"id":"underpass-run","name":"桥下直道","sections":[{"road":"underpass","start":0.12,"end":0.80}],
+    "gates":[{"at":0,"name":"发车"},{"at":0.42,"name":"桥下"},{"at":1,"name":"终点"}]}],
+  "assets":[
+    {"id":"cycle-footbridge","x":0,"z":0,"yaw":0,"span":32},
+    {"id":"tree-planter","x":8,"z":56.6,"yaw":1.5707963267948966},
+    {"id":"campus-portal","x":0,"z":-16,"yaw":0}
+  ]
+}

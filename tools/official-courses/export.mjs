@@ -3,17 +3,17 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import '../../../FORZERO-6/src/world/bundled-maps.js';
-import { ROAD_Y } from '../../../FORZERO-6/src/core/math.js';
-import { mapDefinitions } from '../../../FORZERO-6/src/data/maps.js';
-import { courseVariantRules, MEDAL_LABELS, recordRules } from '../../../FORZERO-6/src/data/race.js';
-import { courseIsLoop, courseSupportsReverse } from '../../../FORZERO-6/src/race/course-rules.js';
-import { courseMedalThresholds, medalName, vehicleBenchmark } from '../../../FORZERO-6/src/race/records.js';
-import { plannedSpeed } from '../../../FORZERO-6/src/world/geometry.js';
-import { createWorldQuery } from '../../../FORZERO-6/src/world/query.js';
-import { resolveRouteRef, routeRefForCourse } from '../../../FORZERO-6/src/world/route-resolver.js';
-import { coursesByCampus } from '../../../FORZERO-6/src/world/scene-builder.js';
-import { makeNetworkCourse, networkForCampus } from '../../../FORZERO-6/src/world/seed-courses.js';
+import '../map-kit/src/world/bundled-maps.js';
+import { ROAD_Y } from '../map-kit/src/core/math.js';
+import { mapDefinitions } from '../map-kit/src/data/maps.js';
+import { courseVariantRules, MEDAL_LABELS, recordRules } from '../map-kit/src/data/race.js';
+import { courseIsLoop, courseSupportsReverse } from '../map-kit/src/race/course-rules.js';
+import { courseMedalThresholds, medalName, vehicleBenchmark } from '../map-kit/src/race/records.js';
+import { plannedSpeed } from '../map-kit/src/world/geometry.js';
+import { createWorldQuery } from '../map-kit/src/world/query.js';
+import { resolveRouteRef, routeRefForCourse } from '../map-kit/src/world/route-resolver.js';
+import { coursesByCampus } from '../map-kit/src/world/scene-builder.js';
+import { makeNetworkCourse, networkForCampus } from '../map-kit/src/world/seed-courses.js';
 import { designedCourses } from './designed.mjs';
 
 const root = resolve(import.meta.dirname, '../../assets/maps');

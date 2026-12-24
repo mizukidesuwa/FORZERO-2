@@ -1,0 +1,12 @@
+{
+  "name": "forzero-map-kit",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.15" },
+  "scripts": {
+    "build": "node scripts/build-map-author-kit.mjs",
+    "test": "node scripts/verify-asset-authoring.mjs && npm run build && python -B -X utf8 scripts/verify-kit.py",
+    "test:editor": "node scripts/verify-map-author-editor.mjs"
+  },
+  "devDependencies": { "esbuild": "0.28.2" }
+}

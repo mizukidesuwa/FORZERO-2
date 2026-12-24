@@ -1,4 +1,5 @@
 #include "race/activities.hpp"
+#include "world/map_library.hpp"
 #include "race/rivals.hpp"
 
 #include <bit>
@@ -242,7 +243,7 @@ bool ActivitySession::start_chase(MapWorldQuery& world, const OfficialCourse& co
     loop_ = course.loop;
     rng_ = seed ? seed : 1;
     countdown_ms_ = 3000;
-    key_ = campus_ + ":" + course.base_id + (vehicle == VehicleId::Bike ? ":bike" : ":trail");
+    key_ = destination(campus_,revision_) + ":" + course.base_id + (vehicle == VehicleId::Bike ? ":bike" : ":trail");
     if (course.reverse) key_ += ":rev";
     if (course.laps > 1) key_ += ":" + std::to_string(course.laps) + "lap";
     key_ += strong ? ":v3:strong" : ":v3:standard";
@@ -270,7 +271,9 @@ bool ActivitySession::start_chase(MapWorldQuery& world, const OfficialCourse& co
         limit_ms_ = std::max(15000., target * (loop_ ? 2 : 1));
         advance(lead_ms, spawn, world, network);
     } else {
-        if (own) reference_ = *pb;
+        // An older time can still set the pace, but not the runner's position on this map.
+        if (own && pb->can_replay(route,vehicle)) reference_ = *pb;
+        else if(!route.package_distances.empty()) reference_=package_benchmark(route,world,vehicle);
         else reference_ = rival_benchmark(route, vehicle);
         if (!reference_ || reference_->samples.size() < 2 || !(reference_->time_ms > 0)) {
             stop();
@@ -352,6 +355,11 @@ struct SafePose { Vec3 p; double heading; };
 // maps. The three campus surveys instead store distance along each lane,
 // resetting to zero at every new lane so segments never join across streets.
 std::optional<SafePose> safe_road(MapWorldQuery& world, Vec3 from) {
+    if (world.preview()) {
+        auto pose=world.preview_recovery(from);
+        if (!pose) return {};
+        return SafePose{{pose->x,world.ride_elevation(pose->x,pose->z)+kRoadY,pose->z},pose->heading};
+    }
     static_assert(std::endian::native == std::endian::little);
     const auto& map = world.campus();
     if (map.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos) return {};
@@ -431,6 +439,76 @@ std::optional<SafePose> safe_road(MapWorldQuery& world, Vec3 from) {
 }
 } // namespace
 
+bool TimeTrialSession::return_to_road(Rider& rider,MapWorldQuery& world,const SimParams& params) {
+    if(phase_!=TrialPhase::FreeRide) return false;
+    const auto pose=safe_road(world,rider.position);
+    if(!pose) return false;
+    const auto held=rider.skill_held,locked=rider.boost_locked;
+    const auto cooldown=rider.rocket_time;
+    relocate_rider(rider,pose->p,pose->heading,params);
+    rider.skill_held=held;
+    rider.boost_locked=locked;
+    rider.rocket_time=cooldown;
+    return true;
+}
+
+bool TimeTrialSession::recover_hazard(Rider& rider, MapWorldQuery& world, const SimParams& params, bool timed) {
+    if (!rider.hazard) return false;
+    const bool falling=*rider.hazard=="cliff" && rider.drop_origin;
+    rider.hazard.reset();
+    if (falling) return false;
+    const auto origin=rider.recovery_origin.value_or(rider.position);
+    std::optional<SafePose> pose;
+    const bool racing=timed && phase_==TrialPhase::Racing;
+    if (racing) {
+        record_sample(elapsed_ms_,rider,world);
+        // Reuse actual road positions since the last split. Never jump onto
+        // another branch at a crossing or sweep a timing gate on teleport.
+        const double split=splits_ms_.empty()?0:splits_ms_.back();
+        for (auto it=samples_.rbegin(); it!=samples_.rend() && it->t_ms>=split; ++it) {
+            if (rider.travel-it->travel<3.1 || !world.safe_to_ride(it->x,it->z,true,false) ||
+                world.surface_kind_at(it->x,it->z,true,false)=="grass") continue;
+            if (next_gate_<int(route_.gates.size())) {
+                const auto& next=route_.gates[next_gate_].pos;
+                if (std::hypot(next.x-it->x,next.z-it->z)<6.1) continue;
+            }
+            pose=SafePose{{it->x,world.ride_elevation(it->x,it->z)+kRoadY,it->z},it->heading};
+            break;
+        }
+        if (!pose && next_gate_>0 && next_gate_<=int(route_.gates.size())) {
+            const auto& gate=route_.gates[next_gate_-1];
+            pose=SafePose{gate.pos,std::atan2(gate.forward.z,gate.forward.x)};
+            pose->p.y+=gate.rise;
+        }
+        if (!pose) pose=SafePose{route_.start_pos,route_.start_heading};
+    } else pose=safe_road(world,origin);
+    if (!pose && !world.spawns().empty()) {
+        const auto& spawn=world.spawns().front();
+        pose=SafePose{{spawn.x,world.ride_elevation(spawn.x,spawn.z)+kRoadY,spawn.z},spawn.heading};
+    }
+    if (!pose) return false;
+    const auto held=rider.skill_held, locked=rider.boost_locked;
+    const auto cooldown=rider.rocket_time;
+    relocate_rider(rider,pose->p,pose->heading,params);
+    rider.skill_held=held;
+    rider.boost_locked=locked;
+    rider.rocket_time=cooldown;
+    rider.speed=rider.lateral_speed=rider.yaw_rate=rider.steering=rider.throttle=rider.brake=0;
+    rider.airtime=rider.landing_impulse=rider.contact_impulse=rider.previous_rise=0;
+    rider.terrain_contact={};
+    rider.has_suspension=false;
+    rider.in_puddle=false;
+    const auto& p=rider.position;
+    rider.last_road_surface=rider.surface_kind=world.surface_kind_at(p.x,p.z,true,p.y-world.ride_elevation(p.x,p.z)>.4);
+    rider.paved=rider.surface_kind=="paved";
+    if (racing) {
+        elapsed_ms_+=2000;
+        record_sample(elapsed_ms_,rider,world);
+        next_sample_ms_=elapsed_ms_+sample_interval_ms_;
+    }
+    return true;
+}
+
 bool ActivitySession::rejoin(Rider& rider, MapWorldQuery& world) {
     if (phase_ != Phase::Chasing || world.campus() != campus_ || world.map_revision() != revision_) return false;
     const auto pose = safe_road(world,rider.position);
@@ -449,7 +527,7 @@ bool ActivitySession::rejoin(Rider& rider, MapWorldQuery& world) {
 // delivery. Avoid short hops when possible and bias toward unvisited stops.
 void ActivitySession::replenish(Vec3 pos, const ActivityProgress& progress, Site exclude) {
     const auto sites = roadside_landmarks(campus_, revision_);
-    const auto discovered = progress.discovered.find(campus_);
+    const auto discovered = progress.discovered.find(destination(campus_,revision_));
     while (orders_.size() < 3) {
         std::vector<Site> pool, distant, unseen;
         for (const auto& site : sites) {
@@ -533,7 +611,7 @@ ActivityEvent ActivitySession::step_courier(double dt, const Rider& rider, MapWo
         increment(deliveries_);
         increment(progress.total_deliveries);
         progress.best_streak = std::max(progress.best_streak, deliveries_);
-        if (campus_ != "bloomsbury") progress.discovered[campus_].insert(std::string(delivered->id));
+        if (campus_ != "bloomsbury") progress.discovered[destination(campus_,revision_)].insert(std::string(delivered->id));
         orders_.erase(arrived);
         if (!fixed_) replenish(pos, progress, delivered);
         if (!orders_.empty()) {

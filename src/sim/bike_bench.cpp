@@ -1,6 +1,5 @@
 #include "sim/bike_bench.hpp"
 
-#include "sim/bike_assembly.hpp"
 #include "sim/rider.hpp"
 
 #include <algorithm>
@@ -44,12 +43,14 @@ struct Trial {
     Rider rider;
     DriveInput input;
 
-    Trial(const SimParams& p, const BikeTuning& bike, const WeatherParams& w, double slope)
-        : params(p), weather(w), road(slope), rider(make_vehicle_rider(VehicleId::Bike, bike, p, road)) {
+    Trial(const SimParams& p, VehicleId vehicle,const BikeTuning& bike, const WeatherParams& w, double slope)
+        : params(p), weather(w), road(slope), rider(make_vehicle_rider(vehicle,bike,p,road)) {
         rider.heading = 0;
     }
 
     bool step(int tick) {
+        if (input.gas && rider.bike.trail.manual_start && rider.speed>trail_gear_speed(rider.bike,rider.gear,params))
+            shift_trail(rider,1,params);
         input.tick = tick;
         input.t_ms = tick * params.clock.step_ms;
         const double dt = params.clock.physics_step;
@@ -60,20 +61,20 @@ struct Trial {
 
 } // namespace
 
-BikeBenchResult run_bike_bench(const SimParams& params, const BikeParts& parts, const DrivingTuning& tuning) {
+BikeBenchResult run_vehicle_bench(const SimParams& params, VehicleId vehicle,const BikeParts& parts, const DrivingTuning& tuning) {
     BikeBenchResult result;
-    if (tuning.assembly && !resolve_assembly(*tuning.assembly).rideable) return result;
+    if (!is_rideable(tuning)) return result;
     const double dt = params.clock.physics_step;
     if (!(dt > 0 && dt <= 5) || 30 / dt > std::numeric_limits<int>::max() || !params.weathers.contains("day"))
         return result;
     const int sustained_ticks = static_cast<int>(std::lround(30 / dt));
     const int sample_ticks = static_cast<int>(std::lround(5 / dt));
     const int short_ticks = static_cast<int>(std::lround(10 / dt));
-    const auto bike = build_tuned_vehicle(VehicleId::Bike, parts, tuning, params.cornering.landing_stability_cap);
+    const auto bike = build_tuned_vehicle(vehicle, parts, tuning, params.cornering.landing_stability_cap);
     const auto& day = params.weather_for("day");
 
     auto sustained = [&](double slope) {
-        Trial trial(params, bike, day, slope);
+        Trial trial(params,vehicle,bike,day,slope);
         trial.input.gas = true;
         double sum = 0;
         for (int tick = 0; tick < sustained_ticks; ++tick) {
@@ -91,7 +92,7 @@ BikeBenchResult run_bike_bench(const SimParams& params, const BikeParts& parts, 
     }
 
     auto stopping_distance = [&](const WeatherParams& weather) {
-        Trial trial(params, bike, weather, 0);
+        Trial trial(params,vehicle,bike,weather,0);
         trial.rider.speed = 30.0 / 3.6;
         trial.input.brake = trial.input.digital_brake = true;
         trial.input.brake_press = 1;
@@ -110,7 +111,7 @@ BikeBenchResult run_bike_bench(const SimParams& params, const BikeParts& parts, 
     }
 
     if (!bike.sprint_enabled) return result;
-    Trial sprint(params, bike, day, 0);
+    Trial sprint(params,vehicle,bike,day,0);
     sprint.input.gas = sprint.input.sprint = true;
     double peak = 0;
     for (int tick = 0; tick < short_ticks; ++tick) {

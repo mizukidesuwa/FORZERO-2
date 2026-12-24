@@ -3,6 +3,7 @@
 #include "race/journey_page.hpp"
 #include "core/json.hpp"
 #include "core/math.hpp"
+#include "career/runtime.hpp"
 #include <filesystem>
 #include <optional>
 
@@ -38,12 +39,15 @@ private:
     std::vector<std::filesystem::path> works_;
     JsonValue book_, state_;
     std::string notice_,letter_,task_;
-    double elapsed_=0, stopped_=0, saved_=0;
+    career::Timeline timeline_;
+    career::Arrival arrival_;
+    double elapsed_=0, saved_=0;
     bool trial_=false;
     const JsonValue& current() const;
-    const JsonValue& notification(const std::string& id) const;
+    const JsonValue& notification(const std::string& id, std::string_view chapter={}) const;
+    void schedule(const JsonValue& note,double at);
+    void restore(const std::string& key);
     void enter(std::string node);
-    void expire();
     void save();
 };
 }

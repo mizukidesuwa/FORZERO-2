@@ -107,7 +107,8 @@ struct WorkshopCheck : RideUiCheck {
                           parts != BikeParts{} && garage.library->bike[0].name == sample.build &&
                           garage.library->bike[0].parts == parts,
                       "restored profile and record");
-                check(cursor==1, "last selected course restored");
+                check(cursor==1, "last selected course restored, cursor=" + std::to_string(cursor) +
+                      " selected=" + prep.selected_id + " expected=" + entries.at(1).route.id);
                 tap(A::RoutePick, 1);
                 step = 49;
             } else
@@ -349,6 +350,21 @@ struct WorkshopCheck : RideUiCheck {
             break;
         case 53:
             check(!entries.at(cursor).route.reversed && entries.at(cursor).pb_ms, "forward PB recovered");
+            tap(A::Direction);
+            break;
+        case 54: tap(A::RouteCopy); break;
+        case 55: tap(A::RoutePick,0); break;
+        case 56:
+            check(cursor==0,"select an unrelated course before importing");
+            tap(A::RoutePaste);
+            break;
+        case 57:
+            check(entries.at(cursor).route.id==id && entries.at(cursor).route.reversed &&
+                  !entries.at(cursor).pb_ms && entries.size()==2u+official_count,"shared variant resolution");
+            tap(A::Direction);
+            break;
+        case 58:
+            check(entries.at(cursor).pb_ms.has_value(),"shared course replaced the existing PB");
             passed=true;
             break;
         case 50:

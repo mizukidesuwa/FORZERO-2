@@ -1,4 +1,6 @@
 #include "race/career.hpp"
+#include "race/route_store.hpp"
+#include "race/tuning_io.hpp"
 #include "race/workshop_network.hpp"
 
 #include <chrono>
@@ -22,6 +24,7 @@ RunRecord result(const BudgetLaunch& start) {
     run.campus=start.route.campus;
     run.route_id=start.route.id;
     run.parts=start.parts;
+    if (start.tuning) run.tuning=*start.tuning;
     run.vehicle=start.vehicle;
     run.budget_class=budget_class_name(start.budget);
     run.weather=start.rain?"rain":"day";
@@ -39,7 +42,10 @@ void exercise(const fs::path& root) {
     for (const auto& c:courses) {
         ++count;
         const auto& code=c.route.route_code;
-        check(career_route_available(code,world.campus(),world.map_revision()) &&
+        const auto resolved=RouteStore::resolve_route_code(code,world,courses);
+        check(RouteStore::route_available(code,world.campus(),world.map_revision()) &&
+              resolved.has_value() && !resolved->layout.empty() &&
+              career_route_available(code,world.campus(),world.map_revision()) &&
               resolve_career_route(code,world,courses).has_value(),"missing "+code);
     }
     for (const auto& campus:{"whut","yuehai","gdut","shunde","shunde2","tai-tam-tuk","zzu"}) {
@@ -52,13 +58,17 @@ void exercise(const fs::path& root) {
         }
         for (const auto& c:catalog) {
             const auto& code=c.route.route_code;
-            check(career_route_available(code,campus,map.map_revision()) &&
+            const auto resolved=RouteStore::resolve_route_code(code,map,catalog);
+            check(RouteStore::route_available(code,campus,map.map_revision()) &&
+                  resolved.has_value() && !resolved->layout.empty() &&
+                  career_route_available(code,campus,map.map_revision()) &&
                   resolve_career_route(code,map,catalog).has_value(),"missing "+code);
             ++count;
         }
     }
     check(count==178,"challenge catalog variant count");
-    check(!career_route_available(courses.front().route.route_code,"whut",world.map_revision()),"wrong map");
+    check(!RouteStore::route_available(courses.front().route.route_code,"whut",world.map_revision()) &&
+          !career_route_available(courses.front().route.route_code,"whut",world.map_revision()),"wrong map");
     BudgetContext ctx{world,courses,&courses.front().route,VehicleId::Bike,{},true,2};
     BudgetChallenges session;
     auto dir=root/"challenges";
@@ -150,7 +160,8 @@ void exercise(const fs::path& root) {
     auto graph=WorkshopNetwork(parse_json_file(london+"workshop.json"));
     auto layout=graph.build({"560.1,361.3","669.2,512.6"});
     auto route=layout.make_trial(world,"team-bedford","贝德福德短程");
-    check(career_route_available(route.route_code,world.campus(),world.map_revision()),"network");
+    check(RouteStore::route_available(route.route_code,world.campus(),world.map_revision()) &&
+          career_route_available(route.route_code,world.campus(),world.map_revision()),"network");
     auto reverse=layout.make_trial(world,"team-bedford","贝德福德反向",true);
     for (const auto* selected : {&route,&reverse,&designed.front().route}) {
         ctx.selected=selected;
@@ -159,6 +170,42 @@ void exercise(const fs::path& root) {
         check(race && race->budget==BudgetClass::Cap700 && race->route.reversed==selected->reversed && race->route.route_code==selected->route_code,session.page(ctx).body);
         session.finish(result(*race));
         session.cancel();
+    }
+    {
+        BudgetChallenges custom;
+        custom.load((root/"custom").string());
+        auto kit=trail::split({});
+        kit.suspension[0]={-10,5};
+        kit.suspension[1]={15,-20};
+        for(auto& part:kit.items) {
+            if(part.mount=="engine") part.key="torque";
+            if(part.mount=="shock") part.key="stiff";
+            if(part.mount=="rearTyre") part.key="mud";
+        }
+        kit.engaged=1;
+        kit.items.push_back({"gear2","stock",27});
+        ctx.tuning.assembly=kit;
+        ctx.parts=project_assembly(ctx.tuning);
+        custom.select("issue",ctx);
+        check(!custom.select("begin",ctx),"405 bill admitted to 400");
+        ctx.tuning.assembly->items.pop_back();
+        auto race=custom.select("begin",ctx);
+        check(race && race->tuning==ctx.tuning && race->parts==ctx.parts,"challenge discarded engine");
+        auto run=result(*race);
+        run.tuning={};
+        custom.finish(run);
+        const auto file=(root/"custom/challenges/archive.json").string();
+        check(!parse_json_file(file).has("lastResult") && custom.activate_retry(),"hardware changed during trial");
+        custom.finish(result(*race));
+        const auto saved=parse_json_file(file);
+        check(read_tuning(saved.at("lastResult").at("snapshot"),ctx.vehicle)==ctx.tuning,"snapshot lost hardware");
+        custom.cancel();
+        ctx.tuning={};
+        custom.load((root/"custom").string());
+        custom.select("compare:0",ctx);
+        auto other=custom.comparison(ctx);
+        check(other && other->tuning==race->tuning && other->parts==race->parts,"comparison lost hardware");
+        std::cout<<"[PASS] motorcycle budget challenge, frozen retry and leaderboard\n";
     }
     auto all=parse_json_file(archive.string());
     check(all.at("entries").arr_val.size()==4,"missing challenges");

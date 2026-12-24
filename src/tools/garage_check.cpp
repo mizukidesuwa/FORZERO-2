@@ -124,9 +124,81 @@ void exercise(VehicleId v, PlayerProfile &p) {
         check(run(GarageState::confirm).save && slot == default_loadouts().slots(v)[i], "restore default slot");
     }
 }
+void check_advice() {
+    using G=GarageState;
+    constexpr auto bike=VehicleId::Bike;
+    const RideFeedback gravel{3500,0},hill{0,3500};
+    PlayerProfile p;
+    p.tuning.assembly=split_vehicle_assembly(bike,p.parts,p.tuning);
+    p.tuning.front_brake_share=.6;
+    p.parts=canonicalize_build(bike,p.parts,p.tuning);
+    const auto original=p.tuning;
+    GarageState g;
+    int row=0;
+    auto edit=[&](int code,BudgetClass budget=BudgetClass::Open) {
+        return g.command(code,bike,row,p.parts,budget,p.paint_id,p);
+    };
+    for (const auto& feedback:{gravel,hill}) {
+        const auto tip=feedback.advice(bike,p.parts,10000,p.tuning);
+        check(tip && tip->tuning.assembly && tip->percent==35,"assembly advice");
+        g.stage_advice(*tip,row,p.parts,p.tuning);
+        const auto q=summarize_build(bike,tip->parts,BudgetClass::Open,tip->tuning);
+        const auto kit=resolve_assembly(*tip->tuning.assembly);
+        if (tip->slot==0) {
+            check(kit.parts.tyres=="traction" && kit.rear_tyre=="traction" && g.editor_page()==0 &&
+                  q.total_price==part_price(bike,0,"traction"),"quote both traction tyres");
+        } else {
+            const auto expected=resolve_assembly(split_vehicle_assembly(bike,{.gears="short"},{}));
+            check(kit.ring==expected.ring && kit.cogs==expected.cogs && g.editor_page()==2 &&
+                  q.total_price==expected.price && q.total_price>0,"quote fitted climbing ring");
+        }
+        check(g.preview(bike,p.parts,row-1)==tip->parts && g.candidate_tuning(bike,p.tuning)==tip->tuning &&
+              p.tuning==original && p.parts==BikeParts{},"non-destructive advice preview");
+        check(g.can_undo(p.tuning) && !g.can_redo(p.tuning),"unified staged history before undo");
+        edit(G::undo_setup);
+        check(g.draft==original && !g.can_undo(p.tuning) && g.can_redo(p.tuning),"undo suggestion in one step");
+        edit(G::redo_setup);
+        auto installed=edit(G::asm_install);
+        check(installed.install==tip->parts && installed.tuning==tip->tuning &&
+              installed.tuning->front_brake_share==original.front_brake_share,"install quoted assembly");
+        const auto ride=build_tuned_vehicle(bike,*installed.install,*installed.tuning);
+        check(ride.tyres==kit.parts.tyres && ride.drive_ratio==kit.ratio,"suggested hardware on road");
+        check(!feedback.advice(bike,*installed.install,10000,*installed.tuning),"no repeat suggestion");
+    }
+    auto& items=p.tuning.assembly->items;
+    items.push_back({"cog","stock",25});
+    items.push_back({"cog","stock",30});
+    const auto shift=hill.advice(bike,p.parts,10000,p.tuning);
+    check(shift && shift->tuning.assembly->engaged==25 && shift->tuning.assembly->items==items,
+          "use a fitted low gear without replacing the cassette");
+    std::erase_if(items,[](const auto& item){return item.mount=="chain" || (item.mount=="cog" && item.teeth==30);});
+    check(!hill.advice(bike,p.parts,10000,p.tuning),"no gearing suggestion for disconnected drive");
+    for(auto& item:items) {
+        if (item.mount=="frontTyre") item.key="traction";
+        if (item.mount=="sprint") item.key="endurance";
+    }
+    p.parts=canonicalize_build(bike,p.parts,p.tuning);
+    const auto mixed=RideFeedback{2500,4000}.advice(bike,p.parts,10000,p.tuning);
+    check(mixed && mixed->slot==0 && mixed->tuning.rear_tyre=="traction","fallback for mixed tyres");
+    const GarageLoadout unfinished{"预选",{},p.paint_id,p.look,original};
+    p.bike_draft=unfinished;
+    g.resume_draft(p,bike);
+    g.stage_advice(*mixed,row,p.parts,p.tuning);
+    const auto price=summarize_build(bike,mixed->parts,BudgetClass::Cap400,mixed->tuning);
+    check(summarize_build(bike,p.parts,BudgetClass::Cap400,p.tuning).valid && price.over>0 &&
+          !edit(G::asm_install,BudgetClass::Cap400).install && g.draft==mixed->tuning,
+          "over-budget suggestion remains a preview");
+    check(!g.save_draft(p,bike,p.parts,p.tuning) && p.bike_draft==unfinished,"preserve earlier draft");
+    edit(G::asm_discard);
+    check(!g.draft && g.candidate_tuning(bike,p.tuning)==p.tuning,"discard suggested build");
+    check(!g.save_draft(p,bike,p.parts,p.tuning),"discard doesn't erase earlier work");
+    g.resume_draft(p,bike);
+    check(g.draft==original && !g.keep_saved_draft,"reopen saved draft for editing");
+}
 } // namespace
 
 int main() try {
+    check_advice();
     RideFeedback feedback;
     Rider rider{};
     rider.position={1,0,0};
@@ -192,6 +264,33 @@ int main() try {
     };
     using G=GarageState;
     command(G::library_page);
+    {
+        auto example=default_loadouts().bike.front();
+        example.tuning=p.tuning;
+        example.tuning.assembly=split_vehicle_assembly(VehicleId::Bike,example.parts,example.tuning);
+        example.tuning.assembly->items.push_back({"cog","stock",16});
+        example.tuning.assembly->engaged=16;
+        example.parts=canonicalize_build(VehicleId::Bike,example.parts,example.tuning);
+        const auto text=share_loadout(VehicleId::Bike,example);
+        const auto shared=read_shared_loadout(text);
+        check(shared && shared->vehicle==VehicleId::Bike && shared->build==example,
+              "assembled build lost a wheel, sprocket or style during sharing");
+        auto invalid=example;
+        invalid.tuning.assembly->items.back().teeth=120;
+        check(!read_shared_loadout(share_loadout(VehicleId::Bike,invalid)),
+              "invalid sprocket silently replaced");
+        auto unknown=default_loadouts().trail.front();
+        unknown.parts.gears="missing";
+        check(!read_shared_loadout(share_loadout(VehicleId::Trail,unknown)),"unknown gear accepted");
+        auto trail=default_loadouts().trail.front();
+        trail.name="泥地测试";
+        trail.tuning=p.trail_tuning;
+        const auto data=share_loadout(VehicleId::Trail,trail);
+        check(!lab.collect(data,VehicleId::Bike,p).save && p.loadouts.bike.size()==4,"wrong vehicle import");
+        check(lab.collect(data,VehicleId::Trail,p).save && p.loadouts.trail.back()==trail,"collect motorcycle");
+        check(!lab.collect(data,VehicleId::Trail,p).save && p.loadouts.trail.size()==5,"duplicate import");
+        lab.selected=0;
+    }
     for(int i=0;i<6;i++) {
         p.tuning.front_brake_share=.35+i*.05;
         command(G::duplicate);
@@ -209,6 +308,9 @@ int main() try {
     command(G::option+1);
     const auto staged=lab.preview(VehicleId::Bike,p.parts,1);
     check(staged.tyres=="traction" && staged.gears=="short" && p.parts!=staged,"preview multiple parts");
+    check(!command(G::undo_setup).install && lab.preview(VehicleId::Bike,p.parts,1).gears==p.parts.gears,"undo preview");
+    check(!command(G::redo_setup).install && lab.preview(VehicleId::Bike,p.parts,1)==staged,"redo preview");
+    check(lab.save_draft(p,VehicleId::Bike,p.parts,p.tuning),"save draft");
     command(G::cancel);
     check(lab.preview(VehicleId::Bike,p.parts,1)==p.parts,"cancel staged build");
     check(save_player_profile(p, path.string()), "save profile");
@@ -218,6 +320,8 @@ int main() try {
               loaded.reverse && loaded.laps==3 && loaded.traffic==3 && !loaded.traffic_hints &&
               loaded.trail_parts == p.trail_parts && loaded.paint_id == p.paint_id && loaded.loadouts == p.loadouts,
           "reload profile");
+    lab.resume_draft(loaded,VehicleId::Bike);
+    check(lab.preview(VehicleId::Bike,p.parts,1)==staged && !loaded.trail_draft && loaded.parts==p.parts,"restore draft");
     std::ofstream(path) << R"({"paintId":"white","parts":{"tyres":"race"}})";
     check(load_player_profile(path.string(), loaded) && loaded.parts.tyres == "race" &&
               loaded.look==BikeStyle{} && loaded.loadouts == default_loadouts() && loaded.team_wins.empty() && loaded.team_size==3 && loaded.team_difficulty==0 &&

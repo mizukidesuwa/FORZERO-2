@@ -1,15 +1,61 @@
 cmake_minimum_required(VERSION 3.20)
-project(forzero2 LANGUAGES CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/version.json")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/version.json" release_json)
+string(JSON FZ_VERSION GET "${release_json}" version)
+string(JSON FZ_BUILD GET "${release_json}" build)
+string(REGEX REPLACE "-.*$" "" release_number "${FZ_VERSION}")
+project(forzero2 VERSION ${release_number} LANGUAGES C CXX)
+string(REPLACE "." "," rc_version "${PROJECT_VERSION}")
+set(prerelease 0)
+if(FZ_VERSION MATCHES "-")
+    set(prerelease 2)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD_EXTENSIONS OFF)
 
-enable_testing()
+option(FORZERO_REQUIRE_GAME "Fail if the playable game cannot be built" OFF)
+if(NOT CMAKE_CROSSCOMPILING)
+    include(CTest)
+else()
+    set(BUILD_TESTING OFF)
+endif()
+
+# Materialize allowlisted content before selecting data-backed tests on a
+# clean desktop checkout. Mobile packages stage their content separately.
+if(NOT CMAKE_CROSSCOMPILING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/content/index.json")
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/prepare_content.py"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+endif()
+
+if(BUILD_TESTING)
 add_test(NAME ui_copy COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-ui-copy.cmake")
 
+endif()
+
+add_library(forzero_zip STATIC third_party/miniz/miniz.c third_party/miniz/miniz_tdef.c
+    third_party/miniz/miniz_tinfl.c third_party/miniz/miniz_zip.c)
+target_include_directories(forzero_zip PUBLIC third_party/miniz)
+target_compile_definitions(forzero_zip PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+
+# Only the fixed, embedded authoring modules run during map import.
+add_library(forzero_import_engine STATIC third_party/quickjs/quickjs.c
+    third_party/quickjs/dtoa.c third_party/quickjs/libregexp.c third_party/quickjs/libunicode.c)
+target_include_directories(forzero_import_engine SYSTEM PUBLIC third_party/quickjs)
+target_compile_definitions(forzero_import_engine PRIVATE _GNU_SOURCE)
+if(WIN32)
+    target_compile_definitions(forzero_import_engine PRIVATE WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0601)
+endif()
+set_target_properties(forzero_import_engine PROPERTIES C_STANDARD 11 POSITION_INDEPENDENT_CODE ON)
+
 add_library(forzero_sim STATIC
+    src/world/map_library.cpp
+    src/world/map_import.cpp
     src/core/json.cpp
+    src/core/read_only_file.cpp
     src/sim/params.cpp
     src/sim/input.cpp
     src/sim/world_query.cpp
@@ -21,11 +67,14 @@ add_library(forzero_sim STATIC
     src/sim/bike_build.cpp
     src/sim/bike_bench.cpp
     src/race/time_trial.cpp
+    src/race/route_exchange.cpp
+    src/race/route_store.cpp
     src/online/friends.cpp
     src/race/playback.cpp
     src/race/skin.cpp
     src/race/skin_spec.cpp
     src/render/skin_mesh.cpp
+    src/render/rider_pose_builder.cpp
     src/race/official_courses.cpp
     src/race/rivals.cpp
     src/race/activities.cpp
@@ -33,6 +82,7 @@ add_library(forzero_sim STATIC
     src/race/package_reader.cpp
     src/race/story_workshop.cpp
     src/race/phone.cpp
+    src/race/school_story.cpp
     src/race/venues.cpp
     src/world/city_map.cpp
     src/world/bus_ride.cpp
@@ -43,13 +93,25 @@ add_library(forzero_sim STATIC
     src/world/roadside.cpp
     src/race/workshop_network.cpp
     src/race/player_profile.cpp
+    src/race/profile_archive.cpp
     src/race/practice_session.cpp
+    src/render/gltf_loader.cpp
+    src/world/scenery.cpp
+    src/world/scenery_models.cpp
     src/world/map_world_query.cpp
     src/render/mesh_pack.cpp
+    src/render/baked_scene.cpp
+    src/render/garage_parts.cpp
     src/render/map_extras.cpp
     src/render/radiance_grid.cpp
     src/render/tire_effects.cpp
+    src/render/hud_canvas.cpp
+    src/render/hud_garage.cpp
+    src/render/hud_instruments.cpp
+    src/render/hud_journey.cpp
+    src/render/hud_menus.cpp
     src/render/hud_overlay.cpp
+    src/render/hud_workshop.cpp
     src/render/gate_mesh.cpp
     src/render/ride_font.cpp
     src/world/map_manager.cpp
@@ -58,7 +120,59 @@ add_library(forzero_sim STATIC
 if(WIN32)
     target_link_libraries(forzero_sim PUBLIC ws2_32 iphlpapi)
 endif()
+target_link_libraries(forzero_sim PRIVATE forzero_zip forzero_import_engine)
 target_include_directories(forzero_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+# Use the same lists for source dependencies, bake outputs and shipping.
+function(forzero_content_list key variable)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS scripts/runtime_content.py)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 -c
+        "from runtime_content import ${key}; print(';'.join(${key}))"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+        OUTPUT_VARIABLE items OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    set(${variable} "${items}" PARENT_SCOPE)
+endfunction()
+
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(forzero_bake src/tools/bake_scene.cpp)
+    target_link_libraries(forzero_bake PRIVATE forzero_sim)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/maps/tai-tam-tuk/scene.fzmesh")
+        find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+        forzero_content_list(MAPS scene_ids)
+        foreach(scene IN LISTS scene_ids)
+            set(folder "${CMAKE_CURRENT_SOURCE_DIR}/assets/maps/${scene}")
+            list(APPEND scene_sources "${folder}/scene.fzmesh" "${folder}/world.fzwq"
+                                      "${folder}/signs.fzsg" "${folder}/props.fzpr")
+            list(APPEND scenes "${folder}/scene.fzmb")
+        endforeach()
+        # One host process keeps the peak bounded even in a parallel build.
+        add_custom_command(OUTPUT ${scenes}
+            COMMAND forzero_bake --map=all
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            DEPENDS forzero_bake ${scene_sources}
+            VERBATIM)
+        add_custom_target(forzero_scenes ALL DEPENDS ${scenes})
+    endif()
+endif()
+
+if(NOT CMAKE_CROSSCOMPILING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/garage/classic.fzms")
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    set(garage "${CMAKE_CURRENT_SOURCE_DIR}/assets/garage")
+    forzero_content_list(PAINTS paint_ids)
+    forzero_content_list(PALETTES palettes)
+    foreach(paint IN LISTS paint_ids)
+        list(APPEND paint_sources "${garage}/${paint}.fzms" "${garage}/${paint}.json")
+        if(paint IN_LIST palettes)
+            list(APPEND paint_tables "${garage}/${paint}.fzpt")
+        endif()
+    endforeach()
+    add_custom_command(OUTPUT ${paint_tables}
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 scripts/bake_garage.py
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        DEPENDS scripts/bake_garage.py scripts/runtime_content.py ${paint_sources}
+        VERBATIM)
+    add_custom_target(forzero_paints ALL DEPENDS ${paint_tables})
+endif()
 
 if(MSVC)
     target_compile_options(forzero_sim PRIVATE /W4 /permissive-)
@@ -66,6 +180,7 @@ else()
     target_compile_options(forzero_sim PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+if(BUILD_TESTING)
 function(add_content_check name asset)
     add_executable(forzero_${name}_check src/tools/${name}_check.cpp)
     target_link_libraries(forzero_${name}_check PRIVATE forzero_sim)
@@ -81,6 +196,21 @@ endif()
 add_content_check(bike_mechanics baselines/hk-dam-r5/params.json)
 add_content_check(bike_bench baselines/hk-dam-r5/params.json)
 add_content_check(assembly_ride baselines/hk-dam-r5/params.json)
+add_content_check(trail_assembly assets/vehicles/trail.fzmesh)
+add_content_check(environment baselines/hk-dam-r5/params.json)
+add_content_check(archive tools/story/example.json)
+target_link_libraries(forzero_archive_check PRIVATE forzero_zip forzero_import_engine)
+add_content_check(scenery assets/maps/tai-tam-tuk/world.fzwq)
+add_content_check(map_package assets/maps/tai-tam-tuk/world.fzwq)
+if(TARGET forzero_scenes)
+    add_dependencies(forzero_map_package_check forzero_scenes)
+    add_test(NAME baked_scenes COMMAND forzero_bake --check)
+    set_tests_properties(baked_scenes PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+if(TARGET forzero_paints)
+    add_test(NAME baked_paints COMMAND "${Python3_EXECUTABLE}" -X utf8 scripts/bake_garage.py --check)
+    set_tests_properties(baked_paints PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 add_content_check(official_bike assets/maps/bloomsbury/rivals.fzrv)
 add_content_check(playback assets/maps/bloomsbury/world.fzwq)
 add_content_check(skin tools/skin/example.json)
@@ -89,10 +219,30 @@ if(EXISTS "${LONDON_ASSETS}/official.json")
 endif()
 add_content_check(career src/race/career_layouts.inl)
 add_content_check(phone assets/maps/whut/world.fzwq)
+add_content_check(font assets/fonts/NotoSansSC-Regular.otf)
+add_executable(forzero_asset_probe src/tools/asset_probe.cpp src/platform/memory_stats.cpp)
+if(TARGET forzero_paints)
+    add_dependencies(forzero_asset_probe forzero_paints)
+    if(TARGET forzero_style_check)
+        add_dependencies(forzero_style_check forzero_paints)
+    endif()
+endif()
+target_link_libraries(forzero_asset_probe PRIVATE forzero_sim)
+if(WIN32)
+    target_link_libraries(forzero_asset_probe PRIVATE psapi dxgi)
+endif()
 add_content_check(story tools/story/example.json)
+add_executable(forzero_career_runtime_check src/tools/career_runtime_check.cpp)
+target_include_directories(forzero_career_runtime_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME career_runtime COMMAND forzero_career_runtime_check)
+add_test(NAME story_standalone COMMAND forzero_story_check --standalone)
 add_content_check(package tools/story/example.json)
 add_content_check(venues src/race/venues_data.inc)
-add_content_check(rivals assets/maps/bloomsbury/rivals.fzrv)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build/rivals/bloomsbury-bike.bin")
+    add_content_check(rivals assets/maps/bloomsbury/rivals.fzrv --reference)
+else()
+    add_content_check(rivals assets/maps/bloomsbury/rivals.fzrv)
+endif()
 add_content_check(drive build/drive-v8.json)
 add_content_check(grades build/drive-grades.json)
 add_content_check(activities assets/maps/bloomsbury/rejoin.fzsp)
@@ -131,12 +281,43 @@ else()
     target_compile_options(forzero_replay PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-find_package(SDL3 QUIET)
+endif()
+
+if(ANDROID AND FORZERO_SDL_AAR)
+    set(prefab "${FORZERO_SDL_AAR}/prefab/modules")
+    add_library(SDL3::SDL3 SHARED IMPORTED)
+    set_target_properties(SDL3::SDL3 PROPERTIES
+        IMPORTED_LOCATION "${prefab}/SDL3-shared/libs/android.${ANDROID_ABI}/libSDL3.so"
+        INTERFACE_INCLUDE_DIRECTORIES "${prefab}/SDL3-Headers/include")
+    set(SDL3_FOUND TRUE)
+elseif(IOS AND FORZERO_SDL_SOURCE)
+    enable_language(C OBJC)
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    add_subdirectory("${FORZERO_SDL_SOURCE}" sdl EXCLUDE_FROM_ALL)
+    set(SDL3_FOUND TRUE)
+else()
+    find_package(SDL3 QUIET)
+endif()
 find_program(GLSLC_EXECUTABLE glslc)
 
 if(SDL3_FOUND)
-    target_link_libraries(forzero_city_map_check PRIVATE SDL3::SDL3)
+    if(TARGET forzero_city_map_check)
+        target_link_libraries(forzero_city_map_check PRIVATE SDL3::SDL3)
+    endif()
     add_library(forzero_audio STATIC src/platform/audio_engine.cpp src/platform/ride_synth.cpp)
+    # Embed mono 16 kHz S16LE loops in every platform's audio library.
+    set(ride_bank "")
+    foreach(layer road stones wheel idle cruise pull)
+        set(pcm "${CMAKE_CURRENT_SOURCE_DIR}/assets/ride-audio/${layer}.pcm")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${pcm}")
+        file(READ "${pcm}" raw HEX)
+        string(REGEX REPLACE "(..)(..)" "0x\\2\\1," words "${raw}")
+        string(APPEND ride_bank "constexpr std::uint16_t ${layer}_pcm[] = {${words}};\n")
+    endforeach()
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ride_bank.inc" CONTENT "${ride_bank}")
+    target_include_directories(forzero_audio PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(forzero_audio PUBLIC forzero_sim SDL3::SDL3)
     if(MSVC)
         target_compile_options(forzero_audio PRIVATE /W4 /permissive-)
@@ -145,7 +326,10 @@ if(SDL3_FOUND)
     endif()
 endif()
 
-if(SDL3_FOUND AND NOT CMAKE_CROSSCOMPILING)
+if(SDL3_FOUND AND BUILD_TESTING)
+    add_executable(forzero_profile_check src/tools/profile_check.cpp)
+    target_link_libraries(forzero_profile_check PRIVATE forzero_sim SDL3::SDL3)
+    add_test(NAME profile COMMAND forzero_profile_check)
     add_executable(forzero_audio_check src/tools/audio_check.cpp)
     target_link_libraries(forzero_audio_check PRIVATE forzero_audio)
     add_test(NAME ride_audio COMMAND forzero_audio_check "${CMAKE_BINARY_DIR}/audio-check")
@@ -156,7 +340,8 @@ if(SDL3_FOUND AND NOT CMAKE_CROSSCOMPILING)
         "${CMAKE_CURRENT_SOURCE_DIR}/baselines/touch-v8/contacts.jsonl")
 endif()
 
-if(SDL3_FOUND AND GLSLC_EXECUTABLE)
+if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
+    if(NOT (IOS AND FORZERO_IOS_CONTENT))
     set(SHADER_OUT_DIR "${CMAKE_BINARY_DIR}/shaders")
     file(MAKE_DIRECTORY "${SHADER_OUT_DIR}")
 
@@ -168,14 +353,17 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
         "sky.frag.glsl:frag:sky.frag.spv:"
         "cloud_bake.frag.glsl:frag:cloud_bake.frag.spv:"
         "world.vert.glsl:vert:world.vert.spv:"
+        "world.vert.glsl:vert:map.vert.spv:-DMAP_TABLE"
         "world.vert.glsl:vert:prop.vert.spv:-DPROP_INSTANCES"
         "world.vert.glsl:vert:label.vert.spv:-DLABEL_PASS"
         "world.frag.glsl:frag:world.frag.spv:"
+        "world.frag.glsl:frag:opaque.frag.spv:-DOPAQUE_PASS"
         "world.frag.glsl:frag:label.frag.spv:-DLABEL_PASS"
         "shadow.vert.glsl:vert:shadow.vert.spv:"
         "shadow.vert.glsl:vert:prop_shadow.vert.spv:-DPROP_INSTANCES"
         "shadow.frag.glsl:frag:shadow.frag.spv:"
         "field_depth.vert.glsl:vert:field_depth.vert.spv:"
+        "field_depth.vert.glsl:vert:map_field.vert.spv:-DMAP_TABLE"
         "field_depth.vert.glsl:vert:prop_field_depth.vert.spv:-DPROP_INSTANCES"
         "field_depth.frag.glsl:frag:field_depth.frag.spv:"
         "field_gather.frag.glsl:frag:field_gather.frag.spv:"
@@ -213,11 +401,15 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
         list(GET PARTS 3 DEFINES)
         set(SRC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${SRC_NAME}")
         set(OUT_PATH "${SHADER_OUT_DIR}/${OUT_NAME}")
+        set(SHADER_DEPS "${SRC_PATH}")
+        if(SRC_NAME MATCHES "^(world|field_depth)\\.vert\\.glsl$")
+            list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/render/map_vertex.h")
+        endif()
         if(DEFINES STREQUAL "")
             add_custom_command(
                 OUTPUT "${OUT_PATH}"
                 COMMAND "${GLSLC_EXECUTABLE}" "-fshader-stage=${STAGE}" "${SRC_PATH}" -o "${OUT_PATH}"
-                DEPENDS "${SRC_PATH}"
+                DEPENDS ${SHADER_DEPS}
                 COMMENT "Compiling shader ${SRC_NAME} -> ${OUT_NAME}"
                 VERBATIM
             )
@@ -225,29 +417,75 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
             add_custom_command(
                 OUTPUT "${OUT_PATH}"
                 COMMAND "${GLSLC_EXECUTABLE}" "-fshader-stage=${STAGE}" "${DEFINES}" "${SRC_PATH}" -o "${OUT_PATH}"
-                DEPENDS "${SRC_PATH}"
+                DEPENDS ${SHADER_DEPS}
                 COMMENT "Compiling shader ${SRC_NAME} (${DEFINES}) -> ${OUT_NAME}"
                 VERBATIM
             )
         endif()
+        list(APPEND SHADER_NAMES "${OUT_NAME}")
         list(APPEND SHADER_OUTPUTS "${OUT_PATH}")
     endforeach()
 
+    list(JOIN SHADER_NAMES "\n" SHADER_MANIFEST)
+    file(WRITE "${CMAKE_BINARY_DIR}/forzero-shaders.txt" "${SHADER_MANIFEST}\n")
     add_custom_target(forzero_shaders DEPENDS ${SHADER_OUTPUTS})
+    else()
+        add_custom_target(forzero_shaders)
+    endif()
 
-    add_executable(forzero_app
-        src/render/gltf_loader.cpp
-        src/render/rider_limbs.cpp
+    set(FORZERO_CLIENT_SOURCES
         src/render/gpu_renderer.cpp
         src/platform/input_actions.cpp
         src/platform/memory_stats.cpp
+        src/platform/document_transfer.cpp
+        src/app/ride_setup.cpp
+        src/app/client_checks.cpp
+        src/app/client_map_checks.cpp
+        src/app/client_ride_checks.cpp
+        src/app/scene_studio.cpp
+        src/app/journey.cpp
         src/app/app_main.cpp
     )
-    set_target_properties(forzero_app PROPERTIES OUTPUT_NAME "FORZERO 2")
+    if(ANDROID)
+        add_library(forzero_app SHARED ${FORZERO_CLIENT_SOURCES} src/platform/mobile_main.cpp)
+        set_target_properties(forzero_app PROPERTIES OUTPUT_NAME "main")
+        target_link_libraries(forzero_app PRIVATE android log)
+    elseif(IOS)
+        add_executable(forzero_app MACOSX_BUNDLE ${FORZERO_CLIENT_SOURCES} src/platform/mobile_main.cpp)
+        include(platform/ios/Bundle.cmake)
+    else()
+        add_executable(forzero_app ${FORZERO_CLIENT_SOURCES})
+        set_target_properties(forzero_app PROPERTIES OUTPUT_NAME "FORZERO 2")
+    endif()
+    target_compile_definitions(forzero_app PRIVATE FZ_VERSION="${FZ_VERSION}" FZ_BUILD=${FZ_BUILD})
+    if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+        add_test(NAME client_launch COMMAND "${Python3_EXECUTABLE}" -X utf8
+            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_client_launch.py" "$<TARGET_FILE:forzero_app>")
+        set_tests_properties(client_launch PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
     add_dependencies(forzero_app forzero_shaders)
+    if(TARGET forzero_scenes)
+        add_dependencies(forzero_app forzero_scenes)
+    endif()
+    if(TARGET forzero_paints)
+        add_dependencies(forzero_app forzero_paints)
+    endif()
     target_link_libraries(forzero_app PRIVATE forzero_sim SDL3::SDL3 forzero_audio)
     if(WIN32)
-        target_link_libraries(forzero_app PRIVATE psapi)
+        option(FORZERO_WINDOWS_GUI "Build the portable client without a console window" OFF)
+        if(FORZERO_WINDOWS_GUI)
+            enable_language(RC)
+            configure_file(platform/windows/ride.rc "${CMAKE_CURRENT_BINARY_DIR}/ride.rc" @ONLY)
+            target_sources(forzero_app PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/ride.rc")
+            target_include_directories(forzero_app PRIVATE platform/windows)
+            set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/ride.rc" PROPERTIES
+                OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/platform/windows/ride.ico")
+            set_target_properties(forzero_app PROPERTIES WIN32_EXECUTABLE TRUE)
+            if(MSVC)
+                target_link_options(forzero_app PRIVATE /ENTRY:mainCRTStartup)
+            endif()
+        endif()
+        target_link_libraries(forzero_app PRIVATE psapi dxgi)
     endif()
     if(MSVC)
         target_compile_options(forzero_app PRIVATE /W4 /permissive-)
@@ -255,5 +493,8 @@ if(SDL3_FOUND AND GLSLC_EXECUTABLE)
         target_compile_options(forzero_app PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 else()
+    if(FORZERO_REQUIRE_GAME OR ANDROID OR IOS)
+        message(FATAL_ERROR "Client build requires SDL3 and the host glslc compiler")
+    endif()
     message(STATUS "SDL3 or glslc not found; building headless targets (forzero_sim, forzero_replay) only")
 endif()

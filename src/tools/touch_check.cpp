@@ -68,6 +68,39 @@ static void verify(const SimParams& params, const std::vector<JsonValue>& rows, 
               << " maxError=" << worst << "\n";
 }
 
+static void resize(const SimParams& params) {
+    for (const auto& [w,h] : {std::pair{414,896},std::pair{896,414},std::pair{1366,1024}}) {
+        for (RideSizes sizes : {RideSizes{50,50,50}, RideSizes{150,300,150}}) {
+            InputActions input;
+            input.resize_controls(sizes);
+            const auto scale=sizes.scale(w,h);
+            for(bool swapped:{false,true}) {
+                input.configure_touch(false,swapped);
+                const TouchLayout layout(w/scale,h/scale,swapped,false,sizes);
+                auto touch=[&](SDL_EventType type,int id,float x,float y) {
+                    SDL_Event e{};
+                    e.type=type;
+                    e.tfinger.touchID=1;
+                    e.tfinger.fingerID=id;
+                    e.tfinger.x=x*scale/w;
+                    e.tfinger.y=y*scale/h;
+                    input.handle_event(e,0,w,h,params);
+                };
+                touch(SDL_EVENT_FINGER_DOWN,1,layout.gas.cx(),layout.gas.cy());
+                touch(SDL_EVENT_FINGER_DOWN,2,layout.right.cx(),layout.right.cy());
+                if (!input.touch().gas || input.touch().direction!=1)
+                    throw std::runtime_error("resized pedal and steering disagree with the HUD");
+                input.configure_touch(true,swapped);
+                const TouchLayout stick(w/scale,h/scale,swapped,true,sizes);
+                touch(SDL_EVENT_FINGER_DOWN,1,stick.stick.cx(),stick.stick.cy());
+                touch(SDL_EVENT_FINGER_MOTION,1,stick.stick.cx()+22*sizes.stick_travel()/scale,stick.stick.cy());
+                if (std::abs(input.touch().direction-.5)>.0001 || input.touch().gas)
+                    throw std::runtime_error("scaled stick travel or stale pedal");
+            }
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc != 3) throw std::runtime_error("Expected params.json and contacts.jsonl");
@@ -76,6 +109,7 @@ int main(int argc, char** argv) {
         if (!SDL_Init(SDL_INIT_EVENTS)) throw std::runtime_error(SDL_GetError());
         verify(params, rows, 1);
         verify(params, rows, 6);
+        resize(params);
         SDL_Quit();
         return 0;
     } catch (const std::exception& ex) {

@@ -1,0 +1,208 @@
+{
+  "szu": {
+    "digest": "6a3ab5a73c785cc90c4eb61e2afbdda13fe53f8aa080e5a5b663d29790e926f9",
+    "routes": 9,
+    "roads": 65,
+    "probes": 12640,
+    "ghost": {
+      "format": "litchi-ghost",
+      "version": 1,
+      "course": {
+        "campus": "szu",
+        "id": "ring",
+        "seed": null,
+        "layout": "0bf56b75",
+        "environment": "env1|szu|ring|forward:1|traffic=traffic:1:szu:ring:forward:1:day:none|wind=none"
+      },
+      "rider": {
+        "name": "map-regressi",
+        "vehicle": "bike",
+        "paint": "classic"
+      },
+      "run": {
+        "time": 92981.15624637714,
+        "splits": [
+          1445.8459970838753,
+          8645.32720974919,
+          22150.057367515885,
+          35991.993760999096,
+          45531.63611804332,
+          65570.34623069393,
+          74051.41678864488,
+          83616.55342017955,
+          92981.15624637714
+        ],
+        "samples": [
+          [
+            0,
+            -91.201,
+            0.041,
+            44.22,
+            -1.5477,
+            0,
+            0,
+            0.06
+          ],
+          [
+            46512,
+            251.546,
+            0.041,
+            -132.019,
+            1.3199,
+            11.55,
+            515.993,
+            0.419
+          ],
+          [
+            92981.156,
+            -84.734,
+            0.041,
+            192.122,
+            2.8724,
+            0,
+            1048.309,
+            -0.045
+          ]
+        ]
+      }
+    }
+  },
+  "ucl": {
+    "digest": "1b9fcf0a14ea117e40523a2515ee6490a66605872a75dfc81f6836a516f2f9b4",
+    "routes": 7,
+    "roads": 46,
+    "probes": 12250,
+    "ghost": {
+      "format": "litchi-ghost",
+      "version": 1,
+      "course": {
+        "campus": "ucl",
+        "id": "alleyway-slalom",
+        "seed": null,
+        "layout": "e9a01473",
+        "environment": "env1|ucl|alleyway-slalom|forward:1|traffic=traffic:1:ucl:alleyway-slalom:forward:1:day:none|wind=none"
+      },
+      "rider": {
+        "name": "map-regressi",
+        "vehicle": "bike",
+        "paint": "classic"
+      },
+      "run": {
+        "time": 111271.48135233752,
+        "splits": [
+          1445.8459970838753,
+          5683.832347668398,
+          14424.102662607525,
+          22863.310696547444,
+          28831.39254453986,
+          35286.29363944821,
+          43115.18407044675,
+          51680.68501330224,
+          63658.015709658765,
+          79604.86218120533,
+          94533.4435944235,
+          111271.48135233752
+        ],
+        "samples": [
+          [
+            0,
+            48.652,
+            0.041,
+            86.91,
+            1.431,
+            0,
+            0,
+            0.029
+          ],
+          [
+            55760,
+            209.317,
+            0.041,
+            179.86,
+            -0.3417,
+            5.891,
+            565.669,
+            -0.86
+          ],
+          [
+            111271.481,
+            40.048,
+            0.041,
+            0.92,
+            0,
+            0,
+            1157.828,
+            0
+          ]
+        ]
+      }
+    }
+  },
+  "shunde": {
+    "digest": "e0babf9b7dae3dfe880faafa0c868433cb6f326062e9f69e86e6e6239ca75fa5",
+    "routes": 4,
+    "roads": 4,
+    "probes": 3025,
+    "ghost": {
+      "format": "litchi-ghost",
+      "version": 1,
+      "course": {
+        "campus": "shunde",
+        "id": "qingyun-lake",
+        "seed": null,
+        "layout": "e069b7a0",
+        "environment": "env1|shunde|qingyun-lake|forward:1|traffic=traffic:1:shunde:qingyun-lake:forward:1:day:none|wind=none"
+      },
+      "rider": {
+        "name": "map-regressi",
+        "vehicle": "bike",
+        "paint": "classic"
+      },
+      "run": {
+        "time": 94894.37991225583,
+        "splits": [
+          1445.8459970838753,
+          11720.591759067529,
+          28357.2162297891,
+          44120.844646765494,
+          62717.73863100829,
+          80470.8566538118,
+          94894.37991225583
+        ],
+        "samples": [
+          [
+            0,
+            5.208,
+            0.041,
+            -0.872,
+            -3.1324,
+            0,
+            0,
+            0.118
+          ],
+          [
+            47464,
+            41.057,
+            0.041,
+            296.511,
+            0.5309,
+            11.55,
+            534.681,
+            -0.167
+          ],
+          [
+            94894.38,
+            -0.007,
+            0.041,
+            -0.92,
+            3.134,
+            0,
+            1077.942,
+            0
+          ]
+        ]
+      }
+    }
+  }
+}
+

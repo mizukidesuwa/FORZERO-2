@@ -8,7 +8,11 @@
 
 namespace forzero {
 
-InputActions::InputActions() {
+InputActions::InputActions(SDL_JoystickID preferred) {
+    if (preferred) {
+        gamepad_=SDL_OpenGamepad(preferred);
+        return;
+    }
     int count = 0;
     if (SDL_JoystickID* ids = SDL_GetGamepads(&count)) {
         if (count > 0) {
@@ -18,7 +22,9 @@ InputActions::InputActions() {
     }
 }
 
-InputActions::~InputActions() {
+InputActions::~InputActions() { disconnect(); }
+
+void InputActions::disconnect() {
     if (gamepad_) {
         SDL_CloseGamepad(gamepad_);
         gamepad_ = nullptr;
@@ -124,8 +130,7 @@ void InputActions::handle_event(const SDL_Event& ev, double now_ms, int window_w
             break;
         case SDL_EVENT_GAMEPAD_REMOVED:
             if (gamepad_ && SDL_GetGamepadID(gamepad_) == ev.gdevice.which) {
-                SDL_CloseGamepad(gamepad_);
-                gamepad_ = nullptr;
+                disconnect();
                 pad_steer_ = pad_gas_ = pad_brake_ = 0.0;
                 pad_sprint_ = false;
                 queue(now_ms);
@@ -141,7 +146,7 @@ void InputActions::handle_event(const SDL_Event& ev, double now_ms, int window_w
         case SDL_EVENT_FINGER_MOTION:
         case SDL_EVENT_FINGER_UP:
         case SDL_EVENT_FINGER_CANCELED:
-            if (touch_.event(ev.tfinger, now_ms, window_w, window_h, params, joystick_, swapped_))
+            if (touch_.event(ev.tfinger, now_ms, window_w, window_h, params, joystick_, swapped_,sizes_))
                 queue(now_ms);
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:

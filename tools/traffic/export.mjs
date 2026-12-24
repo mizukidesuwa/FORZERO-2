@@ -1,22 +1,22 @@
-// Run with Node 22 from FORZERO-2. Only the exporter needs the 6.x tree.
+// Run with Node 22 from FORZERO-2.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { crc32 } from 'node:zlib';
-import '../../../FORZERO-6/src/world/bundled-maps.js';
-import { setActiveCampus } from '../../../FORZERO-6/src/core/state.js';
-import { buildRidingScene } from '../../../FORZERO-6/src/world/scene-builder.js';
-import { getCampusProvider } from '../../../FORZERO-6/src/world/registry.js';
-import { trafficSources } from '../../../FORZERO-6/src/world/geometry.js';
-import { makeTrafficFormation, trafficPosition, trafficSeedFor } from '../../../FORZERO-6/src/world/traffic.js';
-import { shuttleShape } from '../../../FORZERO-6/src/world/school-shuttle.js';
-import { makeCourierBeaconShape } from '../../../FORZERO-6/src/race/courier.js';
-import { makeVenueMarkerShape } from '../../../FORZERO-6/src/render/venue-markers.js';
-import { MAP_VENUE_RULES, VENUE_CATEGORY_META, mapVenuesFor } from '../../../FORZERO-6/src/data/map-venues.js';
-import { Shape, readShapeGeometry } from '../../../FORZERO-6/src/core/shape.js';
-import { emitTrafficChevron } from '../../../FORZERO-6/src/world/assets/index.js';
-import { commuteRules } from '../../../FORZERO-6/src/data/commute.js';
-import { trafficImpact, advanceTrafficImpact } from '../../../FORZERO-6/src/ride/traffic-impact.js';
+import '../map-kit/src/world/bundled-maps.js';
+import { setActiveCampus } from '../map-kit/src/core/state.js';
+import { buildRidingScene } from '../map-kit/src/world/scene-builder.js';
+import { getCampusProvider } from '../map-kit/src/world/registry.js';
+import { trafficSources } from '../map-kit/src/world/geometry.js';
+import { makeTrafficFormation, trafficPosition, trafficSeedFor } from '../map-kit/src/world/traffic.js';
+import { shuttleShape } from '../map-kit/src/world/school-shuttle.js';
+import { makeCourierBeaconShape } from '../map-kit/src/race/courier.js';
+import { makeVenueMarkerShape } from '../map-kit/src/render/venue-markers.js';
+import { MAP_VENUE_RULES, VENUE_CATEGORY_META, mapVenuesFor } from '../map-kit/src/data/map-venues.js';
+import { Shape, readShapeGeometry } from '../map-kit/src/core/shape.js';
+import { emitTrafficChevron } from '../map-kit/src/world/assets/index.js';
+import { commuteRules } from '../map-kit/src/data/commute.js';
+import { trafficImpact, advanceTrafficImpact } from '../map-kit/src/ride/traffic-impact.js';
 
 const maps = ['tai-tam-tuk','shunde','shunde2','bloomsbury','yuehai','gdut','whut','zzu'];
 const dest = resolve(import.meta.dirname,'../../assets/traffic');

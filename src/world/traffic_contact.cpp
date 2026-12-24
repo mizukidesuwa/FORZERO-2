@@ -89,7 +89,11 @@ void TrafficSystem::resolve(Rider& rider, double& x, double& z, double time, Wor
         bool side = pen_r <= pen_f;
         double sign = (side ? lr : lf) >= 0 ? 1 : -1;
         double nx = sign * (side ? -b.fz : b.fx), nz = sign * (side ? b.fx : b.fz);
-        double push = std::min(pen_f, pen_r) + .06;
+        // Separate inbound riders only to the surface. Reapplying a 6 cm
+        // impact offset every step made a stationary contact oscillate.
+        const double hx=std::cos(rider.heading), hz=std::sin(rider.heading);
+        const bool inward=rider.speed*(nx*hx+nz*hz)<0;
+        double push = std::min(pen_f, pen_r) + (inward?1e-9:.06);
         double px = x + nx * push, pz = z + nz * push;
         if (lf > 0 && !side && a.speed > 0) {
             if (s.bumper != int(i) || now - s.last > 220 || now < s.last) {

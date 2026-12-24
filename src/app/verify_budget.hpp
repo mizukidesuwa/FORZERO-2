@@ -1,6 +1,7 @@
 #pragma once
 #include "app/journey.hpp"
 #include "app/verify_ride_ui.hpp"
+#include "race/route_store.hpp"
 #include <iostream>
 
 namespace forzero {
@@ -57,7 +58,7 @@ struct BudgetCheck : RideUiCheck {
         case 5: {
             if (trial.phase()!=TrialPhase::Finished) return;
             expect(!j.budget.active() && !trial.last_was_new_pb() && !trial.pb_record() && trial.last_record());
-            expect(!std::filesystem::exists(trial.record_path_for(trial.active_route(),trial.active_budget(),trial.active_weather())));
+            expect(!RouteStore(trial.save_root()).load_best(trial.active_route(),trial.active_budget(),trial.active_weather(),trial.active_vehicle(),trial.traffic_density()).has_value());
             auto archive=saved();
             const auto& row=archive.at("lastResult");
             expect(row.at("snapshot").at("challengeId").as_string()==challenge_id);

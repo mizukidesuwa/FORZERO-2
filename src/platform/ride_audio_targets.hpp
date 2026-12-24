@@ -22,6 +22,10 @@ struct RideAudioTargets {
     double landing_noise = 0.0;
     double motor_gain = 0.0;
     double motor_frequency = 0.0;
+    double rolling_rate = 1, road_gain = 0, gravel_gain = 0, grass_gain = 0;
+    double chain_gain = 0, chain_rate = 1;
+    double revs = 0, load = 0;
+    bool running = false;
     double freewheel_rate = 0.0;
 };
 
@@ -53,6 +57,20 @@ inline RideAudioTargets ride_audio_targets(const Rider& rider) {
     const double grit = ((front == &gravel) + (rear == &gravel)) / 2.0;
 
     RideAudioTargets targets;
+    const double roll = std::sqrt(clamp((speed - .12) / 12, 0, 1)) * (1 + .25 * rider.roughness);
+    targets.rolling_rate = clamp(.49 + speed * .046, .49, 1.36);
+    targets.road_gain = roll * ((front == &paved) + (rear == &paved)) * .015;
+    targets.gravel_gain = roll * grit * .065;
+    targets.grass_gain = roll * ((front == &grass) + (rear == &grass)) * .025;
+    if (rider.vehicle == VehicleId::Bike) {
+        targets.chain_gain = .011 * clamp(rider.cadence / 55, 0, 1) * clamp(rider.throttle, 0, 1);
+        targets.chain_rate = clamp(.48 + rider.cadence / 180, .48, 1.28);
+    } else if (rider.vehicle == VehicleId::Trail && rider.rpm > 0) {
+        targets.running = true;
+        targets.revs = clamp((rider.rpm - TrailDrive::idle_rpm) /
+                             (TrailDrive::redline_rpm - TrailDrive::idle_rpm), 0, 1);
+        targets.load = clamp(rider.throttle, 0, 1) * (rider.shift > 0 ? .28 : 1);
+    }
     const double wake = rider.draft_charge;
     targets.wind_gain = std::pow(std::min(speed / 17.5, 1.15), 1.6) * .11 * (1 + wake * .34);
     targets.wind_frequency = (260 + std::min(speed, 20.0) * 68) * (1 - wake * .38);

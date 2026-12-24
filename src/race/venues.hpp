@@ -9,6 +9,7 @@
 #include <unordered_map>
 
 namespace forzero {
+class Phone;
 
 struct VenueItem {
     std::string_view id, name, reply;
@@ -42,20 +43,35 @@ struct VenueLedger {
 
 enum class VenueAction { Stay, Close, Library, Sleep, ArcadeFinished };
 
+struct VenueOutcome {
+    VenueAction action = VenueAction::Stay;
+    bool purchased = false;
+    bool open_dialogue = false;
+    bool story_dirty = false;
+};
+
 // One session per player. Free rides keep separate, in-memory tabs per map.
-// The caller owns the school-day clock and diary, including day rollover.
+// Story-mode clock progression, diary settlement, and venue action routing are
+// coordinated directly with Phone via the Phone overloads below.
 class VenueSession {
 public:
     JourneyPage places(std::string_view campus, Vec3 pos, bool can_navigate,
                        const VenueLedger* story = nullptr) const;
+    JourneyPage places(std::string_view campus, Vec3 pos, bool can_navigate,
+                       const Phone& phone) const;
     std::size_t count(std::string_view campus, const VenueLedger* story = nullptr) const;
+    std::size_t count(std::string_view campus, const Phone& phone) const;
     std::string prompt(std::string_view campus, Vec3 pos, double speed) const;
     bool enter(std::string_view campus, Vec3 pos, double speed);
     void play_arcade(bool replay);
     std::string_view id() const { return active ? active->id : std::string_view{}; }
     JourneyPage page(double minute, const VenueLedger* story = nullptr) const;
+    JourneyPage page(const Phone& phone, double free_minute = 0) const;
     VenueAction choose(std::string_view row_id, double& minute, VenueLedger* story = nullptr);
+    VenueOutcome choose(std::string_view row_id, Phone& phone, double free_minute = 0);
     VenueAction tick(double dt, double& minute, VenueLedger* story = nullptr);
+    VenueOutcome tick(double dt, Phone& phone, double free_minute = 0);
+    VenueOutcome leave(Phone& phone);
     void close();
 
     double arcade_time() const { return elapsed; }

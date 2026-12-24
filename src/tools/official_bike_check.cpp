@@ -1,6 +1,7 @@
 #include "race/official_courses.hpp"
 #include "race/rivals.hpp"
-#include "tools/workshop_driver.hpp"
+#include "race/route_store.hpp"
+#include "tools/course_guide.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -16,32 +17,6 @@ namespace fs = std::filesystem;
 
 void require(bool pass, std::string_view reason) {
     if (!pass) throw std::runtime_error(std::string(reason));
-}
-
-// Use only the XZ polyline of the FORZERO 6 benchmark as a navigation aid.
-// No poses, speeds, times or controls from the benchmark enter the simulation.
-WorkshopRoute guide(const OfficialCourse& course) {
-    const auto run = rival_benchmark(course.route, VehicleId::Bike);
-    require(run && run->splits_ms == course.bike.splits_ms, "Missing or mismatched benchmark");
-    WorkshopRoute layout;
-    auto& path = layout.path;
-    for (const auto& s : run->samples) {
-        if (path.empty()) {
-            path.push_back({{s.x, 0, s.z}, 0});
-            continue;
-        }
-        // The driver's search spans 75 rows. Keep it within 19 m, so at
-        // Zhaonan bridge it cannot jump to the road 70 m ahead underneath.
-        const auto a = path.back();
-        const double d = std::hypot(s.x - a.p.x, s.z - a.p.z);
-        const int n = static_cast<int>(std::ceil(d / .25));
-        for (int i = 1; i <= n; ++i) {
-            const double t = double(i) / n;
-            path.push_back({{mix(a.p.x, s.x, t), 0, mix(a.p.z, s.z, t)}, a.distance + d*t});
-        }
-    }
-    require(path.size() >= 2, "Missing driving line");
-    return layout;
 }
 
 // Recompute the crossing time from the two actual rider positions, independently
@@ -61,14 +36,14 @@ double split(const RouteGate& gate, Vec3 prev, Vec3 next, MapWorldQuery& world, 
 }
 
 int attempt(TimeTrialSession& session, const WorkshopRoute& layout,
-            MapWorldQuery& world, const SimParams& params, bool retry) {
+            MapWorldQuery& world, const SimParams& params, VehicleId vehicle, bool retry) {
     const auto& route = session.active_route();
     WorkshopDriver driver(layout);
     require(session.phase() == TrialPhase::Countdown && session.next_gate() == 0 && session.elapsed_ms() == 0
             && session.pb_record().has_value() == retry, "Bad attempt reset or PB collision");
-    auto rider = make_vehicle_rider(VehicleId::Bike, params.stock_bike, params, world);
+    auto rider = make_vehicle_rider(vehicle, params.stock_bike, params, world);
     relocate_rider(rider, route.start_pos, route.start_heading, params);
-    rider.bike = build_tuned_vehicle(VehicleId::Bike, {}, {}, params.cornering.landing_stability_cap);
+    rider.bike = build_tuned_vehicle(vehicle, {}, {}, params.cornering.landing_stability_cap);
     const auto& weather = params.weather_for("day");
     const auto step_ms = params.clock.step_ms;
     for (int i = 1; i <= 360; ++i) {
@@ -105,7 +80,7 @@ int attempt(TimeTrialSession& session, const WorkshopRoute& layout,
             require(event.split_delta_ms == 0., "Retry split drift at gate " + std::to_string(index));
             if (!event.finished) {
                 const auto ghost = session.current_ghost(world);
-                require(ghost && ghost->vehicle == VehicleId::Bike
+                require(ghost && ghost->vehicle == vehicle
                         && std::hypot(ghost->position.x - next.x, ghost->position.z - next.z) < 1,
                         "Retry ghost missing or off course");
             }
@@ -147,21 +122,21 @@ void verify_ghost(const RunRecord& saved, const RunRecord& run) {
     }
 }
 
-int ride(const OfficialCourse& course, MapWorldQuery& world, const SimParams& params, const std::string& root) {
+int ride(const OfficialCourse& course, MapWorldQuery& world, const SimParams& params, const std::string& root, VehicleId vehicle) {
     const auto& route = course.route;
-    const auto layout = guide(course);
+    const auto layout = course_guide(course, vehicle);
     TimeTrialSession session;
     session.set_save_root(root);
-    session.set_vehicle(VehicleId::Bike);
+    session.set_vehicle(vehicle);
     session.start_route(route, BudgetClass::Open, "day", {}, 360);
-    const int ticks = attempt(session, layout, world, params, false);
+    const int ticks = attempt(session, layout, world, params, vehicle, false);
     session.retry(BudgetClass::Open, "day", {}, 360);
-    require(attempt(session, layout, world, params, true) == ticks && session.last_finish_delta_ms() == 0.,
+    require(attempt(session, layout, world, params, vehicle, true) == ticks && session.last_finish_delta_ms() == 0.,
             "Retry finish mismatch");
     const auto& run = *session.last_record();
-    const auto saved = load_record_json(session.record_path_for(route, BudgetClass::Open, "day"));
+    const auto saved = RouteStore(root).load_best(route, BudgetClass::Open, "day", vehicle);
     require(saved && saved->route_id == route.id && saved->map_revision == route.map_revision
-            && saved->campus == route.campus && saved->weather == "day" && saved->vehicle == VehicleId::Bike
+            && saved->campus == route.campus && saved->weather == "day" && saved->vehicle == vehicle
             && saved->budget_class == budget_class_name(BudgetClass::Open)
             && saved->parts == BikeParts{} && saved->tuning == DrivingTuning{}
             && saved->splits_ms.size() == run.splits_ms.size() && saved->time_ms == saved->splits_ms.back(),
@@ -169,9 +144,9 @@ int ride(const OfficialCourse& course, MapWorldQuery& world, const SimParams& pa
     for (std::size_t i = 0; i < run.splits_ms.size(); ++i)
         require(std::abs(saved->splits_ms[i] - run.splits_ms[i]) < .000051, "Saved split mismatch");
     verify_ghost(*saved, run);
-    const auto medal = course.bike.medal(run.time_ms);
-    const bool earned = !route.reversed && route.laps == 1 && run.time_ms > 4000 && run.time_ms <= course.bike.bronze_ms;
-    require(medal == course.bike.medal(saved->time_ms) && earned == !medal.empty(),
+    const auto medal = course.targets(vehicle).medal(run.time_ms);
+    const bool earned = !route.reversed && route.laps == 1 && run.time_ms > 4000 && run.time_ms <= course.targets(vehicle).bronze_ms;
+    require(medal == course.targets(vehicle).medal(saved->time_ms) && earned == !medal.empty(),
             "Medal mismatch");
     std::cout << route.route_code << " " << run.splits_ms.size() << " gates " << std::fixed << std::setprecision(3)
               << run.time_ms << " ms " << (medal.empty() ? "-" : medal) << std::endl;
@@ -180,8 +155,15 @@ int ride(const OfficialCourse& course, MapWorldQuery& world, const SimParams& pa
 } // namespace
 
 int main(int argc, char** argv) try {
-    const bool all = argc == 2 && std::string(argv[1]) == "--all";
-    require(argc == 1 || all, "Usage: forzero_official_bike_check [--all]");
+    bool all = false;
+    auto vehicle = VehicleId::Bike;
+    for (int i=1;i<argc;++i) {
+        const std::string_view arg=argv[i];
+        if (arg=="--all") all=true;
+        else if (arg=="--trail") vehicle=VehicleId::Trail;
+        else throw std::runtime_error("Usage: forzero_official_bike_check [--all] [--trail]");
+    }
+    std::cout << "Official " << vehicle_id_name(vehicle) << " rides" << std::endl;
     const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
     require(params.clock.physics_step == 1. / 120., "Expected 120 Hz");
     const auto root = fs::temp_directory_path() / ("forzero-bike-" +
@@ -194,7 +176,7 @@ int main(int argc, char** argv) try {
         for (const auto& course : load_official_courses(world, dir + "official.json")) {
             if (!all && !course.awards_medals()) continue;
             try {
-                steps += ride(course, world, params, root.string());
+                steps += ride(course, world, params, root.string(), vehicle);
                 gates += course.route.timed_gate_count();
                 ++done;
             } catch (const std::exception& e) {

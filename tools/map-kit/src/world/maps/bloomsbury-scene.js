@@ -1,0 +1,131 @@
+// @ts-check
+import { ROAD_Y } from '../../core/math.js';
+import { engineering, survey } from '../../data/bloomsbury.js';
+import { campusIds } from '../../data/bloomsbury-campus.js';
+import { stationBlocks } from '../../data/bloomsbury-stations.js';
+import { buildCampus } from './bloomsbury-campus.js';
+import { buildStations } from './bloomsbury-stations.js';
+import { busFlags, routeNumber } from '../../data/bloomsbury-traffic.js';
+import { quadContains, wilkinsIds } from '../../data/bloomsbury-wilkins.js';
+import { localModel } from '../assets/index.js';
+import { courseFrame, finishSolidModels, foliage, offsetVertex, road, scenery, treeSites, addLampSite, plate, namedSign } from '../geometry.js';
+import { buildEngineering } from './bloomsbury-engineering.js';
+import { drawBlocks } from './bloomsbury-facades.js';
+import { buildGround, elevation } from './bloomsbury-terrain.js';
+import { buildWilkins } from './bloomsbury-wilkins.js';
+
+/** @typedef {import('./bloomsbury-layout.js').Layout} Layout */
+
+/** @param {Layout} layout */
+function plantTrees(layout){
+  const palette=['#739452','#749c5f','#668947','#739056','#96a655'];
+  for(const [i,[x,z]] of survey.trees.entries()){
+    finishSolidModels();
+    if(quadContains(x,z)||layout.paved(x,z,.4)||layout.buildingAt(x,z,.8))continue;
+    const y=elevation(x,z),s=.84+((i*97)%17)/34, h=5.68*s;
+    const central=Math.hypot(x,z)<360;
+    scenery.tube([x,y-.12,z],[x,y+h,z],.235*s,.144*s,'#746452',5,false);
+    treeSites.push({x,z});
+    foliage.ellipsoid([x,y+h+.65*s,z],[3.32*s,3.46*s,3.35*s],palette[i%5],6,4,0,i%6);
+    if(!central)continue;
+    for(const side of [-1,1]){
+      const dx=side*Math.cos(i)*1.89*s,dz=side*Math.sin(i)*1.89*s;
+      scenery.tube([x,y+h*.49,z],[x+dx,y+h*.92,z+dz],.17*s,.093*s,'#766047',5,false);
+      foliage.ellipsoid([x+dx,y+h,z+dz],[2.3*s,2.48*s,2.14*s],palette[(i+side+5)%5],6,4,0,i%3);
+    }
+  }
+}
+
+/** @param {number} x @param {number} z @param {number} dir */
+function streetLight(x,z,dir) {
+  const y=elevation(x,z), iron='#3a4547';
+  scenery.tube([x,y,z],[x,y+5.26,z],.092,.054,iron,6,false);
+  scenery.tube([x,y,z],[x,y+.84,z],.165,.132,iron,6,true);
+  scenery.tube([x,y+5.21,z],[x,y+5.8,z],.165,.28,'#ffe4a6',6,false);
+  scenery.tube([x,y+5.8,z],[x,y+6.05,z],.36,.04,iron,6,true);
+  treeSites.push({x,z,kind:'streetlamp'});
+  addLampSite([x,y+5.45,z]);
+  if(dir) {
+    scenery.box([x+.34*Math.cos(dir),y+3.68,z-.34*Math.sin(dir)],[.67,1.28,.05],'#184461',dir);
+    scenery.box([x+.34*Math.cos(dir),y+3.07,z-.34*Math.sin(dir)],[.67,.14,.055],'#d68242',dir);
+  }
+}
+
+/** @param {Layout} layout */
+function streets(layout){
+  const tags=new Set();
+  const core=new Set(['Gower Street','Torrington Place','Gordon Street','Malet Place','University Street','Gower Place','Byng Place','Chenies Mews']);
+  for(const {path,kind,half,name} of layout.lines) {
+    const near=core.has(name);
+    if(kind==='path' && !near)continue;
+    /** @param {number} at @param {number} side */
+    function atSide(at,side) {
+      const [x,,z]=offsetVertex(courseFrame(path,at),side,0);
+      return [x,elevation(x,z)+ROAD_Y+.017,z];
+    }
+    /** @param {number} from @param {number} to @param {number} offset @param {number} w @param {string} color */
+    function mark(from,to,offset,w,color) {
+      road.quad(atSide(from,offset-w),atSide(from,offset+w),atSide(to,offset+w),atSide(to,offset-w),color);
+    }
+    if(half>=3.3 && kind!=='path'){
+      for(let d=3;d<path.length-3;d+=8)mark(d,d+2.65,0,.069,'#ece9d8');
+      if(near||kind==='city')for(const sign of [-1,1]) {
+        for(let d=4;d<path.length-4;d+=5)for(const delta of [.23,.44])
+          mark(d,Math.min(d+5,path.length-3),sign*(half-delta),.052,'#efca68');
+      }
+    }
+    if(!near && (kind!=='city'||path.length<36))continue;
+    for(let d=9;d<path.length-7;d+=near?25:50){
+      const a=courseFrame(path,d),side=(Math.round(d/25)%2?1:-1);
+      const [x,,z]=atSide(d,(half+.78)*side);
+      if(layout.buildingAt(x,z,.53)||quadContains(x,z)||layout.paved(x,z,.17))continue;
+      const yaw=-Math.atan2(a.f[2],a.f[0]);
+      streetLight(x,z,near?yaw:0);
+      if(!near||tags.has(name))continue;
+      tags.add(name);
+      const dir=yaw+(side>0?Math.PI:0);
+      scenery.box([x,elevation(x,z)+2.72,z],[2.8,.59,.09],'#273d49',dir);
+      plate(namedSign(name.toUpperCase(),'LONDON    /    WC1','#fff8dd','#253441'),
+        [x+.057*Math.sin(dir),elevation(x,z)+2.72,z+.057*Math.cos(dir)],2.74,.536,dir);
+    }
+  }
+}
+
+function flagStops(){
+  const paper='#f5f0df',ink='#223747',red='#c52f35';
+  const flag=namedSign('BUS STOP','EUSTON ROAD',red,paper);
+  for(const [x,z,angle] of busFlags){
+    const y=elevation(x,z),yaw=angle-Math.PI/2;
+    const {p,box}=localModel({x,y,z,yaw},{scenery});
+    scenery.tube(p(0,-.08,0),p(0,3.86,0),.071,.061,'#404953',8);
+    treeSites.push({x,z});
+    box([0,3.45,0],[1.03,.96,.10],paper);
+    box([0,3.82,0],[1.05,.28,.12],red);
+    box([0,1.57,0],[.46,.87,.16],red);
+    for(const face of [1,-1]){
+      plate(flag,p(0,3.82,.067*face),1.02,.20,yaw+(face===1?0:Math.PI));
+      box([0,1.57,.084*face],[.39,.80,.012],paper);
+      for(let i=0;i<5;i++)box([0,1.84-i*.13,.097*face],[.32,.03,.012],ink);
+      for(const [u,v,w,h] of routeNumber)
+        box([u*.19*face,3.32+v*.19,.06*face],[w*.19,h*.19,.02],ink);
+    }
+  }
+}
+
+/** @param {Layout} layout */
+export function* buildLondon(layout) {
+  buildGround();
+  yield* drawBlocks(layout.lots.filter(({block:{id}})=>!wilkinsIds.has(id) && id!==engineering.front &&
+    !campusIds.has(id) && !stationBlocks.has(id)),layout.lines);
+  yield;
+  streets(layout);
+  flagStops();
+  plantTrees(layout);
+  yield;
+  buildWilkins();
+  finishSolidModels();
+  buildEngineering();
+  buildCampus(layout);
+  finishSolidModels();
+  buildStations(layout);
+}

@@ -1,4 +1,5 @@
 #include "sim/rider.hpp"
+#include "sim/wind.hpp"
 #include "sim/ride_heading.hpp"
 
 #include "race/rivals.hpp"
@@ -18,6 +19,7 @@ Rider make_vehicle_rider(VehicleId vehicle, const BikeTuning& tuning, const SimP
     Rider r;
     r.vehicle = vehicle;
     r.bike = tuning;
+    r.gear = std::max(0,tuning.trail.manual_start-1);
     r.position = query.course_ground(params.course, params.course.spawn);
     r.surface_kind = query.course_surface_kind(params.course, r.position);
     r.heading = params.course.heading;
@@ -39,7 +41,7 @@ void relocate_rider(Rider& rider, const Vec3& position, double heading, const Si
     rider.wheel_materials.clear();
     rider.drop_origin = std::nullopt;
     rider.recovery_origin = std::nullopt;
-    rider.gear = 0;
+    rider.gear = std::max(0,rider.bike.trail.manual_start-1);
     rider.shift = 0.0;
     rider.rpm = 1300.0;
     rider.skill.clear();
@@ -76,6 +78,11 @@ void update_vehicle_skill(Rider& rider, const DriveInput& input, double dt, bool
         rider.has_traction_part = true;
     }
 
+    if (!rider.bike.sprint_enabled) {
+        rider.boost_bonus=rider.rocket_time=0;
+        rider.skill_held=false;
+        return;
+    }
     if (rider.bike.rocket_boost) {
         const auto& rk = params.rocket_skill;
         rider.boost_bonus = 0.0;
@@ -269,7 +276,8 @@ Vec3 move_cyclist(
     rider.in_puddle = puddle;
     rider.puddle_depth = clamp(rider.puddle_depth + (puddle ? dt / sp.puddle_entry_time : -dt / sp.puddle_exit_time), 0.0, 1.0);
     rider.landing_recovery = std::max(0.0, rider.landing_recovery - dt);
-    rider.wind_exposure = 1.0;
+    const auto wind=ride_wind(query,weather.wind,p,rider.heading,dt,handling.wind_gust_scale,
+                               bike.side_wind,rider.wind_exposure);
 
     const bool wet_steering = (turn_surface == "paved" || (turn_surface == "gravel" && !cycling)) && weather.wetness > 0.0;
     const double wet_grip = wet_steering ? wet_grip_scale(params, bike, weather.grip_scale) : 1.0;
@@ -311,9 +319,9 @@ Vec3 move_cyclist(
         : (gravel ? (rider.sprinting ? gravel_sprint : gravel_base) : grass_limit);
     const double top_speed_effect = uphill_speed_scale(params, grade, (paved || gravel) ? bike.uphill_loss_scale : 1.0) +
                                     (((paved || gravel) && cycling) ? clamp(-grade * (paved ? 0.92 : 0.55), 0.0, paved ? 0.12 : 0.07) : 0.0);
-    rider.downwind_descent = false;
+    rider.downwind_descent = grade < -.025 && wind.along > .25;
     const double limit = (flat_limit + (rider.vehicle == VehicleId::Trail ? rider.boost_bonus : 0.0)) *
-                         (top_speed_effect + tuck * clamp(-grade * 0.27, 0.0, 0.032)) * wake.limit * rider.skill_limit;
+                         (top_speed_effect + tuck * clamp(-grade * 0.27, 0.0, 0.032)) * wake.limit * wind.top_speed * rider.skill_limit;
 
     const double steer = steering_axis(input);
     const bool manual = (ride_mode != RideMode::Standard);
@@ -322,8 +330,8 @@ Vec3 move_cyclist(
     const double grass_drag = mix(bike.rolling, bike.grass_rolling, grass_factor);
     const double rolling_drag = (0.48 + std::abs(rider.speed) * 0.047) *
                                 (paved ? bike.rolling : (gravel ? gravel_drag : grass_drag)) *
-                                wake.drag * (1.0 - tuck * 0.36) + rider.regen_drag;
-    const double engine_drag = (rider.vehicle == VehicleId::Trail && !input.gas && !input.brake)
+                                wake.drag * (1.0 - tuck * 0.36) * wind.drag + rider.regen_drag;
+    const double engine_drag = (rider.vehicle == VehicleId::Trail && bike.drive_enabled && !input.gas && !input.brake)
         ? tr.engine_brake * clamp(rider.speed / 6.0, 0.0, 1.0)
         : 0.0;
     const double overspeed_term = std::max(0.0, rider.speed - 12.0);
@@ -352,6 +360,8 @@ Vec3 move_cyclist(
             };
             front_demand = demand(brakes->front, rider.front_material_grip, wet_steering);
             rear_demand = demand(brakes->rear, rider.rear_material_grip, wet);
+            if (!cycling && turn_surface=="gravel") front_demand*=bike.gravel_brake;
+            if (powered_on_gravel) rear_demand*=bike.gravel_brake;
         } else {
             front_demand = rear_demand = pressure * material * handling.brake_base *
                 bike.brake_power * wet_brake * (powered_on_gravel ? bike.gravel_brake : 1.0);
@@ -395,7 +405,8 @@ Vec3 move_cyclist(
             ? mix(sp.gravel_slowdown_min, sp.gravel_slowdown_max,
                   clamp((bike.grass_slowdown - sp.gravel_grass_slowdown_min) / sp.gravel_grass_slowdown_range, 0.0, 1.0))
             : bike.gravel_slowdown;
-        const double free_force = -hill_acceleration - drag;
+        const double extra_wind = std::max(0., wind.drive - rider.speed);
+        const double free_force = -hill_acceleration - drag + tr.wind_push*extra_wind*extra_wind;
         if (paved && rider.speed >= limit && free_force > 0.0) {
             rider.speed += dt * free_force;
         } else if (paved && rider.speed > limit && grade < 0.0) {
@@ -452,7 +463,7 @@ Vec3 move_cyclist(
 
     const double base_grip = grip_at(turn_surface, bike, wet_grip) * rider.front_material_grip * trail_grip_boost *
                              (1.0 - brake_turn_loss * rider.brake) * effective_puddle_grip *
-                             (weather.rain ? bike.rain_grip : 1.0) * landing_dip;
+                             (weather.rain ? bike.rain_grip : 1.0) * landing_dip * wind.lateral_grip;
     const double turn_speed = std::max(2.75, velocity);
     const bool wet_active = (wet_steering || rider.puddle_depth > 0.01) && grounded;
     const double long_demand = !wet_active
@@ -573,6 +584,21 @@ Vec3 move_cyclist(
     };
     const double overlap_limit = std::max(max_step_up, terrain_overlap(p.x, p.z, height_before));
 
+    const auto& axles = params.axles_for(rider.vehicle);
+    const double tyre_radius = rider.vehicle == VehicleId::Trail ? params.trail_tyre_radius : params.tyre_radius;
+    const double trunk_rear = axles[0] - tyre_radius;
+    const double trunk_front = axles[1] + tyre_radius;
+    const bool is_trail = (rider.vehicle == VehicleId::Trail);
+    const WorldQuery::TrunkEnvelope trunk_env{
+        is_trail ? 0.32 : 0.35,
+        is_trail ? 0.04 : 0.025,
+        1.05,
+        -0.38,
+        0.52,
+        is_trail ? 0.10 : 0.08,
+        true,
+    };
+
     auto movement_at = [&](double px, double pz, const SupportPoint& support) -> std::string {
         if (!query.in_bounds(px, pz)) return "boundary";
         const double dx = px - p.x;
@@ -606,7 +632,12 @@ Vec3 move_cyclist(
             const double probe = max_step_up / (distance * max_grass_uphill_grade);
             if (probe <= 1.0 || height_at(probe) - height_before > max_step_up) return "blocked";
         }
-        return query.safe_to_ride(px, pz, exploring, true) ? "clear" : "blocked";
+        if (!query.safe_to_ride(px, pz, exploring, true)) return "blocked";
+        if (!support.use_deck && !flying) {
+            if (query.hits_trunk(p, {px, support.height, pz}, cosine, sine,
+                                 trunk_rear, trunk_front, &trunk_env)) return "blocked";
+        }
+        return "clear";
     };
 
     const SupportPoint target_support = support_at(x, z);
@@ -629,36 +660,56 @@ Vec3 move_cyclist(
                 slid = true;
                 return true;
             };
-            const double axis_ratio = std::sqrt(1.0 - params.wall_slide.dead_stop_impact * params.wall_slide.dead_stop_impact);
-            struct AxisCand { double cx, cz, along, perp; };
-            std::array<AxisCand, 2> axes = (std::abs(step_x) >= std::abs(step_z))
-                ? std::array<AxisCand, 2>{{{x, p.z, std::abs(step_x), std::abs(step_z)}, {p.x, z, std::abs(step_z), std::abs(step_x)}}}
-                : std::array<AxisCand, 2>{{{p.x, z, std::abs(step_z), std::abs(step_x)}, {x, p.z, std::abs(step_x), std::abs(step_z)}}};
-            for (const auto& ax : axes) {
-                if (ax.along > step_len * axis_ratio && try_slide(ax.cx, ax.cz)) {
-                    front_impact = ax.perp / step_len;
-                    break;
+            const bool flying_target = !needs_deck && (p.y - target_support.height > max_step_up || (contact && contact->awaiting_landing));
+            const auto analytical_n = query.obstacle_normal(
+                p, {x, target_support.height, z}, cosine, sine,
+                trunk_rear, trunk_front, target_support.use_deck, flying_target, &trunk_env);
+            if (analytical_n.has_value()) {
+                const double nx = analytical_n->x;
+                const double nz_v = analytical_n->z;
+                const double dot_into = -(step_x * nx + step_z * nz_v);
+                const double impact = dot_into / step_len;
+                if (impact > 0.0 && impact < params.wall_slide.dead_stop_impact) {
+                    const double tx = step_x + dot_into * nx;
+                    const double tz = step_z + dot_into * nz_v;
+                    if (std::hypot(tx, tz) > 1e-6 &&
+                        (try_slide(p.x + tx, p.z + tz) ||
+                         try_slide(p.x + tx + nx * step_len * 0.05, p.z + tz + nz_v * step_len * 0.05))) {
+                        front_impact = impact;
+                    }
                 }
-            }
-            if (!slid) {
-                auto blocked_at = [&](double px, double pz) {
-                    return movement_at(px, pz, support_at(px, pz)) == "blocked" ? 1.0 : 0.0;
-                };
-                const double eps = std::max(step_len * 1.25, 0.08);
-                const double gx = blocked_at(x + eps, z) - blocked_at(x - eps, z);
-                const double gz = blocked_at(x, z + eps) - blocked_at(x, z - eps);
-                const double g_len = std::hypot(gx, gz);
-                if (g_len > 0.0) {
-                    const double nx = gx / g_len;
-                    const double nz_v = gz / g_len;
-                    const double dot_v = step_x * nx + step_z * nz_v;
-                    const double impact = dot_v / step_len;
-                    if (impact > 0.0 && impact < params.wall_slide.dead_stop_impact) {
-                        const double tx = step_x - dot_v * nx;
-                        const double tz = step_z - dot_v * nz_v;
-                        if (std::hypot(tx, tz) > 1e-6 &&
-                            (try_slide(p.x + tx, p.z + tz) || try_slide(p.x + tx - nx * step_len * 0.05, p.z + tz - nz_v * step_len * 0.05))) {
-                            front_impact = impact;
+            } else {
+                const double axis_ratio = std::sqrt(1.0 - params.wall_slide.dead_stop_impact * params.wall_slide.dead_stop_impact);
+                struct AxisCand { double cx, cz, along, perp; };
+                std::array<AxisCand, 2> axes = (std::abs(step_x) >= std::abs(step_z))
+                    ? std::array<AxisCand, 2>{{{x, p.z, std::abs(step_x), std::abs(step_z)}, {p.x, z, std::abs(step_z), std::abs(step_x)}}}
+                    : std::array<AxisCand, 2>{{{p.x, z, std::abs(step_z), std::abs(step_x)}, {x, p.z, std::abs(step_x), std::abs(step_z)}}};
+                for (const auto& ax : axes) {
+                    if (ax.along > step_len * axis_ratio && try_slide(ax.cx, ax.cz)) {
+                        front_impact = ax.perp / step_len;
+                        break;
+                    }
+                }
+                if (!slid) {
+                    auto blocked_at = [&](double px, double pz) {
+                        return movement_at(px, pz, support_at(px, pz)) == "blocked" ? 1.0 : 0.0;
+                    };
+                    const double eps = std::max(step_len * 1.25, 0.08);
+                    const double gx = blocked_at(x + eps, z) - blocked_at(x - eps, z);
+                    const double gz = blocked_at(x, z + eps) - blocked_at(x, z - eps);
+                    const double g_len = std::hypot(gx, gz);
+                    if (g_len > 0.0) {
+                        const double nx = gx / g_len;
+                        const double nz_v = gz / g_len;
+                        const double dot_v = step_x * nx + step_z * nz_v;
+                        const double impact = dot_v / step_len;
+                        if (impact > 0.0 && impact < params.wall_slide.dead_stop_impact) {
+                            const double tx = step_x - dot_v * nx;
+                            const double tz = step_z - dot_v * nz_v;
+                            if (std::hypot(tx, tz) > 1e-6 &&
+                                (try_slide(p.x + tx, p.z + tz) || try_slide(p.x + tx - nx * step_len * 0.05, p.z + tz - nz_v * step_len * 0.05))) {
+                                front_impact = impact;
+                            }
                         }
                     }
                 }
@@ -702,15 +753,29 @@ Vec3 move_cyclist(
         z = p.z;
     }
 
+    double ride_limit=INFINITY;
     if ((traffic || rivals || peers) && collision && !rider.hazard) {
         const auto clear = [&](double px, double pz) { return movement_at(px, pz, support_at(px, pz)) == "clear"; };
         const double time = traffic_clock.value_or(clock_sec), before_x = x, before_z = z;
         const int impacts = rider.traffic.impacts;
+        const auto rival_impacts=rider.rival_impacts;
         if (traffic) traffic->resolve(rider, x, z, time, query, params, clear);
         if (peers && peers->collision && before_x==x && before_z==z && impacts==rider.traffic.impacts)
             peers->resolve(rider,x,z,now_ms,clear);
         else if (rivals && before_x == x && before_z == z && impacts == rider.traffic.impacts)
             rivals->resolve(rider, x, z, std::isfinite(time) ? time * 1000 : now_ms, clear);
+        // Impact immunity must not let the drivetrain store speed against
+        // a vehicle. Limit only motion opposed by the position correction.
+        if (dt>0 && (before_x!=x || before_z!=z)) {
+            const double opposed=(before_x-x)*cosine+(before_z-z)*sine;
+            if (rider.rival_impacts==rival_impacts && rider.speed*opposed>0) {
+                const double achieved=((x-p.x)*cosine+(z-p.z)*sine)/dt;
+                rider.speed=clamp(achieved,std::min(0.,rider.speed),std::max(0.,rider.speed));
+                if (x==p.x && z==p.z) rider.lateral_speed=0;
+            }
+            // A shove or emergency placement is not wheel travel.
+            ride_limit=std::hypot(before_x-p.x,before_z-p.z);
+        }
     }
     const SupportPoint next_support = (x == target_x && z == target_z) ? target_support : support_at(x, z);
     rider.surface_kind = query.surface_kind_at(x, z, exploring, next_support.use_deck);
@@ -798,7 +863,7 @@ Vec3 move_cyclist(
     rider.previous_rise = rise;
     rider.contact_impulse = std::max(impulse, rider.contact_impulse * impact_decay);
     rider.landing_impulse = std::max(rider.hazard.has_value() ? 0.0 : rider.terrain_contact.landing, rider.landing_impulse * impact_decay);
-    rider.travel += forward * std::hypot(x - p.x, grounded ? rise : 0.0, z - p.z);
+    rider.travel += forward * std::min(ride_limit,std::hypot(x - p.x, grounded ? rise : 0.0, z - p.z));
     return p;
 }
 

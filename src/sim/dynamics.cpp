@@ -96,26 +96,60 @@ double air_angle(double angle, double active, double held, double step, double l
 
 } // namespace
 
+double trail_gear_speed(const BikeTuning& bike,int gear,const SimParams& params) {
+    return params.traction.stock_redline_speed(gear)/bike.trail.reduction[gear];
+}
+
+bool shift_trail(Rider& rider,int direction,const SimParams& params) {
+    if(rider.vehicle!=VehicleId::Trail || !rider.bike.trail.manual_start || !rider.bike.drive_enabled ||
+       rider.shift>0 || (direction!=1 && direction!=-1)) return false;
+    const int gear=rider.gear+direction;
+    if(gear<0 || gear>=int(params.traction.gears.size())) return false;
+    rider.gear=gear;
+    rider.shift=params.traction.shift_time;
+    return true;
+}
+
 double transmission(Rider& rider, double dt, const SimParams& params) {
     const double speed = std::abs(rider.speed);
     if (rider.vehicle == VehicleId::Bike) {
         return 1.0 - 0.12 * clamp((rider.cadence - 160.0) / 65.0, 0.0, 1.0);
     }
+    const auto& bike=rider.bike;
+    if(!bike.drive_enabled) {
+        rider.gear=0;
+        rider.shift=0;
+        rider.rpm=0;
+        return 0;
+    }
     const auto& rules = params.traction;
+    const auto& drive=bike.trail;
     const int gear = rider.gear;
     rider.shift = std::max(0.0, rider.shift - dt);
-    if (rider.shift == 0.0) {
-        const bool up = (gear + 1 < static_cast<int>(rules.gears.size())) && (speed > rules.gears[static_cast<std::size_t>(gear + 1)]);
-        const bool down = (gear > 0) && (speed < rules.gears[static_cast<std::size_t>(gear)] - rules.downshift_gap);
+    if (!drive.manual_start && rider.shift == 0.0) {
+        const bool up = gear+1<int(rules.gears.size()) && speed>trail_gear_speed(bike,gear,params);
+        const bool down = gear>0 && speed<trail_gear_speed(bike,gear-1,params)-rules.downshift_gap;
         rider.gear = gear + (up ? 1 : 0) - (down ? 1 : 0);
         if (rider.gear != gear) rider.shift = rules.shift_time;
     }
-    const double next_gear_speed = (rider.gear + 1 < static_cast<int>(rules.gears.size()))
-        ? rules.gears[static_cast<std::size_t>(rider.gear + 1)]
-        : 23.0;
+    const double next_gear_speed=trail_gear_speed(bike,rider.gear,params);
     const double revs = clamp((speed + (rider.skill == "downshift" ? 2.2 : 0.0)) / next_gear_speed, 0.0, 1.0);
-    rider.rpm = 1300.0 + 8200.0 * revs;
-    return (1.0 - 0.12 * (1.0 - revs) * (1.0 - revs)) * (rider.shift > 0.0 ? 0.6 : 1.0);
+    rider.rpm = TrailDrive::idle_rpm + (TrailDrive::redline_rpm-TrailDrive::idle_rpm) * revs;
+    double force=(1.0 - 0.12 * (1.0 - revs) * (1.0 - revs)) * (rider.shift > 0.0 ? 0.6 : 1.0);
+    if(drive.low_torque!=1 || drive.high_torque!=1)
+        force*=mix(drive.low_torque,drive.high_torque,revs*revs);
+    if(drive.custom_ratios) force*=drive.reduction[rider.gear];
+    if(drive.manual_start) {
+        // No forced downshifts. A tall launch bogs, a short gear runs out
+        // of thrust above redline. Neither directly clips downhill speed.
+        if(rider.gear>0) {
+            const double lower=trail_gear_speed(bike,rider.gear-1,params);
+            force*=clamp((speed+rules.gears[1])/(lower+rules.gears[1]),.15,1.);
+        }
+        if(rider.gear+1<int(rules.gears.size()))
+            force*=clamp(1.-(speed-next_gear_speed)/rules.downshift_gap,0.,1.);
+    }
+    return force;
 }
 
 void begin_flight(Rider& rider, bool gas, bool brake, double steer) {
@@ -153,7 +187,8 @@ SuspensionState& update_suspension(
     const auto& profile = params.suspension_for(rider.vehicle);
     const auto& car = params.chassis_for(rider.vehicle);
     const auto& ar = params.axle_rules;
-    const double scale = (spring_type == "soft") ? ar.soft_rate : (spring_type == "stiff" ? ar.stiff_rate : 1.0);
+    const auto& response=rider.bike.trail.suspension;
+    const double scale=ar.spring_rate(spring_type)*response[0].frequency;
     const double current_front_load = rider.has_front_load ? rider.front_load : car.front;
     const double transfer = current_front_load - car.front;
     const double stroke = profile.travel / scale;
@@ -162,12 +197,13 @@ SuspensionState& update_suspension(
         rider.suspension.front,
         contact ? contact->front_gap : 0.0,
         (contact && contact->front) ? contact->landing : 0.0,
-        transfer, stroke, omega, profile.damping, dt, params);
+        transfer, stroke, omega, profile.damping*response[0].damping, dt, params);
+    const double rear_scale=ar.spring_rate(spring_type,rider.bike.trail.rear_spring)*response[1].frequency;
     step_spring(
         rider.suspension.rear,
         contact ? contact->rear_gap : 0.0,
         (contact && contact->rear) ? contact->landing : 0.0,
-        -transfer, stroke, omega, profile.damping, dt, params);
+        -transfer, profile.travel/rear_scale, profile.omega*rear_scale, profile.damping*response[1].damping, dt, params);
     return rider.suspension;
 }
 

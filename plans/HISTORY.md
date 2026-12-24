@@ -1,0 +1,146 @@
+# FORZERO 二代历史收尾与早期试玩记录
+
+本文件归档此前从 [PLAN.md](PLAN.md) 顶部迁出的早期批次试玩说明与 P0–P5 分切片收尾记录，仅供追溯历史命令、基线数据与演进背景。当前交付与有效命令以 [PLAN.md](PLAN.md) 顶部、[BETA.md](BETA.md) 与 [VERIFY.md](../docs/VERIFY.md) 为准。
+
+## 早期分批试玩记录
+
+**首个可玩目标**　自由骑行时发现喜欢的弯，自己画条路线，按预算装车，跑计时，换个走线立即再来。先用一辆自行车把这段体验做完整。
+
+**本批可试玩**　[伦敦短程](../scripts/play-studio.cmd)使用独立存档。Tab 打开车库，点外观与涂装，或选骑手皮肤。自由骑行时 Shift+K 直接试穿，F2 查看最近八秒、计时全程或定点闪送，F4 打开好友房间。按 L 选贝德福德短程后发车，完赛后可以重试并比较走线。好友房间支持二至四人直连，加入时跟随房主切图，短暂掉线可在原进程恢复。[双窗口试玩](../scripts/play-friends.cmd) 同时开伦敦和武理，分别使用独立存档。在伦敦选路线建房，在武理用邀请加入。房主可选盲盒、多人捉人、双人街区捉人、自定预算和限时改车。皮肤可连车定格选角、导出六视图。F2 支持计时、捉人分轮回放和一代 R1 工坊友人影子。[本批验收与差异](REWORK.md#骑手皮肤回放和好友竞速)。
+
+**剧情与手机**　[武理试玩](../scripts/play-journey.cmd) 从武理出发，存档在 `build/journey-play`。自由骑行时按 I 打开手机，Shift+I 进入剧情与生涯，E 进入附近场地或乘车，Q 进入好友预算挑战。M 或 Y 打开大地图，点坐标或地名开始导航，长按查看详情。内置武理的一天、外部剧情工坊、正式和试演进度、三图消费账单和独立挑战排名已接入。已测武理跨日、外部剧情地点预览和到访续玩。[街机试玩](../scripts/play-arcade.cmd) 直达维佳佰港城，按 E 进入，选择滴蜡 DX 可看双人三维演出并听逐拍音效。[操作与复验](REWORK.md#生涯手机消费和点选导航)。
+
+**竞赛与城市**　车队赛支持一至三名同车型对手、四档难度、尾流、弹弓和独立胜场。影子追捕有标准和强力两档，闪送可连续接单或选定地标。八图大地图可选点导航，武理校车和粤海小巴可以乘坐。按 J 直接选活动，也可按 L 选好路线后打开更多玩法。[操作、生成数据与复验](REWORK.md#车队赛追捕闪送与乘车)。
+
+**赛道与街景**　八图 50 条官方赛道、3 条原创赛道及工坊路网的正反向和闭环多圈已接通。仅正向单圈内置赛道发奖。七图接入环境车流和路牌，八图小地图可见地标。伦敦贝德福德短程发车门左侧树已在场景导出时移除。[独立试玩](../scripts/play-workshop.cmd) 在伦敦按 L 选摄政街冲刺，武理和郑大各有一条原创环线。数据生成、测试覆盖和已知偏差见[本批验收](REWORK.md#赛道与街景复验)。
+
+**尚需设备的验收**　iPhone、iPad 的编译安装，ARM64 真机前后台和长骑，实体手柄，真实无线网络，真人操控与声音。山路高度的毫米级网格差异沿用[迁移记录](REWORK.md)，不据此改变一代 v8 操控或测试基线。八图同机位、全赛道变体、跨平台回归和持续骑行已另有自动证据。
+
+## P0–P5 收尾记录（2026-12-18）
+
+- **样本与工具位置**：数据位于 `baselines/hk-dam-r5/`（`manifest.json`、`params.json`、`device_events*.json`、`drive_inputs*.jsonl`、`trace-{standard,advanced}-{day,rain}.jsonl`、`queries-{standard,advanced}-{day,rain}.jsonl`、`visuals/stills/`、`visuals/motion/`、`visuals/visual-manifest.json`）；采集与校验工具位于 `tools/hk-dam-baseline/`。
+- **复现命令**（在二代根目录执行）：
+  - `node tools/hk-dam-baseline/capture-physics.mjs`
+  - `node tools/hk-dam-baseline/replay-check.mjs --self-test`
+  - `node tools/hk-dam-baseline/capture-visuals.mjs`
+- **画面采集口径**（`visuals/visual-manifest.json`）：视口 `1280×720`、实际绘制缓冲 `1600×900`（DPR 1、`resolution: sharp`）、`graphicsQuality: standard`、`aa: fxaa`、`cameraView: third`、`cameraMotion: false`；采集环境 `Chrome/159.0.8154.59` + `ANGLE (NVIDIA GeForce RTX 5070 Ti Laptop GPU, D3D11)`（非软件渲染）。8 张晴雨同机位静帧与 2 张 4×3 过弯联系表均已完成 AI 目视检查，浏览器实骑与 Node 模拟位置最大误差 `2.22e-13 m`。
+- **未验证项**：当前输入为确定性脚本（Layer-A 键盘事件），尚未采集真人实操大坝输入；4 组大坝轨迹未经过草地/砾石、水洼、刮墙、摔车恢复、腾空、冲刺姿态或 `pro` 模式分支（这些 C++ 路径目前为代码审阅与单元测试覆盖，尚未有独立实骑基线轨迹）；真人骑行手感待人工判断；Windows 原生、iOS 与 Android 图形渲染与真机实骑均待 P1+ 验证。
+- **P0 原生核心构建与校验**（2026-12-18，MSYS2 UCRT64 `CMake 4.4.4` + `Ninja 1.13.2` + `g++ 16.2.0 -std=c++20`，CMake Release 为 `-O3 -DNDEBUG`，回退直编脚本为 `-O2`，零警告）：
+  - 导出地图查询包：`node tools/hk-dam-baseline/export-map-world.mjs`（生成 `baselines/hk-dam-r5/world-tai-tam-tuk-r5.json`）
+  - 构建：`powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Clean`（通过 `CMakeLists.txt` + `CMakePresets.json` 生成 `build/forzero_replay.exe`，干净构建 `4.17s`；也支持 `cmake --preset ucrt64-release && cmake --build --preset ucrt64-release`）
+  - 双模式重放、23 万次查询审计与自检：`.\build\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --emit-dir=build/cpp-traces-native --self-test`
+    - 记录预言机模式：10,930 步 `66.07 ms`，`maxPosErr <= 3.47e-13 m`、`maxSpdErr = 0 m/s`
+    - 原生 `MapWorldQuery` 模式（无回灌）：加载地图 `2.67 ms`，10,930 步 `39.60 ms`（均摊 `3.62 us/tick`，2200–2649 倍实时），`maxPosErr <= 3.47e-13 m`、`maxSpdErr <= 1.72e-14 m/s`、`maxHdgErr <= 7.11e-15 rad`
+    - 历史查询审计：229,538 次 FORZERO-6 查询逐条比对零偏差（最大数值误差 `6.22e-15`）；4 份原生导出轨迹均通过 `replay-check.mjs --compare` 独立校验
+- **P1 Windows 原生可骑切片（2026-12-18）**：
+  - 依赖与着色器：MSYS2 UCRT64 `mingw-w64-ucrt-x86_64-sdl3` (`3.4.18-1` + `vulkan-loader 1.4.363`) 与 `mingw-w64-ucrt-x86_64-shaderc` (`2026.4-1` / `glslc`)；GLSL 450 着色器位于 `shaders/{sky,world}.{vert,frag}.glsl`，构建期离线编译至 `build/shaders/*.spv`；`forzero_sim` 与 `forzero_replay` 保持零 SDL3 依赖。
+  - 复现命令（在二代根目录执行）：
+    - 导出大坝场景与原厂车静态网格：`node tools/hk-dam-baseline/export-scene-meshes.mjs`（生成 `assets/hk-dam-r5/scene.fzmesh`，`17.27 MiB`，10 个子网格，`assets/**/*.fzmesh` 已 gitignore）
+    - 构建：`powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Clean`（干净构建 `5.55s`，零警告，产出 `forzero_replay.exe`、`forzero_app.exe` 与 4 个 `.spv`）
+    - 交互运行：`.\build\forzero_app.exe`（`WASD`/方向键/`Shift` 骑行、`R` 回大坝起点、`B` 切弯前入弯位、`T` 切换晴雨、`M` 切换驾驶模式、`P`/`Esc` 暂停与失焦自动暂停、`F11`/`Alt+Enter` 切换全屏；支持 `SDL_Gamepad` 热插拔与指针/触控虚拟摇杆）
+  - 自动化验证与 AI 画面检查（NVIDIA GeForce RTX 5070 Ti Laptop GPU，`SDL_GPU` Vulkan 驱动）：
+    - P0 回归：`.\build\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test` 全通过（10,930 步原生 `47.23 ms`，`maxPosErr <= 3.47e-13 m`，229,538 次查询 `max err 6.22e-15`）
+    - 窗口晴天（`1280×720`，2000 步 / 1000 帧）：`avgFps=1236.1`；窗口雨天（`1280×720`，2000 步 / 1000 帧）：`avgFps=1104.3`；全屏晴天（`2560×1600`，400 步 / 200 帧）：`avgFps=779.6`
+    - AI 目视检查 5 张实机截屏（晴/雨大坝起点与弯心 + 全屏起点）：大潭花岗岩坝、石栏、路灯、棕榈、山体、海湾、弯道标识、路面标线、青色原厂车、蓝衣戴盔车手及地面接触阴影渲染正常，晴雨氛围与湿路反光区分清晰，全屏无拉伸或深度翻转；已知当前尚未接入车手动态四肢（`limbs.bicycle`），完整阴影贴图、雨丝与湿路平面反射属 P2。
+  - **P1 切片 2（2026-12-18，实时阴影 + 动态四肢 + 外部 glTF `.glb` 材质/阴影/碰撞）**：
+    - 新增 `shaders/shadow.{vert,frag}.glsl` 与 `world.{vert,frag}.glsl` 方向阴影通道（`2048×2048` `D32_FLOAT` 深度图、3×3 tent PCF、光照空间 texel 吸附防抖、晴/雨阴影强度区分）及外部模型 PBR 金属/粗糙度响应；新增 `src/render/rider_limbs.{hpp,cpp}`（继承一代 `models.js` 踏频/屈膝/握把动力学与 `trailKit` 配色，动态顶点缓冲零每帧分配）；新增零第三方依赖 C++20 glTF 2.0 `.glb` 加载器 `src/render/gltf_loader.{hpp,cpp}`、`MapWorldQuery::add_obstacle_footprint` / `clear_dynamic_obstacles` 与多材质测试模型生成脚本 `tools/hk-dam-baseline/make-test-glb.mjs`（产出 `assets/external/dam-roadblock.glb`，4 个 PBR 子网格：`2.18×1.28×0.86 m`）。
+    - 复现与验证命令：
+      - 生成测试 `.glb`：`node tools/hk-dam-baseline/make-test-glb.mjs`
+      - 干净构建：`powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Clean`（零警告，产出 6 个 `.spv` 与 `forzero_replay.exe` / `forzero_app.exe`）
+      - P0 + 动态障碍回归：`.\build\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test`（全通过，10,930 步原生 `53.09 ms`，`maxPosErr <= 3.47e-13 m`，229,538 次查询 `max err 6.22e-15`）
+      - 外部模型碰撞自检：`.\build\forzero_app.exe --external-model=assets/external/dam-roadblock.glb --verify-collision`（通过：`submeshes=4`、`peakSpeed=9.13 m/s`、`minDist=0.68 m`、`penetrated=false`）
+      - 实机运行（含按 `X` 在车前 12 m 切换测试路障）：`.\build\forzero_app.exe --external-model=assets/external/dam-roadblock.glb`
+    - 自动化与 AI 画面检查（`1280×720`，`SDL_GPU` Vulkan，RTX 5070 Ti Laptop GPU）：带实时阴影 + 动态四肢 + 外部 `.glb` 晴天 `881.1 FPS` / 雨天 `845.4 FPS`，完整弯道晴天 `954.2 FPS`；AI 目视检查 5 张 PNG（`build/p1-verify-s2/`）：骑手四肢与车体/脚踏/车把衔接自然，骑手与车体阴影正确投射在路障混凝土面上，大坝石栏、路灯与左侧树木阴影方向准确且无阴影痤疮或 Y 轴翻转，路障 4 种材质（哑光橙白条纹/拉丝金属/橡胶底座/琥珀警示灯）与晴雨光照区分清晰，骑手撞击后被物理拦停在路障前未穿透。
+  - **P1 仍待验证项**：Windows 真人键鼠/手柄/触控连续试玩手感；iOS 离线构建、摇杆与切后台续骑（需 macOS/Xcode 与 iPhone 真机）；Android 真机图形与输入（本机未安装 Android SDK/NDK）。
+- **P2 找回一代画面 · 切片 1（2026-12-18，P1 已提交至 `5da0f58`）**：
+  - 渲染管线升级：主场景切换至线性 HDR 离屏目标（`R16G16B16A16_FLOAT`），新增 1/4 分辨率湿路场景捕获（`wet_scene_`，对齐一代 `wet-view.js`：雨天先画天空与除路面外的静态景物 → 线性下采样至 `wet_scene_` → 恢复深度/颜色通道绘制湿路、车手/自行车/外部模型与 900 条 3D 雨丝）、新增 `shaders/rain.{vert,frag}.glsl` 与 `shaders/post.{vert,frag}.glsl`（完整移植一代 `post-process.js` 的 AgX 色调映射、中调润色与 FXAA 抗锯齿），并同步移植一代 `atmosphere.js` 晴雨标定色板、`shaders.js` GGX 高光、高度大气雾、植被透光/顶面暖光、椭圆轮胎接触阴影与路面轮迹/标线。
+  - 复现与验证命令（注意：本次构建期间检测到已有 `build/forzero_app.exe` 进程在运行，故未中断该进程，改用独立构建目录 `build-p2` 验证；关闭正在运行的旧窗口后常规 `scripts/build.ps1 -Clean` 同样生效）：
+    - 构建：`cmake -S . -B build-p2 -G Ninja -DCMAKE_BUILD_TYPE=Release; cmake --build build-p2`（零警告，产出 10 个 `.spv` 着色器与 `forzero_replay.exe` / `forzero_app.exe`）
+    - P0 与外部碰撞回归：`.\build-p2\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test` 与 `.\build-p2\forzero_app.exe --external-model=assets/external/dam-roadblock.glb --verify-collision`（全通过，10,930 步原生 `45.50 ms`，`maxPosErr <= 3.47e-13 m`）
+    - 同口径 `1600×900` 晴雨运行：`.\build-p2\forzero_app.exe --width=1600 --height=900 --weather=rain`（或 `day`）
+  - 自动化与 AI 画面对照（NVIDIA GeForce RTX 5070 Ti Laptop GPU，`SDL_GPU` Vulkan，`1600×900`）：
+    - 晴天 2000 步 / 1000 帧：`avgFps=1083.3`；雨天 2000 步 / 1000 帧：`avgFps=982.6`（校准二次测 `1565.1`）；含外部 `.glb` 晴天 `1280×720`：`avgFps=1103.7`。
+    - AI 逐帧比对 `build-p2/p2-verify/` 截图与一代 `baselines/hk-dam-r5/visuals/stills/`：晴天蓝天渐变、太阳光晕、植被顶面暖光、FXAA 平滑标线与阴影方向均已贴近一代；雨天暖色地平线霞光、湿路 1/4 分辨率倒影（`wet-view` 经 `min(env, 1.0)` 校准后与一代深蓝灰湿路接近）、3D 雨丝与椭圆车体接触遮蔽表现清晰无上下翻转。
+  - **P2 切片 2（2026-12-18，P2 切片 1 已提交至 `bfb4bc0`）**：
+    - 远山与路灯数据：`tools/hk-dam-baseline/export-scene-meshes.mjs` 升级至 `FZMS` v2，导出香港远山剪影 `ridgelines`（4,224 顶点 / 1,408 三角，`materialId=7`，跳过阴影投射）与全部 41 个路灯位 `lampSites`；`src/render/mesh_pack.cpp` 向下兼容 v1/v2；`RideCamera` 远裁剪面扩展至 `4200 m`。
+    - 局部光源、光晕与 SSAO：新增 `shaders/glow.{vert,frag}.glsl`（移植一代 `local-lights.js` 相机朝向 HDR 叠加光晕：4 盏最近路灯 + 车前灯 + 红色刹车尾灯）与 `world.frag.glsl` 路面路灯照明/湿路竖直灯影拉丝；新增 `shaders/ssao.frag.glsl` 与 `shaders/ssao_blur.frag.glsl`（严格按 `SDL_GPU` `[0, 1]` 深度与 Y 向下 UV 线性化推导，半分辨率 8 采样防路缘黑边 SSAO + 3×3 深度双边滤波），在 `post.frag.glsl` 经 `aoMix` 融进 HDR 后执行 AgX + FXAA；`app_main.cpp` 新增 `--preset=dam|bend|ridge`（`G` 键随时切柏架山鹰嘴弯）与 `--low-power` 参数。
+    - 复现与验证命令：
+      - 导出 v2 网格包：`node tools/hk-dam-baseline/export-scene-meshes.mjs`
+      - 干净构建：`powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Clean`（`3.91s` 零警告，产出 14 个 `.spv` 与 `forzero_replay.exe` / `forzero_app.exe`）
+      - P0 + 碰撞回归：`.\build\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test`（10,930 步原生 `40.94 ms`，`maxPosErr <= 3.47e-13 m`）与 `.\build\forzero_app.exe --external-model=assets/external/dam-roadblock.glb --verify-collision`（通过）
+      - 启动实骑（`G` 切柏架山鹰嘴弯、`R` 回大坝、`B` 切弯心、`T` 切晴雨、`X` 开关路障）：`.\build\forzero_app.exe --width=1600 --height=900 --preset=ridge --weather=rain`
+    - 双 GPU 实测与 AI 画面检查（`SDL_GPU` Vulkan）：
+      - RTX 5070 Ti Laptop GPU（`1600×900`）：大潭水坝晴 `1547.3 FPS` / 雨 `1363.3 FPS`；柏架山鹰嘴弯晴 `1368.0 FPS` / 雨 `1686.8 FPS`。
+      - AMD Radeon(TM) 610M（`VK_LOADER_DRIVERS_SELECT="*amd*"`，`1280×720`）：大潭水坝晴 `109.2 FPS` / 雨 `100.1 FPS`，零驱动报错。
+      - AI 目视检查 `build/p2-s2-verify/` 4 张 `1600×900` 实机截屏（大坝晴/雨 + 柏架山鹰嘴弯晴/雨）：层叠远山完整铺满天际线；雨天每盏路灯亮起暖金光晕并在湿路上拉出竖直反光带，自行车座管下红色尾灯清晰可见；柏架山雨天湿路清晰倒映路侧高大树冠与暖色地平线霞光；SSAO 柔化了石栏底脚与树根交界且无路缘黑边或深度翻转。
+  - **P2 GPU 性能审查与零画质损失优化（2026-12-18，AMD Radeon 610M `1280×720` 雨天）**：
+    - 有效帧统计与分阶段剖析：修复 `GpuRenderer::render_frame()` 返回 `FrameGpuStats`（仅成功获取并提交交换链纹理时 `rendered=true`，`app_main.cpp` 分别统计 `validFrames` 与 `skippedFrames`，独立输出真实帧间隔 `mean/p50/p95/p99`、`wallFps` 与 GPU 分阶段耗时 + 空命令缓冲 `fenceOverhead`）；新增 `--present-mode=vsync|immediate|mailbox`、`--profile-gpu=off|frame|stages`、`--warmup-frames=N`、`--exit-after-frames=N`、`--shadow-cache=on|off`。
+    - 5 项零画质损失优化：
+      1. 拆分 `post.frag.glsl` 为 `shaders/tone.frag.glsl`（每像素 1 次 AgX + AO，`.a` 打包感知亮度）与 `shaders/fxaa.frag.glsl`（直接读取 `.a` 与 `.rgb` 做边缘抗锯齿，消除 5–9× 重复色调映射）。
+      2. `fxaa_swapchain_pipeline_` 非截屏帧直接渲染到交换链格式纹理（末级 Blit `0.355 ms → 0.000 ms`）；`hdr_target_` 与 `wet_scene_` 查询支持后改用 32 位 `R11G11B10_UFLOAT`（较 `RGBA16F` 减半带宽，保留 `RGBA16F` 回退）。
+      3. 全网格绕序与法线审计后，对 100% CCW 子网格（`terrain`/`scenery`/`water`/`ridgelines`/车架车把车体/外部 GLB）启用 `SDL_GPU_CULLMODE_BACK`，保留 `road`（99.996% CW）、`foliage`（双面棕榈叶）、`bike_wheel`（辐条）与动态 `limbs` 为 `CULLMODE_NONE`。
+      4. 加载期按 `48 m × 48 m` XZ 空间分块重组大静态网格索引（单 VB/IB、相邻可见块合并提交），主相机与阴影通道均执行 6 平面 `[0, 1]` Z 视锥剔除（主通道三角 `-52%`～`-72%`）。
+      5. `2048²` 静态阴影贴图缓存（`±42 m`，骑手位移 `> 8 m` 或天气/外部模型变化时刷新，其余帧 GPU 拷贝静态深度图 + `LOADOP_LOAD` 叠加动态车手/自行车阴影），实测 `shadowCache=on` 较 `off` 在 610M 运动弯道再提 `+15.8 FPS`（默认开启，可 `--shadow-cache=off` 对比）。
+    - 同设备对照（AMD Radeon(TM) 610M，`VK_LOADER_DRIVERS_SELECT="*amd*"`，`1280×720` 雨天，`present=immediate`，`skippedFrames=0`）：
+      - 运动弯道 300 帧（预热 40 帧）：`103.2 FPS`（`9.69 ms`, P99 `10.25 ms`）→ `155.7 FPS`（`6.42 ms`, P99 `7.62 ms`，**+50.9%**；`shadowCache=off` 为 `139.9 FPS`）
+      - 完整 980 帧 / 1960 步雨天弯道：`113.2 FPS`（`8.83 ms`, P99 `12.67 ms`）→ `166.9 FPS`（`5.99 ms`, P99 `7.17 ms`，**+47.4%**，P99 `-43.4%`）
+      - 固定大坝分阶段 GPU 耗时（ms，100 帧均值）：`shadow 1.767 → 1.043`、`preWet 3.560 → 2.756`、`wetCap 0.191 → 0.139`、`postWet 1.112 → 0.994`、`rain 0.080 → 0.083`、`ssao 0.823 → 0.821`、`post(tone+fxaa) 2.037 → 0.418+0.471=0.889`、`blit 0.355 → 0.000`；合计 **`10.052 ms → 6.838 ms`（-32.0%）**（单 Fence 整帧 `9.410 ms → 6.543 ms`；`shadowCache=off` 单 Fence `6.360 ms`）。
+      - 复现命令（PowerShell）：`$env:VK_LOADER_DRIVERS_SELECT='*amd*'; .\build\forzero_app.exe --width=1280 --height=720 --weather=rain --present-mode=immediate --profile-gpu=stages --warmup-frames=30 --exit-after-frames=100`
+      - 回归与画质：AI 目视检查 `build/perf-audit/opt/frame-01-tick20.png` 与 `frame-02-tick1950.png` 与优化前 P2 切片 2 画面一致，无背面漏面、视锥误剔除或阴影断层；RTX 5070 Ti `1600×900` 雨天 `1872.3 FPS`；P0 与外部 `.glb` 碰撞自检全通过。
+  - **P2 未测/后置项**：Windows 真人实骑观感与 30 分钟长测；iOS / Android 真机渲染验证；微弱 Bloom 与动态车流/路牌文字贴图留待后续按需补齐。
+- **P3 跑通三张完整地图 · 切片 1（2026-12-18，P2 性能优化已提交至 `b80226a`）**：
+  - **统一原生二进制地图包**：新增 `src/core/crc32.hpp` 与 `tools/export-maps.mjs`（只读复用 `../FORZERO-6/`），生成带 IEEE CRC32、地图 ID/修订、包围盒与逐子网格绕序审计 `FLAG_BACK_CULL` 的 `FZMS v3` 网格包与 `FZWQ v1` 世界查询包（输出至 `assets/maps/<id>/`，已 gitignore）：
+    - `tai-tam-tuk`（rev `5`）：`scene.fzmesh` `17.46 MiB`（11 子网格，41 路灯）+ `world.fzwq` `120.7 KiB`（3 出生点）。
+    - `bloomsbury`（rev `bloomsbury-p6`）：`scene.fzmesh` `69.09 MiB`（10 子网格，535 路灯）+ `world.fzwq` `1548.7 KiB`（3 出生点，6,222 多边形建筑，2,428 树干）。
+    - `yuehai`（rev `yuehai-p6`）：`scene.fzmesh` `123.12 MiB`（12 子网格，1,280 路灯）+ `world.fzwq` `1298.4 KiB`（2 出生点，563 多边形建筑，4,416 树干，桥面与一代 `flyoverAt` 抽样 144 点对拍最大误差 `1.776e-14 m`）。
+  - **查询核心与加载/回收**：`src/world/map_world_query.{hpp,cpp}` 向下兼容 P0 JSON 并新增 `FZWQ v1`（双线性/NW-SE 对角高程、折线道路、草地/湖泊/岛屿多边形、广场三角网格、粤海立交桥面/护栏、多边形建筑外轮廓+内庭院孔洞、树干碰撞与命名出生点）；`src/render/mesh_pack.{hpp,cpp}` 支持 `FZMS v1/v2/v3`、取消标志与后台 `48 m` 空间分块排序（保持 `forzero_sim`/`forzero_replay` 零 SDL3 依赖）；新增 `src/world/map_manager.{hpp,cpp}` 后台异步加载/取消与 `src/platform/memory_stats.{hpp,cpp}`；`GpuRenderer::upload_mesh_buffers` 将 CPU 暂存缓冲上限锁为 `16 MiB` 分片上传，新增 `replace_map_meshes()` 原子切换与部分上传失败自动回滚；`app_main.cpp` 新增 `1`/`2`/`3` 异步切图、`Backspace` 取消加载与 `--verify-three-maps` 全矩阵自检。
+  - **复现命令**：
+    - 导出三图：`node tools/export-maps.mjs --map=all`
+    - 构建：`powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Clean`（`6.62s`，零警告）
+    - P0 与 `.glb` 回归：`.\build\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test`（`maxPosErr <= 3.47e-13 m`，229,538 次查询 `max err 6.22e-15`）；`.\build\forzero_app.exe --external-model=assets/external/dam-roadblock.glb --verify-collision`（通过，`minDist=0.68 m`）
+    - 三图六跳 + 异常恢复自检：`.\build\forzero_app.exe --verify-three-maps --width=1600 --height=900 --weather=rain --present-mode=immediate --ride-frames=90 --capture-dir=build/p3-verify/rtx-rain`（Radeon 610M 前置 `$env:VK_LOADER_DRIVERS_SELECT='*amd*'` 并将宽高改为 `1280×720`）
+  - **双 GPU 六跳与异常恢复实测（`present=immediate`，`hdr=R11G11B10F`，`shadowCache=on`）**：
+    - **RTX 5070 Ti `1600×900` 晴**：HK `1958.3` / 伦敦 `1743.3`（`ff=201.8 ms`）/ 回 HK `1909.3` / 粤海 `1135.2`（`ff=314.7 ms`）/ 回伦敦 `1341.3` / 伦敦直达粤海 `1581.1 FPS`（`ff=326.3 ms`）；`ws` 首/复访稳定（粤海 `262.4 → 265.4 MiB`），`gpuStatic` 为 `17.2 / 68.8 / 122.8 MiB`。
+    - **RTX 5070 Ti `1600×900` 雨**：HK `1848.5` / 伦敦 `1651.9` / 回 HK `1795.3` / 粤海 `1476.9` / 回伦敦 `1612.3` / 伦敦直达粤海 `1475.1 FPS`（P99 `0.89–1.07 ms`）。
+    - **AMD Radeon(TM) 610M `1280×720` 雨**：HK `140.4 FPS`（P99 `9.13 ms`）/ 伦敦 `132.6 FPS`（`ff=203.4 ms`, P99 `8.58 ms`）/ 回 HK `134.8 FPS`（`ff=80.0 ms`）/ 粤海 `97.1 FPS`（`ff=375.6 ms`, P99 `13.89 ms`）/ 回伦敦 `113.2 FPS`（`ff=233.1 ms`）/ 伦敦直达粤海 `101.4 FPS`（`ff=356.0 ms`, P99 `14.68 ms`）。
+    - **3 项恢复自检**：两张显卡上均通过——途中取消（保持粤海可骑）、坏 `.fzmesh` CRC32 与截断 `.fzwq`（捕获报错并保持粤海可骑）、注入 GPU 部分上传失败回滚（`gpuStatic` 不变、保持粤海可骑）及随后重试切入伦敦成功。
+  - **AI 画面目视检查与横条纹修复**：查看 `build/p3-verify/{rtx-day,rtx-rain,610m-rain}/` 的 8 张 PNG（HK、伦敦 UCL、深圳粤海晴/雨）：建筑立面、树冠、棕榈、远塔、湿路倒影、雨丝、路灯与车尾灯光晕正常，无背面漏面、悬空或下陷。针对用户反馈与初版检查发现的三图平坦路面周期性横条纹，定位为半分辨率 SSAO 采样全分辨率深度缓冲时的 texel 边界浮点舍入抖动（法线从朝上翻为朝镜头导致约 4%–5% 自遮蔽条纹）；已将 `shaders/ssao.frag.glsl` 与 `shaders/ssao_blur.frag.glsl` 全部深度采样改为整数 `texelFetch`，增量重建（`0.30s`）并重跑 `--verify-three-maps`（`1600×900` 晴/雨）通过。像素列采样与 `build/p3-verify/ssao-fix-{day,rain}/` 4 张 PNG 目视检查确认周期性跌落与横条纹已彻底消除（伦敦 `y=640..860` 平稳 `130–132`，粤海 `72–74`），墙脚/路缘/树根处 SSAO 阴影完整保留。另观察到 `priv`（RTX `624.9 → 816.3 → 755.6 MiB`）与 610M UMA `ws`（`309.5 → 439.7 MiB`）在多轮大缓冲切换后存在升高（`gpuStatic` 准确释放，疑为 Vulkan 驱动/SDL_GPU 分配池缓存），暂记为后续压测观察项。
+  - **未测项**：连续 30 分钟三图实骑压测、Windows 真人操作体验与 iOS/Android 真机跨图内存；粤海 `onLibraryPaving`/`onCityPaving`/`onLakePaving` 细分铺装查询及车流/路牌文本尚未迁入。
+- **P4 第一个可反复玩的版本 · 切片 1（2026-12-18，P3 切片 1 + SSAO 修复已提交至 `591667a`）**：
+  - **纯 C++ 核心（零 SDL3 依赖，归入 `forzero_sim`）**：
+    - `src/sim/bike_build.{hpp,cpp}`：完整移植一代 `parts.js` / `tuning-190.cjs` / `vehicles.js` 自行车 5 槽位配件表、价格、违禁件标记、预算分组（`Cap400` / `Cap700` / `Open` / `Party`）、5 套预设（`campus` ¥0 / `budget400` ¥400 / `gravel` ¥680 / `climb` ¥890 / `aero` ¥1120）与 `build_bike()` 计算。
+    - `src/race/time_trial.{hpp,cpp}`：移植 `crossesGate` 平面穿越判定、80 ms 影子采样与二分插值、三图内置已校验起步路线（`HK DAM SPRINT` / `UCL QUAD DASH` / `WENSHAN SPRINT`）、`TimeTrialSession` 状态机（自由骑行 / 工坊落门与撤销 / 3 秒倒计时 / 计时与分段差值 / 个人最佳保存 / 零重载一键重试）及 `saves/` JSON 读写（`saves/` 已加入 `.gitignore`）。
+    - `src/render/hud_overlay.{hpp,cpp}`：内建 5×7 点阵字体的纯 C++ 2D HUD 生成器（左上角地图/天气/配装/快捷键、顶部工坊/倒计时/计时/分段差/完赛面板、右下角时速表与冲刺耐力条、`Tab` 预算车库抽屉）。
+  - **渲染与音频接入**：
+    - 新增 `shaders/hud.{vert,frag}.glsl`（`CMakeLists.txt` 现离线编译 17 个 `.spv`）；`shaders/world.frag.glsl` 新增 `matId=8`（半透明青色全息影子车手）与 `matId=9`（3D 路线检查门拱门）；`GpuRenderer` 复用 FXAA 呈现通道直接绘制 HUD（零额外 RenderPass），并在 HDR 透明阶段叠加影子与检查门。
+    - 新增 `src/platform/audio_engine.{hpp,cpp}`（SDL3 `SDL_OpenAudioDeviceStream`：风噪/滚阻/雨声/花鼓低音量程序合成 + 倒计时/过门/完赛/PB 音效，自动检测 `assets/audio/{countdown,go,gate,finish,pb}.wav` 自定义覆盖，无声卡或 `--no-audio` 静默降级）。
+  - **交互按键**：`C` 落门（`Shift+C` 撤销）、`Enter` 开始自定或默认路线计时、`R` 计时中一键重试（自由骑行回起点）、`Tab` 开关预算车库（`↑/↓` 选槽位、`←/→` 换配件、`Q/E` 切预算组、`F5–F9` 预设）、`H` 显隐 HUD、`V` 静音、`1/2/3` 异步切图、`Esc` 关闭车库/退出计时/暂停。
+  - **复现命令与结果**：
+    - 干净构建：`powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Clean`（17 `.spv` + `forzero_replay.exe` + `forzero_app.exe`，零警告；修复左上角状态栏宽度后增量重建 `1.19s`）。
+    - P0 与 `.glb` 回归：`.\build\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test`（`maxPosErr <= 3.47e-13 m`，229,538 次查询 `max err 6.22e-15`）；`.\build\forzero_app.exe --external-model=assets/external/dam-roadblock.glb --verify-collision`（通过，`minDist=0.68 m`）。
+    - P4 全链路自检：
+      - RTX 5070 Ti `1600×900` 晴：`.\build\forzero_app.exe --verify-p4 --width=1600 --height=900 --weather=day --no-audio --save-dir=build/p4-verify/saves-day --capture-dir=build/p4-verify/day`（通过：`stock_bike` 误差 `< 1e-12`、`budget400=Y400 OK`、`aero` 超预算拒装、`glue` 违禁拒装；平路 `launch300t stock=55.26 vs climb=58.24 km/h`、`cruise1800t stock=42.66 vs aero=47.24 km/h`；Run 1 `00:09.422` → Run 2 带影子一键重试 `00:07.375` `-2.047S NEW PB!`；磁盘往返 `3 gates / 94 samples`）。
+      - AMD Radeon 610M `1280×720` 雨：`$env:VK_LOADER_DRIVERS_SELECT='*amd*'; .\build\forzero_app.exe --verify-p4 --width=1280 --height=720 --weather=rain --no-audio --save-dir=build/p4-verify/saves-rain --capture-dir=build/p4-verify/rain`（通过：Run 1 `00:09.424` → Run 2 `00:07.386` `-2.039S NEW PB!`）；紧接 `--verify-three-maps` 回归通过（HK `153.7` / 伦敦 `113.6–129.3` / 粤海 `95.4–110.4 FPS`，全部 3 项恢复自检通过）。
+  - **AI 画面检查**：检查 `build/p4-verify/day/{01-workshop-gates,02-timetrial-ghost,03-garage-hud}.png` 与 `rain/02-timetrial-ghost.png`：工坊绿/金检查门、计时青/红检查门、顶部计时与 PB/差值、右下角时速/耐力条与左侧预算车库抽屉文字清晰正立（已修复初版左上角超预算文案右溢并复验通过）。
+  - **未测项**：SDL3 真实扬声器听感（自动验证使用 `--no-audio`）、真人连续手搓自制弯道路线及 `3-2-1-GO!` 倒计时体验、中文字体渲染（当前内置 HUD 为 5×7 ASCII 英文点阵）；以及 `02-timetrial-ghost.png` 拍摄时慢车影子在快车镜头后方未同框（待真人或慢速跟跑场景复核影子半透明观感）。
+- **P5 深化驾驶 · 切片 1（2026-12-18，P4 已提交至 `1b77362`）**：
+  - **纯 C++ 输入回溯与区间单练核心（零 SDL3 依赖，归入 `forzero_sim`）**：新增 `src/race/practice_session.{hpp,cpp}`，维护滚动 3,600 步（30 s @ 120 Hz）`DriveInput` 环形队列与每 30 步（0.25 s）`RiderSnapshot` 快照，上下文键（`campus|weather|mode|parts|tuning`）变化或切图自动清空；支持 `LeadInReplay`（0.8 s 原输入导引回放后比特级接管）、`Active` 与 `SectionFinished` 状态机，复用 `time_trial.hpp` 拱门穿越与影子插值，严格调用 `time_trial.enter_free_ride()` 隔离正式 `records/` PB。
+  - **HUD 与交互入口**：`src/render/hud_overlay.{hpp,cpp}` 新增顶部 `UNOFFICIAL` 单练导引/计时/结算横幅并更新左上角提示；`src/app/app_main.cpp` 接入 `Z`（快速回退 3.0 s / 0.8 s 导引回放后回自由骑行）、`F3`（锚定 4.0 s 入弯区间单练）、`F4`/`F2`（入弯点提前/延后 1.0 s）、`R`/`Y`（一键重练）、`Esc`/`B`（退出单练）及手柄 `L3`/`R3`（`LEFT_STICK`/`RIGHT_STICK`），同时新增 `--verify-p5-practice` 端到端校验（香港大坝柏油弯道 `make_starter_route` 路线、660 步 / 5.5 s 含循迹刹车）。
+  - **复现与验证结果**：
+    - 干净构建 `scripts/build.ps1 -Clean`（零警告，增量重建 `4.56s`）；`src/sim/*.{hpp,cpp}`、`src/race/*.{hpp,cpp}`、`src/render/hud_overlay.{hpp,cpp}` 零 SDL3 头文件检查通过。
+    - P0 回归：`.\build\forzero_replay.exe --baseline-dir=baselines/hk-dam-r5 --mode=both --verify-queries --self-test`（10,930 步原生 `40.46 ms`，`maxPosErr <= 3.47e-13 m`，229,538 次查询 `max err=6.22e-15`）；`--verify-p4`（`1600×900` 晴）在仅调整 `run_p5_practice_verify` 脚本路径前已通过。
+    - `--verify-p5-practice` 双 GPU 实测（RTX 5070 Ti `1600×900` 雨天 & AMD Radeon(TM) 610M `1280×720` 雨天，均通过）：大坝沥青路面（`paved=true`）记录 660 步含真实倾角/刹车/避震状态；比特级接管 `tick=299 posErr=0.00e+00 spdErr=0.00e+00 leanErr=0.00e+00 suspErr=0.00e+00 | replayErr=0.000ms`；更优走线与 PB 隔离 `00:01.998 vs orig 00:03.000 (-1.002S) | official records untouched=true`；前移入弯点 `span 3.00s -> 3.50s (tick 299 -> 239)`；快速回退 `replayed 96 ticks -> seamless FreeRide (speed=40.74 km/h)`。
+  - **AI 画面目视检查**：查看 `build/p5-s1/rtx-rain/{01-practice-leadin,02-practice-active,03-practice-summary}.png`（`1600×900`）与 `build/p5-s1/610m-rain/02-practice-active.png`（`1280×720`）：车手与出口拱门均位于香港大坝柏油路面及石栏之间，`UNOFFICIAL` 顶部横幅、底部提示条与左上角状态卡在两种分辨率下均无重叠或裁切。已记录两项细微视觉现象：`01-practice-leadin` 近零倾角时显示 `LEAN -0 DEG`（`%+.0f` 负零格式），以及 `02-practice-active` 截图瞬间影子车手在快车后方 `+4.6M` 处未入画。
+  - **未测项**：真人体验 0.8 s 导引到接管的瞬时手感、真实手柄 `L3`/`R3` 操作、真实扬声器听感与 iOS/Android 真机验证。
+- **P5 深化驾驶 · 切片 2（2026-12-18，P5 切片 1 已提交至 `13e392b`）**：
+  - **越野小摩托（`trail`）网格导出**：新增 [export-vehicles.mjs](../tools/export-vehicles.mjs)（只读导入 `../FORZERO-6/src/ride/models.js` `makeTrailBike()`），输出 `FZMS v3` 包 `assets/vehicles/trail.fzmesh`（`368.9 KiB`，CRC32 `0x38af0bfa`，6 个子网格，`trail_frame`/`steering`/`fork_lower`/`swing`/`body` 全部 100% CCW 可背面剔除，`trail_wheel` 双面渲染；已由 `assets/**/*.fzmesh` gitignore）。
+  - **纯 C++ 参数、配装与物理核心（零 SDL3 依赖）**：扩展 `src/sim/{params,bike_build,rider,dynamics,terrain_contact,wheel_contact}.*`，引入 `VehicleId { Bike, Trail }`、`trail` 5 槽位配件与价格表、5 套预设（`STOCK`/`CLIMB 400`/`CAP700 650`/`OFFROAD`/`CIRCUIT`）、5 挡自动变速箱与换挡扭矩落差、`update_vehicle_skill`（降档增压 / 火箭助推 / 侧滑 `powerSlip`）、`soft`/`stiff` 避震行程及 `trail` 轴距/碎石/湿路摩擦圆逻辑；修正 `hud_overlay.cpp` 近零倾角 `LEAN -0 DEG` 显示为 `LEAN 0 DEG`。
+  - **3D 渲染、引擎音效、PB 隔离与交互**：`GpuRenderer` 新增 `load_vehicle_pack` 与 `suspensionPose` 前叉/后摇臂随动渲染（含阴影、湿路、头灯/尾灯光晕及按车型渲染的 3D 青色影子）；`AudioEngine` 按一代 `motorAudio.trail` 增加低通锯齿波引擎声（停用花鼓棘轮）；`TimeTrialSession` 将摩托成绩存为 `*_trail_<class>_<weather>.json` 与自行车 PB 严格隔离；`PlayerProfile` 持久化 `vehicle` 与 `trailParts`；新增 `F1` 快捷切车、`--vehicle=bike|trail`、`Tab` 车库 `PARTS` 顶部 `VEHICLE` 切换行与右下角 `G#/RPM/BOOST/LOCK` 仪表。
+  - **复现与验证结果**：
+    - 导出与对拍：`node tools/export-vehicles.mjs`、`node tools/verify-trail-parity.mjs`（6 套配装 + 2 条 600 步 JS 参考轨迹）。
+    - 干净构建 `scripts/build.ps1 -Clean`（`8.35s`，零警告）；`src/sim/`、`src/race/`、`src/render/hud_overlay.*` 零 SDL3 头文件检查通过。
+    - `forzero_replay --verify-trail=build/p5-s2/trail-parity-ref.json --self-test --verify-queries`：P0 自行车回归 `maxPosErr <= 3.47e-13 m`（229,538 次查询 `max err=6.22e-15`）；`trail` 6 套配装 `maxErr=0.000e+00`；Trace A（`stock`/`advanced`/`day`, `maxG=4`）`pos=2.842e-14 spd=5.329e-15 susp=0.000e+00`；Trace B（`circuit`/`pro`/`rain`, `maxG=4`, `peakPowerSlip=0.2376`）`pos=6.217e-14 spd=5.507e-14 susp=2.688e-14`。
+    - `--verify-p5-trail` 双 GPU 实测（RTX 5070 Ti `1600×900` 雨天 & AMD Radeon(TM) 610M `1280×720` 雨天均通过）：`CLIMB=Y400 OK`、超预算/违禁拒装；Run 1 `00:08.276 peak=83.0 km/h maxG=5 boost=1 | bike PB untouched=true`；Run 2 追击 `CIRCUIT` 摩托影子 `t=227 gap=-3.5m (vehicle=trail)`；单练比特级接管 `tick=119 G1 posErr=0.00e+00 spdErr=0.00e+00 leanErr=0.00e+00 rpmErr=0.00e+00 boostErr=0.00e+00 suspErr=0.00e+00`。
+    - 回归：`--verify-p4`（`1600×900` 晴）与 `--verify-p5-practice`（`1600×900` 雨）均通过，`saves/records/` 未被改动。
+  - **AI 画面目视检查**：查看 `build/p5-s2/rtx-rain/01..04.png`（`1600×900`）、`610m-rain/01..03.png`（`1280×720`）、`prac-rain/01-practice-leadin.png` 与 `p4-day/03-garage-paint-yellow.png`：越野摩托车身/花纹胎/排气管/挡泥板/车手握把姿态完整无漏面穿模；`03-trail-ghost-race` 中青色半透明摩托影子清晰位于前方；车库 `VEHICLE` 行、挡位/RPM/BOOST 仪表、倒计时与单练横幅在两种分辨率下均无重叠裁切；`LEAN -0 DEG` 已修正为 `LEAN 0 DEG`。
+  - **未测项**：真人骑行手感（降档增压、湿地动力滑移与长行程避震）、真实扬声器低通锯齿波引擎声听感、真实手柄操作与 iOS/Android 真机验收。

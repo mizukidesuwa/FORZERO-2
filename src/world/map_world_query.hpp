@@ -1,15 +1,16 @@
 #pragma once
 
 #include "core/math.hpp"
+#include "world/cell_index.hpp"
 #include "sim/params.hpp"
 #include "sim/world_query.hpp"
 
 #include <atomic>
 #include <cstdint>
+#include <iosfwd>
 #include <limits>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace forzero {
@@ -54,12 +55,34 @@ public:
     bool rain_puddle_at(double x, double z, bool rain) override;
     bool is_camera_blocked(double x, double z, double margin, double y) const override;
     bool is_tree_blocked(double x, double z, double margin) const override;
+    bool hits_trunk(const Vec3& from, const Vec3& to, double fx, double fz,
+                    double rear, double front,
+                    const TrunkEnvelope* env = nullptr) const override;
+    std::optional<Vec2> obstacle_normal(
+        const Vec3& from, const Vec3& to, double fx, double fz,
+        double rear, double front, bool use_deck, bool flying,
+        const TrunkEnvelope* env = nullptr) const override;
+    struct TreeCircle {
+        double x = 0.0;
+        double z = 0.0;
+        double r = 0.31;
+    };
+    // Test helper / inspection hook for tilted/tapered trunk cross-section.
+    std::optional<TreeCircle> tree_circle_at(double x, double z, double h, double search_r = 0.5) const;
     const std::vector<PuddleSite>& puddles() const { return puddles_; }
     std::size_t add_obstacle_footprint(double x, double z, double width, double depth, double yaw, double top_y);
     void clear_dynamic_obstacles();
 
     std::size_t file_bytes() const { return file_bytes_; }
     std::uint32_t crc32() const { return crc32_; }
+    bool preview() const { return preview_; }
+    const std::string& preview_name() const { return preview_name_; }
+    double preview_rotation() const { return preview_rotation_; }
+    bool matches_bounds(const float* b) const {
+        return b[0]==float(min_x_) && b[1]==float(max_x_) && b[2]==float(min_z_) && b[3]==float(max_z_);
+    }
+    std::optional<MapSpawnPoint> preview_recovery(Vec3 from);
+    bool binary() const { return binary_; }
 
     bool rival_paved(double x, double z, double margin) const { return is_paved(x,z,-margin); }
 private:
@@ -99,6 +122,7 @@ private:
         double half_width = 0.0;
         double half_width_sq = 0.0;
         std::string surface;
+        double cliff_margin = 0;
     };
 
     struct Bridge {
@@ -143,6 +167,7 @@ private:
         double c = 1.0;
         double s = 0.0;
         int bridge_index = -1;
+        bool round = false;
     };
 
     struct PolyLot {
@@ -159,6 +184,15 @@ private:
         double x = 0.0;
         double z = 0.0;
         double r = 0.31;
+        double lean_x = 0.0;
+        double lean_z = 0.0;
+        double r_top = 0.31;
+        double top_y = 1.5;
+
+        TreeCircle circle_at(double h) const {
+            const double t = top_y > 1e-6 ? clamp(h / top_y, 0.0, 1.0) : 0.0;
+            return {x + lean_x * t, z + lean_z * t, r + (r_top - r) * t};
+        }
     };
 
     struct UnderpassTunnel {
@@ -195,6 +229,9 @@ private:
         }
     };
 
+    bool preview_ = false;
+    std::string preview_name_;
+    double preview_rotation_ = 0;
     std::string id_;
     std::string map_revision_;
     FlyoverClearance clearance_;
@@ -203,6 +240,7 @@ private:
     std::uint32_t flags_ = 0;          // bit0 = default_paved_outside_grass
     std::size_t file_bytes_ = 0;
     std::uint32_t crc32_ = 0;
+    bool binary_ = false;
 
     std::vector<MapSpawnPoint> spawns_;
 
@@ -220,29 +258,29 @@ private:
     std::vector<double> heights_;
 
     std::vector<RoadSegment> road_segments_;
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> road_grid_;
+    CellIndex road_grid_;
 
     std::vector<Box2D> water_;
     std::vector<PolyRing> water_polys_;
     std::vector<PolyRing> water_islands_;
     std::vector<PolyRing> grass_polys_;
     std::vector<PavedTri> paved_tris_;
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> paved_tri_grid_;
+    CellIndex paved_tri_grid_;
 
     std::vector<Box2D> cliffs_;
     std::vector<Bridge> bridges_;
     std::vector<FlyoverDeckSeg> deck_segs_;
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> deck_grid_;
+    CellIndex deck_grid_;
 
     std::vector<Footprint> footprints_;
     std::size_t static_footprint_count_ = 0;
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> footprint_grid_;
+    CellIndex footprint_grid_;
 
     std::vector<PolyLot> poly_lots_;
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> poly_lot_grid_;
+    CellIndex poly_lot_grid_;
 
     std::vector<TreeTrunk> trees_;
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> tree_grid_;
+    CellIndex tree_grid_;
 
     std::vector<PuddleSite> puddles_;
     std::vector<UnderpassTunnel> tunnels_;
@@ -258,15 +296,17 @@ private:
 
     void load_legacy_json(const std::string& path);
     void load_fzwq_binary(
-        const std::vector<char>& bytes,
+        std::istream& input,
+        double& read_ms,
         const std::string& path,
         const std::atomic<bool>* cancel_flag);
-    void index_road_segment(std::size_t idx, double edge);
-    void index_footprint(std::size_t idx);
-    void index_poly_lot(std::size_t idx);
-    void index_paved_tri(std::size_t idx);
-    void index_deck_seg(std::size_t idx);
-    void index_tree(std::size_t idx);
+    void build_indices(const std::atomic<bool>* cancel);
+    CellIndex::Bounds road_cells(std::size_t idx) const;
+    CellIndex::Bounds footprint_cells(std::size_t idx) const;
+    CellIndex::Bounds poly_lot_cells(std::size_t idx) const;
+    CellIndex::Bounds paved_tri_cells(std::size_t idx) const;
+    CellIndex::Bounds deck_cells(std::size_t idx) const;
+    CellIndex::Bounds tree_cells(std::size_t idx) const;
 
     double height_at_grid(int col, int row) const;
     double ride_elevation_inside(double x, double z) const;

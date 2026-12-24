@@ -83,7 +83,7 @@ public:
     }
 
     bool event(const SDL_TouchFingerEvent& e, double now, int w, int h, const SimParams& params,
-               bool joystick, bool swapped) {
+               bool joystick, bool swapped,RideSizes sizes={}) {
         auto it = std::find_if(contacts_.begin(), contacts_.end(), [&](const auto& c) {
             return c.device == e.touchID && c.id == e.fingerID;
         });
@@ -97,9 +97,11 @@ public:
             return true;
         }
         if (w <= 0 || h <= 0 || !std::isfinite(e.x) || !std::isfinite(e.y)) return false;
-        const auto& p = params.touch_buttons;
-        const float u = hud_scale(w, h);
-        const TouchLayout layout(w / u, h / u, swapped, joystick);
+        auto p=params.touch_buttons;
+        p.release_margin*=std::max(1.,sizes.buttons*.01);
+        p.switch_inset*=sizes.buttons*.01;
+        const float u = sizes.scale(w,h);
+        const TouchLayout layout(w / u, h / u, swapped, joystick,sizes);
         const double x = double(e.x) * w / u, y = double(e.y) * h / u;
         if (e.type == SDL_EVENT_FINGER_DOWN) {
             if (it != contacts_.end()) return false;
@@ -124,7 +126,7 @@ public:
         if (it->key == Key::Stick) {
             const auto& stick = params.touch_stick;
             auto axis = [&](double delta, double travel) {
-                const double distance = std::abs(delta) * u;
+                const double distance = std::abs(delta) * u/sizes.stick_travel();
                 if (distance <= stick.dead_zone) return 0.;
                 return std::copysign(std::min(1., (distance - stick.dead_zone) / (travel - stick.dead_zone)), delta);
             };

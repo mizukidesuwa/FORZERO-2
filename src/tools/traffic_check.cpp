@@ -92,6 +92,7 @@ static void verify_shuttle(TrafficSystem& traffic, const std::string& directory)
     auto pose = traffic_position(actor, time);
     require(pose && !pose->entering && pose->opacity == 1, "No active WHUT shuttle");
     bool dwell = false, return_leg = false;
+    double stop_time=0;
     for (double t = 0; t < 600; t += .5) {
         auto p = traffic_position(actor, t);
         if (!p) {
@@ -99,7 +100,7 @@ static void verify_shuttle(TrafficSystem& traffic, const std::string& directory)
             continue;
         }
         auto next = traffic_position(actor, t + 3);
-        if (next && p->point.x == next->point.x && p->point.z == next->point.z) dwell = true;
+        if (!dwell && next && p->point.x == next->point.x && p->point.z == next->point.z) {dwell=true;stop_time=t;}
     }
     require(dwell && return_leg, "Shuttle missed the stop or the invisible return");
     double fx = pose->forward.x * actor.direction, fz = pose->forward.z * actor.direction;
@@ -164,6 +165,38 @@ static void verify_shuttle(TrafficSystem& traffic, const std::string& directory)
         compare(r.position.x, at->pos.x, "rewound x");
         compare(r.position.z, at->pos.z, "rewound z");
         compare(r.speed, at->speed, "rewound speed");
+    }
+    // Hold full throttle into a stationary shuttle, long past impact immunity.
+    const auto parked=traffic_position(actor,stop_time).value();
+    const double dx=parked.forward.x*actor.direction, dz=parked.forward.z*actor.direction;
+    for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
+        for (bool side:{false,true}) {
+            auto rider=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),params,world);
+            const double ux=side?-dz:dx, uz=side?dx:dz;
+            const double gap=(side?actor.half_w:actor.half_l)+(vehicle==VehicleId::Bike?.46:.52);
+            const double x=parked.point.x-ux*gap, z=parked.point.z-uz*gap;
+            relocate_rider(rider,{x,world.ride_elevation(x,z)+kRoadY,z},std::atan2(uz,ux),params);
+            DriveInput gas{};
+            gas.gas=true; gas.gas_pressure=1;
+            double peak=0;
+            for (int tick=1;tick<=240;++tick) {
+                const double clock=stop_time+tick*params.clock.physics_step;
+                move_cyclist(rider,gas,params.clock.physics_step,false,clock,clock*1000,
+                    params.weather_for("day"),RideMode::Standard,true,world,params,&traffic,clock);
+                peak=std::max(peak,std::abs(rider.speed)*3.6);
+            }
+            const double moved=std::hypot(rider.position.x-x,rider.position.z-z);
+            std::cout<<vehicle_id_name(vehicle)<<(side?" side":" rear")<<" against shuttle: peak km/h "
+                     <<peak<<" distance "<<moved<<" travel "<<rider.travel<<'\n';
+            require(peak<.05 && moved<.001 && std::abs(rider.travel)<.001,"false speed or distance at parked shuttle");
+            rider.heading+=kPi;
+            for (int tick=241;tick<=300;++tick) {
+                const double clock=stop_time+tick*params.clock.physics_step;
+                move_cyclist(rider,gas,params.clock.physics_step,false,clock,clock*1000,
+                    params.weather_for("day"),RideMode::Standard,true,world,params,&traffic,clock);
+            }
+            require(rider.speed>0 && rider.travel>0,"cannot ride away after contact");
+        }
     }
     auto index = std::distance(traffic.actors().begin(), it);
     traffic.reset("sparse", pose->point, false, 0, "course", 3, 1234, 3, "forward:1:day:none", time);

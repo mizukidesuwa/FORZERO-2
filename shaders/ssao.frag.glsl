@@ -7,7 +7,7 @@ layout(set = 2, binding = 0) uniform sampler2D uDepth;
 
 layout(set = 3, binding = 0) uniform SsaoUBO {
     vec4 uClipTan;  // x = nearZ, y = farZ, z = tanHalfFovX, w = tanHalfFovY
-    vec4 uStepInfo; // x = invDepthW, y = invDepthH, z = 0, w = 0
+    vec4 uStepInfo; // x = invDepthW, y = invDepthH, z = depth pixels per AO texel, w = 0
 };
 
 float linearize(float d) {
@@ -26,11 +26,23 @@ vec3 viewPosAt(vec2 uv, float z) {
     return vec3(ndc.x * uClipTan.z * z, ndc.y * uClipTan.w * z, -z);
 }
 
+// Golden-angle hemisphere samples pre-scaled to the 1.15 m kernel.
+// Each point uses r=sqrt((i+.5)/8), height=.94-.52*r, step=.25+.75*r*r.
+const vec3 kernel[8] = vec3[8](
+    vec3( 0.10068572,  0.00000000, 0.32622172),
+    vec3(-0.17161854,  0.15721665, 0.38422322),
+    vec3( 0.03177345, -0.36204237, 0.42213693),
+    vec3( 0.30050363,  0.39195369, 0.44506975),
+    vec3(-0.61354925, -0.10852815, 0.45692083),
+    vec3( 0.63317757, -0.40277588, 0.46052467),
+    vec3(-0.22736150,  0.84577404, 0.45790049),
+    vec3(-0.46055769, -0.88677536, 0.45048595));
+
 void main() {
     ivec2 depthSize = textureSize(uDepth, 0);
     ivec2 maxPx = depthSize - ivec2(1);
-    ivec2 px = clamp(ivec2(gl_FragCoord.xy) * 2, ivec2(0), maxPx);
-    vec2 invSize = 1.0 / vec2(depthSize);
+    ivec2 px = clamp(ivec2(gl_FragCoord.xy) * int(uStepInfo.z), ivec2(0), maxPx);
+    vec2 invSize = uStepInfo.xy;
     vec2 uvC = (vec2(px) + 0.5) * invSize;
 
     float dC = texelFetch(uDepth, px, 0).r;
@@ -63,23 +75,16 @@ void main() {
     vec3 tangent = normalize(cross(upVec, n));
     vec3 bitangent = cross(n, tangent);
 
-    float angle = ign(gl_FragCoord.xy) * 6.2831853;
+    // Combine the two in-plane rotations from the original kernel.
+    float angle = ign(gl_FragCoord.xy) * 12.5663706;
     float ca = cos(angle), sa = sin(angle);
+    mat3 basis = mat3(tangent * ca + bitangent * sa, bitangent * ca - tangent * sa, n);
     float radius = 1.15;
     float bias = 0.065 + zC * 0.0045;
     float occ = 0.0;
 
     for (int i = 0; i < 8; ++i) {
-        float fi = float(i);
-        float a = fi * 2.3999632 + angle;
-        float r = sqrt((fi + 0.5) / 8.0);
-        vec2 disk = vec2(cos(a), sin(a)) * r;
-        vec3 dir = normalize(
-            tangent * (disk.x * ca - disk.y * sa)
-          + bitangent * (disk.x * sa + disk.y * ca)
-          + n * (0.42 + 0.52 * (1.0 - r)));
-        float stepScale = 0.25 + 0.75 * ((fi + 0.5) / 8.0);
-        vec3 samplePos = pC + dir * (radius * stepScale);
+        vec3 samplePos = pC + basis * kernel[i];
         vec2 sUv = vec2(
             samplePos.x / max(-samplePos.z * uClipTan.z, 1e-4) * 0.5 + 0.5,
             0.5 - samplePos.y / max(-samplePos.z * uClipTan.w, 1e-4) * 0.5);

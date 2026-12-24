@@ -1,4 +1,5 @@
 #include "race/official_courses.hpp"
+#include "race/route_store.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -123,7 +124,7 @@ void ride(const OfficialCourse& course, const JsonValue& fixture, VehicleId vehi
     session.set_save_root(save_root);
     session.set_vehicle(vehicle);
     session.start_route(route, BudgetClass::Open, "day", parts, 360);
-    const auto file = session.record_path_for(route, BudgetClass::Open, "day");
+    RouteStore store(save_root);
     for (int attempt = 1; attempt <= 2; ++attempt) {
         if (attempt == 2) session.retry(BudgetClass::Open, "day", parts, 360);
         if (session.phase() != TrialPhase::Countdown || session.elapsed_ms() != 0 || session.next_gate() != 0
@@ -153,7 +154,7 @@ void ride(const OfficialCourse& course, const JsonValue& fixture, VehicleId vehi
             || run.splits_ms.front() <= 0 || run.splits_ms.back() != run.time_ms || (attempt == 2 && !ghost)
             || !std::is_sorted(run.splits_ms.begin(), run.splits_ms.end()))
             throw std::runtime_error(label + " missing splits or retry ghost");
-        const auto pb = load_record_json(file);
+        const auto pb = store.load_best(route, BudgetClass::Open, "day", vehicle);
         if (!pb || pb->route_id != route.id || pb->vehicle != vehicle || pb->samples.empty()
             || pb->splits_ms.size() != route.gates.size() || std::abs(pb->time_ms - run.time_ms) > .0001
             || session.last_was_new_pb() != (attempt == 1))

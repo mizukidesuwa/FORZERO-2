@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <stdexcept>
+#include <chrono>
 
 namespace fs = std::filesystem;
 
@@ -26,12 +28,21 @@ void AudioEngine::ensure_default_clips() {
         default_clips_[i].samples = ride_tone(sound_slots[i].key);
 }
 
-bool AudioEngine::load_wav_file(const std::string& path, SoundClip& out) {
-    if (!fs::exists(path)) return false;
+bool AudioEngine::load_wav_file(const fs::path& path, SoundClip& out) {
+    std::error_code ec;
+    if(!fs::is_regular_file(fs::symlink_status(path,ec)) || fs::file_size(path,ec)>16*1024*1024) return false;
+    const auto location=fs::absolute(path,ec).u8string();
+    if(ec) return false;
     SDL_AudioSpec src_spec{};
     Uint8* wav_buf = nullptr;
     Uint32 wav_len = 0;
-    if (!SDL_LoadWAV(path.c_str(), &src_spec, &wav_buf, &wav_len)) {
+    if (!SDL_LoadWAV(reinterpret_cast<const char*>(location.c_str()), &src_spec, &wav_buf, &wav_len))
+        return false;
+    const auto frame_bytes=SDL_AUDIO_FRAMESIZE(src_spec);
+    if(src_spec.channels<1 || src_spec.channels>8 || src_spec.freq<4000 || src_spec.freq>384000 ||
+       frame_bytes<=0 || !wav_len || wav_len%frame_bytes ||
+       wav_len>std::uint64_t(frame_bytes)*src_spec.freq*30) {
+        SDL_free(wav_buf);
         return false;
     }
     SDL_AudioSpec dst_spec{SDL_AUDIO_F32, 1, kSampleRate};
@@ -47,7 +58,29 @@ bool AudioEngine::load_wav_file(const std::string& path, SoundClip& out) {
     out.samples.resize(count);
     std::memcpy(out.samples.data(), dst_buf, count * sizeof(float));
     SDL_free(dst_buf);
+    for(auto& sample:out.samples) {
+        if(!std::isfinite(sample)) {out.samples.clear();return false;}
+        sample=std::clamp(sample,-1.f,1.f);
+    }
     return true;
+}
+
+void AudioEngine::install_wav(int slot,const fs::path& source,const fs::path& player_audio) {
+    SoundClip decoded;
+    if(slot<0 || slot>=kSlotCount || player_audio.empty() || !load_wav_file(source,decoded))
+        throw std::runtime_error("请选择 30 秒以内的 WAV 音效");
+    fs::create_directories(player_audio);
+    if(!fs::is_directory(fs::symlink_status(player_audio))) throw std::runtime_error("音效目录不可用");
+    const auto target=player_audio/sound_slots[slot].file;
+    auto temp=target;
+    temp+="."+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".tmp";
+    fs::copy_file(source,temp,fs::copy_options::none);
+    std::error_code ec;
+    fs::rename(temp,target,ec);
+    if(ec) {
+        fs::remove(temp,ec);
+        throw std::runtime_error("音效未更改，请检查存储空间");
+    }
 }
 
 int AudioEngine::reload_custom_wavs(const std::string& wav_dir) {
@@ -60,8 +93,11 @@ int AudioEngine::reload_custom_wavs(const std::string& wav_dir) {
         custom_clips_[s].samples.clear();
         has_custom_[s] = false;
         // The first generation named this slot checkpoint. Keep existing gate.wav packs working.
-        if (load_wav_file((base / sound_slots[s].file).string(), custom_clips_[s]) ||
-            (s == kSlotGate && load_wav_file((base / "checkpoint.wav").string(), custom_clips_[s]))) {
+        auto load=[&](const fs::path& dir) {
+            return !dir.empty() && (load_wav_file(dir / sound_slots[s].file, custom_clips_[s]) ||
+                (s==kSlotGate && load_wav_file(dir / "checkpoint.wav",custom_clips_[s])));
+        };
+        if(load(player_audio_) || load(base)) {
             has_custom_[s] = true;
             ++loaded;
         }
@@ -111,7 +147,8 @@ void AudioEngine::set_volume(float vol01) {
     master_volume_ = std::clamp(vol01, 0.0f, 1.0f);
 }
 
-bool AudioEngine::init(bool enabled, const std::string& wav_dir) {
+bool AudioEngine::init(bool enabled, const std::string& wav_dir,const fs::path& player_audio) {
+    player_audio_=player_audio;
     wav_dir_ = wav_dir;
     ensure_default_clips();
     reload_custom_wavs(wav_dir);

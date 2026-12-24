@@ -62,7 +62,17 @@ struct SkinCheck : RideUiCheck {
         }
         case 7: check(!skin&&candidate&&candidate->hash=="fnv1a-0c149383"); if(!pick("apply"))return; break;
         case 8: check(skin&&skin->id=="sunset"); if(!pick("export"))return; break;
-        case 9: check(j.view.page.body.find("已导出")!=std::string::npos); click(nav,A::JourneyClose,true,w,h);break;
+        case 9:
+            check(j.view.page.body.find("已导出")!=std::string::npos);
+            if(!pick("import"))return;
+            step=30;return;
+        case 30:
+            check(candidate && candidate->hash=="fnv1a-0c149383");
+            if(!pick("cancel"))return;
+            break;
+        case 31:
+            check(skin && skin->hash=="fnv1a-0c149383");
+            click(nav,A::JourneyClose,true,w,h);step=10;return;
         case 10: check(!j.open()&&skin);key(SDL_SCANCODE_W,true);start=ms;shot("03-ride");break;
         case 11: if(ms<start+900)return; shot("04-pedal");break;
         case 12: key(SDL_SCANCODE_W);key(SDL_SCANCODE_V);shot("04-grips");break;

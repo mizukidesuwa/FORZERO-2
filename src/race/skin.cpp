@@ -182,19 +182,21 @@ JourneyPage SkinStudio::page() const {
             p.rows.push_back({"保留原稿","精修时可锁定部件和对照改动","pin"});
             if(skin->version==1)p.rows.push_back({"升级副本","另存为 QSS 2，保留原模型","upgrade"});
         }
-        p.rows.push_back({"复制新名字后按 Ctrl+R 改名","最多 32 字","",false});
+        p.rows.push_back({"从剪贴板改名","复制新名字后选择，最多 32 字","rename"});
         if (std::find(library_.begin(),library_.end(),skin)!=library_.end()) {
             bool pending = std::chrono::steady_clock::now() < confirm_;
             p.rows.push_back({pending ? "再次选择确认删除" : "删除这款皮肤",skin->label,"delete"});
         }
     }
     p.rows.push_back({"导出创作模板","中英文提示词和示例配方","template"});
-    p.rows.push_back({"导入皮肤","拖入文件或按 Ctrl+V 粘贴模型","",false});
-    if (p.body.empty()) p.body = "拖入文件或按 Ctrl+V 粘贴模型。选中已有皮肤可先试穿。";
+    p.rows.push_back({"从文件试穿","骑手模型 JSON","import"});
+    p.rows.push_back({"从剪贴板试穿","粘贴模型或配方","paste"});
+    if (p.body.empty()) p.body = "选择模型先试穿，应用后保存。也可拖入文件或按 Ctrl+V。";
     return p;
 }
 
 void SkinStudio::select(std::string_view id) {
+    latest_export_.clear();
     try {
         if (id != "delete") confirm_ = {};
         auto skin = preview();
@@ -223,6 +225,7 @@ void SkinStudio::select(std::string_view id) {
         } else if (id=="edit" && pinned_) {
             if(dir_.empty())throw std::runtime_error("无法访问皮肤文件夹");
             export_revision(dir_ / "exports",*pinned_,locked_);
+            latest_export_=dir_/"exports"/("edit-"+pinned_->id+"-zh.txt");
             message_="已导出到存档目录下的 skins 文件夹中的 exports";
         } else if (id=="upgrade" && skin && skin->version==1) inspect(upgrade(*skin));
         else if (id=="example") inspect(to_json_string(skin_data().at("example")));
@@ -241,9 +244,19 @@ void SkinStudio::select(std::string_view id) {
             auto out = dir_ / "exports";
             if (id=="template") {
                 write_file(out / "example.json",to_json_string(skin_data().at("example")));
-                for (const auto& [key,item] : skin_data().at("prompts").as_object())
+                std::string guide=to_json_string(skin_data().at("example"));
+                for (const auto& [key,item] : skin_data().at("prompts").as_object()) {
                     write_file(out / (key+".txt"),item.as_string());
-            } else write_file(out / ("skin-"+skin->id+"-"+skin->hash+".json"),skin->json);
+                    guide+="\n\n"+key+"\n"+item.as_string();
+                }
+                const auto file=out/"guide.txt";
+                write_file(file,guide);
+                latest_export_=file;
+            } else {
+                const auto file=out/("skin-"+skin->id+"-"+skin->hash+".json");
+                write_file(file,skin->json);
+                latest_export_=file;
+            }
             message_ = "已导出到存档目录下的 skins 文件夹中的 exports";
         } else if (id.starts_with("wear:")) {
             for (auto& s : library_) if (s->id==id.substr(5)) {

@@ -1,7 +1,8 @@
 #include "race/playback.hpp"
+#include "world/map_library.hpp"
 #include "race/tuning_io.hpp"
-#include "race/career.hpp"
-#include "online/friends_rules.hpp"
+#include "race/route_store.hpp"
+#include "online/friends.hpp"
 
 #include <cmath>
 #include <filesystem>
@@ -14,21 +15,21 @@ namespace {
 namespace fs = std::filesystem;
 using Frame = PlaybackFrame;
 constexpr double window_ms=8000, sample_hz=15, minimum_ms=1000;
-constexpr size_t max_frames=8200;
+constexpr size_t max_frames=RunRecord::max_samples;
 constexpr const char* chase_slots[]{"chase:1","chase:2","chase:3","district:1","district:2"};
 constexpr const char* chase_files[]{"chase1","chase2","chase3","district1","district2"};
-constexpr int chase_rounds=room_rules::rounds[room_rules::Chase];
-constexpr int district_rounds=room_rules::rounds[room_rules::District];
+constexpr int chase_rounds=FriendsRoom::kChaseRounds;
+constexpr int district_rounds=FriendsRoom::kDistrictRounds;
 static_assert(std::size(chase_files)==chase_rounds+district_rounds && std::size(chase_files)==std::size(chase_slots));
 
 double turn(double a,double b,double t) {
     return a+std::atan2(std::sin(b-a),std::cos(b-a))*t;
 }
 
-Frame capture(double ms,const Rider& r,double scene,double traffic,double brake) {
+Frame capture(double ms,const Rider& r,double scene,double traffic,double brake,std::optional<SkySample> sky) {
     return {ms,scene,traffic,r.position,r.heading,r.speed,r.steering,r.travel,r.lean,
             r.has_terrain_contact?r.terrain_contact.pitch:0.,r.stand,r.tuck,r.pedal_phase,
-            r.suspension.front.travel,r.suspension.rear.travel,brake,r.yaw_rate,r.slide_angle,false,r.foot_step};
+            r.suspension.front.travel,r.suspension.rear.travel,brake,r.yaw_rate,r.slide_angle,false,r.foot_step,sky};
 }
 
 void apply_motion(Frame& f,const GhostMotion& m) {
@@ -75,22 +76,11 @@ std::string elapsed(double ms) {
     return out.str();
 }
 
-bool ordered(const std::vector<double>& splits,double duration) {
-    return !splits.empty() && std::is_sorted(splits.begin(),splits.end()) &&
-        splits.front()>=0 && std::abs(splits.back()-duration)<.001;
-}
-
 // Like ghost-replay.js, restore old relative heights only on the original map.
-PlaybackTrack reference(const RunRecord& pb, const CustomRoute& route, MapWorldQuery& world) {
-    if (pb.route_id!=route.id || pb.campus!=world.campus() || pb.map_revision!=world.map_revision() ||
-        pb.map_revision.empty() || pb.samples.size()<2 || pb.samples.size()>max_frames ||
-        pb.splits_ms.size()!=route.gates.size() || !ordered(pb.splits_ms,pb.time_ms) ||
-        pb.samples.front().t_ms!=0 || std::abs(pb.samples.back().t_ms-pb.time_ms)>.001) return {};
+PlaybackTrack reference(const RunRecord& pb, MapWorldQuery& world) {
     PlaybackTrack result;
     result.splits=pb.splits_ms;
     for (const auto& s:pb.samples) {
-        if ((!result.frames.empty() && result.duration()>=s.t_ms) ||
-            std::abs(s.x)>1e6 || std::abs(s.z)>1e6 || std::abs(s.y_rel)>1e4) return {};
         Frame f{};
         f.ms=s.t_ms;
         f.position={s.x,world.ride_elevation(s.x,s.z)+s.y_rel,s.z};
@@ -121,12 +111,24 @@ PlaybackFrame PlaybackTrack::at(double ms) const {
     if (b.disconnected) return a;
     const double t=(ms-a.ms)/(b.ms-a.ms);
     auto lerp=[&](double x,double y){return mix(x,y,t);};
+    auto sky=a.sky;
+    if (sky && b.sky) {
+        // Cross midnight along the short arc. Replaying a cut never fast-forwards through a day.
+        const auto& to=*b.sky;
+        const double delta=std::remainder(to.minute-sky->minute,1440.);
+        sky->minute=std::fmod(1440.+sky->minute+delta*t,1440.);
+        sky->cloud=float(lerp(sky->cloud,to.cloud));
+        sky->mist=float(lerp(sky->mist,to.mist));
+        sky->rain=float(lerp(sky->rain,to.rain));
+        sky->wet=float(lerp(sky->wet,to.wet));
+        sky->wind={lerp(sky->wind.x,to.wind.x),lerp(sky->wind.z,to.wind.z)};
+    }
     return {ms,lerp(a.scene,b.scene),lerp(a.traffic,b.traffic),
             {lerp(a.position.x,b.position.x),lerp(a.position.y,b.position.y),lerp(a.position.z,b.position.z)},
             turn(a.heading,b.heading,t),lerp(a.speed,b.speed),lerp(a.steering,b.steering),lerp(a.travel,b.travel),
             lerp(a.lean,b.lean),lerp(a.pitch,b.pitch),lerp(a.stand,b.stand),lerp(a.tuck,b.tuck),
             turn(a.pedal,b.pedal,t),lerp(a.front,b.front),lerp(a.rear,b.rear),lerp(a.brake_pitch,b.brake_pitch),
-            lerp(a.yaw,b.yaw),lerp(a.slide,b.slide),false,lerp(a.foot,b.foot)};
+            lerp(a.yaw,b.yaw),lerp(a.slide,b.slide),false,lerp(a.foot,b.foot),sky};
 }
 
 void Playback::bind(const std::string& root,const MapWorldQuery& world) {
@@ -156,7 +158,7 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
                       const TimeTrialSession& trial,const ActivitySession& event,MapWorldQuery& world,
                       const std::string& paint,WeatherKind weather,double brake,const TrafficSystem* traffic,
                       SkinPtr skin,const RivalPose* peer,BikeStyle look,const BikeParts& parts,std::span<const RivalPose> peers,
-                      bool chasing,const DrivingTuning& tuning) {
+                      bool chasing,const DrivingTuning& tuning,std::optional<SkySample> sky) {
     if (active() || !(dt>0) || !std::isfinite(dt)) return;
     if (campus_!=world.campus() || revision_!=world.map_revision()) bind(trial.save_root(),world);
     auto init=[&](PlaybackRecord& out) {
@@ -165,6 +167,7 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
         out.paint=paint;
         out.revision=revision_;
         out.weather=weather;
+        out.sky=sky;
         out.skin=skin;
         out.parts=parts;
         out.tuning=tuning;
@@ -172,10 +175,11 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
         if (traffic) out.traffic=std::make_shared<TrafficSystem>(*traffic);
     };
     // The selected cog can change mid-clip. Only changing hardware starts a new clip.
-    if(clip_.tuning.assembly && tuning.assembly && clip_.tuning.assembly->items==tuning.assembly->items)
+    if(r.vehicle==VehicleId::Bike && clip_.vehicle==r.vehicle && clip_.tuning.assembly && tuning.assembly &&
+       clip_.tuning.assembly->items==tuning.assembly->items)
         clip_.tuning.assembly->engaged=tuning.assembly->engaged;
     // ride-clip.js counts motion only. Keep the first upright sample after a crash.
-    if (!ring_.empty() && (clip_.vehicle!=r.vehicle || clip_.paint!=paint || clip_.weather!=weather ||
+    if (!ring_.empty() && (clip_.vehicle!=r.vehicle || clip_.paint!=paint || (!sky && clip_.weather!=weather) ||
         clip_.look!=look || clip_.skin!=skin || clip_.parts!=parts || clip_.tuning!=tuning ||
         (traffic && clip_.traffic && traffic->generation()!=clip_.traffic->generation() &&
          trial.phase()!=TrialPhase::Finished))) clear_clip();
@@ -193,7 +197,7 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
                 init(clip_);
                 clip_.title="路边回看";
             }
-            ring_.push_back(capture(clip_clock_,r,scene,traffic_sec,brake));
+            ring_.push_back(capture(clip_clock_,r,scene,traffic_sec,brake,sky));
             if (ring_.size()>121) ring_.pop_front();
         }
     }
@@ -225,12 +229,12 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
             attempt_.title=trial.active_route().name;
             attempt_.finish="已完赛";
             if (const auto& old=trial.pb_record(); !trial.team() && !peer && peers.empty() && old && old->vehicle==r.vehicle && !trial.last_was_new_pb()) {
-                attempt_.reference=reference(*old,trial.active_route(),world);
-                if (attempt_.reference.frames.empty())
+                if (const auto* ghost=trial.best_ghost(world)) attempt_.reference=reference(*ghost,world);
+                else
                     warning_="旧成绩 "+elapsed(old->time_ms)+"，缺少匹配的地图或轨迹，未叠加影子。";
             }
         }
-        attempt_.main.frames.push_back(capture(0,r,scene,traffic_sec,brake));
+        attempt_.main.frames.push_back(capture(0,r,scene,traffic_sec,brake,sky));
     }
     last_ms_=ms;
     terminal_=finished;
@@ -288,7 +292,7 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
         }
     }
     auto& frames=attempt_.main.frames;
-    if(chasing) chase_tail_=capture(ms,r,scene,traffic_sec,brake);
+    if(chasing) chase_tail_=capture(ms,r,scene,traffic_sec,brake,sky);
     if (ms>frames.back().ms && (finished || ms-frames.back().ms>=interval_)) {
         if (frames.size()>=max_frames) {
             size_t keep=1;
@@ -301,7 +305,7 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
             frames.resize(keep);
             interval_*=2;
         }
-        auto f=capture(ms,r,scene,traffic_sec,brake);
+        auto f=capture(ms,r,scene,traffic_sec,brake,sky);
         f.disconnected=jump(frames.back(),f);
         frames.push_back(f);
     }
@@ -326,8 +330,8 @@ void Playback::finish_chase(int round,int hunter,int me,const std::array<int,4>&
     const bool district=!caption.empty();
     if(round<1 || round>(district?district_rounds:chase_rounds) || hunter<0 || hunter>=int(results.size()) ||
        me<0 || me>=int(results.size()) || results[hunter]<0 || results[me]<0 || last_ms_<=0) return;
-    const int end=results[hunter]>0?results[hunter]:room_rules::duration_ms;
-    if(end>(district?room_rules::district_limit:room_rules::duration_ms) ||
+    const int end=results[hunter]>0?results[hunter]:FriendsRoom::kChaseDurationMs;
+    if(end>(district?FriendsRoom::kDistrictDurationMs:FriendsRoom::kChaseDurationMs) ||
        *std::max_element(results.begin(),results.end())!=end) return;
     auto align=[&](PlaybackTrack& track,const Frame* tail) {
         if(tail && !track.frames.empty() && tail->ms>track.duration()) {
@@ -349,7 +353,7 @@ void Playback::finish_chase(int round,int hunter,int me,const std::array<int,4>&
     times.erase(std::unique(times.begin(),times.end()),times.end());
     times.push_back(end);
     const std::string result=district?caption:me==hunter?(results[hunter]?"全部抓获":"未抓全"):
-        results[me]==room_rules::duration_ms?"逃脱":elapsed(results[me])+" 被抓";
+        results[me]==FriendsRoom::kChaseDurationMs?"逃脱":elapsed(results[me])+" 被抓";
     rec.title="第 "+std::to_string(round)+" 轮  "+result+"  "+rec.title;
     rec.finish="本轮结束";
     const auto slot=round-1+(district?chase_rounds:0);
@@ -381,6 +385,15 @@ JourneyPage Playback::menu() const {
     const bool ready=clip_duration()>=minimum_ms;
     page.rows.push_back({"路边回看",ready ? "最近 "+elapsed(clip_duration()) : "骑行一秒后可用","clip",ready});
     if (page.rows.size()==1 && page.body.empty()) page.body="完成计时或定点闪送后，可在这里查看走线。";
+    page.rows.push_back({"打开友人回放","选择二代 JSONL，切换地图后需重新载入","import"});
+    auto share=[&](const PlaybackRecord& rec,const char* kind,const std::string& label) {
+        if(!root_.empty() && !rec.main.frames.empty() && rec.revision==revision_)
+            page.rows.push_back({"导出"+label+"回放",rec.title,"share:"+std::string(kind)});
+    };
+    share(timed_,"timed","计时");
+    share(delivery_,"delivery","闪送");
+    for(size_t i=0;i<chases_.size();++i) share(chases_[i],chase_files[i],
+        (i<chase_rounds?"捉人 ":"街区捉人 ")+std::to_string(1+(i<chase_rounds?i:i-chase_rounds)));
     page.rows.push_back({"载入一代友人回放","拖入影子文件或含友人记录的存档备份","",false});
     return page;
 }
@@ -478,6 +491,7 @@ void Playback::refresh() {
     const bool both=comparing() && (current_->peer.empty() || b.covers(ms_));
     const auto vehicle=current_->peers.empty()?current_->vehicle:current_->peers.at(focus_?focus_-1:0).vehicle;
     pose(rider_,focus_ && both?vehicle:current_->vehicle,focus_ && both ? other : local);
+    shown_sky_=local.sky ? local.sky : current_->sky;
     scene_=local.scene;
     traffic_=local.traffic;
     brake_pitch_=focus_ && both?other.brake_pitch:local.brake_pitch;
@@ -524,7 +538,7 @@ void require(bool condition) {
 
 fs::path path_for(const std::string& root,const std::string& campus,const char* type) {
     require(!campus.empty() && campus.find_first_not_of(
-        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==std::string::npos);
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@-")==std::string::npos);
     return fs::path(root)/"playback"/(campus+"_"+type+".jsonl");
 }
 
@@ -536,7 +550,13 @@ void write_track(std::ostream& out,const PlaybackTrack& t) {
         out<<'['<<f.ms<<','<<f.scene<<','<<f.traffic<<','<<f.position.x<<','<<f.position.y<<','<<f.position.z
            <<','<<f.heading<<','<<f.speed<<','<<f.steering<<','<<f.travel<<','<<f.lean<<','<<f.pitch
            <<','<<f.stand<<','<<f.tuck<<','<<f.pedal<<','<<f.front<<','<<f.rear<<','<<f.brake_pitch
-           <<','<<f.yaw<<','<<f.slide<<','<<int(f.disconnected)<<','<<f.foot<<"]\n";
+           <<','<<f.yaw<<','<<f.slide<<','<<int(f.disconnected)<<','<<f.foot;
+        if (f.sky) {
+            const auto& s=*f.sky;
+            out<<','<<s.minute<<','<<s.cloud<<','<<s.mist<<','<<s.rain<<','<<s.wet
+               <<','<<s.wind.x<<','<<s.wind.z<<','<<int(s.heavy);
+        }
+        out<<"]\n";
     }
 }
 
@@ -546,7 +566,8 @@ J read_line(std::istream& in,size_t limit) {
     return parse_json(line);
 }
 
-PlaybackTrack read_track(std::istream& in,bool legacy) {
+PlaybackTrack read_track(std::istream& in,int version) {
+    const bool legacy=version==1;
     const auto meta=read_line(in,262144);
     const auto& row=meta.as_array();
     require(!row.empty() && row.size()<16384);
@@ -558,7 +579,7 @@ PlaybackTrack read_track(std::istream& in,bool legacy) {
     for (int i=0;i<n;++i) {
         const auto data=read_line(in,2048);
         const auto& a=data.as_array();
-        require(a.size()==(legacy?21:22));
+        require(a.size()==(legacy?21:22) || (version==3 && a.size()==30));
         auto d=[&](int k) {
             const double x=a[k].as_number();
             require(std::isfinite(x) && std::abs(x)<=1e9);
@@ -566,11 +587,16 @@ PlaybackTrack read_track(std::istream& in,bool legacy) {
         };
         Frame f{d(0),d(1),d(2),{d(3),d(4),d(5)},d(6),d(7),d(8),d(9),d(10),d(11),d(12),d(13),
                 d(14),d(15),d(16),d(17),d(18),d(19),d(20)!=0,legacy?0:d(21)};
+        if (a.size()==30) {
+            require(d(22)>=0 && d(22)<1440 && std::hypot(d(27),d(28))<=20 && (d(29)==0 || d(29)==1));
+            for(int k=23;k<=26;++k) require(d(k)>=0 && d(k)<=1);
+            f.sky=SkySample{d(22),float(d(23)),float(d(24)),float(d(25)),float(d(26)),{d(27),d(28)},d(29)!=0};
+        }
         require(f.ms>=0 && (!i || f.ms>track.duration()) && std::abs(f.position.x)<1e6 &&
                 std::abs(f.position.z)<1e6 && std::abs(f.position.y)<1e5 && std::abs(f.speed)<1000);
         track.frames.push_back(f);
     }
-    require(track.splits.empty() || ordered(track.splits,track.duration()));
+    require(track.splits.empty() || valid_split_times(track.splits,track.duration()));
     return track;
 }
 } // namespace
@@ -580,7 +606,7 @@ PlaybackTrack read_track(std::istream& in,bool legacy) {
 void Playback::save(const PlaybackRecord& rec,const char* type) {
     if (root_.empty()) return;
     try {
-        const auto path=path_for(root_,campus_,type);
+        const auto path=path_for(root_,map_stem(campus_,revision_),type);
         fs::create_directories(path.parent_path());
         auto temp=path;
         temp+=".tmp";
@@ -591,12 +617,19 @@ void Playback::save(const PlaybackRecord& rec,const char* type) {
             parts.arr_val.push_back(J::make_string(rec.parts.slot(i)));
         }
         const auto header=J::make_object({
-            {"version",J::make_number(2)},{"campus",J::make_string(campus_)},{"kind",J::make_string(type)},
+            {"version",J::make_number(3)},{"campus",J::make_string(campus_)},{"kind",J::make_string(type)},
             {"opponents",J::make_number(rec.peers.size())},
             {"revision",J::make_string(rec.revision)},{"title",J::make_string(rec.title)},
             {"vehicle",J::make_string(vehicle_id_name(rec.vehicle))},{"paint",J::make_string(rec.paint)},
+            {"minute",J::make_number(rec.sky ? rec.sky->minute : -1)},
+            {"cloud",J::make_number(rec.sky ? rec.sky->cloud : 0)},
+            {"mist",J::make_number(rec.sky ? rec.sky->mist : 0)},
+            {"rainfall",J::make_number(rec.sky ? rec.sky->rain : 0)},
+            {"wet",J::make_number(rec.sky ? rec.sky->wet : 0)},
+            {"windX",J::make_number(rec.sky ? rec.sky->wind.x : 0)},
+            {"windZ",J::make_number(rec.sky ? rec.sky->wind.z : 0)},
             {"weather",J::make_number(int(rec.weather))},{"peer",J::make_string(rec.peer)},
-            {"tuning",write_tuning(rec.tuning)},{"look",write_style(rec.look)},{"parts",parts},{"skin",J::make_string(rec.skin ? rec.skin->json:"")}
+            {"tuning",write_tuning(rec.tuning)},{"look",write_style(rec.look,rec.vehicle)},{"parts",parts},{"skin",J::make_string(rec.skin ? rec.skin->json:"")}
         });
         out<<to_json_string(header)<<'\n'<<std::setprecision(17);
         write_track(out,rec.main);
@@ -617,70 +650,103 @@ void Playback::save(const PlaybackRecord& rec,const char* type) {
     }
 }
 
+namespace {
+bool known_kind(std::string_view kind) {
+    return kind=="timed" || kind=="delivery" ||
+        std::find(std::begin(chase_files),std::end(chase_files),kind)!=std::end(chase_files);
+}
+} // namespace
+
+fs::path Playback::share_path(const std::string& kind) const {
+    if(root_.empty() || !known_kind(kind)) return {};
+    return path_for(root_,map_stem(campus_,revision_),kind.c_str());
+}
+
+PlaybackFile read_playback(const fs::path& path) {
+    require(fs::file_size(path)<16*1024*1024);
+    std::ifstream in(path,std::ios::binary);
+    const auto header=read_line(in,524288);
+    const auto version=header.at("version").as_number();
+    const auto& campus=header.at("campus").as_string();
+    const auto& type=header.at("kind").as_string();
+    require((version==1 || version==2 || version==3) && !campus.empty() && campus.size()<128 &&
+            campus.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==std::string::npos &&
+            known_kind(type));
+    PlaybackRecord rec;
+    rec.revision=header.at("revision").as_string();
+    rec.title=header.at("title").as_string();
+    rec.paint=header.at("paint").as_string();
+    rec.peer=header.at("peer").as_string();
+    require(!rec.revision.empty() && rec.title.size()<4096 && rec.peer.size()<4096);
+    const auto& vehicle=header.at("vehicle").as_string();
+    require(vehicle=="bike" || vehicle=="trail");
+    rec.vehicle=parse_vehicle_id(vehicle);
+    const double weather=header.at("weather").as_number();
+    require(weather>=0 && weather<=3 && weather==std::floor(weather));
+    rec.weather=WeatherKind(int(weather));
+    const double minute=header.number_or("minute",-1);
+    if (minute>=0 && minute<1440) {
+        auto unit=[&](const char* field) {
+            const auto v=header.number_or(field,0);
+            require(v>=0 && v<=1);
+            return float(v);
+        };
+        WindSample wind{header.number_or("windX",0),header.number_or("windZ",0)};
+        require(std::hypot(wind.x,wind.z)<=20);
+        rec.sky=SkySample{minute,unit("cloud"),unit("mist"),unit("rainfall"),unit("wet"),wind};
+    }
+    rec.look=read_style(header,{},rec.vehicle);
+    rec.tuning=read_tuning(header,rec.vehicle);
+    if(const auto* t=header.find("tuning");t && t->is_object() && t->has("assembly")) require(rec.tuning.assembly.has_value());
+    const auto& parts=header.at("parts").as_array();
+    require(parts.size()==5);
+    for (int i=0;i<5;++i) {
+        rec.parts.slot(i)=parts[i].as_string();
+    }
+    if(rec.tuning.assembly) {
+        require(resolve_assembly(*rec.tuning.assembly).rideable);
+        rec.parts=project_assembly(rec.tuning);
+    }
+    const auto& skin=header.at("skin").as_string();
+    if (!skin.empty()) rec.skin=parse_skin(skin);
+    rec.main=read_track(in,int(version));
+    rec.reference=read_track(in,int(version));
+    if(version==1 && !rec.peer.empty() && !rec.reference.frames.empty()) {
+        rec.peers.push_back({-1,rec.peer,"classic",{},rec.vehicle,std::move(rec.reference)});
+        rec.reference={};
+    } else if(version>=2) {
+        const auto count=header.at("opponents").as_number();
+        require(count>=0 && count<=3 && count==std::floor(count) && (count>0)==!rec.peer.empty());
+        for(int i=0;i<count;++i) {
+            const auto data=read_line(in,524288);
+            auto& p=rec.peers.emplace_back();
+            p.name=data.at("name").as_string();
+            p.paint=data.at("paint").as_string();
+            p.seat=data.at("seat").as_int();
+            const auto& id=data.at("vehicle").as_string();
+            require((id=="bike" || id=="trail") && !p.name.empty() && p.name.size()<4096);
+            p.vehicle=parse_vehicle_id(id);
+            const auto& spec=data.at("skin").as_string();
+            if(!spec.empty())p.skin=parse_skin(spec);
+            p.track=read_track(in,int(version));
+            require(!p.track.frames.empty() && p.track.duration()<=rec.main.duration());
+        }
+    }
+    require(rec.main.frames.size()>=2 && rec.main.frames.front().ms==0 && !rec.main.splits.empty());
+    require(in.peek()==std::char_traits<char>::eof());
+    if (rec.peer.empty() && !rec.reference.frames.empty())
+        require(rec.reference.splits.size()==rec.main.splits.size() && rec.reference.frames.front().ms==0);
+    rec.finish=std::string_view(type)=="timed" ? "已完赛":std::string_view(type)=="delivery" ? "已送达":"本轮结束";
+    return {campus,type,std::move(rec)};
+}
+
 void Playback::load(PlaybackRecord& result,const char* type) {
     try {
-        const auto path=path_for(root_,campus_,type);
+        const auto path=path_for(root_,map_stem(campus_,revision_),type);
         if (!fs::exists(path)) return;
-        require(fs::file_size(path)<16*1024*1024);
-        std::ifstream in(path,std::ios::binary);
-        const auto header=read_line(in,524288);
-        const auto version=header.at("version").as_number();
-        require((version==1 || version==2) && header.at("campus").as_string()==campus_ &&
-                header.at("kind").as_string()==type);
-        PlaybackRecord rec;
-        rec.revision=header.at("revision").as_string();
-        rec.title=header.at("title").as_string();
-        rec.paint=header.at("paint").as_string();
-        rec.peer=header.at("peer").as_string();
-        require(!rec.revision.empty() && rec.title.size()<4096 && rec.peer.size()<4096);
-        const auto& vehicle=header.at("vehicle").as_string();
-        require(vehicle=="bike" || vehicle=="trail");
-        rec.vehicle=parse_vehicle_id(vehicle);
-        const double weather=header.at("weather").as_number();
-        require(weather>=0 && weather<=3 && weather==std::floor(weather));
-        rec.weather=WeatherKind(int(weather));
-        rec.look=read_style(header);
-        rec.tuning=read_tuning(header,rec.vehicle);
-        const auto& parts=header.at("parts").as_array();
-        require(parts.size()==5);
-        for (int i=0;i<5;++i) {
-            rec.parts.slot(i)=parts[i].as_string();
-        }
-        if(rec.tuning.assembly) {
-            require(resolve_assembly(*rec.tuning.assembly).rideable);
-            rec.parts=project_assembly(rec.tuning);
-        }
-        const auto& skin=header.at("skin").as_string();
-        if (!skin.empty()) rec.skin=parse_skin(skin);
-        rec.main=read_track(in,version==1);
-        rec.reference=read_track(in,version==1);
-        if(version==1 && !rec.peer.empty() && !rec.reference.frames.empty()) {
-            rec.peers.push_back({-1,rec.peer,"classic",{},rec.vehicle,std::move(rec.reference)});
-            rec.reference={};
-        } else if(version==2) {
-            const auto count=header.at("opponents").as_number();
-            require(count>=0 && count<=3 && count==std::floor(count) && (count>0)==!rec.peer.empty());
-            for(int i=0;i<count;++i) {
-                const auto data=read_line(in,524288);
-                auto& p=rec.peers.emplace_back();
-                p.name=data.at("name").as_string();
-                p.paint=data.at("paint").as_string();
-                p.seat=data.at("seat").as_int();
-                const auto& id=data.at("vehicle").as_string();
-                require((id=="bike" || id=="trail") && !p.name.empty() && p.name.size()<4096);
-                p.vehicle=parse_vehicle_id(id);
-                const auto& spec=data.at("skin").as_string();
-                if(!spec.empty())p.skin=parse_skin(spec);
-                p.track=read_track(in,false);
-                require(!p.track.frames.empty() && p.track.duration()<=rec.main.duration());
-            }
-        }
-        require(rec.main.frames.size()>=2 && rec.main.frames.front().ms==0 && !rec.main.splits.empty());
-        require(in.peek()==std::char_traits<char>::eof());
-        if (rec.peer.empty() && !rec.reference.frames.empty())
-            require(rec.reference.splits.size()==rec.main.splits.size() && rec.reference.frames.front().ms==0);
-        rec.finish=std::string_view(type)=="timed" ? "已完赛":std::string_view(type)=="delivery" ? "已送达":"本轮结束";
-        result=std::move(rec);
+        auto file=read_playback(path);
+        require(file.campus==campus_ && file.kind==type);
+        result=std::move(file.record);
     } catch (const std::exception&) {
         warning_="有一份回放无法读取，已保留原文件。";
     }

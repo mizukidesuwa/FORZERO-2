@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>FORZERO 2　骑行画面对照</title>
+<style>
+:root{--bg:#0a0d12;--panel:#12171e;--muted:#a4b2c3;--hair:#29313d;--teal:#70e7ed;--blue:#336aff;--white:#f3f7fc;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--white);font:14px/1.5 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif}
+button,select{cursor:pointer;border:0;color:inherit;font:inherit;background:none}
+button:hover,select:hover{color:var(--teal)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--teal);outline-offset:3px}
+a{color:var(--teal);text-underline-offset:4px;text-decoration-thickness:1px}
+main,header,footer{width:min(1520px,94vw);margin:auto}
+header,.bar,.tools,.sectionTitle,.keys,.foot{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;padding:22px 0 18px;border-bottom:1px solid var(--hair)}
+.brand{font:italic 900 28px/1 Arial,sans-serif;letter-spacing:-1.4px;display:flex;align-items:center;gap:7px}
+.brand b{background:var(--blue);transform:skew(-13deg);font:900 24px/27px Arial;width:30px;text-align:center}
+.kicker,small,.num{font:12px/1.5 Consolas,"SFMono-Regular",monospace;letter-spacing:.04em;font-variant-numeric:tabular-nums;color:var(--muted)}
+.kicker{text-transform:uppercase;letter-spacing:.15em;color:var(--teal);margin-right:auto;border-left:1px solid var(--hair);padding-left:18px;margin-left:7px}
+nav{display:flex;gap:20px;font-size:14px} nav a{text-decoration:none;color:var(--muted)}nav a:hover{color:white}
+.bar{justify-content:space-between;margin:20px 0 15px}
+h1,h2,p{margin:0}h1,h2{font-size:clamp(20px,2.3vw,32px);line-height:1.25;letter-spacing:.01em}
+#counter{font:15px Consolas;color:var(--teal);margin-right:12px}
+#resolution{margin-left:auto}
+.group{background:var(--panel);border:1px solid var(--hair);border-radius:9px;padding:3px;display:flex;gap:1px}
+.group button,.group select{border-radius:6px;font-size:14px;padding:6px 14px;min-height:34px}
+.group .on{background:#294fc8;color:white}
+.group button:disabled{opacity:.45}
+.group select:focus{background:#1e2936}
+.tools{justify-content:flex-end}
+.viewer{--split:50%;position:relative;overflow:hidden;display:flex;background:#0c1118;border-radius:12px;isolation:isolate;box-shadow:0 0 0 1px #ffffff12}
+.viewer img{display:block;object-fit:contain;width:100%;aspect-ratio:16/9;pointer-events:none;color:var(--muted)}
+.viewer figure{position:relative;min-width:0;flex:1;margin:0;background:#0c1118}
+.viewer:not(.side) figure:first-child{position:absolute;inset:0;z-index:2;clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+.viewer figcaption{position:absolute;bottom:16px;left:18px;background:#080e19dd;backdrop-filter:blur(5px);padding:6px 12px;border-radius:6px;font-weight:bold}
+.viewer figure+figure figcaption{left:auto;right:18px}
+.viewer figcaption span{font:12px Consolas,monospace;color:#c2cedd;margin-left:7px}
+.viewer figure+figure figcaption span{color:var(--teal)}
+.viewer .divider,.viewer input{position:absolute;z-index:3;top:0;bottom:0;height:100%;margin:0}
+.viewer input{inset:0;z-index:4;width:100%;opacity:0;cursor:ew-resize;touch-action:pan-y;appearance:none}
+.viewer input::-webkit-slider-thumb{appearance:none;width:1px;height:80px}
+.viewer .divider{pointer-events:none;background:white;width:2px;box-shadow:0 0 10px #0007;left:var(--split);transform:translateX(-50%)}
+.divider b{width:44px;height:44px;border-radius:50%;background:#fff;color:#071321;position:absolute;top:50%;transform:translate(-50%,-50%);font:bold 22px/43px Arial;text-align:center;box-shadow:0 3px 20px #0004}
+.viewer:focus-within .divider b{outline:3px solid var(--blue)}
+.viewer.side{gap:4px}
+.viewer.side .divider,.viewer.side input,.viewer.end .divider{display:none}
+.viewer:fullscreen{border-radius:0;background:black;align-items:center}
+.viewer:fullscreen figure,.viewer:fullscreen:not(.side) figure:first-child{display:flex;align-items:center;height:100%}
+.viewer:fullscreen img{height:100%}
+.keys{gap:18px;margin-top:11px;font-size:13px;color:var(--muted)}
+.keys button{border:1px solid var(--hair);padding:5px 13px;border-radius:6px;font-size:13px}
+.keys .num{color:var(--white)}
+.keys .hint{margin-right:auto}
+#maps{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:12px;margin-top:20px}
+#maps button{border-radius:7px;position:relative;text-align:left;padding:0;font-weight:bold;min-width:0;overflow:hidden}
+#maps img{display:block;width:100%;object-fit:cover;aspect-ratio:16/8;border-radius:6px;filter:brightness(.73);transition:filter .14s}
+#maps .on img,#maps button:hover img{filter:brightness(1)}
+#maps .on img{border:2px solid var(--teal)}
+#maps .on{color:var(--teal)}
+#maps span{font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:7px 1px}
+section{margin-top:34px;padding:26px 0;border-top:1px solid var(--hair)}
+.sectionTitle{justify-content:space-between;gap:20px;margin-bottom:14px}
+.desc{color:var(--muted);line-height:1.8;max-width:100ch}
+#timings{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:20px 0}
+.test{background:var(--panel);border-radius:12px;padding:18px 22px 21px;display:grid;gap:12px}
+.test h3{font-size:16px;margin:0;display:flex;align-items:center;justify-content:space-between}
+.test h3 small{color:var(--teal)}
+.measure{display:grid;grid-template-columns:94px 1fr 72px;gap:12px;align-items:center}
+.measure strong{text-align:right;font:16px Consolas,monospace}
+.track{height:10px;border-radius:3px;background:#1d2430}
+.track i{display:block;height:100%;border-radius:3px;background:#78889f}
+.track .clear{background:var(--teal)}.track .standard{background:var(--blue)}.track .web{background:repeating-linear-gradient(120deg, #99b2df 0 4px,#586f9a 4px 7px)}
+details{font-size:14px;color:var(--muted);border-top:1px solid var(--hair);padding-top:16px}
+details summary{color:var(--white);cursor:pointer}
+details p{margin:12px 0}
+footer{border-top:1px solid var(--hair);justify-content:space-between;color:var(--muted);padding:20px 0 40px}
+#film{margin:34px 0}
+#film .sectionTitle{justify-content:space-between}
+.screen{margin-top:16px;display:grid;gap:15px;grid-template-columns:minmax(0,1fr) 228px}
+#player{width:100%;aspect-ratio:16/9;align-self:center;background:#06090c;border-radius:10px}
+#chapters{display:grid;gap:4px;align-content:center}
+#chapters button{min-height:34px;text-align:left;padding:6px 10px;display:flex;align-items:center;gap:14px;
+ background:var(--panel);border-radius:6px;white-space:nowrap}
+#chapters button.on{background:#234ab8;color:white}
+#chapters button.on span{color:white}
+#chapters button span{font:13px Consolas,monospace;color:var(--teal)}
+#clipNote{color:var(--muted);font-size:14px;margin-top:12px;line-height:1.8}
+@media(max-width:920px){
+ .screen{grid-template-columns:100%;gap:10px}
+ #chapters{display:flex;overflow-x:auto;max-width:100%;padding-bottom:4px}
+}
+@media(min-width:901px){
+ main,header,footer{width:min(94vw,1520px,max(1000px,(100vh - 310px)*1.77778))}
+}
+@media(max-width:1070px){
+ main,header,footer{max-width:94vw}
+ #maps{grid-template-columns:repeat(4,minmax(0,1fr))}.group button{padding:5px 10px}
+ .bar,.tools{gap:8px} .keys{gap:12px}
+}
+@media(max-width:720px){
+ main,header,footer{width:92%}
+ header{padding:16px 0;gap:10px}nav{gap:11px;font-size:13px;flex-wrap:wrap}.brand{font-size:21px}.brand b{font-size:19px;width:24px;line-height:21px}.kicker{display:none}
+ .bar{margin:16px 0 10px;gap:10px}.group button,.group select{font-size:13px;min-height:32px;padding:5px 9px}
+ .tools{justify-content:flex-start;gap:6px}.bar .tools{width:100%}
+ .viewer figcaption{bottom:8px;left:8px;font-size:12px;padding:4px 8px}
+ .viewer figure+figure figcaption{right:8px}
+ .viewer figcaption span{display:none}
+ .divider b{width:34px;height:34px;line-height:33px;font-size:17px}
+ .viewer.side{flex-direction:column}.viewer.side figure{width:100%}.viewer.side:fullscreen figure{min-height:0}
+ .keys,.keys .num{font-size:12px;gap:8px}.hint{display:none}
+ #maps{display:flex;overflow-x:auto;scroll-snap-type:x proximity;margin-top:14px;gap:9px;padding-bottom:4px}
+ #maps button{flex:0 0 132px;scroll-snap-align:start}
+ #timings{grid-template-columns:1fr}.test{padding:16px}.test h3{font-size:14px}.measure{grid-template-columns:85px 1fr 58px;gap:8px;font-size:13px}
+ .sectionTitle{gap:12px}.foot{font-size:12px}
+}
+</style>
+<header><div class="brand">FORZERO <b>2</b></div><span class="kicker">Ride capture</span>
+<nav><a href="#scenes">画面对照</a><a id="filmLink" href="#film" hidden>骑行视频</a><a href="#speed">帧时间</a><a href="#method">采样说明</a></nav></header>
+<main>
+<div class="bar" id="scenes">
+ <div class="tools"><span id="counter"></span><h1 id="site"></h1></div>
+ <div class="tools">
+  <div class="group" id="weather" aria-label="光照和天气"></div>
+  <div class="group" id="time" aria-label="骑行时间"></div>
+  <div class="group" id="layout"><button data-value="wipe">滑动</button><button data-value="side">并排</button></div>
+ </div>
+</div>
+<div id="viewer" class="viewer">
+ <figure><img alt="一代骑行画面" id="web" draggable="false"><figcaption>一代<span>WebGL 2</span></figcaption></figure>
+ <figure><img alt="二代骑行画面" id="native" draggable="false"><figcaption>二代<span>Vulkan</span></figcaption></figure>
+ <div class="divider"><b>‹ ›</b></div>
+ <input type="range" id="wipe" aria-label="调整两代画面的分界" min="0" max="100" step=".1" value="50">
+</div>
+<div class="keys"><span class="hint">拖动分界线，按 1 或 2 查看整张图，按 0 居中</span>
+<span id="alignment" class="num"></span>
+<a id="link1" target="_blank" rel="noopener">一代原图</a><a id="link2" target="_blank" rel="noopener">二代原图</a>
+<button id="full">全屏</button></div>
+<div id="maps"></div>
+<section id="film" hidden>
+ <div class="sectionTitle"><h2>八地骑行</h2><a href="FORZERO-2-ride.mp4" target="_blank" rel="noopener">单独播放 MP4</a></div>
+ <div class="screen">
+  <video id="player" controls playsinline preload="metadata" aria-label="FORZERO 二代骑行实录"></video>
+  <div id="chapters" aria-label="选择路段"></div>
+ </div>
+ <p id="clipNote"></p>
+</section>
+<section id="speed">
+ <div class="sectionTitle"><h2>大潭水坝 · 帧时间</h2>
+ <div class="tools"><div class="group" id="device"></div>
+ <div class="group"><select aria-label="帧时间统计" id="metric"><option value="mean">平均</option><option value="p50">P50</option><option value="p95">P95</option><option value="p99">P99</option></select></div></div>
+ </div>
+ <p class="desc" id="deviceNote"></p>
+ <div id="timings"></div>
+ <p class="desc">单位为毫秒，数值越低越好。变化幅度仅比较二代改动前与改动后的清晰档。均衡档独立展示。浏览器帧间隔受页面合成、回调调度和驱动队列影响，与原生客户端的帧时间只能作参考。</p>
+</section>
+<details id="method" open><summary>采样说明</summary>
+ <p class="desc" id="about"></p>
+ <p class="desc">画面组以二代实际骑行姿态驱动两代镜头，按相同步数截取原图。雨天使用游戏对应的雨天预设。机位差只反映镜头对齐程度，画质与美术差异可在图中逐一检查。</p>
+ <p class="desc">测速组单独运行。大坝第三人称与相同 v8 输入，120 步每秒，每帧 2 步。客户端使用即时呈现，Chrome 使用硬件 WebGL 并关闭帧率限制。每次预热 120 帧，表内每项取各次运行的中位数。图形诊断的同步等待、截屏帧和限帧长骑单独保存。</p>
+</details>
+</main>
+<footer class="foot"><span>FORZERO 2 ・ 离线实测记录</span><div class="tools"><a href="report.json">镜头数据</a><a href="timings.json">帧时间数据</a></div></footer>
+<script>
+const data=/*__DATA__*/;
+const $=id=>document.getElementById(id);
+const {scenes,names,metrics}=data;
+const ids=Object.keys(names),devices=[...new Set(metrics.filter(r=>r.adapter!=='web').map(r=>r.adapter))];
+const state={map:ids[0],weather:'day',time:0,layout:'wipe',device:devices[0]||'web',metric:'mean'};
+const control=(name,value,label)=>{
+ const el=document.createElement('button');
+ el.dataset.value=value;el.textContent=label;
+ $(name).appendChild(el);
+ return el;
+};
+const active=(id,v)=>{
+ for(const b of $(id).querySelectorAll('button')){
+  const on=b.dataset.value===String(v);
+  b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);
+ }
+};
+function position(value){
+ $('wipe').value=value;
+ $('viewer').style.setProperty('--split',value+'%');
+ $('viewer').classList.toggle('end',Number(value)===0||Number(value)===100);
+ $('viewer').querySelector('figure+figure figcaption').hidden=Number(value)>86;
+ $('viewer').querySelector('figure figcaption').hidden=Number(value)<14;
+}
+function layout(mode){
+ state.layout=mode;active('layout',mode);
+ $('viewer').classList.toggle('side',mode==='side');
+ if(mode==='side') position(50);
+}
+function update(){
+ const {map,weather}=state;
+ const row=scenes.find(r=>r.id===map&&r.weather===weather);
+ if(!row)return;
+ const tick=row.images[state.time];
+ const [left,right]=row.paths[state.time];
+ $('site').textContent=names[map];
+ $('counter').textContent=String(ids.indexOf(map)+1).padStart(2,'0')+' / '+String(ids.length).padStart(2,'0');
+ $('web').src=left;$('native').src=right;
+ $('link1').href=left;$('link2').href=right;
+ $('alignment').textContent='1600 × 900　·　'+tick+' 步　·　机位最大偏差 '+(1000*row.eyeMetres.max).toPrecision(2)+' mm';
+ for(const g of ['weather','time','layout'])active(g,state[g]);
+ active('maps',map);
+ const chosen=$('maps').querySelector('.on');
+ if(chosen.offsetLeft<$('maps').scrollLeft||chosen.offsetLeft+chosen.offsetWidth>$('maps').scrollLeft+$('maps').clientWidth)
+  $('maps').scrollLeft=chosen.offsetLeft-$('maps').offsetLeft;
+}
+if(data.film){
+ const {size,fps,frames,scenes:cuts}=data.film, player=$('player');
+ $('film').hidden=false;
+ $('filmLink').hidden=false;
+ player.src='FORZERO-2-ride.mp4';
+ $('clipNote').textContent=size.join(' × ')+'　'+fps+' FPS　'+(frames/fps).toFixed(1)+' 秒。按固定步进连续采集，使用游戏混音，统一调节音量。实际运行表现见下方帧时间。';
+ for(const [index,shot] of cuts.entries()) {
+  const b=control('chapters',index,shot.title);
+  const seconds=Math.floor(shot.frame/fps);
+  const stamp=document.createElement('span');
+  stamp.textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
+  b.prepend(stamp);
+  b.title=shot.time+'　'+(shot.vehicle==='bike'?'自行车':'摩托车');
+  b.addEventListener('click',()=>{
+   player.currentTime=shot.frame/fps;
+   player.play().catch(()=>{});
+  });
+ }
+ let shown=-1;
+ const follow=()=>{
+  const pos=Math.round(player.currentTime*fps);
+  const k=cuts.reduce((id,v,i)=>pos>=v.frame?i:id,0);
+  if(shown===k)return;
+  shown=k;active('chapters',k);
+  const list=$('chapters'),b=list.children[k];
+  if(list.scrollWidth>list.clientWidth)list.scrollLeft=b.offsetLeft-list.offsetLeft;
+ };
+ player.addEventListener('timeupdate',follow);
+ player.addEventListener('seeked',follow);
+ follow();
+}
+function charts(){
+ const {device,metric}=state;
+ active('device',device);
+ const series=metrics.filter(r=>r.adapter===device || (device==='high'&&r.adapter==='web'));
+ if(!series.length){$('speed').hidden=true;return;}
+ const max=Math.ceil(Math.max(...series.map(r=>r[metric]))*10)/10;
+ const sample=series.find(r=>r.adapter===device);
+ const title=sample.device+'　·　'+sample.size.join(' × ')+'　·　'+sample.ticks+' 步';
+ $('deviceNote').textContent=title;
+ $('timings').replaceChildren();
+ const labels={web:'一代浏览器',previous:'二代改动前',clear:'二代清晰',standard:'二代均衡',ultra:'二代极致',economy:'二代节能'};
+ for(const weather of ['day','rain']){
+  const rows=series.filter(r=>r.weather===weather);
+  const diff=rows.find(r=>r.quality==='clear')?.delta?.[metric];
+  const label=diff===undefined?'':'清晰档 '+(diff>0?'+':'')+diff.toFixed(1)+'%';
+  const panel=document.createElement('div');
+  panel.className='test';
+  const h=document.createElement('h3');
+  h.textContent=(weather==='day'?'晴天':'雨天')+'　'+$('metric').selectedOptions[0].text+' / ms';
+  const sub=document.createElement('small');sub.textContent=label;h.appendChild(sub);panel.appendChild(h);
+  for(const name of Object.keys(labels)) {
+    const r=rows.find(r=>r.quality===name);
+    if(!r)continue;
+    const line=document.createElement('div');
+    line.className='measure';
+    line.title=r.device+' ・ '+r.repeat+' 次';
+    line.innerHTML='<span>'+labels[name]+'</span><div class="track"><i class="'+name+'" style="width:'+(100*r[metric]/max)+'%"></i></div><strong>'+r[metric].toFixed(2)+'</strong>';
+    panel.appendChild(line);
+  }
+  $('timings').appendChild(panel);
+ }
+}
+for(const id of ids){
+ const b=control('maps',id,'');
+ b.title=names[id];b.addEventListener('click',()=>{state.map=id;update()});
+ const preview=document.createElement('img');preview.alt='';
+ preview.src=scenes.find(r=>r.id===id&&r.weather==='day').paths[1][1];
+ const label=document.createElement('span');label.textContent=names[id];b.append(preview,label);
+}
+for(const [key,label] of Object.entries({day:'晴天',rain:'雨天',sunset:'黄昏',night:'夜间'})) {
+ if(ids.every(id=>scenes.some(s=>s.id===id&&s.weather===key)))control('weather',key,label);
+}
+scenes[0].images.forEach((v,i)=>control('time',i,v/120+' 秒'));
+for(const key of devices)control('device',key,key==='low'?'低功耗显卡':'高性能显卡');
+for(const id of ['weather','time','device','layout'])$(id).addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ const value=b.dataset.value;
+ if(id==='layout') {layout(value);if(value==='wipe')position(50);return;}
+ state[id]=id==='time'?Number(value):value;
+ if(id==='device')charts();else update();
+});
+$('metric').addEventListener('change',e=>{state.metric=e.target.value;charts()});
+$('wipe').addEventListener('input',e=>position(e.target.value));
+$('full').addEventListener('click',async()=>{
+ if(document.fullscreenElement)await document.exitFullscreen();
+ else if($('viewer').requestFullscreen)await $('viewer').requestFullscreen();
+ else window.open($('native').src,'_blank','noopener');
+});
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey||e.target.tagName==='SELECT'||e.target.closest('#film'))return;
+ if(['0','1','2'].includes(e.key)){
+  layout('wipe');position(e.key==='0'?50:e.key==='1'?100:0);
+ }
+ if((e.key==='ArrowRight'||e.key==='ArrowLeft')&&e.target!==$('wipe')){
+  const offset=e.key==='ArrowLeft'?-1:1;
+  state.map=ids[(ids.indexOf(state.map)+ids.length+offset)%ids.length];update();
+ }
+});
+$('about').textContent=ids.length+' 张地图，'+scenes.reduce((s,r)=>s+r.frames,0).toLocaleString('zh-CN')+' 帧镜头数据，'+scenes.reduce((s,r)=>s+r.images.length,0)+' 组原图。所有截图均为第三人称，绘制尺寸 1600 × 900，清晰档。';
+window.addEventListener('resize',()=>requestAnimationFrame(update));
+update();position(50);charts();
+</script>
+</html>

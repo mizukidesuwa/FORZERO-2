@@ -1,0 +1,12 @@
+{
+  "mapId": "harbor",
+  "mapRevision": "1",
+  "maxTriangles": 1500,
+  "maxMeshCells": 25,
+  "hardwareP95Ms": 120,
+  "softwareP95Ms": 250,
+  "quality": {
+    "resolution": "fast",
+    "antiAliasing": "fxaa"
+  }
+}

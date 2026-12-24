@@ -72,11 +72,27 @@ void contact_and_save(MapWorldQuery& world, const OfficialCourse& course) {
     RunRecord pb;
     pb.campus = world.campus();
     pb.route_id = course.route.id;
+    pb.map_revision = world.map_revision();
     pb.time_ms = course.bike.author_ms;
+    pb.splits_ms.resize(course.route.gates.size(),0);
+    pb.splits_ms.back() = pb.time_ms;
     const double y = pos.y - world.ride_elevation(pos.x,pos.z);
     pb.samples = {{0,pos.x,y,pos.z}, {pb.time_ms,pos.x,y,pos.z}};
     ActivitySession s;
     ActivityProgress progress;
+    for (const auto& revision : {"","obsolete"}) {
+        ActivitySession stale, benchmark;
+        auto old=pb;
+        old.map_revision=revision;
+        check(stale.start_chase(world,course,VehicleId::Bike,true,8,"rain",progress,nullptr,&old) &&
+              benchmark.start_chase(world,course,VehicleId::Bike,true,8,"rain",progress,nullptr),
+              "old PB chase fallback");
+        for (double dt : {3., .1}) {
+            stale.step(dt,rider,world,progress,nullptr);
+            benchmark.step(dt,rider,world,progress,nullptr);
+        }
+        check(benchmark.distance()>1 && stale.distance()==benchmark.distance(),"old PB used as runner");
+    }
     check(s.start_chase(world,course,VehicleId::Bike,true,8,"rain",progress,nullptr,&pb),"PB target");
     const auto step = [&](double seconds) { return s.step(seconds,rider,world,progress,nullptr); };
     check(step(3).go,"PB launch");

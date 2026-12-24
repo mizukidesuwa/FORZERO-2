@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+if command -v python >/dev/null 2>&1; then
+    exec python -X utf8 scripts/quick_check.py
+elif command -v python3 >/dev/null 2>&1; then
+    exec python3 -X utf8 scripts/quick_check.py
+else
+    echo "pre-commit: python not found on PATH" >&2
+    exit 1
+fi

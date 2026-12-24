@@ -4,6 +4,22 @@
 #include <cmath>
 
 namespace forzero {
+const std::string& PracticeSetup::key(const std::string& map,VehicleId vehicle,SkyMode sky,RideMode mode,
+                                      const BikeParts& parts,const DrivingTuning& tuning) {
+    if(vehicle==VehicleId::Bike && tuning_.assembly && tuning.assembly)
+        tuning_.assembly->engaged=tuning.assembly->engaged;
+    if(map_!=map || vehicle_!=vehicle || sky_!=sky || mode_!=mode || parts_!=parts || tuning_!=tuning || key_.empty()) {
+        map_=map;
+        vehicle_=vehicle;
+        sky_=sky;
+        mode_=mode;
+        parts_=parts;
+        tuning_=tuning;
+        key_=map+"|"+vehicle_id_name(vehicle)+"|"+std::to_string(++revision_);
+    }
+    return key_;
+}
+
 
 namespace {
 
@@ -15,8 +31,8 @@ double round_q(double x, double factor) {
 
 void replay_step(const RecordedTick& rt, Rider& rider, MapWorldQuery& world, const WeatherParams& weather,
                  RideMode ride_mode, const SimParams& params, const TrafficSystem* traffic) {
-    rt.restore_gear(rider.bike);
-    move_cyclist(rider, rt.input, params.clock.physics_step, false, rt.clock_sec, rt.now_ms, weather, ride_mode,
+    rt.restore_gear(rider);
+    move_cyclist(rider, rt.input, params.clock.physics_step, false, rt.clock_sec, rt.now_ms, rt.sky ? rt.sky->road(params) : weather, ride_mode,
                  true, world, params, traffic, rt.clock_sec + params.clock.physics_step);
 }
 
@@ -74,7 +90,7 @@ void PracticeSession::record_pre_step(
     double now_ms,
     const Rider& rider_before_step,
     const DriveInput& input,
-    const std::string& context_key) {
+    const std::string& context_key, std::optional<SkySample> sky) {
     if (context_key != context_key_) {
         clear_history();
         context_key_ = context_key;
@@ -93,6 +109,7 @@ void PracticeSession::record_pre_step(
     rt.clock_sec = clock_sec;
     rt.now_ms = now_ms;
     rt.input = input;
+    rt.sky = sky;
     rt.pos = rider_before_step.position;
     rt.heading = rider_before_step.heading;
     rt.speed = rider_before_step.speed;
@@ -102,6 +119,8 @@ void PracticeSession::record_pre_step(
     rt.drive_ratio = rider_before_step.bike.drive_ratio;
     rt.force = rider_before_step.bike.force;
     rt.high_force = rider_before_step.bike.high_force;
+    rt.gear = rider_before_step.gear;
+    rt.shift = rider_before_step.shift;
     ticks_.push_back(rt);
 
     while (ticks_.size() > kMaxHistoryTicks) {
@@ -141,7 +160,7 @@ bool PracticeSession::reconstruct_at_index(
         const auto& rt = anchored_ticks_[i];
         if (rt.sim_tick >= chosen->sim_tick) replay(rt);
     }
-    target.restore_gear(out_rider.bike);
+    target.restore_gear(out_rider);
     return true;
 }
 
@@ -157,6 +176,10 @@ void PracticeSession::rebuild_practice_ghost_and_meta(MapWorldQuery& world, cons
     practice_gates_.push_back(make_gate_from_pose(exit_rt.pos, exit_rt.heading, 6.0));
 
     stats_.orig_section_ms = static_cast<double>(exit_idx_ - takeover_idx_) * step_ms_;
+    stats_.orig_exit_kmh=exit_rt.speed*3.6;
+    stats_.orig_min_kmh=stats_.orig_exit_kmh;
+    for(auto i=takeover_idx_;i<exit_idx_;++i)
+        stats_.orig_min_kmh=std::min(stats_.orig_min_kmh,anchored_ticks_[i].speed*3.6);
     stats_.section_ms = 0.0;
     stats_.new_best = false;
 
@@ -259,6 +282,25 @@ bool PracticeSession::anchor_section_from_history(
     return restart_section(rider, world, weather, ride_mode, params);
 }
 
+bool PracticeSession::select_section(size_t first,size_t last,Rider& rider,MapWorldQuery& world,
+        const WeatherParams& weather,RideMode mode,const SimParams& params) {
+    if(first<approach_ticks || last>=source_size() || first+min_section_ticks>last) return false;
+    if(!is_section_drill_) {
+        if(snaps_.empty()) return false;
+        anchored_ticks_.assign(ticks_.begin(),ticks_.end());
+        anchored_snaps_.assign(snaps_.begin(),snaps_.end());
+    }
+    if(!is_section_drill_ || first!=takeover_idx_ || last!=exit_idx_) {
+        is_section_drill_=true;
+        takeover_idx_=first;
+        exit_idx_=last;
+        lead_in_ticks_=approach_ticks;
+        stats_={};
+        rebuild_practice_ghost_and_meta(world,params);
+    }
+    return restart_section(rider,world,weather,mode,params);
+}
+
 bool PracticeSession::shift_entry_seconds(
     double delta_sec,
     Rider& rider,
@@ -317,7 +359,7 @@ PracticeStepResult PracticeSession::step_lead_in(
     if (replay_cursor_ < takeover_idx_ && replay_cursor_ < anchored_ticks_.size()) {
         replay_step(anchored_ticks_[replay_cursor_], rider, world, weather, ride_mode, params, traffic_);
         ++replay_cursor_;
-        anchored_ticks_[replay_cursor_].restore_gear(rider.bike);
+        anchored_ticks_[replay_cursor_].restore_gear(rider);
     }
     if (replay_cursor_ >= takeover_idx_) {
         res.lead_in_finished = true;

@@ -35,6 +35,7 @@ public:
     int angle() const { return angle_; }
     std::filesystem::path sheet_path(bool trail) const;
     void sheet_result(bool ok);
+    const std::filesystem::path& latest_export() const {return latest_export_;}
     void cancel() {
         trying_ = original_ = locking_ = false;
         candidate_.reset(); pinned_.reset(); locked_.clear();
@@ -43,7 +44,7 @@ public:
     }
 
 private:
-    std::filesystem::path dir_;
+    std::filesystem::path dir_,latest_export_;
     std::vector<SkinPtr> library_;
     SkinPtr active_, candidate_, pinned_;
     std::vector<std::string> locked_;

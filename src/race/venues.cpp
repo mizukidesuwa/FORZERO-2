@@ -1,4 +1,5 @@
 #include "race/venues.hpp"
+#include "race/phone.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -92,15 +93,41 @@ std::size_t VenueSession::count(std::string_view campus, const VenueLedger* stor
     return ledger(campus, story).purchases.size();
 }
 
+std::size_t VenueSession::count(std::string_view campus, const Phone& phone) const {
+    return count(campus, phone.active_ledger());
+}
+
+JourneyPage VenueSession::places(std::string_view campus, Vec3 pos, bool can_navigate, const Phone& phone) const {
+    return places(campus, pos, can_navigate, phone.active_ledger());
+}
+
 JourneyPage VenueSession::places(std::string_view campus, Vec3 pos, bool can_navigate, const VenueLedger* story) const {
     const auto& tab = ledger(campus, story);
     JourneyPage out{"地点与消费", tab.summary(campus)};
+    out.phone.app=HandsetContent::Nearby;
+    // Only advertise an item actually sold on this map. No price or copy of
+    // the shop inventory is stored in the UI.
+    struct Recommendation { std::string_view shop, item; bool coffee=false; };
+    constexpr Recommendation local[]={{"baigang-shops","fruit-tea"},{"yunyuan-canteen","iced-lemon"},
+                                      {"lychee","drink"},{"student-steps","counter",true}};
+    for (auto card:local) {
+        const auto* shop=venue_by_id(campus,card.shop);
+        if (!shop) continue;
+        if (!tab.purchases.empty() && tab.purchases.back().venue_id==card.shop &&
+            tab.purchases.back().item_id==card.item) continue;
+        auto item=std::find_if(shop->items.begin(),shop->items.end(),[&](const auto& it){return it.id==card.item;});
+        if (item==shop->items.end()) continue;
+        out.phone.offer={std::string(item->name),price_tag(campus,item->price),std::string(shop->name),card.coffee};
+        break;
+    }
     if (tab.purchases.empty()) out.body = "靠近路边标识，停稳后即可进入。";
     const auto& items = tab.purchases;
     for (std::size_t i = 0; i < std::min<std::size_t>(items.size(), 8); ++i) {
         const auto& p = items[items.size() - 1 - i];
         if (i) out.body += '\n';
-        out.body += p.venue_name + "　" + p.item_name + "  " + price_tag(campus, p.price);
+        auto amount=price_tag(campus,p.price);
+        out.phone.receipts.push_back({p.venue_name,p.item_name,amount});
+        out.body += p.venue_name + "　" + p.item_name + "  " + amount;
     }
     std::vector<std::pair<double, const Venue*>> sorted;
     for (const auto& venue : map_venues(campus))
@@ -108,9 +135,9 @@ JourneyPage VenueSession::places(std::string_view campus, Vec3 pos, bool can_nav
     std::stable_sort(sorted.begin(), sorted.end(), [](auto a, auto b){ return a.first < b.first; });
     if (sorted.empty()) out.body = "这张地图还没有可停靠的地点。";
     for (auto [distance, v] : sorted) {
-        auto detail = std::string(v->category) + "　" + std::string(v->district) + "　"
-                    + std::to_string(std::lround(distance)) + " 米";
-        out.rows.push_back({std::string(v->name), std::move(detail), std::string(v->id), can_navigate && !story});
+        auto detail = std::string(v->category) + "　" + std::string(v->district);
+        out.rows.push_back({std::string(v->name), std::move(detail), std::string(v->id),
+                            can_navigate && !story, std::to_string(std::lround(distance)) + " 米"});
     }
     return out;
 }
@@ -234,5 +261,50 @@ VenueAction VenueSession::tick(double dt, double& minute, VenueLedger* story) {
         if (elapsed >= duration) return choose("skip", minute, story);
     }
     return VenueAction::Stay;
+}
+JourneyPage VenueSession::page(const Phone& phone, double free_minute) const {
+    return page(phone.active() ? phone.exact_minute() : free_minute, phone.active_ledger());
+}
+
+VenueOutcome VenueSession::choose(std::string_view row_id, Phone& phone, double free_minute) {
+    const std::string_view campus = active ? active->campus : std::string_view{};
+    const std::size_t before = campus.empty() ? std::size_t{0} : count(campus, phone);
+    VenueOutcome out;
+    if (phone.active()) {
+        out.action = choose(row_id, *phone.mutable_minute(), phone.mutable_ledger());
+        out.open_dialogue = phone.apply_venue_action(out.action);
+        out.story_dirty = true;
+    } else {
+        out.action = choose(row_id, free_minute, nullptr);
+    }
+    if (!campus.empty()) out.purchased = count(campus, phone) != before;
+    return out;
+}
+
+VenueOutcome VenueSession::tick(double dt, Phone& phone, double free_minute) {
+    const std::string_view campus = active ? active->campus : std::string_view{};
+    const std::size_t before = campus.empty() ? std::size_t{0} : count(campus, phone);
+    VenueOutcome out;
+    if (phone.active()) {
+        out.action = tick(dt, *phone.mutable_minute(), phone.mutable_ledger());
+        if (out.action != VenueAction::Stay) {
+            out.open_dialogue = phone.apply_venue_action(out.action);
+            out.story_dirty = true;
+        }
+    } else {
+        out.action = tick(dt, free_minute, nullptr);
+    }
+    if (!campus.empty()) out.purchased = count(campus, phone) != before;
+    return out;
+}
+
+VenueOutcome VenueSession::leave(Phone& phone) {
+    close();
+    VenueOutcome out{VenueAction::Close};
+    if (phone.active()) {
+        out.open_dialogue = phone.apply_venue_action(VenueAction::Close);
+        out.story_dirty = true;
+    }
+    return out;
 }
 } // namespace forzero

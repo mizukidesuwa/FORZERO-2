@@ -1,5 +1,8 @@
 #include "race/playback.hpp"
+#include "race/route_store.hpp"
+#include "sim/bike_build.hpp"
 #include "render/camera.hpp"
+#include "render/ride_pose.hpp"
 #include "render/hud_overlay.hpp"
 
 #include <chrono>
@@ -24,7 +27,7 @@ void near(double value,double expected,const std::string& context) {
 }
 void check_hud(HudState state,UiAction required) {
     for (auto [w,h]:{std::pair{390,844},std::pair{1600,900},std::pair{844,390},std::pair{320,490}}) {
-        state.touch_ui=w<900;
+        state.input.touch_ui=w<900;
         std::vector<UiButton> buttons;
         auto vertices=build_game_hud(state,w,h,&buttons);
         check(!vertices.empty() && std::any_of(buttons.begin(),buttons.end(),
@@ -41,11 +44,28 @@ void check_hud(HudState state,UiAction required) {
 }
 void check_menu() {
     HudState s;
-    s.menu_open=true;
+    s.menu.open=true;
+    check_hud(s,UiAction::RideTools);
+    check_hud(s,UiAction::Community);
+    check_hud(s,UiAction::Create);
+    check_hud(s,UiAction::CityMapOpen);
+    check_hud(s,UiAction::Garage);
+    check_hud(s,UiAction::Activities);
+    check_hud(s,UiAction::Story);
+    check_hud(s,UiAction::Phone);
+    s.menu.section=SettingsPage::RideTools;
     check_hud(s,UiAction::Playback);
-    s.options_open=true;
+    check_hud(s,UiAction::Section);
+    s.menu.section=SettingsPage::Create;
+    check_hud(s,UiAction::Place);
+    check_hud(s,UiAction::SceneStudio);
+    s.menu.section=SettingsPage::Community;
+    check_hud(s,UiAction::Friends);
+    s.menu.section=SettingsPage::Root;
+    s.menu.options_open=true;
+    check_hud(s,UiAction::Bindings);
     check_hud(s,UiAction::TrafficHints);
-    s.online_race=true;
+    s.journey.online_race=true;
     const auto rows=ride_menu(s);
     check(rows.size()==3 && rows[0].action==UiAction::Resume && rows[1].action==UiAction::Friends &&
           rows[2].action==UiAction::Leave,"online menu");
@@ -114,13 +134,69 @@ void check_clip(MapWorldQuery& world,Playback& player,const JsonValue& source) {
     player.stop();
 }
 
-void run(MapWorldQuery& world,Playback& p,const std::string& root,double speed,bool team=false) {
+CustomRoute straight(MapWorldQuery& world) {
     CustomRoute route;
     route.id="check";
     route.name="直道";
     route.campus=world.campus();
     route.map_revision=world.map_revision();
     for (double x:{0.,4.,8.}) route.gates.push_back(make_gate_from_pose({x,0,0},0));
+    return route;
+}
+
+void trail_recording(MapWorldQuery& world,const fs::path& root) {
+    auto kit=trail::split({});
+    kit.suspension[0]={-10,5};
+    kit.suspension[1]={15,-20};
+    kit.engaged=2;
+    kit.items.push_back({"gear4","stock",15});
+    for(auto& part:kit.items) {
+        if(part.mount=="engine") part.key="rev";
+        if(part.mount=="rearTyre") part.key="mud";
+        if(part.mount=="fork") part.key="soft";
+        if(part.mount=="shock") part.key="stiff";
+        if(part.mount=="final") part.teeth=48;
+    }
+    DrivingTuning tuning;
+    tuning.assembly=kit;
+    tuning.front_brake_share=.6;
+    const auto parts=project_assembly(tuning);
+    const BikeStyle look{1,2,1,3,1};
+    Playback player;
+    player.bind(root.string(),world);
+    TimeTrialSession trial;
+    trial.set_save_root(root.string());
+    trial.set_vehicle(VehicleId::Trail);
+    trial.set_tuning(tuning);
+    trial.start_route(straight(world),BudgetClass::Open,"day",parts,1,false);
+    ActivitySession event;
+    Rider r;
+    r.vehicle=VehicleId::Trail;
+    r.speed=10;
+    for(int i=0;i<=130 && trial.phase()!=TrialPhase::Finished;++i) {
+        auto prev=r.position;
+        r.position.x=.1*i;
+        trial.step(prev,r,world,10);
+        player.record(.01,r,i*.01,i*.01,trial,event,world,"bay",{},0,nullptr,{},nullptr,look,parts,{},false,tuning);
+    }
+    check(trial.last_record() && trial.last_record()->tuning==tuning,"trail timed setup");
+    auto verify=[&](Playback& pb,const char* type) {
+        check(pb.open(type) && pb.look()==look && pb.paint_id()=="bay" && pb.rider().vehicle==VehicleId::Trail &&
+              pb.parts()==parts && pb.tuning()==tuning,"motorcycle timed replay lost parts or look");
+        pb.stop();
+    };
+    player.bind(root.string(),world);
+    verify(player,"timed");
+    Playback guest;
+    guest.bind((root/"guest").string(),world);
+    guest.import_file(player.share_path("timed"),world);
+    verify(guest,"friend:0");
+    std::cout<<"[PASS] motorcycle timed replay with hardware, appearance and import\n";
+}
+
+void run(MapWorldQuery& world,Playback& p,const std::string& root,double speed,bool team=false,
+         std::optional<bool> expect_ghost={}) {
+    const auto route=straight(world);
     Rider rider;
     rider.speed=speed;
     ActivitySession event;
@@ -152,14 +228,28 @@ void run(MapWorldQuery& world,Playback& p,const std::string& root,double speed,b
             peers.push_back(third);
             if(i>20)std::reverse(peers.begin(),peers.end());
         }
-        trial.step(prev,rider,world,10);
+        const auto step=trial.step(prev,rider,world,10);
+        if (step.gate_crossed && expect_ghost)
+            check(step.split_delta_ms.has_value()==*expect_ghost,"mismatched gate comparison");
+        if(i==1 && expect_ghost) {
+            check(trial.pb_record() && trial.pb_record()->time_ms==800,"old time lost");
+            check(trial.current_ghost(world).has_value()==*expect_ghost &&
+                  trial.ghost_gap_meters(rider,world).has_value()==*expect_ghost,"live PB mismatch");
+        }
         p.record(.01,rider,i*.01,i*.01,trial,event,world,"shared",WeatherKind(3),0,&traffic,skin,
-                 team && i>=3 && (i<50 || i>=65)?&peer:nullptr,{1,2,1,0,1},parts,peers);
+                 team && i>=3 && (i<50 || i>=65)?&peer:nullptr,{1,2,1,0,1},parts,peers,false,{},
+                 SkySample{std::fmod(1439.+i*.02,1440.),1,0,.8f,1,{i*.01,2},true});
         if (trial.phase()==TrialPhase::Finished) break;
     }
     check(trial.last_record().has_value() && p.open("timed"),"timed finish");
+    if(expect_ghost) {
+        check(!trial.last_was_new_pb() && trial.last_finish_delta_ms()==200,"old result not retained");
+        check(p.comparing()==*expect_ghost && p.ghost().has_value()==*expect_ghost,"F2 PB mismatch");
+        trial.retry(BudgetClass::Open,"rain",parts,0);
+        check(trial.current_ghost(world).has_value()==*expect_ghost,"retry PB mismatch");
+    }
     HudState result;
-    result.result=&trial.last_record().value();
+    result.race.result=&trial.last_record().value();
     check_hud(result,UiAction::Playback);
     near(p.data().main.duration(),8000/speed,"line crossing");
     check(p.traffic() && p.paint_id()=="shared" && p.parts()==parts && p.look()[1]==2,"presentation snapshot");
@@ -183,6 +273,49 @@ void run(MapWorldQuery& world,Playback& p,const std::string& root,double speed,b
         check(!p.ghost() && p.opponents().size()==2,"no interpolation through lost connection");
     }
     p.stop();
+}
+
+void check_personal_best(MapWorldQuery& world,const fs::path& root) {
+    Playback p;
+    p.bind(root.string(),world);
+    run(world,p,root.string(),10);
+    RouteStore store(root.string());
+    const auto route=straight(world);
+    const auto path=store.record_path(route,BudgetClass::Open,"rain",VehicleId::Bike);
+    const auto original=store.load_best(route,BudgetClass::Open,"rain",VehicleId::Bike).value();
+    check(RouteStore::can_replay_record(original,route,VehicleId::Bike,world),"original PB replayable");
+    auto compare=[&](RunRecord rec,bool expected,bool omit_revision=false) {
+        check(store.save_best(route,rec,BudgetClass::Open,"rain",VehicleId::Bike),"stage old PB");
+        if(omit_revision) {
+            auto json=parse_json_file(path);
+            std::erase_if(json.obj_val,[](const auto& field){return field.first=="mapRevision";});
+            std::ofstream(path)<<to_json_string(json);
+        }
+        const auto staged=store.load_best(route,BudgetClass::Open,"rain",VehicleId::Bike);
+        check(staged && RouteStore::can_replay_record(*staged,route,VehicleId::Bike,world)==expected,"RouteStore replay check");
+        Playback player;
+        player.bind(root.string(),world);
+        run(world,player,root.string(),8,false,expected);
+        if(!expected) check(player.menu().body.find("未叠加影子")!=std::string::npos,"missing PB warning");
+        const auto saved=store.load_best(route,BudgetClass::Open,"rain",VehicleId::Bike);
+        check(saved && saved->time_ms==800,"slower attempt replaced original");
+    };
+    compare(original,true);
+    compare(original,false,true);
+    auto changed=original;
+    changed.map_revision.clear();
+    compare(changed,false);
+    changed.map_revision="obsolete";
+    compare(changed,false);
+    changed=original;
+    changed.samples.at(1).t_ms=0;
+    compare(changed,false);
+    changed=original;
+    changed.splits_ms.pop_back();
+    compare(changed,false);
+    changed=original;
+    changed.samples.at(1).x=1e7;
+    compare(changed,false);
 }
 
 void check_timed(MapWorldQuery& world,Playback& p,const std::string& root,const JsonValue& source) {
@@ -210,8 +343,8 @@ void check_timed(MapWorldQuery& world,Playback& p,const std::string& root,const 
     p.update(.5);
     check(p.map() && !p.playing() && p.time_ms()==1000,"end pause");
     HudState view;
-    view.playback=&p;
-    view.world=&world;
+    view.journey.playback=&p;
+    view.ride.world=&world;
     check_hud(view,UiAction::PlaybackSeek);
     p.command(C::Toggle);
     check(p.time_ms()==0 && p.playing(),"restart");
@@ -328,8 +461,8 @@ void delivery(MapWorldQuery& world,Playback& player) {
     }
     check(player.open("delivery") && player.data().finish=="已送达","delivery marker");
     HudState result;
-    result.event=&event;
-    result.progress=&progress;
+    result.events.active=&event;
+    result.events.progress=&progress;
     check_hud(result,UiAction::Playback);
     player.command(PlaybackCommand::Next);
     near(player.time_ms(),event.elapsed_ms(),"delivery time");
@@ -339,12 +472,53 @@ void delivery(MapWorldQuery& world,Playback& player) {
 } // namespace
 
 int main() try {
+    {
+        RidePose pose;
+        Rider r;
+        r.vehicle=VehicleId::Trail;
+        r.has_terrain_contact=true;
+        r.heading=3.13;
+        pose.before_step(r);
+        r.heading=-3.13;
+        r.position={.25,.02,0};
+        r.travel=.25;
+        r.lean=.04;
+        r.terrain_contact.pitch=.06;
+        const auto& half=pose.sample(r,.5);
+        near(half.heading,std::acos(-1.),"heading across pi");
+        near(half.position.y,.01,"terrain elevation");
+        near(half.lean,.02,"display lean");
+        near(half.terrain_contact.pitch,.03,"display pitch");
+        near(r.position.x,.25,"simulation is unchanged");
+        r.position.x=6;
+        check(&pose.sample(r,.3)==&r,"do not interpolate relocations");
+        pose.reset();
+        check(&pose.sample(r,.3)==&r,"camera reset");
+        // At 30 m/s even a single repeated physics pose is visible at 144 Hz.
+        for (int hz : {60,90,144,165,240}) {
+            int tick=0;
+            r.position.x=r.travel=0;
+            for (int i=1;i<=hz;++i) {
+                const double clock=120.*i/hz;
+                while (tick+1<=clock) {
+                    pose.before_step(r);
+                    r.position.x=r.travel=.25*++tick;
+                }
+                if (!tick) continue;
+                const auto& view=pose.sample(r,clock-tick);
+                near(view.position.x,(clock-1)*.25,"uniform visual speed");
+                near(view.travel,view.position.x,"wheel synchronization");
+            }
+        }
+    }
     check_menu();
     const auto fixture=parse_json_file("tools/playback/reference.json");
     const auto dir=fs::temp_directory_path()/("forzero-playback-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
     check(fs::create_directory(dir),"test directory");
     MapWorldQuery world("assets/maps/bloomsbury/world.fzwq");
+    check_personal_best(world,dir/"pb");
+    trail_recording(world,dir/"trail");
     Playback p;
     p.bind(dir.string(),world);
     check_archive(world,p,dir);
@@ -363,10 +537,28 @@ int main() try {
     p.bind(dir.string(),world);
     check(p.open("timed"),"multiplayer archive");
     p.seek(.5);
+    check(p.sky() && p.sky()->heavy && p.sky()->rain==.8f && p.sky()->wind.z==2 &&
+          p.sky()->wind.x>0 && p.sky()->wind.x<1 && (p.sky()->minute<1 || p.sky()->minute>=1439),
+          "weather track lost or took the long way across midnight");
     check(p.opponents().size()==3 && p.opponents()[1].skin && p.opponents()[1].skin->id=="sunset","reloaded opponents");
     near(p.opponents()[0].motion.foot,.5,"reloaded foot");
     p.stop();
     const auto file=dir/"playback"/"bloomsbury_timed.jsonl";
+    check(p.share_path("timed")==file && p.share_path("../other").empty(),"shareable local rides");
+    auto shared=dir/"friend.jsonl";
+    fs::copy_file(file,shared);
+    Playback guest;
+    guest.bind((dir/"guest").string(),world);
+    guest.import_file(shared,world);
+    check(!guest.open("timed") && guest.open("friend:0"),"friend replay replaced local timing");
+    guest.seek(.5);
+    check(guest.opponents().size()==3 && guest.sky() && guest.sky()->heavy &&
+          guest.opponents()[1].skin && guest.opponents()[1].skin->id=="sunset","shared replay lost weather or rider");
+    guest.stop();
+    fs::resize_file(shared,32);
+    guest.import_file(shared,world);
+    check(guest.open("friend:0") && !fs::exists(dir/"guest"/"records"),"bad replay replaced working import");
+    guest.stop();
     std::ifstream in(file,std::ios::binary);
     std::string data((std::istreambuf_iterator<char>(in)),{});
     in.close();

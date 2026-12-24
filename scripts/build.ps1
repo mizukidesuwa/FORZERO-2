@@ -2,16 +2,18 @@ param(
     [ValidateSet('Release', 'Debug')]
     [string]$Config = 'Release',
     [switch]$LocalGcc,
-    [switch]$Clean
+    [ValidateRange(1, 128)] [int]$Jobs = 8,
+    [switch]$Clean,
+    [switch]$RequireGame
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $buildDir = Join-Path $root 'build'
 
-if ($Clean -and (Test-Path $buildDir)) {
-    Remove-Item -Recurse -Force $buildDir
-}
+# Use the generator's clean target to preserve test fixtures and local rides.
+$buildArgs = @('--parallel', "$Jobs")
+if ($Clean) { $buildArgs += '--clean-first' }
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
@@ -29,7 +31,7 @@ if ($cmake) {
         foreach ($file in $runtime) {
             Copy-Item -LiteralPath (Join-Path $bin $file) -Destination $buildDir
         }
-        foreach ($file in 'cc1plus.exe','collect2.exe','liblto_plugin.dll') {
+        foreach ($file in 'cc1.exe','cc1plus.exe','collect2.exe','liblto_plugin.dll') {
             Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $cc) $file) -Destination $local
         }
         foreach ($file in 'as.exe','ld.exe','libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll',
@@ -38,12 +40,15 @@ if ($cmake) {
             Copy-Item -LiteralPath (Join-Path $bin $file) -Destination $local
         }
         $prefix = $local.Replace('\','/')
-        $genArgs += "-DCMAKE_CXX_FLAGS=-B$prefix/"
+        $genArgs += "-DCMAKE_CXX_FLAGS=-B$prefix/","-DCMAKE_C_FLAGS=-B$prefix/"
+    }
+    if ($RequireGame) {
+        $genArgs += '-DFORZERO_REQUIRE_GAME=ON'
     }
     Write-Host "[build] Using CMake ($($cmake.Source))$(if ($ninja) { ' + Ninja' }) [$Config]"
     & $cmake.Source -S $root -B $buildDir @genArgs "-DCMAKE_BUILD_TYPE=$Config" '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $cmake.Source --build $buildDir --config $Config
+    & $cmake.Source --build $buildDir --config $Config @buildArgs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $sw.Stop()
     Write-Host ("[build] Done in {0:F2}s" -f $sw.Elapsed.TotalSeconds)

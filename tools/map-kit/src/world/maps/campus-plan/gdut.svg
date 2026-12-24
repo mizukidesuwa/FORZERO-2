@@ -1,0 +1,302 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -80 1040 984" width="1040" height="984" font-family="Microsoft YaHei,sans-serif">
+<rect x="0" y="-80" width="100%" height="100%" fill="#e8efdf"/>
+<text x="22" y="-44" font-size="24" font-weight="700" fill="#163632">广工大学城 · GS2 / GS4 · 2020–26</text>
+<text x="22" y="-13" font-size="15" fill="#375c55">灰线 校外道路　绿线 校道　蓝色 水面　赭色 建筑占地　橙线 首条赛线　　比例估算</text>
+<path d="M720 -17 h94.33962264150944" stroke="#2f4c47" stroke-width="4"/><text x="720" y="-28" font-size="16">200 m</text><text x="900" y="-18" font-size="26">↑ N</text>
+<polygon fill="#85c6d7" points="548,558 561,558 564,576 577,588 603,611 619,629 630,619 628,599 639,592 669,620 671,671 640,672 640,701 670,702 670,720 638,720 640,745 660,748 661,799 632,779 633,766 620,763 604,774 564,772 534,792 499,789 484,767 493,752 515,776 540,774 558,761 579,764 586,745 600,759 609,751 597,730 598,718 620,735 623,719 605,690 604,677 628,694 630,659 619,636 593,613 557,597 547,583 548,558"/>
+<polygon fill="#85c6d7" points="24,303 43,337.5 50,384 97,422 112,399 150,392 168,368 164,395 97,440 43,407 26,370 24,303"/>
+<polygon fill="#85c6d7" points="331,141.7 354,87 405,75.4 425,108.6 405,150.3 369,154.6 354,189.2 373,212.2 355,233.8 334,196.4 299,336.1 306,225.2 331,141.7"/>
+<polygon fill="#85c6d7" points="319,467 353,467 353,493 319,493 319,467"/>
+<rect x="591.0" y="537.0" width="40.0" height="38.0" fill="#d6b589" transform="rotate(0.00 611 556)"><title>图书馆</title></rect>
+<rect x="640.5" y="680.5" width="33.0" height="17.0" fill="#d6b589" transform="rotate(0.00 657 689)"><title>综合楼</title></rect>
+<rect x="640.0" y="723.5" width="34.0" height="17.0" fill="#d6b589" transform="rotate(0.00 657 732)"><title>行政楼</title></rect>
+<rect x="478.0" y="440.5" width="54.0" height="29.0" fill="#d6b589" transform="rotate(0.00 505 455)"><title>文化活动中心</title></rect>
+<rect x="298.5" y="413.0" width="43.0" height="40.0" fill="#d6b589" transform="rotate(0.00 320 433)"><title>体育馆</title></rect>
+<rect x="720.5" y="685.0" width="65.0" height="16.0" fill="#d6b589" transform="rotate(0.00 753 693)"><title>工学一号馆</title></rect>
+<rect x="808.5" y="685.0" width="55.0" height="16.0" fill="#d6b589" transform="rotate(0.00 836 693)"><title>实验一号楼</title></rect>
+<rect x="720.5" y="648.0" width="65.0" height="16.0" fill="#d6b589" transform="rotate(0.00 753 656)"><title>工学二号馆</title></rect>
+<rect x="808.5" y="648.0" width="55.0" height="16.0" fill="#d6b589" transform="rotate(0.00 836 656)"><title>实验二号楼</title></rect>
+<rect x="720.5" y="611.0" width="65.0" height="16.0" fill="#d6b589" transform="rotate(0.00 753 619)"><title>工学三号馆</title></rect>
+<rect x="808.5" y="611.0" width="55.0" height="16.0" fill="#d6b589" transform="rotate(0.00 836 619)"><title>实验三号楼</title></rect>
+<rect x="720.5" y="573.0" width="65.0" height="16.0" fill="#d6b589" transform="rotate(0.00 753 581)"><title>工学四号馆</title></rect>
+<rect x="808.5" y="535.0" width="55.0" height="16.0" fill="#d6b589" transform="rotate(0.00 836 543)"><title>实验四号楼</title></rect>
+<rect x="884.0" y="647.0" width="44.0" height="16.0" fill="#d6b589" transform="rotate(0.00 906 655)"><title>建艺一号楼</title></rect>
+<rect x="884.0" y="611.0" width="44.0" height="16.0" fill="#d6b589" transform="rotate(0.00 906 619)"><title>建艺二号楼</title></rect>
+<rect x="884.0" y="573.0" width="44.0" height="16.0" fill="#d6b589" transform="rotate(0.00 906 581)"><title>建艺三号楼</title></rect>
+<rect x="734.5" y="481.5" width="77.0" height="17.0" fill="#d6b589" transform="rotate(0.00 773 490)"><title>教学一号楼</title></rect>
+<rect x="621.0" y="481.5" width="48.0" height="17.0" fill="#d6b589" transform="rotate(0.00 645 490)"><title>教学二号楼</title></rect>
+<rect x="734.5" y="433.5" width="77.0" height="17.0" fill="#d6b589" transform="rotate(0.00 773 442)"><title>教学三号楼</title></rect>
+<rect x="559.0" y="481.5" width="48.0" height="17.0" fill="#d6b589" transform="rotate(0.00 583 490)"><title>教学四号楼</title></rect>
+<rect x="621.0" y="433.5" width="48.0" height="17.0" fill="#d6b589" transform="rotate(0.00 645 442)"><title>教学五号楼</title></rect>
+<rect x="559.0" y="433.5" width="48.0" height="17.0" fill="#d6b589" transform="rotate(0.00 583 442)"><title>教学六号楼</title></rect>
+<rect x="532.0" y="129.2" width="44.0" height="22.0" fill="#d6b589" transform="rotate(0.00 554 140.2)"><title>医院</title></rect>
+<rect x="519.0" y="176.4" width="52.0" height="17.0" fill="#d6b589" transform="rotate(0.00 545 184.9)"><title>综合服务中心</title></rect>
+<rect x="646.5" y="319.6" width="39.0" height="10.0" fill="#d6b589" transform="rotate(0.00 666 324.6)"><title>东区1栋</title></rect>
+<rect x="646.5" y="283.6" width="39.0" height="10.0" fill="#d6b589" transform="rotate(0.00 666 288.6)"><title>东区2栋</title></rect>
+<rect x="640.5" y="246.1" width="25.0" height="10.0" fill="#d6b589" transform="rotate(0.00 653 251.1)"><title>东区3栋</title></rect>
+<rect x="588.0" y="338.3" width="38.0" height="10.0" fill="#d6b589" transform="rotate(0.00 607 343.3)"><title>东区4栋</title></rect>
+<rect x="588.0" y="313.8" width="38.0" height="10.0" fill="#d6b589" transform="rotate(0.00 607 318.8)"><title>东区5栋</title></rect>
+<rect x="588.0" y="283.6" width="38.0" height="10.0" fill="#d6b589" transform="rotate(0.00 607 288.6)"><title>东区6栋</title></rect>
+<rect x="588.0" y="241.8" width="38.0" height="10.0" fill="#d6b589" transform="rotate(0.00 607 246.8)"><title>东区7栋</title></rect>
+<rect x="588.0" y="215.9" width="38.0" height="10.0" fill="#d6b589" transform="rotate(0.00 607 220.9)"><title>东区8栋</title></rect>
+<rect x="511.5" y="338.3" width="49.0" height="10.0" fill="#d6b589" transform="rotate(0.00 536 343.3)"><title>东区9栋</title></rect>
+<rect x="511.5" y="312.4" width="49.0" height="10.0" fill="#d6b589" transform="rotate(0.00 536 317.4)"><title>东区10栋</title></rect>
+<rect x="511.5" y="283.6" width="49.0" height="10.0" fill="#d6b589" transform="rotate(0.00 536 288.6)"><title>东区11栋</title></rect>
+<rect x="443.5" y="246.1" width="47.0" height="10.0" fill="#d6b589" transform="rotate(0.00 467 251.1)"><title>东区12栋</title></rect>
+<rect x="443.5" y="217.3" width="47.0" height="10.0" fill="#d6b589" transform="rotate(0.00 467 222.3)"><title>东区13栋</title></rect>
+<rect x="446.5" y="185.6" width="47.0" height="10.0" fill="#d6b589" transform="rotate(0.00 470 190.6)"><title>东区14栋</title></rect>
+<rect x="239.5" y="251.9" width="37.0" height="10.0" fill="#d6b589" transform="rotate(0.00 258 256.9)"><title>西区1栋</title></rect>
+<rect x="240.5" y="226.0" width="37.0" height="10.0" fill="#d6b589" transform="rotate(0.00 259 231)"><title>西区2栋</title></rect>
+<rect x="245.5" y="195.7" width="37.0" height="10.0" fill="#d6b589" transform="rotate(0.00 264 200.7)"><title>西区3栋</title></rect>
+<rect x="251.5" y="164.0" width="37.0" height="10.0" fill="#d6b589" transform="rotate(0.00 270 169)"><title>西区4栋</title></rect>
+<rect x="181.5" y="313.8" width="41.0" height="10.0" fill="#d6b589" transform="rotate(0.00 202 318.8)"><title>西区5栋</title></rect>
+<rect x="181.5" y="285.0" width="41.0" height="10.0" fill="#d6b589" transform="rotate(0.00 202 290)"><title>西区6栋</title></rect>
+<rect x="180.5" y="247.6" width="41.0" height="10.0" fill="#d6b589" transform="rotate(0.00 201 252.6)"><title>西区7栋</title></rect>
+<rect x="180.5" y="226.0" width="41.0" height="10.0" fill="#d6b589" transform="rotate(0.00 201 231)"><title>西区8栋</title></rect>
+<rect x="180.5" y="188.5" width="41.0" height="10.0" fill="#d6b589" transform="rotate(0.00 201 193.5)"><title>西区9栋</title></rect>
+<rect x="106.5" y="249.0" width="41.0" height="10.0" fill="#d6b589" transform="rotate(0.00 127 254)"><title>西区10栋</title></rect>
+<rect x="106.5" y="224.5" width="41.0" height="10.0" fill="#d6b589" transform="rotate(0.00 127 229.5)"><title>西区11栋</title></rect>
+<rect x="106.5" y="188.5" width="41.0" height="10.0" fill="#d6b589" transform="rotate(0.00 127 193.5)"><title>西区12栋</title></rect>
+<rect x="46.5" y="247.6" width="41.0" height="10.0" fill="#d6b589" transform="rotate(0.00 67 252.6)"><title>西区13栋</title></rect>
+<rect x="47.5" y="223.1" width="41.0" height="10.0" fill="#d6b589" transform="rotate(0.00 68 228.1)"><title>西区14栋</title></rect>
+<rect x="47.5" y="187.1" width="41.0" height="10.0" fill="#d6b589" transform="rotate(0.00 68 192.1)"><title>西区15栋</title></rect>
+<rect x="65.0" y="156.8" width="24.0" height="10.0" fill="#d6b589" transform="rotate(0.00 77 161.8)"><title>西区16栋</title></rect>
+<rect x="107.5" y="293.6" width="41.0" height="10.0" fill="#d6b589" transform="rotate(0.00 128 298.6)"><title>西区17栋</title></rect>
+<rect x="436.5" y="289.4" width="49.0" height="30.0" fill="#d6b589" transform="rotate(0.00 461 304.4)"><title>第一饭堂</title></rect>
+<rect x="241.5" y="293.2" width="33.0" height="31.0" fill="#d6b589" transform="rotate(0.00 258 308.7)"><title>第二饭堂</title></rect>
+<rect x="44.5" y="290.0" width="43.0" height="23.0" fill="#d6b589" transform="rotate(0.00 66 301.5)"><title>第三饭堂</title></rect>
+<rect x="456.5" y="122.5" width="29.0" height="21.0" fill="#d6b589" transform="rotate(0.00 471 133)"><title>东区研究生公寓 A</title></rect>
+<rect x="492.5" y="122.5" width="27.0" height="21.0" fill="#d6b589" transform="rotate(0.00 506 133)"><title>东区研究生公寓 B</title></rect>
+<rect x="584.5" y="163.3" width="23.0" height="23.0" fill="#d6b589" transform="rotate(0.00 596 174.8)"><title>东区综合服务楼</title></rect>
+<rect x="121.5" y="348.6" width="25.0" height="21.0" fill="#d6b589" transform="rotate(0.00 134 359.1)"><title>西区活动楼</title></rect>
+<rect x="184.5" y="170.3" width="35.0" height="9.0" fill="#d6b589" transform="rotate(0.00 202 174.8)"><title>西区研究生公寓</title></rect>
+<rect x="561.5" y="419.0" width="45.0" height="8.0" fill="#d6b589" transform="rotate(0.00 584 423)"><title>教学四号楼北翼</title></rect>
+<rect x="809.0" y="573.5" width="56.0" height="15.0" fill="#d6b589" transform="rotate(0.00 837 581)"><title>科技南楼 · 立德 A</title></rect>
+<rect x="730.0" y="384.0" width="28.0" height="16.0" fill="#d6b589" transform="rotate(0.00 744 392)"><title>求是科技楼 A</title></rect>
+<rect x="693.0" y="382.5" width="26.0" height="15.0" fill="#d6b589" transform="rotate(0.00 706 390)"><title>求是科技楼 B</title></rect>
+<rect x="657.0" y="396.0" width="14.0" height="8.0" fill="#d6b589" transform="rotate(0.00 664 400)"><title>创新科技楼 A</title></rect>
+<rect x="629.0" y="396.0" width="26.0" height="8.0" fill="#d6b589" transform="rotate(0.00 642 400)"><title>创新科技楼 B</title></rect>
+<rect x="650.0" y="758.5" width="84.0" height="15.0" fill="#d6b589" transform="rotate(0.00 692 766)"><title>广东工业大学</title></rect>
+<rect x="878.1" y="520.5" width="13.8" height="5.0" fill="#d6b589" transform="rotate(-90.00 885 523)"><title>教学区东门</title></rect>
+<rect x="168.5" y="434.0" width="19.0" height="4.0" fill="#d6b589" transform="rotate(137.51 178 436)"><title>教学区西北门</title></rect>
+<rect x="115.0" y="459.5" width="74.0" height="75.0" fill="#d6b589" transform="rotate(0.00 152 497)"><title>板球场</title></rect>
+<rect x="389.5" y="415.5" width="43.0" height="77.0" fill="#d6b589" transform="rotate(0.00 411 454)"><title>田径场</title></rect>
+<rect x="490.5" y="599.0" width="41.0" height="78.0" fill="#d6b589" transform="rotate(0.00 511 638)"><title>西田径场</title></rect>
+<rect x="200.0" y="464.0" width="50.0" height="66.0" fill="#d6b589" transform="rotate(-90.00 225 497)"><title>足球场</title></rect>
+<rect x="319.0" y="467.0" width="34.0" height="26.0" fill="#d6b589" transform="rotate(0.00 336 480)"><title>游泳馆</title></rect>
+<rect x="326.0" y="500.5" width="66.0" height="27.0" fill="#d6b589" transform="rotate(0.00 359 514)"><title>网球场</title></rect>
+<rect x="479.0" y="560.0" width="40.0" height="20.0" fill="#d6b589" transform="rotate(0.00 499 570)"><title>篮球场</title></rect>
+<rect x="720.5" y="724.0" width="19.0" height="14.0" fill="#d6b589" transform="rotate(0.00 730 731)"><title>艺术中心</title></rect>
+<rect x="468.0" y="419.0" width="48.0" height="16.0" fill="#d6b589" transform="rotate(0.00 492 427)"><title>第四饭堂</title></rect>
+<rect x="784.5" y="235.7" width="39.0" height="28.0" fill="#d6b589" transform="rotate(45.84 804 249.7)"><title>中环东侧街区 1</title></rect>
+<rect x="747.0" y="123.4" width="36.0" height="25.0" fill="#d6b589" transform="rotate(45.84 765 135.9)"><title>大学城南站街区 1</title></rect>
+<rect x="820.5" y="290.4" width="39.0" height="28.0" fill="#d6b589" transform="rotate(45.84 840 304.4)"><title>中环东侧街区 2</title></rect>
+<rect x="787.0" y="179.6" width="36.0" height="25.0" fill="#d6b589" transform="rotate(45.84 805 192.1)"><title>大学城南站街区 2</title></rect>
+<rect x="856.5" y="345.1" width="39.0" height="28.0" fill="#d6b589" transform="rotate(45.84 876 359.1)"><title>中环东侧街区 3</title></rect>
+<rect x="827.0" y="235.7" width="36.0" height="25.0" fill="#d6b589" transform="rotate(45.84 845 248.2)"><title>大学城南站街区 3</title></rect>
+<rect x="892.5" y="384.0" width="39.0" height="28.0" fill="#d6b589" transform="rotate(45.84 912 398)"><title>中环东侧街区 4</title></rect>
+<rect x="867.0" y="291.9" width="36.0" height="25.0" fill="#d6b589" transform="rotate(45.84 885 304.4)"><title>大学城南站街区 4</title></rect>
+<rect x="928.5" y="422.0" width="39.0" height="28.0" fill="#d6b589" transform="rotate(45.84 948 436)"><title>中环东侧街区 5</title></rect>
+<rect x="907.0" y="348.1" width="36.0" height="25.0" fill="#d6b589" transform="rotate(45.84 925 360.6)"><title>大学城南站街区 5</title></rect>
+<rect x="964.5" y="460.0" width="39.0" height="28.0" fill="#d6b589" transform="rotate(45.84 984 474)"><title>中环东侧街区 6</title></rect>
+<rect x="947.0" y="387.5" width="36.0" height="25.0" fill="#d6b589" transform="rotate(45.84 965 400)"><title>大学城南站街区 6</title></rect>
+<rect x="18.0" y="449.5" width="28.0" height="21.0" fill="#d6b589" transform="rotate(67.61 32 460)"><title>美院沿街 1</title></rect>
+<rect x="34.0" y="484.5" width="28.0" height="21.0" fill="#d6b589" transform="rotate(67.61 48 495)"><title>美院沿街 2</title></rect>
+<rect x="50.0" y="519.5" width="28.0" height="21.0" fill="#d6b589" transform="rotate(67.61 64 530)"><title>美院沿街 3</title></rect>
+<rect x="66.0" y="554.5" width="28.0" height="21.0" fill="#d6b589" transform="rotate(67.61 80 565)"><title>美院沿街 4</title></rect>
+<rect x="202.0" y="591.5" width="26.0" height="17.0" fill="#d6b589" transform="rotate(8.02 215 600)"><title>南亭村 1</title></rect>
+<rect x="236.0" y="597.5" width="26.0" height="17.0" fill="#d6b589" transform="rotate(8.02 249 606)"><title>南亭村 2</title></rect>
+<rect x="270.0" y="603.5" width="26.0" height="17.0" fill="#d6b589" transform="rotate(8.02 283 612)"><title>南亭村 3</title></rect>
+<rect x="304.0" y="609.5" width="26.0" height="17.0" fill="#d6b589" transform="rotate(8.02 317 618)"><title>南亭村 4</title></rect>
+<rect x="338.0" y="615.5" width="26.0" height="17.0" fill="#d6b589" transform="rotate(8.02 351 624)"><title>南亭村 5</title></rect>
+<rect x="372.0" y="621.5" width="26.0" height="17.0" fill="#d6b589" transform="rotate(8.02 385 630)"><title>南亭村 6</title></rect>
+<circle cx="680" cy="800" r="3.5" fill="#fffce7" stroke="#335d52"><title>south</title></circle>
+<circle cx="680" cy="752" r="3.5" fill="#fffce7" stroke="#335d52"><title>plaza</title></circle>
+<circle cx="680" cy="709" r="3.5" fill="#fffce7" stroke="#335d52"><title>admin</title></circle>
+<circle cx="680" cy="674" r="3.5" fill="#fffce7" stroke="#335d52"><title>complex</title></circle>
+<circle cx="680" cy="639" r="3.5" fill="#fffce7" stroke="#335d52"><title>southArts</title></circle>
+<circle cx="680" cy="600" r="3.5" fill="#fffce7" stroke="#335d52"><title>arts</title></circle>
+<circle cx="680" cy="523" r="3.5" fill="#fffce7" stroke="#335d52"><title>library</title></circle>
+<circle cx="680" cy="466" r="3.5" fill="#fffce7" stroke="#335d52"><title>teach</title></circle>
+<circle cx="680" cy="410" r="3.5" fill="#fffce7" stroke="#335d52"><title>north</title></circle>
+<circle cx="680" cy="370" r="3.5" fill="#fffce7" stroke="#335d52"><title>midGate</title></circle>
+<circle cx="717" cy="752" r="3.5" fill="#fffce7" stroke="#335d52"><title>gateSide</title></circle>
+<circle cx="753" cy="751" r="3.5" fill="#fffce7" stroke="#335d52"><title>approach</title></circle>
+<circle cx="788" cy="749" r="3.5" fill="#fffce7" stroke="#335d52"><title>southTurn</title></circle>
+<circle cx="866" cy="709" r="3.5" fill="#fffce7" stroke="#335d52"><title>tech</title></circle>
+<circle cx="753" cy="709" r="3.5" fill="#fffce7" stroke="#335d52"><title>cs</title></circle>
+<circle cx="788" cy="709" r="3.5" fill="#fffce7" stroke="#335d52"><title>csEast</title></circle>
+<circle cx="788" cy="673" r="3.5" fill="#fffce7" stroke="#335d52"><title>lab1</title></circle>
+<circle cx="788" cy="638" r="3.5" fill="#fffce7" stroke="#335d52"><title>lab2</title></circle>
+<circle cx="788" cy="600" r="3.5" fill="#fffce7" stroke="#335d52"><title>lab3</title></circle>
+<circle cx="788" cy="562" r="3.5" fill="#fffce7" stroke="#335d52"><title>lab4</title></circle>
+<circle cx="788" cy="523" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastJunction</title></circle>
+<circle cx="872" cy="673" r="3.5" fill="#fffce7" stroke="#335d52"><title>arch1</title></circle>
+<circle cx="874" cy="638" r="3.5" fill="#fffce7" stroke="#335d52"><title>arch2</title></circle>
+<circle cx="876" cy="600" r="3.5" fill="#fffce7" stroke="#335d52"><title>arch3</title></circle>
+<circle cx="878" cy="562" r="3.5" fill="#fffce7" stroke="#335d52"><title>arch4</title></circle>
+<circle cx="880" cy="523" r="3.5" fill="#fffce7" stroke="#335d52"><title>east</title></circle>
+<circle cx="939" cy="673" r="3.5" fill="#fffce7" stroke="#335d52"><title>studio1</title></circle>
+<circle cx="939" cy="638" r="3.5" fill="#fffce7" stroke="#335d52"><title>studio2</title></circle>
+<circle cx="939" cy="600" r="3.5" fill="#fffce7" stroke="#335d52"><title>studio3</title></circle>
+<circle cx="721" cy="562" r="3.5" fill="#fffce7" stroke="#335d52"><title>artsFront</title></circle>
+<circle cx="935" cy="562" r="3.5" fill="#fffce7" stroke="#335d52"><title>studio4</title></circle>
+<circle cx="265" cy="463" r="3.5" fill="#fffce7" stroke="#335d52"><title>stadium</title></circle>
+<circle cx="265" cy="528" r="3.5" fill="#fffce7" stroke="#335d52"><title>arena</title></circle>
+<circle cx="409" cy="563" r="3.5" fill="#fffce7" stroke="#335d52"><title>bend</title></circle>
+<circle cx="444" cy="565" r="3.5" fill="#fffce7" stroke="#335d52"><title>fork</title></circle>
+<circle cx="477" cy="549" r="3.5" fill="#fffce7" stroke="#335d52"><title>fields</title></circle>
+<circle cx="521" cy="528" r="3.5" fill="#fffce7" stroke="#335d52"><title>shore</title></circle>
+<circle cx="553" cy="523" r="3.5" fill="#fffce7" stroke="#335d52"><title>culture</title></circle>
+<circle cx="611" cy="523" r="3.5" fill="#fffce7" stroke="#335d52"><title>central</title></circle>
+<circle cx="658" cy="523" r="3.5" fill="#fffce7" stroke="#335d52"><title>bookN</title></circle>
+<circle cx="721" cy="523" r="3.5" fill="#fffce7" stroke="#335d52"><title>square</title></circle>
+<circle cx="846" cy="523" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastWalk</title></circle>
+<circle cx="897" cy="523" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastRd</title></circle>
+<circle cx="721" cy="466" r="3.5" fill="#fffce7" stroke="#335d52"><title>quad</title></circle>
+<circle cx="721" cy="410" r="3.5" fill="#fffce7" stroke="#335d52"><title>northQuad</title></circle>
+<circle cx="553" cy="466" r="3.5" fill="#fffce7" stroke="#335d52"><title>westClass</title></circle>
+<circle cx="553" cy="410" r="3.5" fill="#fffce7" stroke="#335d52"><title>tunnelS</title></circle>
+<circle cx="553" cy="400" r="3.5" fill="#fffce7" stroke="#335d52"><title>bridgeS</title></circle>
+<circle cx="611" cy="410" r="3.5" fill="#fffce7" stroke="#335d52"><title>northSix</title></circle>
+<circle cx="788" cy="410" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastTop</title></circle>
+<circle cx="611" cy="466" r="3.5" fill="#fffce7" stroke="#335d52"><title>class</title></circle>
+<circle cx="812" cy="466" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastClass</title></circle>
+<circle cx="164" cy="423" r="3.5" fill="#fffce7" stroke="#335d52"><title>cricket</title></circle>
+<circle cx="201" cy="463" r="3.5" fill="#fffce7" stroke="#335d52"><title>oval</title></circle>
+<circle cx="355" cy="463" r="3.5" fill="#fffce7" stroke="#335d52"><title>gym</title></circle>
+<circle cx="371" cy="463" r="3.5" fill="#fffce7" stroke="#335d52"><title>trackW</title></circle>
+<circle cx="265" cy="403" r="3.5" fill="#fffce7" stroke="#335d52"><title>sportsN</title></circle>
+<circle cx="265" cy="383" r="3.5" fill="#fffce7" stroke="#335d52"><title>sportsGate</title></circle>
+<circle cx="355" cy="404" r="3.5" fill="#fffce7" stroke="#335d52"><title>sportsB</title></circle>
+<circle cx="445" cy="407" r="3.5" fill="#fffce7" stroke="#335d52"><title>sportsE</title></circle>
+<circle cx="445" cy="463" r="3.5" fill="#fffce7" stroke="#335d52"><title>trackE</title></circle>
+<circle cx="445" cy="516" r="3.5" fill="#fffce7" stroke="#335d52"><title>tennis</title></circle>
+<circle cx="472" cy="597" r="3.5" fill="#fffce7" stroke="#335d52"><title>trackS</title></circle>
+<circle cx="475" cy="696" r="3.5" fill="#fffce7" stroke="#335d52"><title>westLake</title></circle>
+<circle cx="457" cy="783" r="3.5" fill="#fffce7" stroke="#335d52"><title>forest</title></circle>
+<circle cx="541" cy="569" r="3.5" fill="#fffce7" stroke="#335d52"><title>riverHead</title></circle>
+<circle cx="568" cy="592" r="3.5" fill="#fffce7" stroke="#335d52"><title>book</title></circle>
+<circle cx="612" cy="599" r="3.5" fill="#fffce7" stroke="#335d52"><title>libraryS</title></circle>
+<circle cx="643" cy="579" r="3.5" fill="#fffce7" stroke="#335d52"><title>libraryE</title></circle>
+<circle cx="658" cy="561" r="3.5" fill="#fffce7" stroke="#335d52"><title>bookCourt</title></circle>
+<circle cx="99" cy="457" r="3.5" fill="#fffce7" stroke="#335d52"><title>art</title></circle>
+<circle cx="217" cy="399" r="3.5" fill="#fffce7" stroke="#335d52"><title>pondRd</title></circle>
+<circle cx="280" cy="382" r="3.5" fill="#fffce7" stroke="#335d52"><title>westJoin</title></circle>
+<circle cx="350" cy="378" r="3.5" fill="#fffce7" stroke="#335d52"><title>park</title></circle>
+<circle cx="412" cy="381" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastJoin</title></circle>
+<circle cx="500" cy="388" r="3.5" fill="#fffce7" stroke="#335d52"><title>rampW</title></circle>
+<circle cx="606" cy="388" r="3.5" fill="#fffce7" stroke="#335d52"><title>rampE</title></circle>
+<circle cx="738" cy="340.4" r="3.5" fill="#fffce7" stroke="#335d52"><title>metro</title></circle>
+<circle cx="1002" cy="630" r="3.5" fill="#fffce7" stroke="#335d52"><title>outerEast</title></circle>
+<circle cx="911" cy="692" r="3.5" fill="#fffce7" stroke="#335d52"><title>outerB</title></circle>
+<circle cx="810" cy="755" r="3.5" fill="#fffce7" stroke="#335d52"><title>outerA</title></circle>
+<circle cx="556" cy="818" r="3.5" fill="#fffce7" stroke="#335d52"><title>outerLake</title></circle>
+<circle cx="422" cy="804" r="3.5" fill="#fffce7" stroke="#335d52"><title>outerW</title></circle>
+<circle cx="553" cy="369" r="3.5" fill="#fffce7" stroke="#335d52"><title>bridgeN</title></circle>
+<circle cx="553" cy="362" r="3.5" fill="#fffce7" stroke="#335d52"><title>dormSouth</title></circle>
+<circle cx="500" cy="362" r="3.5" fill="#fffce7" stroke="#335d52"><title>dormSW</title></circle>
+<circle cx="580" cy="362" r="3.5" fill="#fffce7" stroke="#335d52"><title>dormSE</title></circle>
+<circle cx="633" cy="360.6" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastEnd</title></circle>
+<circle cx="500" cy="268.4" r="3.5" fill="#fffce7" stroke="#335d52"><title>dormW</title></circle>
+<circle cx="500" cy="206.5" r="3.5" fill="#fffce7" stroke="#335d52"><title>dormNW</title></circle>
+<circle cx="580" cy="268.4" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastDining</title></circle>
+<circle cx="580" cy="206.5" r="3.5" fill="#fffce7" stroke="#335d52"><title>east8</title></circle>
+<circle cx="633" cy="268.4" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastTwo</title></circle>
+<circle cx="633" cy="206.5" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastNorth</title></circle>
+<circle cx="650" cy="206.5" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastEntry</title></circle>
+<circle cx="428" cy="268.4" r="3.5" fill="#fffce7" stroke="#335d52"><title>dormGate</title></circle>
+<circle cx="440" cy="151.8" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastFlat</title></circle>
+<circle cx="468" cy="48.1" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastHill</title></circle>
+<circle cx="525" cy="88.4" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastBend</title></circle>
+<circle cx="588" cy="99.9" r="3.5" fill="#fffce7" stroke="#335d52"><title>clinic</title></circle>
+<circle cx="283" cy="274.2" r="3.5" fill="#fffce7" stroke="#335d52"><title>westOut</title></circle>
+<circle cx="317" cy="137.4" r="3.5" fill="#fffce7" stroke="#335d52"><title>westNorth</title></circle>
+<circle cx="233" cy="135.9" r="3.5" fill="#fffce7" stroke="#335d52"><title>wNorth</title></circle>
+<circle cx="164" cy="160.4" r="3.5" fill="#fffce7" stroke="#335d52"><title>wArc</title></circle>
+<circle cx="64" cy="114.3" r="3.5" fill="#fffce7" stroke="#335d52"><title>wCorner</title></circle>
+<circle cx="18" cy="274.2" r="3.5" fill="#fffce7" stroke="#335d52"><title>westIn</title></circle>
+<circle cx="34" cy="382" r="3.5" fill="#fffce7" stroke="#335d52"><title>wSouth</title></circle>
+<circle cx="95" cy="274.2" r="3.5" fill="#fffce7" stroke="#335d52"><title>westClub</title></circle>
+<circle cx="171" cy="274.2" r="3.5" fill="#fffce7" stroke="#335d52"><title>westDining</title></circle>
+<circle cx="232" cy="274.2" r="3.5" fill="#fffce7" stroke="#335d52"><title>westCentre</title></circle>
+<circle cx="232" cy="215.1" r="3.5" fill="#fffce7" stroke="#335d52"><title>w9</title></circle>
+<circle cx="232" cy="339" r="3.5" fill="#fffce7" stroke="#335d52"><title>w4</title></circle>
+<circle cx="44" cy="215.1" r="3.5" fill="#fffce7" stroke="#335d52"><title>westL</title></circle>
+<circle cx="95" cy="215.1" r="3.5" fill="#fffce7" stroke="#335d52"><title>westM</title></circle>
+<circle cx="171" cy="215.1" r="3.5" fill="#fffce7" stroke="#335d52"><title>w10</title></circle>
+<circle cx="171" cy="339" r="3.5" fill="#fffce7" stroke="#335d52"><title>w17</title></circle>
+<circle cx="159" cy="300.1" r="3.5" fill="#fffce7" stroke="#335d52"><title>diningPath</title></circle>
+<circle cx="159" cy="362" r="3.5" fill="#fffce7" stroke="#335d52"><title>westPath</title></circle>
+<circle cx="155" cy="387" r="3.5" fill="#fffce7" stroke="#335d52"><title>westPond</title></circle>
+<circle cx="518" cy="248.2" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastCourt</title></circle>
+<circle cx="566" cy="248.2" r="3.5" fill="#fffce7" stroke="#335d52"><title>eastGreen</title></circle>
+<circle cx="720" cy="768" r="3.5" fill="#fffce7" stroke="#335d52"><title>gateFront</title></circle>
+<circle cx="375" cy="463" r="3.5" fill="#fffce7" stroke="#335d52"><title>gymEast</title></circle>
+<circle cx="376" cy="490" r="3.5" fill="#fffce7" stroke="#335d52"><title>gymCourt</title></circle>
+<circle cx="408" cy="502" r="3.5" fill="#fffce7" stroke="#335d52"><title>courtEast</title></circle>
+<polyline points="680,800 680,752 680,709 680,674 680,639 680,600 680,523 680,466 680,410 680,370" stroke="#4b8670" stroke-width="4.6" fill="none" stroke-linejoin="round"><title>知行大道</title></polyline>
+<polyline points="680,752 717,752 753,751 788,749 866,709" stroke="#4b8670" stroke-width="3.3" fill="none" stroke-linejoin="round"><title>环校南路</title></polyline>
+<polyline points="753,751 753,709" stroke="#4b8670" stroke-width="2.6" fill="none" stroke-linejoin="round"><title>工一南路</title></polyline>
+<polyline points="680,709 753,709 788,709 866,709" stroke="#4b8670" stroke-width="3.0" fill="none" stroke-linejoin="round"><title>工学一号馆前场</title></polyline>
+<polyline points="788,749 788,709 788,673 788,638 788,600 788,562 788,523" stroke="#4b8670" stroke-width="3.3" fill="none" stroke-linejoin="round"><title>工学馆东路</title></polyline>
+<polyline points="866,709 872,673 874,638 876,600 878,562 880,523" stroke="#4b8670" stroke-width="2.6" fill="none" stroke-linejoin="round"><title>实验楼东路</title></polyline>
+<polyline points="680,674 788,673 872,673 939,673" stroke="#4b8670" stroke-width="2.4" fill="none" stroke-linejoin="round"><title>工二南路</title></polyline>
+<polyline points="680,639 788,638 874,638 939,638" stroke="#4b8670" stroke-width="2.4" fill="none" stroke-linejoin="round"><title>工三南路</title></polyline>
+<polyline points="680,600 788,600 876,600 939,600" stroke="#4b8670" stroke-width="2.4" fill="none" stroke-linejoin="round"><title>工四南路</title></polyline>
+<polyline points="721,562 788,562 878,562 935,562" stroke="#4b8670" stroke-width="2.4" fill="none" stroke-linejoin="round"><title>勤奋广场南路</title></polyline>
+<polyline points="939,673 939,638 939,600 935,562" stroke="#4b8670" stroke-width="2.3" fill="none" stroke-linejoin="round"><title>建艺东路</title></polyline>
+<polyline points="265,463 265,528 409,563 444,565 477,549 521,528 553,523 611,523 658,523 680,523 721,523 788,523 846,523 880,523 897,523" stroke="#4b8670" stroke-width="3.6" fill="none" stroke-linejoin="round"><title>挑战路</title></polyline>
+<polyline points="721,562 721,523 721,466 721,410" stroke="#4b8670" stroke-width="3.3" fill="none" stroke-linejoin="round"><title>创新大道</title></polyline>
+<polyline points="553,523 553,466 553,410 553,400" stroke="#4b8670" stroke-width="3.3" fill="none" stroke-linejoin="round"><title>环教路</title></polyline>
+<polyline points="553,410 611,410 680,410 721,410 788,410" stroke="#4b8670" stroke-width="3.0" fill="none" stroke-linejoin="round"><title>教学北路</title></polyline>
+<polyline points="553,466 611,466 680,466 721,466 812,466" stroke="#4b8670" stroke-width="2.6" fill="none" stroke-linejoin="round"><title>教学中路</title></polyline>
+<polyline points="611,523 611,466 611,410" stroke="#4b8670" stroke-width="2.2" fill="none" stroke-linejoin="round"><title>教学西廊</title></polyline>
+<polyline points="164,423 201,463 265,463 355,463 371,463" stroke="#4b8670" stroke-width="3.6" fill="none" stroke-linejoin="round"><title>板球场路</title></polyline>
+<polyline points="265,463 265,403 265,383" stroke="#4b8670" stroke-width="2.6" fill="none" stroke-linejoin="round"><title>体育馆西路</title></polyline>
+<polyline points="355,463 355,404" stroke="#4b8670" stroke-width="2.6" fill="none" stroke-linejoin="round"><title>体育馆前路</title></polyline>
+<polyline points="265,403 355,404 445,407 553,410" stroke="#4b8670" stroke-width="2.6" fill="none" stroke-linejoin="round"><title>体育北路</title></polyline>
+<polyline points="445,407 445,463 445,516 444,565" stroke="#4b8670" stroke-width="2.6" fill="none" stroke-linejoin="round"><title>田径场东路</title></polyline>
+<polyline points="444,565 472,597 475,696 457,783" stroke="#4b8670" stroke-width="2.6" fill="none" stroke-linejoin="round"><title>环湖西路</title></polyline>
+<polyline points="521,528 541,569 568,592 612,599 643,579 658,561 658,523" stroke="#4b8670" stroke-width="2.0" fill="none" stroke-linejoin="round"><title>湖滨路</title></polyline>
+<polyline points="99,457 164,423 217,399 265,383 280,382 350,378 412,381 500,388" stroke="#79858b" stroke-width="5.9" fill="none" stroke-linejoin="round"><title>中环西路</title></polyline>
+<polyline points="500,388 606,388" stroke="#79858b" stroke-width="5.9" fill="none" stroke-linejoin="round"><title>中环西路跨线段</title></polyline>
+<polyline points="606,388 680,370 738,340.4" stroke="#79858b" stroke-width="5.9" fill="none" stroke-linejoin="round"><title>中环西路东段</title></polyline>
+<polyline points="738,340.4 897,523 1002,630" stroke="#79858b" stroke-width="5.3" fill="none" stroke-linejoin="round"><title>大学城环校东路</title></polyline>
+<polyline points="1002,630 911,692 810,755 680,800 556,818 422,804" stroke="#79858b" stroke-width="6.6" fill="none" stroke-linejoin="round"><title>外环西路</title></polyline>
+<polyline points="553,400 553,369 553,362" stroke="#4b8670" stroke-width="3.0" fill="none" stroke-linejoin="round"><title>广工通道</title></polyline>
+<polyline points="500,362 553,362 580,362 633,360.6" stroke="#4b8670" stroke-width="2.6" fill="none" stroke-linejoin="round"><title>东区南路</title></polyline>
+<polyline points="500,362 500,268.4 500,206.5" stroke="#4b8670" stroke-width="2.6" fill="none" stroke-linejoin="round"><title>东区中路</title></polyline>
+<polyline points="580,362 580,268.4 580,206.5" stroke="#4b8670" stroke-width="2.6" fill="none" stroke-linejoin="round"><title>东区校道</title></polyline>
+<polyline points="633,360.6 633,268.4 633,206.5 650,206.5" stroke="#4b8670" stroke-width="2.3" fill="none" stroke-linejoin="round"><title>东区东路</title></polyline>
+<polyline points="428,268.4 500,268.4 580,268.4 633,268.4" stroke="#4b8670" stroke-width="2.6" fill="none" stroke-linejoin="round"><title>生活东区西门</title></polyline>
+<polyline points="500,206.5 580,206.5 633,206.5" stroke="#4b8670" stroke-width="2.3" fill="none" stroke-linejoin="round"><title>东区北路</title></polyline>
+<polyline points="412,381 428,268.4 440,151.8 468,48.1" stroke="#79858b" stroke-width="3.6" fill="none" stroke-linejoin="round"><title>广工二路</title></polyline>
+<polyline points="468,48.1 525,88.4 588,99.9 650,206.5 738,340.4" stroke="#79858b" stroke-width="3.6" fill="none" stroke-linejoin="round"><title>东区东北门外路</title></polyline>
+<polyline points="280,382 283,274.2 317,137.4" stroke="#79858b" stroke-width="3.6" fill="none" stroke-linejoin="round"><title>国医东路</title></polyline>
+<polyline points="317,137.4 233,135.9 164,160.4 64,114.3 18,274.2 34,382 99,457" stroke="#79858b" stroke-width="3.6" fill="none" stroke-linejoin="round"><title>生活西区外路</title></polyline>
+<polyline points="18,274.2 95,274.2 171,274.2 232,274.2 283,274.2" stroke="#4b8670" stroke-width="2.6" fill="none" stroke-linejoin="round"><title>生活西区中路</title></polyline>
+<polyline points="233,135.9 232,215.1 232,274.2 232,339" stroke="#4b8670" stroke-width="2.3" fill="none" stroke-linejoin="round"><title>西区北门路</title></polyline>
+<polyline points="44,215.1 95,215.1 171,215.1 232,215.1" stroke="#4b8670" stroke-width="2.3" fill="none" stroke-linejoin="round"><title>西区宿舍路</title></polyline>
+<polyline points="95,215.1 95,274.2" stroke="#4b8670" stroke-width="2.0" fill="none" stroke-linejoin="round"><title>西区西街</title></polyline>
+<polyline points="171,215.1 171,274.2 171,339 232,339" stroke="#4b8670" stroke-width="2.0" fill="none" stroke-linejoin="round"><title>西区生活路</title></polyline>
+<polyline points="171,274.2 159,300.1 159,362 155,387" stroke="#4b8670" stroke-width="2.0" fill="none" stroke-linejoin="round"><title>西区南路</title></polyline>
+<polyline points="500,268.4 518,248.2 566,248.2 580,268.4" stroke="#4b8670" stroke-width="2.0" fill="none" stroke-linejoin="round"><title>东区东西步道</title></polyline>
+<polyline points="717,752 720,768" stroke="#4b8670" stroke-width="2.4" fill="none" stroke-linejoin="round"><title>正门广场东路</title></polyline>
+<polyline points="355,463 375,463 376,490 408,502 445,516" stroke="#4b8670" stroke-width="2.4" fill="none" stroke-linejoin="round"><title>体育中心支路</title></polyline>
+<polyline points="680,800 680,752 680,709 753,709 788,709 788,673 788,638 788,600 788,562 788,523 846,523 880,523" stroke="#e55f22" stroke-width="4" fill="none" stroke-linejoin="round"><title>工一迎新线</title></polyline>
+<text x="713" y="782" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">G01 南门</text>
+<text x="603" y="568" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">G02 图书馆</text>
+<text x="753" y="694" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">G03 工一</text>
+<text x="906" y="629" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">G04 实验楼群</text>
+<text x="678" y="440" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">G05 教学区</text>
+<text x="596" y="731" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">G06 行政楼</text>
+<text x="290" y="502" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">G07 体育馆</text>
+<text x="535" y="236.72000000000003" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">G08 生活东区</text>
+<text x="146" y="233.84000000000003" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">G09 生活西区</text>
+<text x="550" y="385" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">G10 通道</text>
+<text x="893" y="726" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">G11 外环西路</text>
+<text x="878" y="510" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">东门</text>
+<text x="572" y="641" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">团结湖</text>
+<text x="163" y="438" text-anchor="middle" font-size="13" font-weight="700" fill="#102d27" stroke="#f8faf5" stroke-width="4" paint-order="stroke">西北门</text>
+</svg>

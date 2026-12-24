@@ -1,4 +1,5 @@
 #include "world/roadside.hpp"
+#include "world/map_library.hpp"
 
 namespace forzero {
 namespace {
@@ -17,6 +18,7 @@ std::span<const RoadsideLandmark> roadside_landmarks(std::string_view map_id, st
     for (const auto& map : landmark_maps) {
         if (map.id == map_id && (revision.empty() || revision == map.revision)) return map.sites;
     }
+    if(auto map=installed_map(map_id,revision)) return map->sites;
     return {};
 }
 

@@ -39,6 +39,25 @@ void compare(std::optional<BusPose> pose, const JsonValue& row, int offset=0) {
 void test_bus(MapWorldQuery& world, BusRide& b) {
     const auto& id=world.campus();
     b.reset(world);
+    if (id=="bloomsbury") {
+        check(b.stops().size()==3 && b.model && b.half_length>0,"390 model and stops");
+        const Vec3 opposite[]={{.74,0,-271.61},{429.84,0,-526.74},{582.38,0,-624.36}};
+        for (int i=0;i<3;++i) for (int j=0;j<3;++j) if (i!=j) {
+            auto p=opposite[i];
+            check(b.nearby(b.stops()[i].position)==i && b.nearby(p)==i,"both sides of 390");
+            check(b.command(BusRide::Action,p) && !b.command(BusRide::Select+i,p),"390 selection");
+            check(b.command(BusRide::Select+j,p) && b.onboard() && b.vehicle(),"390 depart");
+            const auto start=b.vehicle()->position;
+            b.tick(3);
+            check(b.vehicle() && std::hypot(start.x-b.vehicle()->position.x,start.z-b.vehicle()->position.z)>1,"390 movement");
+            b.tick(b.seconds_left()+.001);
+            const auto drop=b.take_pose();
+            check(!b.active() && drop && b.nearby(drop->position)==j &&
+                  world.safe_to_ride(drop->position.x,drop->position.z,true,false),"390 safe arrival");
+            ++trips;
+        }
+        return;
+    }
     if (id!="whut" && id!="yuehai") {
         check(!b.active() && !b.choosing() && !b.vehicle() && b.stops().empty(), "old network retained");
         return;
@@ -104,10 +123,10 @@ void test_pin(MapWorldQuery& world,int w,int h) {
     const auto scale=hud_scale(w,h);
     auto view=map.canvas_view(w/scale,h/scale);
     HudState state;
-    state.world=&world;
-    state.city_map=&map;
-    state.can_navigate=true;
-    state.touch_ui=w<900;
+    state.ride.world=&world;
+    state.events.city_map=&map;
+    state.events.can_navigate=true;
+    state.input.touch_ui=w<900;
     build_game_hud(state,w,h);
     // Only captions which survived the renderer's overlap checks are clickable.
     if (!map.captions.empty()) {
@@ -259,15 +278,15 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
     }
     map.open(world,{});
     HudState h;
-    h.world=&world;
-    h.map_label=world.campus();
+    h.ride.world=&world;
+    h.ride.map_label=world.campus();
     map.command(CityMap::Next);
     for (auto size : {std::pair{390,844},std::pair{1600,900},std::pair{844,390}}) {
         test_pin(world,size.first,size.second);
-        h.touch_ui=size.first<900;
+        h.input.touch_ui=size.first<900;
         for (bool big : {false,true}) {
-            h.city_map=big ? &map : nullptr;
-            h.can_navigate = true;
+            h.events.city_map=big ? &map : nullptr;
+            h.events.can_navigate = true;
             std::vector<UiButton> buttons;
             auto mesh=build_game_hud(h,size.first,size.second,&buttons);
             check(!mesh.empty(),"empty map HUD");
@@ -281,7 +300,7 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
             if (big) {
                 auto nav=[](const auto& b) { return b.action==UiAction::CityMapCommand && b.index==CityMap::Navigate; };
                 check(std::any_of(buttons.begin(),buttons.end(),nav),"missing navigation control");
-                h.can_navigate=false;
+                h.events.can_navigate=false;
                 buttons.clear();
                 build_game_hud(h,size.first,size.second,&buttons);
                 check(std::none_of(buttons.begin(),buttons.end(),nav),"event navigation leaked");
@@ -300,8 +319,8 @@ int main() try {
         test_map(world,landmarks,venues,stations,roads);
         test_bus(world,bus);
     }
-    check(landmarks==101 && venues==50 && stations==24 && roads==766,"label coverage");
-    check(trips==54,"trip coverage");
+    check(landmarks==101 && venues==50 && stations==24+3 && roads==766,"label coverage");
+    check(trips==54+6,"trip coverage");
     std::cout<<"8 maps, 3 viewport sizes, "<<landmarks<<" landmarks, "<<venues<<" venues, "<<stations
              <<" stations, "<<roads<<" road names, "<<trips<<" trips, "<<samples<<" pose checks, max error "<<peak<<'\n';
     return 0;

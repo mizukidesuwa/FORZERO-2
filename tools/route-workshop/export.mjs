@@ -3,18 +3,18 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import '../../../FORZERO-6/src/world/bundled-maps.js';
-import { mapDefinition, mapDefinitions } from '../../../FORZERO-6/src/data/maps.js';
-import { routeRules, workshopGates } from '../../../FORZERO-6/src/data/routes.js';
-import { buildCustomNetworkRoute } from '../../../FORZERO-6/src/world/route-builder.js';
-import { campusLayout } from '../../../FORZERO-6/src/world/maps/campuses/layout.js';
-import { campusGeometry } from '../../../FORZERO-6/src/data/campus-survey.js';
-import { deriveCourseVariant } from '../../../FORZERO-6/src/race/course-variants.js';
-import { createWorldQuery } from '../../../FORZERO-6/src/world/query.js';
-import { resolveRouteRef } from '../../../FORZERO-6/src/world/route-resolver.js';
-import { makeNetworkCourse, networkForCampus } from '../../../FORZERO-6/src/world/seed-courses.js';
-import { getCampusProvider } from '../../../FORZERO-6/src/world/registry.js';
-import { validateMapPackage } from '../../../FORZERO-6/src/world/map-package-format.js';
+import '../map-kit/src/world/bundled-maps.js';
+import { mapDefinition, mapDefinitions } from '../map-kit/src/data/maps.js';
+import { routeRules, workshopGates } from '../map-kit/src/data/routes.js';
+import { buildCustomNetworkRoute } from '../map-kit/src/world/route-builder.js';
+import { campusLayout } from '../map-kit/src/world/maps/campuses/layout.js';
+import { campusGeometry } from '../map-kit/src/data/campus-survey.js';
+import { deriveCourseVariant } from '../map-kit/src/race/course-variants.js';
+import { createWorldQuery } from '../map-kit/src/world/query.js';
+import { resolveRouteRef } from '../map-kit/src/world/route-resolver.js';
+import { makeNetworkCourse, networkForCampus } from '../map-kit/src/world/seed-courses.js';
+import { getCampusProvider } from '../map-kit/src/world/registry.js';
+import { validateMapPackage } from '../map-kit/src/world/map-package-format.js';
 
 const root = resolve(import.meta.dirname, '../..');
 const output = join(root, 'build/route-workshop');
@@ -24,7 +24,7 @@ assert.equal(process.argv.length, check ? 3 : 2, 'Usage: node tools/route-worksh
 /** Check the road block written by tools/export-maps.mjs (encodeFzwqV1). */
 async function checkHongKong() {
   const id = 'tai-tam-tuk';
-  const source = join(root, '../FORZERO-6/src/world/maps/packs', id + '.json');
+  const source = join(root, 'tools/map-kit/src/world/maps/packs', id + '.json');
   const pack = validateMapPackage(JSON.parse(await readFile(source, 'utf8')));
   assert.equal(pack.id, id);
   assert.equal(pack.mapRevision, '5');

@@ -1,5 +1,6 @@
 #include "race/career.hpp"
-#include "race/workshop_network.hpp"
+#include "race/route_store.hpp"
+#include "race/tuning_io.hpp"
 #include "sim/part_labels.hpp"
 
 #include <array>
@@ -9,7 +10,6 @@
 #include <iomanip>
 #include <random>
 #include <sstream>
-#include <unordered_map>
 
 namespace forzero {
 namespace {
@@ -21,15 +21,8 @@ constexpr std::array modes{"off", "sparse", "standard", "rush"};
 constexpr std::array traffic_labels{"无车流", "稀疏车流", "普通车流", "高峰车流"};
 constexpr std::array bike_slots{"tyres", "gears", "brakes", "frame", "sprint"};
 constexpr std::array trail_slots{"tyres", "gears", "suspension", "brakes", "traction"};
-struct Layout {
-    std::string_view code, revision, course, layout, suffix;
-    std::uint32_t gates;
-};
-constexpr Layout catalog[]{
-#include "race/career_layouts.inl"
-};
 
-struct Rejected : std::runtime_error { using std::runtime_error::runtime_error; };
+using Rejected = RouteError;
 void require(bool ok, const std::string& message) {
     if (!ok) throw Rejected(message);
 }
@@ -72,164 +65,16 @@ bool same(const J& a, const J& b) {
     return a.str_val == b.str_val && a.num_val == b.num_val && a.bool_val == b.bool_val;
 }
 
-struct Fingerprint {
-    std::uint32_t hash = 2166136261u;
-    void add(double n) {
-        auto rounded = static_cast<std::int64_t>(std::floor(n * 100 + .5));
-        hash = (hash ^ static_cast<std::uint32_t>(rounded)) * 16777619u;
-    }
-    void gate(const RouteGate& g) {
-        add(g.pos.x); add(g.pos.z); add(g.forward.x); add(g.forward.z); add(g.rise);
-    }
-};
-
-std::uint32_t timing_hash(const CustomRoute& route) {
-    Fingerprint fp;
-    fp.add(route.length_m);
-    for (const auto& gate : route.gates) {
-        fp.gate(gate);
-        fp.add(gate.half_width);
-    }
-    return fp.hash;
-}
-
-// route-layout.js hashes full geometry, including every intermediate vertex.
-std::string workshop_layout(const WorkshopRoute& w, const CustomRoute& r) {
-    Fingerprint fp;
-    fp.add(r.length_m);
-    fp.add((w.path.size()-1) * r.laps + 1);
-    for (int lap = 0; lap < r.laps; ++lap) {
-        for (size_t i = lap ? 1 : 0; i < w.path.size(); ++i) {
-            auto p = w.path[r.reversed ? w.path.size()-1-i : i].p;
-            fp.add(p.x); fp.add(p.z);
-        }
-    }
-    const auto& gates = r.reversed ? w.reverse_gates : w.gates;
-    size_t next = 0;
-    for (int lap = 0; lap < r.laps; ++lap) {
-        for (size_t i = lap ? 1 : 0; i < gates.size(); ++i) {
-            const auto& g = r.gates.at(next++);
-            fp.add(gates[i].distance + lap * w.path.back().distance);
-            fp.gate(g);
-            fp.add(-g.half_width); fp.add(g.half_width);
-        }
-    }
-    return hex(fp.hash);
-}
-
-std::vector<std::string> fields(const std::string& value, char separator) {
-    std::istringstream stream(value);
-    std::vector<std::string> result;
-    for (std::string item; std::getline(stream,item,separator); ) result.push_back(item);
-    return result;
-}
-
-J reference(const std::string& code, const std::string& revision) {
-    const auto tokens = fields(code,'.');
-    const bool network = tokens.size() == 7 && tokens[2] == "n";
-    require(code.size() <= 12288 && (network || (tokens.size()==6 && tokens[2]=="f")) && tokens[0]=="R1"
-            && tokens[5].size()==1 && tokens[5][0]>='1' && tokens[5][0]<='3', "请先选择内置赛道或工坊路线");
-    J edges = J::make_array();
-    if (network) for (auto item : fields(tokens[6],',')) {
-        require(item.ends_with("~1"), "不支持这段道路的方向");
-        item.resize(item.size()-2);
-        for (auto i = item.find("%2E"); i != item.npos; i = item.find("%2E")) item.replace(i,3,".");
-        edges.arr_val.push_back(J::make_object({{"id", str(item)}, {"direction",num(1)}}));
-    }
-    return J::make_object({{"schemaVersion",num(1)}, {"campus",str(tokens[1])}, {"source",str(network?"network":"fixed")},
-        {"id", network ? J{} : str(tokens[3])}, {"seed",J{}}, {"networkRevision", network ? str(tokens[3]) : J{}},
-        {"edges",std::move(edges)}, {"variant",J::make_object({{"direction",str(tokens[4])},{"laps",num(tokens[5][0]-'0')}})},
-        {"mapRevision",str(revision)}});
-}
-
-std::string route_key(const J& ref, bool base = false) {
-    const auto& variant = ref.at("variant");
-    const auto laps = variant.at("laps").as_number();
-    require(laps==1 || laps==2 || laps==3,"圈数不正确");
-    const bool fixed = ref.at("source").as_string() == "fixed";
-    const auto direction = base ? "forward" : text(variant,"direction");
-    std::string key = "1|" + text(ref,"campus") + "|" + text(ref,"source") + "|"
-        + text(ref,fixed ? "id" : "networkRevision") + "|" + direction + "|"
-        + (base ? "1" : std::to_string(static_cast<int>(laps))) + "|";
-    bool first = true;
-    for (const auto& edge : ref.at("edges").as_array()) {
-        require(edge.at("direction").as_number() == 1, "请检查道路方向");
-        if (!first) key += ',';
-        first = false;
-        key += text(edge,"id") + ":1";
-    }
-    return key;
-}
-
-struct Course {
-    CustomRoute route;
-    std::string layout, id, suffix;
-};
-WorkshopRoute build_workshop(const J& ref, const std::string& campus, const std::string& revision) {
-    const auto& edges = ref.at("edges").as_array();
-    require(!edges.empty() && edges.size()<=1024,"工坊路线长度不符");
-    auto data = parse_json_file("assets/maps/" + campus + "/workshop.json");
-    require(text(data,"revision") == text(ref,"networkRevision") && text(data,"mapRevision") == revision, "工坊路网版本不同");
-    std::unordered_map<std::string,const J*> roads;
-    for (const auto& e : data.at("edges").as_array()) roads.emplace(text(e,"id"),&e);
-    std::vector<std::string> nodes, ids;
-    for (const auto& edge : edges) {
-        auto id = text(edge,"id");
-        const auto& road = *roads.at(id);
-        if (nodes.empty()) nodes.push_back(text(road,"from"));
-        require(nodes.back()==text(road,"from"), "路线中有未连接的道路");
-        nodes.push_back(text(road,"to"));
-        ids.push_back(id);
-    }
-    auto workshop = WorkshopNetwork(data).build(nodes);
-    require(workshop.status==WorkshopRoute::Status::Ready && ids==workshop.edges, "无法按原来的顺序还原道路");
-    return workshop;
-}
-
-Course resolve(const BudgetContext& ctx, const J& ref) {
-    const auto& campus = ctx.world.campus();
-    const auto& revision = ctx.world.map_revision();
-    require(ref.at("schemaVersion").as_number() == 1 && text(ref,"campus") == campus,
-            "请先前往挑战单指定的地图 " + text(ref,"campus"));
-    require(text(ref,"mapRevision") == revision, "挑战所需的地图版本不同");
-    const auto& variant = ref.at("variant");
-    const auto direction = text(variant,"direction");
-    bool reverse = direction == "reverse";
-    const double laps = variant.at("laps").as_number();
-    require((reverse || direction == "forward") && (laps==1 || laps==2 || laps==3), "方向或圈数不正确");
-    const auto& source = ref.at("source").as_string();
-    const auto& edges = ref.at("edges").as_array();
-    require((source=="fixed" && edges.empty()) || (source=="network" && !edges.empty() && edges.size()<=1024),
-            "无法重建这条路线");
-    for (const auto& c : ctx.courses) {
-        if (c.laps != laps || c.reverse != reverse) continue;
-        auto local = reference(c.route.route_code,revision);
-        if (route_key(local) != route_key(ref)) continue;
-        for (const auto& entry : catalog) {
-            if (entry.code != c.route.route_code || entry.revision != revision) continue;
-            require(entry.gates == timing_hash(c.route), "计时门与原赛道不符");
-            return {c.route,std::string(entry.layout),std::string(entry.course),std::string(entry.suffix)};
-        }
-    }
-    require(source == "network", "当前地图找不到指定赛道");
-    auto workshop = build_workshop(ref,campus,revision);
-    std::uint32_t hash = 2166136261u;
-    for (unsigned char ch : route_key(ref,true)) hash = (hash ^ ch) * 16777619u;
-    auto course = "network-" + hex(hash);
-    auto route = workshop.make_trial(ctx.world, course,"工坊挑战",reverse,static_cast<int>(laps));
-    return {route,workshop_layout(workshop,route),course,direction+":"+std::to_string(route.laps)+":day:none"};
-}
-
-std::string environment(const Course& course, bool rain, int traffic) {
+std::string environment(const ResolvedRoute& course, bool rain, int traffic) {
     const auto& r = course.route;
-    const auto seed = "traffic:1:"+r.campus+":"+course.id+":"+course.suffix;
+    const auto seed = "traffic:1:"+r.campus+":"+course.course_id+":"+course.traffic_suffix;
     return (traffic ? "env3|" : "env2|") + to_json_string(J::make_array({
-        str(r.campus),str(course.id),str(r.reversed?"reverse":"forward"),num(r.laps),str(rain?"rain":"day"),
+        str(r.campus),str(course.course_id),str(r.reversed?"reverse":"forward"),num(r.laps),str(rain?"rain":"day"),
         str(modes.at(traffic)),traffic ? str(seed) : J{},J::make_bool(true),J{}}));
 }
 
 struct Verified {
-    Course course;
+    ResolvedRoute course;
     VehicleId vehicle;
     bool rain;
     int traffic;
@@ -245,10 +90,10 @@ Verified verify(J& c, const BudgetContext& ctx, bool create=false) {
     auto limit = c.at("budgetLimit").as_number();
     require(limit>0 && limit<=9007199254740991. && std::floor(limit)==limit,"预算必须为正整数元");
     auto ref = c.at("routeRef");
-    if (ref.is_string()) ref = reference(ref.as_string(),revision);
+    if (ref.is_string()) ref = RouteStore::parse_route_ref(ref.as_string(),revision);
     if (!ref.has("mapRevision")) ref.set("mapRevision",str(revision));
     require(text(ref,"mapRevision")==revision, "挑战与路线的地图版本不符");
-    auto course = resolve(ctx,ref);
+    auto course = RouteStore::resolve_route_ref(ref,ctx.world,ctx.courses);
     if (ref.has("layout")) require(text(ref,"layout")==course.layout, "路线与计时门不符");
     if (!create) require(text(c,"layout")==course.layout,"赛道布局与挑战单不符");
     ref.set("layout",str(course.layout));
@@ -261,9 +106,14 @@ Verified verify(J& c, const BudgetContext& ctx, bool create=false) {
     throw Rejected("无法还原挑战单上的天气、车流或碰撞设置");
 }
 
-int cost(VehicleId vehicle, const BikeParts& parts, double limit) {
+int cost(VehicleId vehicle, const BikeParts& parts, double limit,const DrivingTuning& tuning) {
     require(sanitize_parts(vehicle,parts)==parts, "有配件不属于这辆车");
-    const auto budget = summarize_budget(vehicle,parts,BudgetClass::Open);
+    if(tuning.assembly) {
+        const auto kit=resolve_assembly(*tuning.assembly);
+        require(kit.rideable && kit.parts==parts && tuning.assembly->vehicle==vehicle && valid_assembly(*tuning.assembly),
+                "请检查装车清单");
+    }
+    const auto budget = build_cost(vehicle,parts,BudgetClass::Open,tuning);
     require(!budget.illegal, "请在车库换下违规配件");
     require(budget.total_price<=limit, "已超预算，请在车库调整配装");
     return budget.total_price;
@@ -287,7 +137,7 @@ J conditions(const J& c) {
     for (auto key : {"challengeId","layout","mapRevision","environmentKey","vehicle","budgetLimit","rulesRevision"})
         snapshot.set(key,c.at(key));
     snapshot.set("mapId",c.at("routeRef").at("campus"));
-    snapshot.set("routeKey",str(route_key(c.at("routeRef"))));
+    snapshot.set("routeKey",str(RouteStore::route_key(c.at("routeRef"))));
     return snapshot;
 }
 
@@ -314,7 +164,10 @@ int validate_result(const J& entry, const J& row) {
         previous=split.as_number();
     }
     auto vehicle=parse_vehicle_id(text(c,"vehicle"));
-    return cost(vehicle,decode_parts(vehicle,snapshot.at("parts")),c.at("budgetLimit").as_number());
+    const auto tuning=read_tuning(snapshot,vehicle);
+    if(const auto* saved=snapshot.find("tuning"))
+        require(same(*saved,write_tuning(tuning)),"成绩中的调校或组装清单无效");
+    return cost(vehicle,decode_parts(vehicle,snapshot.at("parts")),c.at("budgetLimit").as_number(),tuning);
 }
 
 const J* find_entry(const J& archive, const std::string& id) {
@@ -374,8 +227,8 @@ std::string summary(const J& entry) {
         + " 元  " + (entry.at("rain").as_bool()?"雨天":"晴天") + "  " + traffic_labels.at(static_cast<size_t>(traffic));
 }
 
-std::optional<BikeParts> leaderboard(JourneyPage& page,const J& entry,const BudgetContext& ctx,const std::string& compare) {
-    std::optional<BikeParts> comparison;
+std::optional<BudgetComparison> leaderboard(JourneyPage& page,const J& entry,const BudgetContext& ctx,const std::string& compare) {
+    std::optional<BudgetComparison> comparison;
     struct Rank { const J* row; double time; int total; };
     std::vector<Rank> ranks;
     int rejected=0;
@@ -398,8 +251,15 @@ std::optional<BikeParts> leaderboard(JourneyPage& page,const J& entry,const Budg
             const auto parts=decode_parts(v,snapshot.at("parts"));
             auto& body=page.body;
             const bool mine=ctx.vehicle==v;
-            if (mine) comparison=parts;
+            const auto tuning=read_tuning(snapshot,v);
+            if (mine) comparison=BudgetComparison{parts,tuning};
             body+="\n第 "+std::to_string(place)+" 名  "+minutes(rank.time)+(mine?"    我的配装 → 榜单配装":"    榜单配装");
+            if (tuning.assembly || (mine && ctx.tuning.assembly)) {
+                if (mine) body+="\n"+price(build_cost(v,ctx.parts,BudgetClass::Open,ctx.tuning).total_price)+" → ";
+                else body+="\n";
+                body+=price(rank.total)+"    进入车库查看完整配装";
+                continue;
+            }
             for (int slot=0;slot<5;++slot) {
                 auto label=[&](const std::string& k){return part_labels::part_name(v,slot,k)+" "+price(part_price(v,slot,k));};
                 body+="\n";
@@ -413,7 +273,7 @@ std::optional<BikeParts> leaderboard(JourneyPage& page,const J& entry,const Budg
 }
 } // namespace
 
-std::optional<BikeParts> BudgetChallenges::comparison(const BudgetContext& ctx) const {
+std::optional<BudgetComparison> BudgetChallenges::comparison(const BudgetContext& ctx) const {
     JourneyPage page;
     const auto* entry=find_entry(archive_,selected_id_);
     if (!entry || compare_id_.empty()) return {};
@@ -472,11 +332,11 @@ JourneyPage BudgetChallenges::page(const BudgetContext& ctx) const {
         if (text(ref,"campus")!=ctx.world.campus()) reason="请先前往 "+text(ref,"campus");
         else if (v!=ctx.vehicle) reason="请在车库换成"+vehicle_name(v);
         else {
-            try { cost(v,ctx.parts,c.at("budgetLimit").as_number()); }
+            try { cost(v,ctx.parts,c.at("budgetLimit").as_number(),ctx.tuning); }
             catch (const Rejected& e) { reason=e.what(); }
         }
         p.subtitle=text(*entry,"name")+"    "+summary(*entry);
-        const int total = summarize_budget(ctx.vehicle,ctx.parts,BudgetClass::Open).total_price;
+        const int total = build_cost(ctx.vehicle,ctx.parts,BudgetClass::Open,ctx.tuning).total_price;
         p.body+="当前配装 "+price(total);
         if (v==ctx.vehicle) {
             double left=c.at("budgetLimit").as_number()-total;
@@ -500,29 +360,15 @@ JourneyPage BudgetChallenges::page(const BudgetContext& ctx) const {
 }
 
 bool career_route_available(const std::string& code,const std::string& campus,const std::string& revision) {
-    if (!code.starts_with("R1."+campus+".") || campus.empty() ||
-        campus.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")!=campus.npos) return false;
-    for (const auto& entry : catalog)
-        if (entry.code==code && entry.revision==revision) return true;
-    try {
-        const auto ref=reference(code,revision);
-        if (text(ref,"source")!="network") return false;
-        const auto& variant=ref.at("variant");
-        const auto dir=text(variant,"direction");
-        if (dir!="forward" && dir!="reverse") return false;
-        const auto w=build_workshop(ref,campus,revision);
-        return w.loop || variant.at("laps").as_number()==1;
-    } catch (const std::exception&) { return false; }
+    return RouteStore::route_available(code,campus,revision);
 }
 
 std::optional<CustomRoute> resolve_career_route(const std::string& code,MapWorldQuery& world,
                                                 const std::vector<OfficialCourse>& courses,std::string* layout) {
-    try {
-        BudgetContext ctx{world,courses,nullptr,VehicleId::Bike,{},false,0};
-        auto result=resolve(ctx,reference(code,world.map_revision()));
-        if(layout) *layout=std::move(result.layout);
-        return std::move(result.route);
-    } catch (const std::exception&) { return std::nullopt; }
+    auto result=RouteStore::resolve_route_code(code,world,courses);
+    if (!result) return std::nullopt;
+    if (layout) *layout=std::move(result->layout);
+    return std::move(result->route);
 }
 
 std::optional<BudgetLaunch> BudgetChallenges::select(const std::string& id,const BudgetContext& ctx) {
@@ -558,7 +404,7 @@ std::optional<BudgetLaunch> BudgetChallenges::select(const std::string& id,const
                 require(ctx.selected,"请先选择赛道");
                 const auto& route=*ctx.selected;
                 auto c=envelope("BudgetChallenge");
-                auto ref=reference(route.route_code,route.map_revision);
+                auto ref=RouteStore::parse_route_ref(route.route_code,route.map_revision);
                 ref.set("variant",J::make_object({{"direction",str(route.reversed?"reverse":"forward")},{"laps",num(route.laps)}}));
                 c.set("challengeId",str(new_id()));
                 c.set("routeRef",ref);
@@ -619,13 +465,13 @@ std::optional<BudgetLaunch> BudgetChallenges::select(const std::string& id,const
             auto verified=verify(c,ctx);
             require(ctx.vehicle==verified.vehicle,"请在车库选择"+vehicle_name(verified.vehicle));
             const auto limit=c.at("budgetLimit").as_number();
-            cost(ctx.vehicle,ctx.parts,limit);
+            cost(ctx.vehicle,ctx.parts,limit,ctx.tuning);
             auto budget=limit==400?BudgetClass::Cap400:limit==700?BudgetClass::Cap700:BudgetClass::Open;
-            course_id_=verified.course.id;
-            traffic_suffix_=verified.course.suffix;
+            course_id_=verified.course.course_id;
+            traffic_suffix_=verified.course.traffic_suffix;
             running_id_=selected_id_;
             verified.course.route.name=text(*entry,"name");
-            launch_=BudgetLaunch{std::move(verified.course.route),ctx.vehicle,ctx.parts,verified.rain,verified.traffic,budget};
+            launch_=BudgetLaunch{std::move(verified.course.route),ctx.vehicle,ctx.parts,verified.rain,verified.traffic,budget,ctx.tuning};
             activate_retry();
             return launch_;
         }
@@ -653,7 +499,7 @@ std::string BudgetChallenges::finish(const RunRecord& run) {
     try {
         const auto& frozen=*launch_;
         require(run.route_id==frozen.route.id && run.campus==frozen.route.campus && run.vehicle==frozen.vehicle
-            && run.parts==frozen.parts && run.weather==(frozen.rain?"rain":"day")
+            && run.parts==frozen.parts && run.tuning==frozen.tuning.value_or(DrivingTuning{}) && run.weather==(frozen.rain?"rain":"day")
             && run.budget_class==budget_class_name(frozen.budget),"发车条件已改变，本次成绩未计入挑战");
         const auto* entry=find_entry(archive_,running_id_);
         require(entry,"未找到本次挑战");
@@ -662,6 +508,7 @@ std::string BudgetChallenges::finish(const RunRecord& run) {
         snapshot.set("participantId",str(participant_));
         snapshot.set("gameVersion",str("FORZERO 2"));
         snapshot.set("parts",encode_parts(frozen.vehicle,frozen.parts));
+        if(frozen.tuning && !frozen.tuning->is_neutral()) snapshot.set("tuning",write_tuning(*frozen.tuning));
         auto result=envelope("ChallengeResult");
         result.set("snapshot",std::move(snapshot));
         result.set("timeMs",num(run.time_ms));

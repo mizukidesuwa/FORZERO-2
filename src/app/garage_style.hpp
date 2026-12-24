@@ -1,6 +1,8 @@
 #pragma once
+#include "world/map_library.hpp"
 #include "app/bike_mesh.hpp"
 #include "render/mesh_pack.hpp"
+#include "render/garage_parts.hpp"
 #include "race/time_trial.hpp"
 #include "race/tuning_io.hpp"
 #include "sim/bike_style.hpp"
@@ -46,6 +48,16 @@ struct PaintAwards {
                     const auto saved=load_record_json(path.string());
                     if (!saved) continue; // Retry unreadable or incomplete files next time.
                     medal.file=current;
+                    if(auto map=installed_map(saved->campus,saved->map_revision)) {
+                        for(auto& c:map->courses) if(c.route.id==saved->route_id && c.awards_medals() &&
+                           eligible(*saved) && saved->can_replay(c.route,saved->vehicle)) {
+                            const auto& t=c.targets(saved->vehicle);
+                            auto id=map->desc.id+":"+c.base_id;
+                            if(t.eligible && saved->time_ms<=t.gold_ms) golds.insert(id);
+                            if(t.eligible && saved->time_ms<=t.author_ms) authors.insert(id);
+                        }
+                        continue;
+                    }
                     if (eligible(*saved)) tally(*saved,table_for(saved->campus),medal);
                 }
                 if (medal.gold) golds.insert(medal.route);
@@ -98,7 +110,8 @@ private:
 };
 
 struct StylePack {
-    MeshPack source, model;
+    MeshPack model;
+    GarageParts source;
     JsonValue index;
     Vec3 grip{};
     std::string finish, key;
@@ -126,11 +139,8 @@ struct StylePack {
         if (!kit && !assembly && key==signature) return false;
         if (finish!=id) {
             auto path="assets/garage/"+id;
-            auto pack=load_mesh_pack(path+".fzms");
             auto data=parse_json_file(path+".json");
-            if (data.at("crc").as_number()!=pack.crc32 || pack.map_id!="garage" || pack.map_revision!=id)
-                throw std::runtime_error("Mismatched bike package");
-            source=std::move(pack);
+            source.select(id,data.at("crc").as_number());
             index=std::move(data);
             finish=id;
         }
@@ -139,7 +149,7 @@ struct StylePack {
         auto& p=index.at("grip").at(category).as_array();
         grip={p.at(0).as_number(),p.at(1).as_number(),p.at(2).as_number()};
         auto add=[&](const char* name,const JsonValue& v)->SubmeshData& {
-            auto& mesh=model.submeshes.emplace_back(source.submeshes.at(v.as_int()));
+            auto& mesh=model.submeshes.emplace_back(source.part(v.as_int()));
             mesh.name=name;
             return mesh;
         };

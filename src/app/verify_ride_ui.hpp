@@ -1,7 +1,9 @@
 #pragma once
 
 #include "app/ride_navigation.hpp"
+#include "app/section_editor.hpp"
 #include "platform/input_actions.hpp"
+#include "platform/ride_viewport.hpp"
 #include "render/camera.hpp"
 #include <filesystem>
 #include <stdexcept>
@@ -13,6 +15,8 @@ class RideUiCheck {
     int frame_ = 0;
     int touch_step_ = 0;
     int audio_step_ = 0;
+    int guide_step_ = 0;
+    std::string featured_route_;
     int hold_until_tick_ = 0;
     double touch_speed_ = 0;
     int paused_tick_ = 0;
@@ -21,6 +25,9 @@ class RideUiCheck {
     bool captured_approach_ = false, crossed_start_ = false;
 protected:
     static void push(SDL_Event e) {
+        // Event fixtures target menu coordinates. Inject the corresponding
+        // physical pointer, including notches on the actual test device.
+        viewport.pointer(e,true);
         if (!SDL_PushEvent(&e))
             throw std::runtime_error(SDL_GetError());
     }
@@ -53,7 +60,7 @@ protected:
     }
     static void click(const RideNavigation& nav, UiAction a, bool touch, int w, int h, int index = -1) {
         for (const auto& b : nav.buttons) {
-            if (b.action != a || (index >= 0 && b.index != index))
+            if (b.action != a || (index != -1 && b.index != index))
                 continue;
             SDL_Event e{};
             if (touch) {
@@ -76,7 +83,7 @@ protected:
             }
             return;
         }
-        throw std::runtime_error("Expected UI button not found");
+        throw std::runtime_error("Expected UI button not found: action "+std::to_string(int(a))+" index "+std::to_string(index));
     }
 
 public:
@@ -112,10 +119,14 @@ public:
         finger(SDL_EVENT_FINGER_UP, 2, 900, 800);
         expect(0, 0, false);
     }
+    inline static RideViewport viewport;
     std::string capture;
     std::string expected_route;
-    bool passed = false;
-    void advance(const RideNavigation& nav, const InputActions& input, bool maps, bool garage, bool routes,
+    bool passed = false, captured_practice_motion_ = false;
+    int map_step_=0,trim_start_=0,trim_end_=0;
+    Vec3 origin_{};
+    void advance(const RideNavigation& nav, const InputActions& input, const PracticeSession& practice, const SectionEditor& trim,
+                 const std::string& displayed_route, bool city, bool maps, bool garage, bool routes,
                  bool paused, int ticks, const TimeTrialSession& trial, const Rider& rider, CameraView camera, int w, int h,
                  const std::string& dir, double elapsed_ms) {
         if (elapsed_ms > 30000)
@@ -129,6 +140,19 @@ public:
             if (!dir.empty())
                 capture = (std::filesystem::path(dir) / (std::string(label) + ".bmp")).string();
         };
+        if(frame_==13 && guide_step_==5) {
+            check(camera==CameraView::First && !nav.root,"remapped camera");
+            key(SDL_SCANCODE_ESCAPE);++guide_step_;return;
+        }
+        if(frame_==13 && guide_step_==6) {
+            click(nav,UiAction::Options,true,w,h);++guide_step_;return;
+        }
+        if(frame_==13 && guide_step_==7) {
+            click(nav,UiAction::Bindings,true,w,h);++guide_step_;return;
+        }
+        if(frame_==13 && guide_step_==8) {
+            click(nav,UiAction::ResetBindings,true,w,h);key(SDL_SCANCODE_ESCAPE);++guide_step_;return;
+        }
         switch (frame_++) {
         case 0:
             save("01-ride");
@@ -155,11 +179,17 @@ public:
             save("02-maps");
             break;
         case 6:
-            check(maps && camera == CameraView::First, "M map / V camera");
-            key(SDL_SCANCODE_ESCAPE);
+            check(camera==CameraView::First,"V camera");
+            switch(map_step_++) {
+            case 0: check(city && !maps,"M opens local map"); click(nav,UiAction::Maps,true,w,h);save("02-travel");break;
+            case 1: check(!city && maps,"travel opens map catalog");key(SDL_SCANCODE_ESCAPE);break;
+            case 2: check(city && !maps,"travel back to map");key(SDL_SCANCODE_M);break;
+            default: check(!city && !maps,"M closes local map");key(SDL_SCANCODE_M);key(SDL_SCANCODE_ESCAPE);break;
+            }
+            if(map_step_<4)--frame_;
             break;
         case 7:
-            check(!maps && !nav.root, "direct map return");
+            check(!city && !maps && !nav.root, "direct map return");
             key(SDL_SCANCODE_V);
             key(SDL_SCANCODE_V);
             key(SDL_SCANCODE_V);
@@ -206,10 +236,40 @@ public:
             break;
         case 13:
             check(nav.settings, "settings opened");
+            if(guide_step_==0) {
+                click(nav,UiAction::Guide,true,w,h);
+                save("05a-controls");
+                ++guide_step_;
+                --frame_;
+                break;
+            }
+            if(guide_step_==1) {
+                check(nav.section==SettingsPage::Guide,"open controls");
+                click(nav,UiAction::Back,true,w,h);
+                ++guide_step_;
+                --frame_;
+                break;
+            }
+            if(guide_step_==2) {
+                check(!nav.nested(),"return from controls");
+                click(nav,UiAction::Bindings,false,w,h);
+                save("05b-bindings");++guide_step_;--frame_;break;
+            }
+            if(guide_step_==3) {
+                check(nav.section==SettingsPage::Bindings,"open bindings");
+                click(nav,UiAction::Bind,false,w,h,5);
+                key(SDL_SCANCODE_F6);++guide_step_;--frame_;break;
+            }
+            if(guide_step_==4) {
+                key(SDL_SCANCODE_ESCAPE);key(SDL_SCANCODE_ESCAPE);key(SDL_SCANCODE_ESCAPE);
+                key(SDL_SCANCODE_F6);++guide_step_;--frame_;break;
+            }
+            check(!nav.nested(),"return from controls");
             key(SDL_SCANCODE_ESCAPE);
             break;
         case 14:
             check(!nav.settings && nav.root, "settings return");
+            featured_route_ = displayed_route;
             key(SDL_SCANCODE_HOME);
             pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
             pad(SDL_GAMEPAD_BUTTON_SOUTH);
@@ -217,6 +277,7 @@ public:
             break;
         case 15:
             check(routes, "gamepad route list");
+            check(!featured_route_.empty() && displayed_route==featured_route_, "race card matches route selection");
             if (!expected_route.empty()) pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
             key(SDL_SCANCODE_RETURN);
             break;
@@ -256,6 +317,11 @@ public:
                 if (trial.active_route().starts_before_gate) key(SDL_SCANCODE_W, true);
                 break;
             default:
+                if(touch_step_==24) {
+                    check(nav.root && practice.phase()==PracticePhase::Off && rider.position.x==origin_.x &&
+                          rider.position.z==origin_.z,"return to free ride origin");
+                    passed=true;break;
+                }
                 if (touch_step_ > 0 && nav.root) {
                     switch (touch_step_++) {
                     case 3:
@@ -358,8 +424,62 @@ public:
                         break;
                     case 13:
                         check(!state.stick && !state.pedal && !state.direction, "stick release");
-                        passed = true;
+                        if(!expected_route.empty()){passed=true;break;}
+                        key(SDL_SCANCODE_W,true);
+                        hold_until_tick_=ticks+390;
                         break;
+                    case 14:
+                        origin_=rider.position;
+                        key(SDL_SCANCODE_F3);
+                        save("13-select");
+                        break;
+                    case 15:
+                        check(trim.open && practice.phase()==PracticePhase::Off,"select before starting");
+                        trim_start_=trim.first; trim_end_=trim.last;
+                        for (const auto& b : nav.buttons) {
+                            if (b.action != UiAction::SectionTrack) continue;
+                            stick(SDL_EVENT_FINGER_DOWN,b.x+b.w*.95f,b.y+b.h*.5f,43);
+                            stick(SDL_EVENT_FINGER_MOTION,b.x+b.w*.84f,b.y+b.h*.5f,43);
+                            stick(SDL_EVENT_FINGER_UP,b.x+b.w*.84f,b.y+b.h*.5f,43);
+                        }
+                        click(nav,UiAction::SectionNudge,true,w,h,1);
+                        click(nav,UiAction::SectionNudge,true,w,h,-2);
+                        break;
+                    case 16:
+                        check(trim.first>trim_start_ && trim.last<trim_end_-12,"choose both ends");
+                        click(nav,UiAction::SectionPlay,false,w,h);
+                        break;
+                    case 17:
+                        check(trim.playing && rider.position.x==origin_.x && rider.position.z==origin_.z,"preview without moving rider");
+                        click(nav,UiAction::SectionStart,true,w,h);
+                        save("14-takeover");break;
+                    case 18:
+                        if(practice.phase()==PracticePhase::LeadInReplay){--touch_step_;break;}
+                        check(practice.phase()==PracticePhase::Active,"take over");
+                        key(SDL_SCANCODE_W,true);save("15-active");break;
+                    case 19:
+                        // The first takeover frame predates the forward tuck.
+                        // Keep a view while the recorded and live riders overlap.
+                        if(!captured_practice_motion_ && practice.phase()==PracticePhase::Active && practice.elapsed_ms()>=1400) {
+                            save("15b-practice-motion");
+                            captured_practice_motion_=true;
+                        }
+                        if(practice.phase()==PracticePhase::Active && practice.elapsed_ms()<7000){--touch_step_;break;}
+                        check(practice.phase()==PracticePhase::SectionFinished,"finish practice");
+                        paused_tick_=ticks;save("16-result");break;
+                    case 20:
+                        check(paused_tick_==ticks,"finish freezes");
+                        click(nav,UiAction::Section,true,w,h);break;
+                    case 21:
+                        check(trim.open && trim.first>trim_start_ && trim.last<trim_end_,"adjust same section");
+                        pad(SDL_GAMEPAD_BUTTON_EAST);break;
+                    case 22:
+                        check(!trim.open && practice.stats().attempt_count==1,"cancel preserves result");
+                        key(SDL_SCANCODE_R);break;
+                    case 23:
+                        check(practice.phase()==PracticePhase::LeadInReplay && practice.stats().attempt_count==1,"same section retry");
+                        click(nav,UiAction::Leave,true,w,h);key(SDL_SCANCODE_ESCAPE);break;
+                    case 24: break;
                     default: check(false, "unexpected touch step");
                     }
                 }

@@ -13,13 +13,17 @@ namespace forzero {
 
 class InputActions {
 public:
-    InputActions();
+    explicit InputActions(SDL_JoystickID preferred=0);
+    bool has_gamepad() const { return gamepad_!=nullptr; }
+    void disconnect();
     ~InputActions();
 
     void handle_event(const SDL_Event& ev, double now_ms, int window_w, int window_h, const SimParams& params);
     void release_all();
     void check_pad_neutral(const SimParams& params);
     void configure_touch(bool joystick, bool swapped);
+    void resize_controls(RideSizes sizes) { release_all(); sizes_=sizes; }
+    RideSizes sizes() const { return sizes_; }
     bool joystick() const { return joystick_; }
     bool swapped() const { return swapped_; }
     TouchState touch() const { return touch_.state(); }
@@ -36,6 +40,7 @@ private:
 
     bool touch_active_ = false;
     TouchDrive touch_;
+    RideSizes sizes_;
     bool joystick_ = false, swapped_ = false;
     bool wait_for_pad_neutral_ = false;
     float touch_origin_x_ = 0.0f;

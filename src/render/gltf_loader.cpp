@@ -11,6 +11,7 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <set>
 
 namespace forzero {
 
@@ -99,12 +100,13 @@ AccessorView resolve_accessor(const JsonValue& gltf, const std::vector<std::uint
     const std::size_t acc_offset = acc.has("byteOffset") ? static_cast<std::size_t>(acc.at("byteOffset").as_int()) : 0;
     v.stride = bv.has("byteStride") ? static_cast<std::size_t>(bv.at("byteStride").as_int()) : elem_bytes;
 
-    const std::size_t start = bv_offset + acc_offset;
-    const std::size_t end = (v.count == 0) ? start : (start + (v.count - 1) * v.stride + elem_bytes);
-    if (end > bin.size()) {
-        throw std::runtime_error("glTF accessor exceeds BIN chunk size");
-    }
-    v.base = bin.data() + start;
+    const std::size_t length=bv.at("byteLength").as_int();
+    if (bv.at("buffer").as_int()!=0 || acc.has("sparse") || !v.count ||
+        bv_offset>bin.size() || length>bin.size()-bv_offset || acc_offset>length ||
+        v.stride<elem_bytes || v.stride>252 || elem_bytes>length-acc_offset ||
+        v.count-1>(length-acc_offset-elem_bytes)/v.stride)
+        throw std::runtime_error("Invalid GLB buffer view or stride");
+    v.base = bin.data()+bv_offset+acc_offset;
     return v;
 }
 
@@ -142,14 +144,17 @@ Mat4 node_local_matrix(const JsonValue& node) {
     Vec3 s{1.0, 1.0, 1.0};
     if (node.has("translation")) {
         const auto& a = node.at("translation").as_array();
+        if(a.size()!=3) throw std::runtime_error("Invalid translation");
         t = {a[0].as_number(), a[1].as_number(), a[2].as_number()};
     }
     if (node.has("rotation")) {
         const auto& a = node.at("rotation").as_array();
+        if(a.size()!=4) throw std::runtime_error("Invalid rotation");
         q = {a[0].as_number(), a[1].as_number(), a[2].as_number(), a[3].as_number()};
     }
     if (node.has("scale")) {
         const auto& a = node.at("scale").as_array();
+        if(a.size()!=3) throw std::runtime_error("Invalid scale");
         s = {a[0].as_number(), a[1].as_number(), a[2].as_number()};
     }
     return mat4_from_trs(t, q, s);
@@ -180,15 +185,23 @@ float linear_to_srgb(float c) {
     return std::pow(std::clamp(c, 0.0f, 1.0f), 1.0f / 2.2f);
 }
 
+struct ImportBudget {
+    std::set<int> nodes;
+    std::size_t geometry=32u*1024*1024;
+    unsigned primitives=0;
+};
+
 void process_node(
     const JsonValue& gltf,
     const std::vector<std::uint8_t>& bin,
     int node_idx,
     const Mat4& parent_world,
     double uniform_scale,
-    std::vector<ExternalSubmesh>& out_submeshes) {
+    std::vector<ExternalSubmesh>& out_submeshes, ImportBudget& budget, int depth=0) {
     const auto& nodes = gltf.at("nodes").as_array();
-    if (node_idx < 0 || static_cast<std::size_t>(node_idx) >= nodes.size()) return;
+    if (node_idx < 0 || static_cast<std::size_t>(node_idx)>=nodes.size() || depth>64 ||
+        !budget.nodes.insert(node_idx).second)
+        throw std::runtime_error("Invalid or repeated GLB node");
     const auto& node = nodes[static_cast<std::size_t>(node_idx)];
     const Mat4 world = mat4_multiply(parent_world, node_local_matrix(node));
 
@@ -216,6 +229,14 @@ void process_node(
                 const AccessorView uv_view = has_uv ? resolve_accessor(gltf, bin, attrs.at("TEXCOORD_0").as_int()) : AccessorView{};
                 const bool has_col = attrs.has("COLOR_0");
                 const AccessorView col_view = has_col ? resolve_accessor(gltf, bin, attrs.at("COLOR_0").as_int()) : AccessorView{};
+
+                if (pos_view.num_components!=3 || pos_view.component_type!=kCompFloat ||
+                    (has_norm && (norm_view.num_components!=3 || norm_view.component_type!=kCompFloat ||
+                                  norm_view.count!=pos_view.count)) ||
+                    (has_uv && (uv_view.num_components!=2 || uv_view.count!=pos_view.count)) ||
+                    (has_col && ((col_view.num_components!=3 && col_view.num_components!=4) ||
+                                 col_view.count!=pos_view.count)))
+                    throw std::runtime_error("Unsupported GLB attribute layout");
 
                 float base_lin[3] = {0.82f, 0.82f, 0.82f};
                 float roughness = 0.70f;
@@ -249,9 +270,12 @@ void process_node(
                 std::vector<std::uint32_t> raw_indices;
                 if (prim.has("indices")) {
                     const AccessorView idx_view = resolve_accessor(gltf, bin, prim.at("indices").as_int());
+                    if (idx_view.num_components!=1 || idx_view.count>budget.geometry/sizeof(std::uint32_t))
+                        throw std::runtime_error("Invalid or oversized index buffer");
                     raw_indices.resize(idx_view.count);
                     for (std::size_t i = 0; i < idx_view.count; ++i) {
                         raw_indices[i] = read_index(idx_view, i);
+                        if (raw_indices[i]>=pos_view.count) throw std::runtime_error("Invalid vertex index");
                     }
                 } else {
                     raw_indices.resize(pos_view.count);
@@ -259,6 +283,12 @@ void process_node(
                         raw_indices[i] = static_cast<std::uint32_t>(i);
                     }
                 }
+
+                const std::size_t bytes=(has_norm?pos_view.count:raw_indices.size())*11*sizeof(float)
+                                        +raw_indices.size()*sizeof(std::uint32_t);
+                if (bytes>budget.geometry || ++budget.primitives>1024 || raw_indices.size()%3)
+                    throw std::runtime_error("Invalid or oversized GLB geometry");
+                budget.geometry-=bytes;
 
                 auto read_pos = [&](std::size_t vi) -> Vec3 {
                     const std::uint8_t* p = pos_view.base + vi * pos_view.stride;
@@ -282,7 +312,8 @@ void process_node(
                 auto read_uv = [&](std::size_t vi) -> std::array<float, 2> {
                     if (!has_uv || vi >= uv_view.count) return {0.0f, 0.0f};
                     const std::uint8_t* u = uv_view.base + vi * uv_view.stride;
-                    return {read_f32(u), read_f32(u + 4)};
+                    const auto type=uv_view.component_type;
+                    return {read_component_norm(u,type),read_component_norm(u+comp_size(type),type)};
                 };
 
                 ExternalSubmesh sm;
@@ -346,6 +377,9 @@ void process_node(
                 }
 
                 if (!sm.indices.empty()) {
+                    if (sm.name.size()>512 ||
+                        !std::all_of(sm.vertices.begin(),sm.vertices.end(),[](float v){return std::isfinite(v);}))
+                        throw std::runtime_error("Invalid GLB vertex data");
                     out_submeshes.push_back(std::move(sm));
                 }
             }
@@ -354,7 +388,7 @@ void process_node(
 
     if (node.has("children")) {
         for (const auto& ch : node.at("children").as_array()) {
-            process_node(gltf, bin, ch.as_int(), world, uniform_scale, out_submeshes);
+            process_node(gltf, bin, ch.as_int(), world, uniform_scale, out_submeshes,budget,depth+1);
         }
     }
 }
@@ -365,7 +399,7 @@ ExternalModel load_glb_model(const std::string& path, double uniform_scale) {
     std::ifstream ifs(path, std::ios::binary | std::ios::ate);
     if (!ifs) throw std::runtime_error("Failed to open GLB file: " + path);
     const std::streamsize file_size = ifs.tellg();
-    if (file_size < 20) throw std::runtime_error("GLB file too small: " + path);
+    if (file_size < 20 || file_size>std::streamsize(max_model_bytes)) throw std::runtime_error("Invalid GLB file size: " + path);
     ifs.seekg(0, std::ios::beg);
 
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(file_size));
@@ -373,10 +407,16 @@ ExternalModel load_glb_model(const std::string& path, double uniform_scale) {
         throw std::runtime_error("Failed to read GLB file: " + path);
     }
 
+    return parse_glb_model(bytes,path,uniform_scale);
+}
+
+ExternalModel parse_glb_model(std::span<const std::uint8_t> bytes,const std::string& path,double uniform_scale) {
+    if (bytes.size()<20 || bytes.size()>max_model_bytes || !std::isfinite(uniform_scale) || uniform_scale<=0)
+        throw std::runtime_error("Invalid GLB length or scale");
     const std::uint32_t magic = read_u32(bytes.data());
     const std::uint32_t version = read_u32(bytes.data() + 4);
     const std::uint32_t length = read_u32(bytes.data() + 8);
-    if (magic != kGlbMagic || version != 2 || length > bytes.size()) {
+    if (magic != kGlbMagic || version != 2 || length != bytes.size()) {
         throw std::runtime_error("Invalid glTF 2.0 GLB header: " + path);
     }
 
@@ -391,6 +431,7 @@ ExternalModel load_glb_model(const std::string& path, double uniform_scale) {
             throw std::runtime_error("Truncated GLB chunk in: " + path);
         }
         if (chunk_type == kChunkJson && json_text.empty()) {
+            if(chunk_len>2u*1024*1024) throw std::runtime_error("Excessive GLB metadata");
             json_text.assign(reinterpret_cast<const char*>(bytes.data() + offset), chunk_len);
         } else if (chunk_type == kChunkBin && bin_chunk.empty()) {
             bin_chunk.assign(bytes.data() + offset, bytes.data() + offset + chunk_len);
@@ -401,6 +442,11 @@ ExternalModel load_glb_model(const std::string& path, double uniform_scale) {
     if (json_text.empty()) throw std::runtime_error("GLB missing JSON chunk: " + path);
     const JsonValue gltf = parse_json(json_text);
 
+    const auto& buffers=gltf.at("buffers").as_array();
+    if(buffers.size()!=1 || buffers.front().has("uri") ||
+        std::size_t(buffers.front().at("byteLength").as_int())>bin_chunk.size())
+        throw std::runtime_error("Expected a single embedded GLB buffer");
+    ImportBudget budget;
     ExternalModel model;
     model.path = path;
 
@@ -409,14 +455,16 @@ ExternalModel load_glb_model(const std::string& path, double uniform_scale) {
         const auto& scene = gltf.at("scenes").as_array().at(static_cast<std::size_t>(scene_idx));
         if (scene.has("nodes")) {
             for (const auto& n : scene.at("nodes").as_array()) {
-                process_node(gltf, bin_chunk, n.as_int(), mat4_identity(), uniform_scale, model.submeshes);
+                process_node(gltf, bin_chunk, n.as_int(), mat4_identity(), uniform_scale, model.submeshes,budget);
             }
         }
     } else if (gltf.has("nodes")) {
         const auto& nodes = gltf.at("nodes").as_array();
-        for (std::size_t i = 0; i < nodes.size(); ++i) {
-            process_node(gltf, bin_chunk, static_cast<int>(i), mat4_identity(), uniform_scale, model.submeshes);
-        }
+        std::set<int> children;
+        for(const auto& n:nodes) if(n.has("children"))
+            for(const auto& child:n.at("children").as_array()) children.insert(child.as_int());
+        for (int i=0;i<int(nodes.size());++i) if (!children.contains(i))
+            process_node(gltf, bin_chunk, i, mat4_identity(), uniform_scale, model.submeshes,budget);
     }
 
     if (model.submeshes.empty()) {

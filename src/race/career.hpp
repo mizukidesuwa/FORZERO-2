@@ -3,6 +3,7 @@
 #include "core/json.hpp"
 #include "race/journey_page.hpp"
 #include "race/official_courses.hpp"
+#include "sim/ride_sky.hpp"
 
 #include <filesystem>
 #include <optional>
@@ -38,6 +39,8 @@ struct BudgetContext {
     BikeParts parts;
     bool rain;
     int traffic;
+    DrivingTuning tuning{};
+    RideSky sky{};
 };
 
 struct BudgetLaunch {
@@ -47,14 +50,17 @@ struct BudgetLaunch {
     bool rain;
     int traffic;
     BudgetClass budget;
+    std::optional<DrivingTuning> tuning{};
 };
+
+struct BudgetComparison { BikeParts parts; DrivingTuning tuning; };
 
 class BudgetChallenges {
 public:
     void load(const std::string& save_root);
     JourneyPage page(const BudgetContext& ctx) const;
     std::optional<BudgetLaunch> select(const std::string& id, const BudgetContext& ctx);
-    std::optional<BikeParts> comparison(const BudgetContext& ctx) const;
+    std::optional<BudgetComparison> comparison(const BudgetContext& ctx) const;
     bool active() const { return !attempt_id_.empty(); }
     std::string finish(const RunRecord& run);
     // Restart the same frozen launch after a finish or during a run.

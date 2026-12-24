@@ -22,6 +22,7 @@ struct GarageModels {
     using Model = std::vector<Triangle>;
     Model bike, trail;
     bool front_tyre=false,rear_tyre=false,frame=false;
+    bool trail_front=true,trail_rear=true,trail_frame=true;
     const Model &get(VehicleId v) const { return v == VehicleId::Bike ? bike : trail; }
 
     // FORZERO-6 src/ui/workshop-vehicle-view.js sideView
@@ -76,8 +77,12 @@ struct GarageModels {
             visit_bike_hardware([&](const char* name){return pack.find(name);},draw,
                                 bike_mount(pack.rear),bike_mount(pack.front));
         } else {
-            add("wheel",bike_mount(pack.rear));
-            add("wheel",bike_mount(pack.front));
+            const bool paired=pack.find("trail_wheel")!=nullptr;
+            trail_rear=paired || pack.find("trail_rear_wheel");
+            trail_front=paired || pack.find("trail_front_wheel");
+            trail_frame=pack.find("trail_frame")!=nullptr;
+            add(paired?"wheel":"rear_wheel",bike_mount(pack.rear));
+            add(paired?"wheel":"front_wheel",bike_mount(pack.front));
         }
         add("frame", {});
         add("swing", {});

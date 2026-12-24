@@ -43,6 +43,8 @@ struct CustomRoute {
     int laps = 1;
     bool reversed = false;
     bool official = false;
+    bool package_deck = false;
+    std::vector<double> package_distances, package_gates;
     int current_lap(int next_gate) const {
         const int stride = laps > 0 ? (int(gates.size())-1)/laps : 0;
         return next_gate > 0 && stride > 0 ? std::min(laps,1+(next_gate-1)/stride) : 1;
@@ -82,7 +84,13 @@ struct GhostPose {
 
 // FORZERO-6 race/workshop-advice.js and data/race.js. Measure actual
 // ridden time including the complete final physics step, independent of FPS.
-struct BuildAdvice { int slot; std::string part; int percent; };
+struct BuildAdvice {
+    int slot;
+    std::string part;
+    int percent;
+    BikeParts parts;
+    DrivingTuning tuning;
+};
 struct RideFeedback {
     double gravel=0, climb=0;
     void step(const Vec3& prev,const Rider& rider,double ms) {
@@ -91,21 +99,12 @@ struct RideFeedback {
         const double rise=rider.previous_rise;
         if (!rider.hazard && rise>0 && d2>.001*.001 && rise*rise>=.04*.04*d2) climb+=ms;
     }
-    std::optional<BuildAdvice> advice(VehicleId vehicle,const BikeParts& parts,double ms) const {
-        if (!(ms>0)) return {};
-        const bool bike=vehicle==VehicleId::Bike;
-        for (int i=0;i<2;++i) {
-            const int slot=climb>gravel?1-i:i;
-            const std::string part=slot?(bike?"short":"climb"):(bike?"traction":"mud");
-            const double share=(slot?climb:gravel)/ms;
-            if (share>=(slot?.18:.20) && parts.slot(slot)!=part)
-                return BuildAdvice{slot,part,int(std::round(std::min(1.,share)*100))};
-        }
-        return {};
-    }
+    std::optional<BuildAdvice> advice(VehicleId vehicle,const BikeParts& parts,double ms,
+                                      const DrivingTuning& tuning={}) const;
 };
 
 struct RunRecord {
+    static constexpr std::size_t max_samples = 8200;
     std::string route_id;
     std::string campus;
     std::string budget_class;
@@ -115,10 +114,13 @@ struct RunRecord {
     double time_ms = 0.0;
     std::vector<double> splits_ms;
     std::vector<GhostSample> samples;
-    // Legacy saves omit this. Keep their times but don't assert a map match in playback.
+    // Legacy saves omit this. Keep their times without replaying the poses.
     std::string map_revision;
     DrivingTuning tuning{};
+    bool can_replay(const CustomRoute& route, VehicleId active) const;
 };
+
+bool valid_split_times(const std::vector<double>& splits, double duration);
 
 enum class TrialPhase {
     FreeRide,
@@ -180,15 +182,17 @@ public:
     const CustomRoute& active_route() const { return route_; }
     const std::vector<RouteGate>& workshop_gates() const { return workshop_gates_; }
     const std::optional<RunRecord>& pb_record() const { return pb_record_; }
+    const RunRecord* best_ghost(const MapWorldQuery& world) const;
     const std::optional<RunRecord>& last_record() const { return last_record_; }
 
     int next_gate() const { return next_gate_; }
     int countdown_ticks() const { return countdown_ticks_; }
     double elapsed_ms() const { return elapsed_ms_; }
     double last_finish_ms() const { return last_finish_ms_; }
-    std::optional<BuildAdvice> advice() const {
-        return phase_==TrialPhase::Finished && last_record_ && !isolated_
-            ? feedback_.advice(last_record_->vehicle,last_record_->parts,last_record_->time_ms) : std::nullopt;
+    std::optional<BuildAdvice> advice(VehicleId vehicle,const BikeParts& parts,const DrivingTuning& tuning) const {
+        // The player can revisit the result after changing the bike or shifting.
+        return phase_==TrialPhase::Finished && last_record_ && !isolated_ && vehicle==last_record_->vehicle
+            ? feedback_.advice(vehicle,parts,last_record_->time_ms,tuning) : std::nullopt;
     }
     bool last_was_new_pb() const { return last_new_pb_; }
     std::optional<double> last_split_delta_ms() const { return last_split_delta_ms_; }
@@ -223,6 +227,9 @@ public:
         const BikeParts& parts,
         int countdown_ticks = 180);
 
+    // Called after movement, before scoring the swept segment.
+    bool return_to_road(Rider&, MapWorldQuery&,const SimParams&);
+    bool recover_hazard(Rider&, MapWorldQuery&, const SimParams&, bool timed=true);
     TrialStepEvent step(const Vec3& prev_pos, const Rider& rider, MapWorldQuery& world, double step_ms, bool chase=false);
     std::optional<GhostPose> current_ghost(MapWorldQuery& world) const;
     std::optional<double> ghost_gap_meters(const Rider& rider, MapWorldQuery& world) const;
@@ -268,6 +275,7 @@ private:
     std::vector<GhostSample> samples_;
 
     std::optional<RunRecord> pb_record_;
+    bool pb_replayable_ = false;
     std::optional<RunRecord> last_record_;
     double last_finish_ms_ = 0.0;
     RideFeedback feedback_;
@@ -276,6 +284,7 @@ private:
     std::optional<double> last_finish_delta_ms_;
 
     void begin_attempt(int countdown_ticks);
+    void set_best(std::optional<RunRecord> record);
     void record_sample(double t_ms, const Rider& rider, MapWorldQuery& world);
 };
 

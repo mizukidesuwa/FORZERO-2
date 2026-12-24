@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <sstream>
 
 namespace forzero {
@@ -20,7 +21,10 @@ double JsonValue::as_number() const {
 }
 
 int JsonValue::as_int() const {
-    return static_cast<int>(as_number());
+    const double n=as_number();
+    if (!(n>=std::numeric_limits<int>::min() && n<=std::numeric_limits<int>::max()) || n!=std::trunc(n))
+        throw std::runtime_error("Expected an integer in range");
+    return static_cast<int>(n);
 }
 
 const std::string& JsonValue::as_string() const {
@@ -373,13 +377,12 @@ void write_json(const JsonValue& v, std::string& out) {
                 out += "null";
             } else {
                 char buf[64];
-#if !defined(__APPLE__) && defined(__cpp_lib_to_chars)
-                auto res = std::to_chars(buf, buf + sizeof(buf), n, std::chars_format::general);
-                out.append(buf, res.ptr);
-#else
-                int len = std::snprintf(buf, sizeof(buf), "%.17g", n);
-                if (len > 0) out.append(buf, static_cast<std::size_t>(len));
-#endif
+                // libc++ can format floating point values before implementing
+                // all from_chars overloads. Its feature macro may still be absent.
+                // Use the same shortest spelling for skins, shares and saved data.
+                const auto res=std::to_chars(buf,buf+sizeof(buf),n,std::chars_format::general);
+                if(res.ec!=std::errc{}) throw std::runtime_error("Cannot write JSON number");
+                out.append(buf,res.ptr);
             }
             break;
         }

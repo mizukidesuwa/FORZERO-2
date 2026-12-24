@@ -4,6 +4,7 @@
 #include "platform/ride_synth.hpp"
 #include <SDL3/SDL.h>
 #include <span>
+#include <filesystem>
 
 #include <array>
 #include <cstdint>
@@ -25,7 +26,11 @@ public:
     AudioEngine(const AudioEngine&) = delete;
     AudioEngine& operator=(const AudioEngine&) = delete;
 
-    bool init(bool enabled, const std::string& wav_dir = "assets/audio");
+    bool init(bool enabled, const std::string& wav_dir = "assets/audio",
+              const std::filesystem::path& player_audio = {});
+    // Accept only decodable, bounded audio. A failed import preserves the old clip.
+    static void install_wav(int slot,const std::filesystem::path& source,
+                            const std::filesystem::path& player_audio);
     void shutdown();
 
     void set_muted(bool muted);
@@ -71,6 +76,7 @@ private:
     float master_volume_ = 1.f;
     bool use_custom_wavs_ = true;
     std::string wav_dir_ = "assets/audio";
+    std::filesystem::path player_audio_;
 
     std::array<SoundClip, kSlotCount> default_clips_;
     std::array<SoundClip, kSlotCount> custom_clips_;
@@ -82,7 +88,7 @@ private:
 
     void ensure_default_clips();
     const SoundClip& clip_for(int slot) const;
-    bool load_wav_file(const std::string& path, SoundClip& out);
+    static bool load_wav_file(const std::filesystem::path& path, SoundClip& out);
     void push_voice(const SoundClip& clip, std::size_t delay = 0, bool riding = false);
     void silence();
 };

@@ -1,0 +1,96 @@
+{
+  "shunde2": {
+    "source": "2.6.6fork-b7 (79390d7)",
+    "terrain": [
+      0,
+      -14.3,
+      0.8560000000000001
+    ],
+    "shapeTriangles": [
+      7912,
+      61720,
+      0,
+      100564,
+      17360,
+      0,
+      58,
+      98959
+    ],
+    "meshCells": 1384
+  },
+  "harbor": {
+    "source": "Harbor map capability fixture, revision 1",
+    "terrain": [
+      50,
+      1,
+      0
+    ],
+    "shapeTriangles": [
+      0,
+      120,
+      0,
+      0,
+      542,
+      0,
+      0,
+      2
+    ],
+    "meshCells": 14
+  },
+  "gdut": {
+    "source": "gdut-1 first native survey",
+    "terrain": [
+      381.6,
+      570.28,
+      0
+    ],
+    "shapeTriangles": [
+      44596,
+      101418,
+      0,
+      161172,
+      3476,
+      9090,
+      627,
+      2
+    ],
+    "meshCells": 1786
+  },
+  "zzu": {
+    "source": "zzu-1 first native survey",
+    "terrain": [
+      -35.1,
+      1026,
+      0
+    ],
+    "shapeTriangles": [
+      55892,
+      110022,
+      0,
+      155235,
+      3926,
+      16373,
+      165,
+      3428
+    ],
+    "meshCells": 2088
+  },
+  "whut": {
+    "source": "whut-1 first native survey",
+    "terrain": [-867.68, 76.16, 0],
+    "shapeTriangles": [61608, 81448, 0, 95887, 7023, 16239, 96, 4772],
+    "meshCells": 1750
+  },
+  "yuehai": {
+    "source": "yuehai-p6 first native survey",
+    "terrain": [-233, 84, 14],
+    "shapeTriangles": [167189,335476,61944,318594,373652,0,3621,63296],
+    "meshCells": 4964
+  },
+  "bloomsbury": {
+    "source": "bloomsbury-p6 first outdoor survey",
+    "terrain": [600,600,-0.35],
+    "shapeTriangles": [381673,75412,0,99784,181328,2442,0,0],
+    "meshCells": 4703
+  }
+}
