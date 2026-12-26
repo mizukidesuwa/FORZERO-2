@@ -106,10 +106,10 @@ export function emitLowTree({ x, z, size, crown }, { scenery, foliage, trunkFoot
 
 /**
  * Emit a lightweight hillside tree silhouette with optional LOD trunk detail.
- * @param {{ x: number, y: number, z: number, height: number, roadside?: boolean, compactBranches?: boolean, withTrunk?: boolean, habitat?: 'grove' | 'ridge' | 'bank' }} spec
+ * @param {{ x: number, y: number, z: number, height: number, roadside?: boolean, compactBranches?: boolean, canopyClearance?: number, withTrunk?: boolean, habitat?: 'grove' | 'ridge' | 'bank' }} spec
  * @param {{ scenery: Pick<PropScenerySink, 'tube'>, foliage: Pick<PropFoliageSink, 'ellipsoid'> & Partial<Pick<import('../../core/shape.js').Shape,'vertex'|'indices'>>, trunkFootprint?: TreeTrunkSink }} sinks
  */
-export function emitMountainTree({ x, y, z, height, roadside = false, compactBranches = false, withTrunk = true, habitat }, { scenery, foliage, trunkFootprint }) {
+export function emitMountainTree({ x, y, z, height, roadside = false, compactBranches = false, canopyClearance = 0, withTrunk = true, habitat }, { scenery, foliage, trunkFootprint }) {
   // Keep each stand related, with individual changes in height and lean.
   const stand = habitat ? Math.sin(x * .069 + z * .047) + .8 * Math.cos(z * .115 - x * .038) : 0;
   if (!roadside || !withTrunk || height < 1.6) {
@@ -122,16 +122,22 @@ export function emitMountainTree({ x, y, z, height, roadside = false, compactBra
       const h = height, lean = .13 * Math.sin(x * .38 + z * .32);
       const pine = habitat === 'ridge' && stand < .72;
       const color = pine ? '#3f735c' : stand > .38 ? '#789844' : stand < -.83 ? '#47785c' : '#5f8c47';
-      const bottom = foliage.vertex([x, y + h * (pine ? .45 : .28), z], [0, -1, 0], tint('#385846', .84));
+      // Raise the lowest whorl on pedestrian verges. Taper the correction
+      // to zero before the crown tip. Root, trunk and collision stay put.
+      const low = pine ? .45 : .28;
+      const lift = Math.min(h * .42, Math.max(0, canopyClearance - h * low));
+      /** @param {number} t */
+      const level = t => y + h*t + lift * Math.max(0, (.94-t)/(.94-low));
+      const bottom = foliage.vertex([x, level(low), z], [0, -1, 0], tint('#385846', .84));
       const top = foliage.vertex([x + h * lean, y + h * (pine ? 1.34 : 1.06 + lean * .22), z], [0, 1, 0], tint(color, 1.24));
       for (let i = 0; i < 5; i++) {
         const angle = x + z + TAU * i / 5, c = Math.cos(angle), s = Math.sin(angle);
         const spread = (pine ? .36 : .54) + .11 * Math.sin(angle * 2 + z);
         const skirt = (pine ? .59 : .52) + .12 * Math.cos(angle * 2 - x);
-        foliage.vertex([x + c * h * spread, y + h * skirt, z + s * h * spread],
+        foliage.vertex([x + c * h * spread, level(skirt), z + s * h * spread],
           [.94*c, -.33, .94*s], tint(color, .73));
         const shoulder = spread * (pine ? .63 : .92);
-        foliage.vertex([x + h * ((c - s*.24) * shoulder + lean), y + h * (skirt + .30), z + h * (s + c*.24) * shoulder],
+        foliage.vertex([x + h * ((c - s*.24) * shoulder + lean), level(skirt + .30), z + h * (s + c*.24) * shoulder],
           [.8*c, .60, .8*s], tint(color, 1 + .08 * s));
         const a = bottom + 2 + 2 * i, b = bottom + 2 + 2 * ((i + 1) % 5);
         foliage.indices.push(bottom, a, b, a, a+1, b, b, a+1, b+1, top, b+1, a+1);
@@ -165,6 +171,7 @@ export function emitMountainTree({ x, y, z, height, roadside = false, compactBra
    * @param {number} hue @param {number} sides */
   function branch(u, h, v, width, rise, hue, sides) {
     const end = point(u, h, v);
+    if (canopyClearance) end[1] = Math.max(end[1], y + canopyClearance + height * rise);
     // The secondary crowns overlap the main crown. A single equator is
     // enough for their small lobes. Keep the trunk and fork anchors intact.
     const small = compactBranches && hue !== 0;

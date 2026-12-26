@@ -25,16 +25,16 @@ export function installCampus(id,survey) {
       if (!bucket) return;
       for (let i=0;i<bucket.length;i++) {
         const {part,lot}=bucket[i];
-        if (y<(part.height??Infinity) && closeToBlock(x,z,part,margin)) return lot;
+        if (y>=(part.low??-Infinity) && y<(part.height??Infinity) && closeToBlock(x,z,part,margin)) return lot;
       }
       return;
     }
-    for (const part of solids) if (y<(part.height??Infinity) && closeToBlock(x,z,part,margin)) return part;
+    for (const part of solids) if (y>=(part.low??-Infinity) && y<(part.height??Infinity) && closeToBlock(x,z,part,margin)) return part;
   }
   function safeToRide(x,z,exploring=false,skipHazard=false,scene=worldState) {
     return x>=bounds.minX && x<=bounds.maxX && z>=bounds.minZ && z<=bounds.maxZ &&
       !layout.tunnels.some(t=>t.deck(x,z)===null&&t.contains(x,z,.5)&&Math.abs(t.offset(x,z))>t.width-.36) &&
-      (skipHazard || !waterHazardAt(x,z)) && !buildingAt(x,z,.38,0,scene) && !treeBlocks(x,z,.28,scene);
+      (skipHazard || !waterHazardAt(x,z)) && !buildingAt(x,z,.38,layout.tunnels.length?layout.elevation(x,z):0,scene) && !treeBlocks(x,z,.28,scene);
   }
   registerCampus(id,{
     visualSolids: true, visualRoads: true,
@@ -67,6 +67,7 @@ export function installCampus(id,survey) {
     },
     buildTraffic:()=>buildCampusTraffic(layout,id),
     buildingAt,safeToRide,waterHazardAt,
+    deckBlocked:(x,z,y,scene)=>layout.tunnels.some(t=>t.deck(x,z)!==null) && !!buildingAt(x,z,.38,y,scene),
     surfaceAt:firm,
     detailAt(x,z,kind) {
       if (kind !== 'paved' || paved(x,z)) return;

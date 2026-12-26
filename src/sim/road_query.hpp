@@ -31,6 +31,9 @@ public:
     virtual bool water_hazard_at(double x, double z, std::optional<double> occupied_deck) = 0;
     virtual bool cliff_hazard_at(double x, double z, double from_y, std::optional<double> occupied_deck) = 0;
     virtual bool safe_to_ride(double x, double z, bool exploring, bool check_walls) = 0;
+    // Only obstacles on the occupied upper surface. Lower traffic and
+    // terrain are handled independently. Providers without deck solids opt out.
+    virtual bool deck_blocked(double, double, double) const { return false; }
     virtual bool rain_puddle_at(double x, double z, bool rain) {
         (void)x; (void)z; (void)rain;
         return false;

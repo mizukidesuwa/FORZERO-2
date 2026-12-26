@@ -22,12 +22,12 @@
         "fce5614c659f7c46c2e27809277e9b611966f5ba8b955ee45e2fae674fd2ea0a"
       ],
       "assets/maps/bloomsbury/scene.fzmesh": [
-        73551484,
-        "93146859dc3d4a94255f6f4c96383eef1bd8436d16ed924ff5378972982dd9bc"
+        75871636,
+        "0cc2c949e9ab97dda5dea4d48e9766296ebdf1fabf6e2b489011ab9617266c61"
       ],
       "assets/maps/bloomsbury/signs.fzsg": [
-        10670264,
-        "71ab7a8f8fbec8d1bd0cae7fe3dae925d657069eda44a0f7d4a464711d38b0a4"
+        13359614,
+        "d0b2acef6993a0948c741d95806c01ac1de5e822347f7b10572b8b609b70bfa6"
       ],
       "assets/maps/bloomsbury/workshop.json": [
         4155231,
@@ -38,7 +38,7 @@
         "0cf46e7a8a676dc6617ab939e9e65c0ce63e743d81bbd5caf36554631614a918"
       ]
     },
-    "sha256": "29988556cb9d090d599b2445f5871ed7d4124826d7db99cc049149639af2ccb4"
+    "sha256": "ae0cf1907d38978799027e56da203ca420e7d2e35922395a9fa4b62a30a3edb4"
   },
   "common": {
     "files": {
@@ -188,23 +188,23 @@
         "051756cc5d3b78eeff1bccc99d6653909104619799731144689eb7f8195e2420"
       ],
       "assets/maps/gdut/scene.fzmesh": [
-        33098928,
-        "3ea04303f603ad7a3d72b2546a519074fe30f62aecc2a669502f9ad9f2086c5e"
+        33286504,
+        "52c977fcefb098a77ea836418b55b3c9c8eb9212f69e6aaec21f9e3dcacee89f"
       ],
       "assets/maps/gdut/signs.fzsg": [
-        6470500,
-        "48ab7f80175037cd3f72fadebd67a4f89ae06fb62b40f22c712c01e0046dd593"
+        7332556,
+        "4529822610f81d6fc58106506f15fe8a73841be9c003f1de1d03689b56933f85"
       ],
       "assets/maps/gdut/workshop.json": [
         115602,
         "25b4f8d21b2c528303099cd85763cdc02422b76ef79bf0c7ee402c24214be123"
       ],
       "assets/maps/gdut/world.fzwq": [
-        234488,
-        "7fe293d75e4c374807b41a27fb3f5fefc4c7b0ee7f52ad042028b2996c0d29fc"
+        235512,
+        "1a76621ffdb8fbd45047006090cdaf24708475a43fea868c6c8e9bb73e22d049"
       ]
     },
-    "sha256": "9a4ace905eb4822ea28d71dcdb1d4f46252238c519e740b6501d5d28db523e97"
+    "sha256": "ec18b32dd42af730ce64c52bfadd31d65cd34c07c686946d0cd04bd524e8eafe"
   },
   "references": {
     "files": {
@@ -465,23 +465,23 @@
         "a78e3c60bc6a61fbe62389abce28c8f1d120621ccecf7a28988c4d15c9f9f30e"
       ],
       "assets/maps/whut/scene.fzmesh": [
-        22141340,
-        "8404ead337228a7fb18384cb084583b4314e06c443acd5d8b2f2ea89165c5571"
+        22792644,
+        "4d57cbec5f05321c8b38657b8eb3f55e70e49bdfb42494eed4ae0a3fbd3634d6"
       ],
       "assets/maps/whut/signs.fzsg": [
-        17031742,
-        "eb3436f592b1aaf60e50768ef5ebc7721f296e24cd3938a4d68c4075a7aef236"
+        18109312,
+        "36dfb5a5bc999394761ba196fe8f5553b12ffd219c9b276f6f64cc6a84f8bac3"
       ],
       "assets/maps/whut/workshop.json": [
         144044,
         "9b3590a668e555332eacccafc8057446131ab3191428366a32406635a6dc4580"
       ],
       "assets/maps/whut/world.fzwq": [
-        410728,
-        "06525baa847523c823f22c44a3387243a4c65ccba4fe2f0ab68551dea19cec1a"
+        412088,
+        "846951e4c48358c0b1501ef5c10337e12bdf0123a87540879814a761d33316c8"
       ]
     },
-    "sha256": "479c096eef1a661c591384a15c238b97ed17ecb895d6aa34ad5fa3abebde397c"
+    "sha256": "4e0f153aefe0e77f54d1375476551529d9d638faa3e8a89c202e7ce796171a23"
   },
   "yuehai": {
     "files": {
@@ -502,8 +502,8 @@
         "f25e1990c16946375fdf46c64764344665b6434aded6565a05d9c28934a6fc0d"
       ],
       "assets/maps/yuehai/scene.fzmesh": [
-        134997252,
-        "7311eb0c76a77b725faaaa5a480693e35aee735f446e3496a43e5d11ef8e1c3c"
+        140185364,
+        "61f27abde734b06ed0b202b0aad7259dba3706f9254a9569d610f48e8b0bf0fc"
       ],
       "assets/maps/yuehai/signs.fzsg": [
         18580910,
@@ -514,11 +514,11 @@
         "8f20481124d52f34bda2549b64d7e06bc43b44fc4ac5e53634441af6e55bd9ed"
       ],
       "assets/maps/yuehai/world.fzwq": [
-        1350568,
-        "90cc447382e00d2da8f8d67ee2fe1c64401e36386901b546c85a06328db307b0"
+        1372648,
+        "5e50c9ff74a495e34729c3e06b4bde11ad99ff7ac82683e37989e7e8f42923fb"
       ]
     },
-    "sha256": "ef52cad136d90a43a26ab693f9f11862f219500aa128155fec3b79ee31854250"
+    "sha256": "8a7ef2dbff9eb3769ec5d391990f78953111ed945edacf3e8db36c485c8f86bd"
   },
   "zzu": {
     "files": {
@@ -543,22 +543,22 @@
         "8d197920701695370af00d9c7ce93f216c4323fd5fa2bb6a26b20885353e4624"
       ],
       "assets/maps/zzu/scene.fzmesh": [
-        32319080,
-        "2e7ba5cac0a5c205942560f6ac0b478f50a6e80e39f58730128f5d2b098ae9ef"
+        32860136,
+        "22dca182ad0051307092fcc00fac4a97edf18aaa70f747bdcc9e4e94b3ab9cf6"
       ],
       "assets/maps/zzu/signs.fzsg": [
-        4959790,
-        "2f3ea6a3d3f22808466da03c557c92bcc8994bf699f31fb4631142e95e4a46fc"
+        5823958,
+        "3fec894c33cc8660b5cdb5e0486f1c9cc69f5d390dc88e1e8b3c2121c5911ae8"
       ],
       "assets/maps/zzu/workshop.json": [
         152493,
         "83760f0d22fe67e45723e765d247c05b8157d916f0d65194d02868e9a466c78a"
       ],
       "assets/maps/zzu/world.fzwq": [
-        539380,
-        "9f51e0f3a7554586c6897d2beb754543fae27de167f43e65903f1c3e1590ad3d"
+        540020,
+        "8882392d4e0a1981a565dbd1c3db909e75ba1b8f0802edffc2baadba0d883eae"
       ]
     },
-    "sha256": "7ad8f2a5473b13bff344e0c28c0f812c1c7d71b60476ce72ccce49ba39a9db9c"
+    "sha256": "6fc7b2fe41fe3cdc7afffcb662333089302c7154923e7b9533144ad304fc3b52"
   }
 }

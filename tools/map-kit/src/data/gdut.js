@@ -1,5 +1,5 @@
 // @ts-check
-import { createSurvey } from './campus-survey.js';
+import { campusGeometry, createSurvey } from './campus-survey.js';
 
 // GS2 plan with GS4 corrections. See campus-plan/SURVEY.md for uncertainty.
 // GS4 has a measurable bar. Restore the compressed dormitory approach
@@ -115,6 +115,20 @@ westDorms.forEach(([u,v],i)=>lot('G09','西区'+(i+1)+'栋','dorm',u,v,
   i<4?37:i===15?24:41,10,6));
 lot('G08','第一饭堂','dining',461,202,49,30,3);
 lot('G09','第二饭堂','dining',258,205,33,31,3);
+// The continuous lakeside walk sits between two tree pits. Record the
+// short paved links as courts so tyres use tiles, without new road edges.
+court(663.5,481.7,25.3,1.6,'lakeWalk');
+const hall=gdut.lots.find(lot=>lot.name==='第二饭堂');
+const street=gdut.roads.find(line=>line.nodes.includes('w4') && line.nodes.includes('westCentre'));
+const walkStart=gdut.nodes.westCentre[0]+street.half+campusGeometry.walk;
+const walkEnd=hall.x-hall.w*.493;
+// The existing avenue tree stands 1.4 m north of the door axis.
+const pitZ=hall.z-1.4;
+for(const [l,r,n,s] of [[walkStart,walkEnd,hall.z-12.6,pitZ-2.3],
+                         [walkStart,walkEnd,pitZ+2.3,hall.z+12.6],
+                         [walkStart+2.84,walkEnd,pitZ-2.3,pitZ+2.3]]) {
+  gdut.courts.push({x:(l+r)/2,z:(n+s)/2,rx:(r-l)/2,rz:(s-n)/2,form:'hallWalk'});
+}
 lot('G09','第三饭堂','dining',66,200,43,23,3);
 lot('G08','东区研究生公寓 A','tower',471,83,29,21,12);
 lot('G08','东区研究生公寓 B','tower',506,83,27,21,12);

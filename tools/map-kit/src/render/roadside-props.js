@@ -284,6 +284,8 @@ function createTrailBollardPrototype() {
 function placeRoadsideProps(campus, treeSites) {
   const rand = randomSource(40417 + campus.length * 131);
   const cellLimits = campus === 'ucl' ? UCL_CELL_LIMITS : DEFAULT_CELL_LIMITS;
+  const prototypes = propPrototypes ??= createPropPrototypes();
+  const grass = prototypes.find(p=>p.kind==='meadowGrass');
 
   /** @type {Map<string, Record<PropKind, number[]>>} */
   const cellBuckets = new Map();
@@ -326,7 +328,16 @@ function placeRoadsideProps(campus, treeSites) {
 
     const y = terrainMeshHeight(x, z, campus) ?? rideElevation(x, z, campus);
     if (!Number.isFinite(y) || y < -0.02 || (campus === 'shunde2' && y <= WATER_Y + 0.14)) return false;
-    if (buildingAt(x, z, 0.95, y, campus) || cityWallAt(x, z, y, campus)) return false;
+    const solid=buildingAt(x, z, 0.95, y, campus);
+    if (solid) {
+      // Open railings can specify the reach of their ground-level feet.
+      // Use the swept grass radius so an unrelated building setback cannot
+      // remove a safe tuft and advance the rest of the seeded sequence.
+      if (kind!=='meadowGrass'||!grass||solid.grassFootingRadius===undefined) return false;
+      const radius=propExtent(grass.shape).radius*scale+solid.grassFootingRadius;
+      if (buildingAt(x,z,radius,y,campus)) return false;
+    }
+    if (cityWallAt(x, z, y, campus)) return false;
 
     const h0 = rideElevation(x - 0.5, z, campus), h1 = rideElevation(x + 0.5, z, campus);
     const h2 = rideElevation(x, z - 0.5, campus), h3 = rideElevation(x, z + 0.5, campus);
@@ -446,7 +457,6 @@ function placeRoadsideProps(campus, treeSites) {
     }
   }
 
-  const prototypes = propPrototypes ??= createPropPrototypes();
   const entries = [];
   for (const [bucketKey, record] of cellBuckets.entries()) {
     for (const proto of prototypes) {

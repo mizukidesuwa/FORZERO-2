@@ -452,6 +452,16 @@ function lodge(side) {
   box([u,2.07,v],[w,4.32,5.92],brick);
   box([u,.17,v],[w+.1,.32,6.05],shade);
   box([u,4.18,v],[w+.39,.27,6.36],shade);
+  // Brick reveals and pale stone dressings on the street and gate faces.
+  for(const s of [-1,1]){
+    const x=u+s*(w/2-.155);
+    box([x,2.15,v+2.99],[.32,3.81,.18],'#825744');
+    for(let j=0;j<9;j++)
+      box([x,.51+j*.399,v+3.047],[j%2?.42:.28,.174,.108],'#bc8b67');
+  }
+  for(const h of [.45,3.72,3.94])
+    box([u,h,v+3.025],[w+.09,.096,.205],h===3.94?stone:base);
+  for(let j=-6;j<=6;j++)box([u+j*.403,4.024,v+3.082],[.153,.126,.18],stone);
   const peak=p(u,5.66,v);
   for(let i=0;i<4;i++) {
     const a=i*halfPi, du=Math.sin(a), dv=Math.cos(a);
@@ -465,7 +475,8 @@ function lodge(side) {
     const A=at(-3.47,4.21,3.47-r), B=at(3.47,4.21,3.47-r);
     masonry.triangle(A,B,peak,lead,faceNormal(A,B,peak));
     trim([0,4.19,3.47-r],[6.99,.14,.14],lead);
-    if(i%2===0) plate(plaque,at((i===0?-1:1)*side*1.87,2.52,.115),1.38,.58,yaw+a);
+    if(i===2 || (i===0 && side<0))
+      plate(plaque,at((i===0?-1:1)*side*1.87,2.52,.115),1.38,.58,yaw+a);
   }
   box([u,5.89,v],[1.36,1.37,1.36],stone);
   box([u,6.64,v],[1.52,.16,1.52],lead);
@@ -476,12 +487,14 @@ function lodge(side) {
     }
   }
   const [x,,z]=p(u-side*(w/2-.32),0,v+3.12);
-  // Hang from the street side of each lodge, clear of both gate leaves.
-  const outer=u+side*(w/2-.58);
-  box([outer,3.88,v+3.81],[.12,.1,1.8],iron);
-  box([outer,3.38,v+3.91],[.105,.89,1.53],'#302635');
-  for(const direction of [-1,1])
-    plate(plaque,p(outer+direction*.069,3.38,v+3.91),1.43,.66,yaw+direction*halfPi);
+  // One street-facing plaque on the north lodge, one two-way blade on the south.
+  if(side>0){
+    const outer=u+w/2-.58;
+    box([outer,3.88,v+3.81],[.12,.1,1.8],iron);
+    box([outer,3.38,v+3.91],[.105,.89,1.53],'#302635');
+    for(const direction of [-1,1])
+      plate(plaque,p(outer+direction*.069,3.38,v+3.91),1.43,.66,yaw+direction*halfPi);
+  }
   treeSites.push({x,z,kind:'quadlamp'});
   emitLondonLantern({x,z},{scenery,lamp:addLampSite});
 }
@@ -563,6 +576,17 @@ function paving() {
   for(const {left,right,back,front} of [{left:-half,right:half,back:centre,front:court.front},entry]) {
     const edges=[left,-5.1,-4.83,-2.75,-2.54,2.54,2.75,4.83,5.1,right];
     for(let i=1;i<edges.length;i++) slab(edges[i-1],edges[i],back,front,i%2?i===5?pale:sand:line);
+  }
+  // Continue the central walk to the kerb without changing the road height.
+  // Interlock joints across the threshold, clear of the two lamp bases.
+  for(let i=-4;i<=4;i++)for(let j=0;j<5;j++){
+    const u=i*.552-.25, v=entry.front+.02+j*.598;
+    slab(u-.276,u+.276,v-.011,v+.587,(i+j)%2?pale:sand);
+  }
+  for(const s of [-1,1]){
+    const u=s*2.63-.25;
+    slab(u-.084,u+.084,entry.front,entry.front+3.01,line);
+    slab(u-.084,u+.084,entry.front+3.04,entry.front+3.12,base);
   }
   /** @param {number} i @param {number} r */
   function at(i,r) {

@@ -1246,7 +1246,7 @@ std::optional<Vec2> MapWorldQuery::obstacle_normal(
 
     // 2. Check standing-position tree_blocks (for non-shunde2 maps where safe_to_ride checks trees_).
     const double margin = map_collider_margin_;
-    const double y = ride_elevation_inside(to.x, to.z);
+    const double y = use_deck && !tunnels_.empty() ? to.y : ride_elevation_inside(to.x, to.z);
     if (id_ != "shunde2" && !trees_.empty()) {
         for (std::size_t idx : tree_grid_.at(street_cell(to.x, to.z))) {
             const auto& t = trees_[idx];
@@ -1565,6 +1565,15 @@ bool MapWorldQuery::building_at(double x, double z, double margin, double y) con
     }
     for (const auto& lot : poly_lots_) {
         if (test_poly_lot(lot)) return true;
+    }
+    return false;
+}
+
+bool MapWorldQuery::deck_blocked(double x, double z, double surface_y) const {
+    // Level crossings have a second surface above the cut. Other decks
+    // retain their own edge tests and can pass over lower-layer structures.
+    for (const auto& tunnel : tunnels_) {
+        if (tunnel.deck(x, z)) return building_at(x, z, map_collider_margin_, surface_y);
     }
     return false;
 }

@@ -920,7 +920,7 @@ async function exportMap(mapId, rig) {
 
     const footprints = prov.getBuildings().map(b => ({
       x: b.x, z: b.z, w: b.w, depth: b.depth,
-      yaw: b.yaw ?? 0, low: -Infinity, height: b.height ?? Infinity,
+      yaw: b.yaw ?? 0, low: b.low ?? -Infinity, height: b.height ?? Infinity,
       c: b.c ?? 1, s: b.s ?? 0, bridgeIndex: -1,
     }));
 

@@ -373,7 +373,28 @@ const CameraFrame& RideCamera::update(
         }
     }
 
-    target.y += query.ride_elevation(target.x, target.z) - query.ride_elevation(p.x, p.z);
+    double here = query.ride_elevation(p.x, p.z);
+    double ahead = query.ride_elevation(target.x, target.z);
+    if (view == CameraView::Third && !use_postcard && !passenger) {
+        // The look point can enter or leave a bridge before the wheels.
+        // Follow the occupied surface even when approaching a rail obliquely.
+        const auto deck = query.flyover_at(p.x, p.z);
+        const auto next = query.flyover_at(target.x, target.z);
+        const bool upper = deck && (rider.has_terrain_contact ? rider.terrain_contact.over_deck
+            : std::abs(p.y - *deck) < std::abs(p.y - here - kRoadY));
+        if (upper) here = *deck - kCityAsphalt;
+        if (upper || next) {
+            const double projected = here + v_dot(v_sub(target, p), f) * std::tan(pitch);
+            if (next) {
+                const double top = *next - kCityAsphalt;
+                if (std::abs(top - projected) < std::abs(ahead - projected)) ahead = top;
+            } else if (upper) {
+                // Looking past the edge of a deck must not aim into the bore.
+                ahead = std::max(ahead, std::min(here, projected));
+            }
+        }
+    }
+    target.y += ahead - here;
     if (view == CameraView::Third && !use_postcard && !passenger && incline > 0.0) {
         // A look-ahead point high on a bank can move the rider completely
         // outside the view. Close the boom and aim near the rider instead.

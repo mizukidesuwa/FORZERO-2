@@ -2,6 +2,8 @@
 
 2026-12-26，构建 15。包含自由探索、保速挑战、好友房结算、档案保护、分时通勤和六项默认关闭的画面选项。详见[更新日志](../CHANGELOG.md)。
 
+> **打包后的开发版验证**　2026-12-26，[地图阶段 5](MAP_STREETS.md)在 Windows 清晰画质和 Android 14 x86_64 模拟器标准画质各跑五图与三个分层场景。1280 × 720，脚本输入，检查 12、300 步的画面和中间运动。Windows 另过 44 项自动检查。未测 iOS 运行、真机、触控与手柄。以下构建 15 记录保持原状。
+
 - [四包清单](../build/delivery/FORZERO-2-v0.1.0-beta.12-SHA256SUMS.txt)和 Windows 解压版在 `build/delivery`。Windows 版本输出与文件属性均为 Beta 12、构建 15。Android ARM64 版本名和版本码已核对，签名证书与 Beta 11 一致。iOS 仅源码和资源。完整源码归档包含新版本清单和更新日志。
 - 本次按要求只构建和打包，未重跑游戏、模拟器或自动化测试。打包时用 `python -B -X utf8 scripts/deliver.py --check --unpack` 核对内容、生成清单和解压目录。记录见 [打包日志](../build/scratch/beta12-package/deliver.log)。未对外发布。
 - [升版前的 R7 记录](../build/acceptance/directions-20261225/README.md)只对应旧构建。真机和 Xcode 未验。

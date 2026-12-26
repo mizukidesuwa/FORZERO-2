@@ -57,6 +57,18 @@ function mapSnapshot(campus) {
   game.setActiveCampus(campus);
   game.buildRidingScene(campus);
   const query = game.createWorldQuery(campus);
+  if (campus === 'whut') {
+    // One point on each road edge, directly over the two bores. Check
+    // both the scene index and the fallback for an independently held scene.
+    for (const [x,z] of [[-41.167683,-88.032317],[-56.752317,-72.447683],[552.1,-480.715],[568.54,-493.045]]) {
+      const ground = query.rideElevation(x,z);
+      assert.ok(ground < -5 && query.flyoverAt(x,z) !== null);
+      for (const q of [query, game.createWorldQuery(campus, null, {activeCampus:campus,indexedRoads:null,groundSurfaces:null,ridingObstacles:null})]) {
+        assert.ok(q.deckBlocked(x,z,0) && !q.deckBlocked(x,z,ground), 'height-limited upper rail');
+        assert.ok(q.safeToRide(x,z,true,true), 'lower carriageway remains open');
+      }
+    }
+  }
   const probe = terrainProbes[campus] ?? registered[campus]?.terrain;
   assert.ok(probe, 'Missing rendered terrain probe: ' + campus);
   const [gx, gz, height] = probe;
