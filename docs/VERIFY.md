@@ -67,7 +67,8 @@ python -B -X utf8 scripts/verify_ride_physics.py
 python -X utf8 scripts/verify.py --suite launch rides
 ```
 
-- `drive` 逐帧核对 10 组共 4,970 步，数值误差上限为 `1e-11`。唯一的现行记录为 `content/references.zip` 中的 `build/drive-physics.json`，包含来源、初态、控制输入和预期。执行 `python -B scripts/prepare_content.py` 可恢复缺失文件。四组晴雨回放与官方路线使用各自的固定输入独立核验。
+- `drive` 逐帧核对 10 组共 4,970 步，数值误差上限为 `1e-11`。唯一的现行记录为 `content/references.zip` 中的 `build/drive-physics.json`，包含来源、初态、控制输入和预期。执行 `python -B scripts/prepare_content.py` 可恢复缺失文件。这份记录使用二代车辆物理。官方路线由 `official_ride` 检查两种车的过门顺序、完赛、成绩和重试。
+- `world_queries` 独立核对地图高度、坡度、路面、桥面和障碍。单跑用 `ctest --test-dir build -R '^world_queries$' --output-on-failure`。底层命令 `build/forzero_replay.exe --verify-queries --self-test` 只需要参数、地图和四份查询记录。一代驾驶输入和逐帧轨迹不参与验收。
 - `--self-test` 不依赖驾驶记录。自行车与摩托车分别测试正反坡、带速冲坡后回落、坡上制动、倒车、侧滑、转体、反打、落地与恢复。另测五种接触材质、台阶及斜撞冷却。大潭采石场的 `roadside` 从原中心线每隔 1 厘米查通道净空，同时检查 124.6% 横坡的低速侧滑和高速通过。
 - 雨天对照使用游戏天气预设。自测在三档操控下分别以自行车 14 m/s、摩托车 20 m/s 进入平弯，保持四成转向、两成刹车半秒，比较晴天、小雨、大雨、大雨减速两成入弯和小雨经过积水的抓地负载峰值。动态晴雨另测雨停后恢复。车库的雨地抓地和刹停按小雨计算。
 - Windows 实景脚本使用专业档。从大潭 `(-186, -62)` 同一处约 119% 的草坡分别朝上、朝下松开操作，在坝面检查摩托车带刹入弯后反打、甩过 90° 后仍能横滑。在 `--sky=clear|showers|rain` 下重复约 70 km/h 入弯，检查第 330 至 390 步的 `gripLoad` 和 `puddleDepth`。检查报告目录里的连续画面、`controls.jsonl` 和 `motion.jsonl`。复查时可用报告内的命令换到新采图目录。只有 `--script-inputs` 可以搭配 `--script-mode=standard|advanced|pro` 和 `--script-start=x,z,heading`，朝向用弧度。脚本不加载个人档案。

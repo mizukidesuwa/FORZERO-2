@@ -273,6 +273,20 @@ void wet_corner_checks(const SimParams& p, VehicleId id, RideMode mode) {
 }
 
 void physics_checks(const SimParams& p) {
+    Trial probe(p, 0.);
+    DriveInput gas;
+    gas.gas=true;
+    probe.step(gas);
+    probe.check(probe.r.throttle>0, "missing default throttle pressure");
+    DriveInput brake;
+    brake.brake=true;
+    probe.step(brake);
+    probe.check(probe.r.brake>0, "missing default brake pressure");
+    probe.r.lateral_speed=1.5;
+    probe.r.drop_origin=Vec3{1,2,3};
+    relocate_rider(probe.r,{10,8,20},.5,p);
+    probe.check(!probe.r.has_terrain_contact && !probe.r.has_suspension &&
+                probe.r.lateral_speed==0 && !probe.r.drop_origin,"relocation retained contact state");
     material_checks(p);
     for (auto id : {VehicleId::Bike, VehicleId::Trail}) {
         slope_checks(p, id);

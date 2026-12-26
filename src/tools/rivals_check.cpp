@@ -42,10 +42,9 @@ void test_draft(VehicleId vehicle) {
     check(step_draft(state,rider,peers,dt,true).limit==1 && state.leader<0,"invalid wake");
 }
 
-void compare(const CustomRoute& route, MapWorldQuery& world, VehicleId vehicle, bool required) {
+void compare(const CustomRoute& route, MapWorldQuery& world, VehicleId vehicle) {
     const auto path="build/rivals/"+route.campus+(vehicle==VehicleId::Bike?"-bike.bin":"-trail.bin");
     std::ifstream input(path,std::ios::binary);
-    if (!required && !input) return;
     check(bool(input),path);
     Rider rider;
     rider.vehicle=vehicle;
@@ -168,8 +167,8 @@ int main(int argc, char** argv) try {
         if (campus=="zzu") test_workshop(world,courses);
         if (campus=="bloomsbury") test_player(courses.front().route,world);
         for (const auto& c:courses) for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
-            if ((c.base_id=="quad" || c.base_id=="tai-tam-endurance") && !c.reverse && c.laps==1)
-                compare(c.route,world,vehicle,reference);
+            if (reference && (c.base_id=="quad" || c.base_id=="tai-tam-endurance") && !c.reverse && c.laps==1)
+                compare(c.route,world,vehicle);
             const auto run=rival_benchmark(c.route,vehicle);
             check(run && run->time_ms==c.targets(vehicle).benchmark_ms && run->splits_ms==c.targets(vehicle).splits_ms,
                   "benchmark "+c.route.route_code);

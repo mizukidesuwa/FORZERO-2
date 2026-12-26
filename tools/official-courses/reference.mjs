@@ -1,7 +1,6 @@
 // @ts-check
-// Optional same-input diagnostic for the four FORZERO 6 ride fixtures.
+// Historical data exporter only. Current rides are checked by official_ride.
 // node tools/official-courses/reference.mjs
-// build/forzero_official_ride_check.exe --reference
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';

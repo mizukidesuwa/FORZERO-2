@@ -22,7 +22,7 @@ BUILD=ROOT/"build"
 SUITES=("core","launch","rides","maps","performance","garage","stories","activities","workshops","friends")
 # CMake can configure a subset on hosts with missing tools or reference data.
 # Fail an acceptance run if an essential contract silently disappeared.
-CONTRACTS={"atomic_file","binary_reader","engine_standalone","motion_standalone","staged_load","exploration","segments","world_events","view_history_check","lighting_check","transfer_check","baked_transfers","ui_copy","drive","grades","official_reference","workshop_six_maps","workshop_routes",
+CONTRACTS={"atomic_file","binary_reader","engine_standalone","motion_standalone","staged_load","exploration","segments","world_events","view_history_check","lighting_check","transfer_check","baked_transfers","ui_copy","drive","grades","world_queries","workshop_six_maps","workshop_routes",
            "workshop_ride","official_ride","official","official_bike","touch_v8","ride_audio","music_stream",
            "friends","bike_mechanics","bike_bench","assembly_ride","trail_assembly","garage",
            "archive","profile","playback","map_package","scenery","environment","client_launch",
@@ -152,7 +152,6 @@ def run(suites,build=False):
         report.run("content",sys.executable,"-X","utf8","scripts/prepare_content.py","--check")
         report.run("registration","ctest","--test-dir",BUILD,"--show-only=json-v1",validate=registration)
         report.run("ctest","ctest","--test-dir",BUILD,"--parallel","5","--output-on-failure","--no-tests=error",timeout=900)
-        report.run("v8",BUILD/"forzero_replay.exe","--mode=both","--verify-queries","--self-test")
     if "launch" in suites:
         report.run("profile-exit",*profile_exit(BUILD/"FORZERO 2.exe",report.folder))
         game("ride-window","ride-ui")

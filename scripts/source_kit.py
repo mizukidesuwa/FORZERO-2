@@ -106,7 +106,6 @@ def verify(source):
             ("content",[sys.executable,"-X","utf8","scripts/prepare_content.py","--check"]),
             ("registration",["ctest","--test-dir","build","--show-only=json-v1"]),
             ("tests",["ctest","--test-dir","build","--parallel","5","--output-on-failure","--no-tests=error"]),
-            ("drive",[root/"build/forzero_replay.exe","--self-test","--verify-queries"]),
             ("ride",[root/"build/FORZERO 2.exe","--verify-ride-ui","--no-audio","--capture-dir=build/ui"]),
             ("storage",[root/"build/FORZERO 2.exe","--verify-storage","--no-audio","--capture-dir=build/io"]),
             ("maps",[root/"build/FORZERO 2.exe","--verify-eight-maps","--no-audio","--ride-frames=22"]),
