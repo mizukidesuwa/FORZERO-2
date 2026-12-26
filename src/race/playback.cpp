@@ -1,4 +1,5 @@
 #include "race/playback.hpp"
+#include "core/atomic_file.hpp"
 #include "world/map_library.hpp"
 #include "race/tuning_io.hpp"
 #include "race/route_store.hpp"
@@ -648,8 +649,6 @@ void Playback::save(const PlaybackRecord& rec,const char* type) {
     try {
         const auto path=path_for(root_,map_stem(campus_,revision_),type);
         fs::create_directories(path.parent_path());
-        auto temp=path;
-        temp+=".tmp";
         J parts=J::make_array();
         for (int i=0;i<5;++i) {
             parts.arr_val.push_back(J::make_string(rec.parts.slot(i)));
@@ -682,7 +681,9 @@ void Playback::save(const PlaybackRecord& rec,const char* type) {
             }
         }
         auto write=[&](const std::string& line) {
-            std::ofstream out(temp,std::ios::binary|std::ios::trunc);
+            AtomicFile file(path);
+            auto& out=file.stream();
+            require(bool(out));
             out.imbue(std::locale::classic());
             out<<line<<'\n'<<std::setprecision(17);
             write_track(out,rec.main);
@@ -695,13 +696,14 @@ void Playback::save(const PlaybackRecord& rec,const char* type) {
                 }))<<'\n';
                 write_track(out,p.track);
             }
-            out.close();
-            require(bool(out));
-            return fs::file_size(temp)<file_limit;
+            const auto size=out.tellp();
+            require(bool(out) && size>=std::streampos(0));
+            if(size>=std::streampos(file_limit)) return false;
+            require(file.commit());
+            return true;
         };
         // Retry without the optional field only for exceptionally long rides.
         if (extended.empty() || extended.size()>header_limit || !write(extended)) require(write(base));
-        fs::rename(temp,path);
     } catch (const std::exception&) {
         warning_="无法写入回放文件，本次骑行仍可查看。";
     }

@@ -250,6 +250,27 @@ def _strip_cpp_comments(text: str) -> str:
     return "\n".join(re.sub(r"//.*", "", line) for line in no_block.splitlines())
 
 
+def check_file_io_boundaries(root: Path = ROOT) -> list[str]:
+    """Catch direct file APIs that bypass the runtime's checked writers and loaders."""
+    errors: list[str] = []
+    streams = re.compile(r"\b(?:basic_|w)?o?fstream\b")
+    for path in sorted((root / "src" / "race").rglob("*")):
+        if path.suffix not in CPP_SUFFIXES or not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        code = _strip_cpp_comments(path.read_text(encoding="utf-8"))
+        for lineno, line in enumerate(code.splitlines(), 1):
+            if INCLUDE_RE.match(line):
+                continue
+            line = re.sub(r'"(?:\\.|[^"\\])*"', '', line)
+            if match := streams.search(line):
+                errors.append(
+                    f"{rel}:{lineno}: use AtomicFile (core/atomic_file.hpp) and check commit() "
+                    f"instead of {match[0]} for saves; use std::ifstream for reads."
+                )
+    return errors
+
+
 def check_no_runtime_shell_exec(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     src_root = root / "src"
@@ -699,6 +720,7 @@ def main() -> int:
         ("shader_deps", check_shader_deps),
         ("contracts", check_contracts_sync),
         ("layer_boundaries", check_layer_boundaries),
+        ("file_io_boundaries", check_file_io_boundaries),
         ("no_runtime_shell_exec", check_no_runtime_shell_exec),
         ("no_plans_runtime_dep", check_no_plans_runtime_dep),
     ]

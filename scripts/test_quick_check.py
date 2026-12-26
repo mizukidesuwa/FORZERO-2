@@ -18,6 +18,20 @@ class QuickCheckTests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path
 
+    def test_save_streams(self):
+        self.write("src/race/record.cpp", '#include <fstream>\nstd::ifstream in(path);\n'
+                   'AtomicFile out(path); // formerly std::ofstream\n'
+                   'out.stream() << "fstream"; return out.commit();\n')
+        self.write("src/tools/fixture.cpp", 'std::ofstream out(path);\n')
+        self.assertEqual(qc.check_file_io_boundaries(self.root), [])
+        self.write("src/race/player_profile.cpp", 'std::ofstream ofs(path, std::ios::trunc);\n')
+        self.write("src/race/playback.cpp", '#include <fstream>\n'
+                   'std::ofstream out(temp,std::ios::binary|std::ios::trunc);\n')
+        errors = qc.check_file_io_boundaries(self.root)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(all("AtomicFile" in error for error in errors))
+        self.assertIn("src/race/playback.cpp:2:", "\n".join(errors))
+
     def test_layer_boundaries_clean_and_violations(self):
         self.write("src/core/math.hpp", '#pragma once\n#include <cmath>\n#include "core/crc32.hpp"\n')
         self.write("src/career/runtime.hpp", '#pragma once\n#include <string>\n#include "career/itinerary.hpp"\n')

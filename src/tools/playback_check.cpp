@@ -404,6 +404,27 @@ void check_personal_best(MapWorldQuery& world,const fs::path& root) {
     Playback p;
     p.bind(root.string(),world);
     run(world,p,root.string(),10);
+    const auto replay=p.share_path("timed");
+    auto pending=replay;
+    pending+=".tmp";
+    std::error_code ec;
+    fs::create_hard_link(replay,pending,ec);
+    if(!ec) {
+        const auto bytes=[&] {
+            std::ifstream in(replay,std::ios::binary);
+            check(in.good(),"read last timed replay");
+            return std::string(std::istreambuf_iterator<char>(in),{});
+        };
+        const auto previous=bytes();
+        run(world,p,root.string(),8);
+        check(bytes()==previous && fs::equivalent(replay,pending),"temporary alias truncated timed replay");
+        check(!p.menu().body.empty(),"missing replay write warning");
+        fs::remove(pending);
+        run(world,p,root.string(),8);
+        check(bytes()!=previous && !fs::exists(pending),"replay retry after blocked write");
+    } else {
+        std::cout<<"[SKIP] replay hard links: "<<ec.message()<<'\n';
+    }
     RouteStore store(root.string());
     const auto route=straight(world);
     const auto path=store.record_path(route,BudgetClass::Open,"rain",VehicleId::Bike);
