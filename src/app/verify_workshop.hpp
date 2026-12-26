@@ -7,9 +7,31 @@
 
 namespace forzero {
 
+// Shared by the editor ride and the imported footbridge course.
+struct WorkshopRideInput : RideUiCheck {
+    std::optional<WorkshopDriver> driver;
+    DriveInput held{};
+    void drive(const Rider &rider, double limit = 10.8) {
+        const auto next = driver->controls(rider, limit);
+        auto change = [](SDL_Scancode sc, bool old, bool down) {
+            if (old == down) return;
+            auto e=input_event();
+            e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+            e.key.down=down;
+            e.key.scancode = sc;
+            push(e);
+        };
+        change(SDL_SCANCODE_A, held.left, next.left);
+        change(SDL_SCANCODE_D, held.right, next.right);
+        change(SDL_SCANCODE_W, held.gas, next.gas);
+        change(SDL_SCANCODE_S, held.brake, next.brake);
+        held = next;
+    }
+};
+
 // All changes to the game's state come through SDL. Keep London's held
 // throttle test and steer the other five courses with the stock test driver.
-struct WorkshopCheck : RideUiCheck {
+struct WorkshopCheck : WorkshopRideInput {
     int step = 0;
     BikeParts installed;
     std::string id;
@@ -20,9 +42,8 @@ struct WorkshopCheck : RideUiCheck {
         const char *start, *end, *title, *build;
     };
     Sample sample{from, to, name, "伦敦计时"};
-    std::optional<WorkshopDriver> driver;
-    DriveInput held{};
     bool zoomed_finish = false, midway = false;
+    std::size_t gate_view = 0;
     void choose(const std::string &map) {
         if (map == "gdut") sample = {"north", "southArts", "知行大道短程", "广工计时"};
         else if (map == "zzu") sample = {"liu", "boEast", "郑大短程", "郑大计时"};
@@ -31,23 +52,8 @@ struct WorkshopCheck : RideUiCheck {
         else if (map == "yuehai") sample = {"p276", "p291", "粤海短程", "粤海计时"};
         else if (map != "bloomsbury") throw std::runtime_error("No workshop sample for " + map);
     }
-    void drive(const Rider &rider) {
-        const auto next = driver->controls(rider, 10.8);
-        auto change = [](SDL_Scancode sc, bool old, bool down) {
-            if (old == down) return;
-            SDL_Event e{};
-            e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
-            e.key.scancode = sc;
-            push(e);
-        };
-        change(SDL_SCANCODE_A, held.left, next.left);
-        change(SDL_SCANCODE_D, held.right, next.right);
-        change(SDL_SCANCODE_W, held.gas, next.gas);
-        change(SDL_SCANCODE_S, held.brake, next.brake);
-        held = next;
-    }
     static void type(const char *text) {
-        SDL_Event e{};
+        auto e=input_event();
         e.type = SDL_EVENT_TEXT_INPUT;
         e.text.text = text;
         push(e);
@@ -85,7 +91,7 @@ struct WorkshopCheck : RideUiCheck {
         auto zoom_to = [&](const char *node) {
             const auto &e = *prep.editor;
             auto point = e.view(w, h).project(e.node(node).p);
-            SDL_Event ev{};
+            auto ev=input_event();
             ev.type = SDL_EVENT_MOUSE_WHEEL;
             ev.wheel.y = 7.5f;
             ev.wheel.mouse_x = point.x * w;
@@ -100,7 +106,9 @@ struct WorkshopCheck : RideUiCheck {
             key(SDL_SCANCODE_L);
             break;
         case 1:
-            check(routes_open && prep.available, "library");
+            check(routes_open && prep.available, "library open="+std::to_string(routes_open)+
+                  " garage="+std::to_string(garage_open)+" network="+std::to_string(prep.available)+
+                  " buttons="+std::to_string(nav.buttons.size()));
             if (reopen) {
                 check(entries.size() == 2u+official_count && entries.at(1).route.name == sample.title && entries.at(1).pb_ms.has_value() &&
                           entries.at(1).best_parts == parts && budget == BudgetClass::Cap400 &&
@@ -146,8 +154,24 @@ struct WorkshopCheck : RideUiCheck {
             break;
         case 7:
             check(prep.editor->ready() && prep.editor->waypoints.size() == 2, "undo");
+            tap(A::EditorCommand,E::Reset);
+            save("02a-clear");
+            step=69;
+            return;
+        case 69:
+            check(nav.pending_confirmation==A::EditorCommand,"clear route confirmation");
+            // While the question is up, editor shortcuts cannot consume
+            // a route point. The default pad action cancels the reset.
+            key(SDL_SCANCODE_Z);
+            pad(SDL_GAMEPAD_BUTTON_SOUTH);
+            step=70;
+            return;
+        case 70:
+            check(nav.pending_confirmation==A::None && prep.editor->ready() &&
+                  prep.editor->waypoints.size()==2,"cancel clear preserves draft");
             tap(A::EditorCommand, E::Save);
-            break;
+            step=8;
+            return;
         case 8:
             check(routes_open && !prep.editing && cursor == 1 && entries.size() == 2u+official_count, "save and return");
             check(entries[1].route.waypoints == std::vector<std::string>{sample.start, sample.end} &&
@@ -167,8 +191,34 @@ struct WorkshopCheck : RideUiCheck {
             break;
         case 11:
             check(prep.editor->ready() && prep.editor->route.code == entries.at(cursor).route.route_code, "re-edit");
+            tap(A::EditorCommand, E::Undo);
+            step=71;
+            return;
+        case 71:
+            check(prep.dirty_draft() && prep.editor->waypoints.size()==1,"modified saved route");
             tap(A::Back);
             break;
+        case 72:
+            tap(A::OpenEditor, 1);
+            save("03a-replace");
+            break;
+        case 73:
+            check(nav.pending_confirmation==A::OpenEditor,"replace draft confirmation");
+            tap(A::ConfirmChoice,0);
+            break;
+        case 74:
+            check(!prep.editing && prep.dirty_draft() && prep.editor->waypoints.size()==1,"cancel keeps draft");
+            tap(A::OpenEditor,1);
+            break;
+        case 75:
+            tap(A::ConfirmChoice,1);
+            break;
+        case 76:
+            check(prep.editing && !prep.dirty_draft() && prep.editor->ready() &&
+                  prep.editor->waypoints==entries.at(cursor).route.waypoints,"replace restores original");
+            tap(A::Back);
+            step=12;
+            return;
         case 12:
             tap(A::Garage);
             break;
@@ -262,6 +312,34 @@ struct WorkshopCheck : RideUiCheck {
                 trial.elapsed_ms() >= trial.active_route().length_m / 10.8 * 500) {
                 midway = true;
                 save("07-midway");
+            }
+            // Track one physical arch from the first straight through the
+            // target change. Shorter segments simply skip out-of-range views.
+            if (!dir.empty() && capture.empty() && trial.phase() == TrialPhase::Racing &&
+                trial.active_route().gates.size() > 2) {
+                static constexpr struct { double distance; const char *name; } views[] = {
+                    {110, "07a-far"}, {109, "07b-far-motion"}, {50, "07c-middle"},
+                    {10, "07d-near"}, {1, "07e-at-line"}
+                };
+                if (trial.next_gate() == 1 && gate_view < std::size(views)) {
+                    const auto p = trial.active_route().gates[1].pos;
+                    const double d = std::hypot(p.x - rider.position.x, p.z - rider.position.z);
+                    while (gate_view < std::size(views) && d <= views[gate_view].distance) {
+                        const auto& view = views[gate_view++];
+                        if (view.distance - d < 1.) save(view.name);
+                    }
+                } else if (trial.next_gate() == 2 && gate_view <= std::size(views)) {
+                    gate_view = std::size(views) + 1;
+                    save("07f-crossed");
+                } else if (trial.next_gate() == 2 && gate_view == std::size(views) + 1) {
+                    // The third-person camera is still behind the previous
+                    // line when the rider passes it. Check again once clear.
+                    const auto p = trial.active_route().gates[1].pos;
+                    if (std::hypot(p.x - rider.position.x, p.z - rider.position.z) >= 9) {
+                        ++gate_view;
+                        save("07g-clear");
+                    }
+                }
             }
             if (trial.phase() != TrialPhase::Finished)
                 return;

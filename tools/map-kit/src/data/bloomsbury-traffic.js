@@ -30,17 +30,19 @@ export const londonEncounters={
   ],
 };
 
+// mapPreset selects a model variant and cruising speed for the built-in
+// player-map catalog. Do not infer these from the first line of each kind.
 /** @typedef {'bus'|'cab'|'car'|'bike'} LondonKind
  * @typedef {{street:string,route?:number,kind:LondonKind,paint?:string,speed:number,lane:number,
- * counts:[number,number,number],stops:number[][],points:number[][]}} LondonLine */
+ * counts:[number,number,number],stops:number[][],points:number[][],mapPreset?:boolean}} LondonLine */
 /** @type {LondonLine[]} */
 export const londonLines = [
-  {street:'Euston Road',route:390,kind:'bus',speed:10.8,lane:4.35,counts:[4,6,8],
+  {street:'Euston Road',route:390,kind:'bus',mapPreset:true,speed:10.8,lane:4.35,counts:[4,6,8],
     stops:[[0,-282],[427,-540],[580,-637]],
     points:[[-176,-189],[-136,-209],
       [-65,-247],[0,-282],[65,-318],[153,-368],[177,-382],[236,-418],[282,-446],
       [327,-475],[379,-510],[427,-540],[455,-556],[465,-562],[475,-569],[486,-575],[509,-593],[580,-637],[626,-668],[667,-700]]},
-  {street:'Gower Street',kind:'cab',speed:9.2,lane:1.92,counts:[4,7,11],stops:[],
+  {street:'Gower Street',kind:'cab',mapPreset:true,speed:9.2,lane:1.92,counts:[4,7,11],stops:[],
     points:[[-190,-151],[-169.8,-120.7],[-134,-67.3],[-85.8,4.2],[9.4,146.1],[25.8,170.2],[89.5,263.4],[118.2,304.6],[175.5,389.1],[227,466]]},
   {street:'Tottenham Court Road',kind:'bus',speed:9.5,lane:1.92,counts:[3,5,8],
     stops:[[-293,34],[-140,300],[55,610]],
@@ -52,7 +54,7 @@ export const londonLines = [
     points:[[301.3,-6.8],[426.4,181.2]]},
   // Two-way daytime traffic. Use the undivided sections only. The two-wheel
   // deliveries follow the cross-town cycling streets, clear of the new square.
-  {street:'Eversholt Street',kind:'car',paint:'#467984',speed:8.8,lane:1.86,counts:[2,4,7],stops:[],
+  {street:'Eversholt Street',kind:'car',mapPreset:true,paint:'#467984',speed:8.8,lane:1.86,counts:[2,4,7],stops:[],
     points:[[-197.2,-886.7],[-162.2,-833.5],[-144.3,-805.2],[-102.7,-741],[-58.9,-673.6],[-42.5,-652.6],[-20.5,-621.2],
       [34.2,-542.9],[61.5,-502.5],[96.4,-451.6],[111.8,-429.1]]},
   {street:'Guilford Street',kind:'car',paint:'#c6ba9b',speed:8.4,lane:1.71,counts:[3,5,8],stops:[],
@@ -65,7 +67,7 @@ export const londonLines = [
       [-732.9,217.3],[-733.3,224.3],[-712.9,300.6],[-695.4,355.9],[-674.9,432.9],[-648.3,524.8],[-644.7,532.2],
       [-642.9,542.3],[-642.3,547.3],[-642.1,551.6],[-637.4,567.4],[-633,579.9],[-607.7,672.8],[-600.4,703.2],[-598.2,711.9],
       [-583.9,764],[-569,816.2],[-551.7,876.8],[-543,909.4],[-540.6,923.1],[-535.5,941.4]]},
-  {street:'Torrington Place',kind:'bike',paint:'#c44d31',speed:5.3,lane:1.68,counts:[2,4,7],stops:[],
+  {street:'Torrington Place',kind:'bike',mapPreset:true,paint:'#c44d31',speed:5.3,lane:1.68,counts:[2,4,7],stops:[],
     points:[[-150.8,282.4],[-136.2,273.5],[-112,258.5],[-89,244.2],[-65.7,229.5],[-43.5,215.7],[-34.8,210.7],
       [-16,198.4],[-4.8,191.3],[13.4,179.5],[16.4,176.3],[25.8,170.2],[49.8,155.2],[83.4,133.9],[102.8,121.4],[117.5,112.8]]},
   {street:'Tavistock Place',kind:'bike',paint:'#378675',speed:5.7,lane:1.61,counts:[2,4,6],stops:[],

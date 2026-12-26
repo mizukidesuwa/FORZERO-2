@@ -9,13 +9,16 @@ namespace forzero {
 // The fixture selects the straight Bedford Place course. All menu actions
 // and rider inputs below use the regular SDL dispatch path.
 struct BudgetCheck : RideUiCheck {
-    int step=0;
+    int step=0, entry=0, opponents=0, difficulty=0;
+    BudgetClass original=BudgetClass::Open;
     std::string route_code, challenge_id;
     void advance(const RideNavigation& nav, const Journey& j, const TimeTrialSession& trial,
+                 const RideEvents& events, const PlayerProfile& profile, bool garage, bool routes, BudgetClass budget,
                  int w, int h, const std::string& dir, double ms) {
         using A=UiAction;
         auto expect=[&](bool ok) {
-            if (!ok) throw std::runtime_error("Budget UI failed at step "+std::to_string(step)+" "+j.view.page.body);
+            if (!ok) throw std::runtime_error("Budget UI failed at entry "+std::to_string(entry)+
+                                              " step "+std::to_string(step)+" "+j.view.page.body);
         };
         auto shot=[&](const std::string& name) {
             if (!dir.empty()) capture=(std::filesystem::path(dir)/(name+".bmp")).string();
@@ -36,9 +39,92 @@ struct BudgetCheck : RideUiCheck {
         auto saved=[&] { return parse_json_file(trial.save_root()+"/challenges/archive.json"); };
         capture.clear();
         expect(ms<45000);
+        if (entry<16) {
+            switch (entry) {
+            case 0:
+                original=budget; opponents=profile.team_size; difficulty=profile.team_difficulty;
+                key(SDL_SCANCODE_J); key(SDL_SCANCODE_Q); break;
+            case 1:
+                expect(events.panel && !routes && !j.open() && profile.team_size==opponents%3+1);
+                opponents=profile.team_size;
+                key(SDL_SCANCODE_ESCAPE); key(SDL_SCANCODE_L); key(SDL_SCANCODE_J); key(SDL_SCANCODE_Q);
+                key(SDL_SCANCODE_E); key(SDL_SCANCODE_I); key(SDL_SCANCODE_F4); shot("00-team");
+                break;
+            case 2:
+                expect(events.panel && routes && !j.open() && profile.team_size==opponents%3+1 &&
+                       profile.team_difficulty==(difficulty+1)%4);
+                pad(SDL_GAMEPAD_BUTTON_EAST); break;
+            case 3:
+                expect(routes && !events.panel && nav.pad_ui);
+                key(SDL_SCANCODE_Q); key(SDL_SCANCODE_TAB); shot("00-garage"); break;
+            case 4:
+                expect(garage && !j.open() && !nav.pad_ui && !nav.touch_ui);
+                key(SDL_SCANCODE_Q); break;
+            case 5:
+                expect(!garage && j.screen==Journey::Challenge && budget==original && profile.budget_class==original);
+                if (!pick("garage")) return;
+                break;
+            case 6:
+                expect(garage && nav.touch_ui); click(nav,A::Back,true,w,h); break;
+            case 7:
+                expect(j.screen==Journey::Challenge && j.view.page.rows.at(j.view.focus).id=="garage");
+                key(SDL_SCANCODE_ESCAPE); break;
+            case 8:
+                expect(routes && !j.open()); key(SDL_SCANCODE_ESCAPE); key(SDL_SCANCODE_TAB); key(SDL_SCANCODE_Q); break;
+            case 9:
+                expect(garage && budget!=original); key(SDL_SCANCODE_E); key(SDL_SCANCODE_ESCAPE); break;
+            case 10: key(SDL_SCANCODE_ESCAPE);break;
+            case 11: click(nav,A::Community,true,w,h);shot("00-versus");break;
+            case 12: click(nav,A::Challenges,true,w,h);break;
+            case 13:
+                expect(j.screen==Journey::Challenge);
+                pad(SDL_GAMEPAD_BUTTON_EAST);break;
+            case 14:
+                expect(nav.root && nav.section==SettingsPage::Community);
+                pad(SDL_GAMEPAD_BUTTON_EAST);break;
+            case 15: expect(nav.root); key(SDL_SCANCODE_ESCAPE);break;
+            }
+            ++entry;
+            return;
+        }
         switch (step) {
-        case 0: key(SDL_SCANCODE_Q); shot("01-budget"); break;
-        case 1: if (!pick("issue")) return; shot("02-created"); break;
+        case 0: expect(budget==original && !garage && !routes); key(SDL_SCANCODE_Q); shot("01-budget"); break;
+        case 1: if (!pick("route")) return; shot("01-route"); step=10; return;
+        case 10:
+            expect(routes && !j.open());
+            key(SDL_SCANCODE_UP); key(SDL_SCANCODE_ESCAPE); break;
+        case 11:
+            expect(j.screen==Journey::Challenge && j.view.page.rows.at(j.view.focus).id=="route");
+            if(!pick("route")) return;
+            break;
+        case 12:
+            expect(routes);
+            click(nav,A::Select,true,w,h);
+            break;
+        case 13:
+            if(!pick("issue")) return;
+            shot("02-created");
+            break;
+        case 14:
+            if(!pick("review:export")) return;
+            shot("02-review");
+            break;
+        case 15:
+            if(!pick("save-document")) return;
+            break;
+        case 16:
+            expect(parse_json_file(trial.save_root()+"/exchange/FORZERO-BudgetChallenge.json").at("challengeId").as_string()
+                   ==saved().at("selectedId").as_string());
+            key(SDL_SCANCODE_ESCAPE);
+            break;
+        case 17:
+            if(!pick("open-document")) return;
+            break;
+        case 18:
+            expect(j.view.page.body.find("已核对")!=std::string::npos &&
+                   saved().at("entries").as_array().size()==1);
+            step=2;
+            return;
         case 2:
             if (!pick("begin")) return;
             challenge_id=saved().at("selectedId").as_string();

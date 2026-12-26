@@ -1,6 +1,7 @@
 #pragma once
 
 #include "race/time_trial.hpp"
+#include "engine/view_history.hpp"
 #include "render/camera.hpp"
 #include "render/gate_mesh.hpp"
 #include "render/traffic.hpp"
@@ -10,6 +11,7 @@
 #include "render/map_extras.hpp"
 #include "render/mesh_pack.hpp"
 #include "render/radiance_grid.hpp"
+#include "render/transfer_cache.hpp"
 #include "render/rider_pose_builder.hpp"
 #include "render/skin_mesh.hpp"
 #include "render/tire_effects.hpp"
@@ -20,6 +22,7 @@
 #include <SDL3/SDL.h>
 
 #include <cstdint>
+#include <future>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -67,6 +70,10 @@ struct FrameGpuStats {
     bool field_refresh = false, shadow_refresh = false;
     std::uint32_t field_draws = 0, field_tris = 0;
     std::uint32_t sign_draws = 0, sign_tris = 0;
+    // Submitted logical payload, independent of physical GPU memory traffic.
+    std::uint64_t history_bytes = 0;
+    std::uint32_t transfer_bytes = 0;
+    bool history_reused = false;
 };
 
 struct MapUploadStats {
@@ -74,6 +81,8 @@ struct MapUploadStats {
     std::size_t old_bytes=0, staging_bytes=0, geometry_bytes=0, signs_bytes=0, cover_bytes=0;
     double textures_ms=0, finish_ms=0, retire_ms=0, active_ms=0;
     unsigned upload_frames=0;
+    std::size_t page_bytes=0, moved_bytes=0, upload_blocks=0;
+    double last_upload_ms=0;
 };
 
 struct GpuSubmesh {
@@ -142,6 +151,7 @@ struct RenderFrameInput {
     // Rider presentation & dynamic world actors
     const float* bike_paint_rgb = nullptr;
     double brake_pitch = 0.0;
+    const SupportMotion* rider_motion = nullptr;
     const GhostPose* ghost = nullptr;
     const StreetActors* street = nullptr;
     const std::vector<TrafficDraw>* traffic = nullptr;
@@ -156,6 +166,8 @@ struct RenderFrameInput {
     bool workshop_mode = false;
     const std::vector<RoadArrow>* arrows = nullptr;
     const std::vector<HudVertex>* hud_verts = nullptr;
+    unsigned view_key=0;
+    bool reset_history=false;
 };
 
 class GpuRenderer {
@@ -193,7 +205,7 @@ public:
     // rejecting a room revision destroys it without touching the live scene.
     class StagedMap {
         friend class GpuRenderer;
-        explicit StagedMap(GpuRenderer& renderer);
+        explicit StagedMap(GpuRenderer& renderer,std::size_t page_bytes);
         std::unique_ptr<MeshUpload> transfer;
         GpuRenderer& owner;
         std::vector<GpuSubmesh> meshes,puddles;
@@ -210,9 +222,10 @@ public:
         StagedMap(const StagedMap&)=delete;
         StagedMap& operator=(const StagedMap&)=delete;
     };
-    std::unique_ptr<StagedMap> stage_map(const MeshPack& pack,const PropPack* props,const SignPack* signs,
+    // During an async switch, the request owns the source arrays exclusively.
+    std::unique_ptr<StagedMap> stage_map(MeshPack& pack,PropPack* props,const SignPack* signs,
                                          MapUploadStats* measurement,
-                                         bool inject_upload_fail=false);
+                                         bool inject_upload_fail,std::size_t page_bytes);
     void install_map(std::unique_ptr<StagedMap> next,const MeshPack& pack,RadianceGrid& light,
                      MapUploadStats* measurement=nullptr);
     // Atomically replaces static map meshes, lamp sites, radiance grid, and optional props/signs.
@@ -234,14 +247,26 @@ public:
     std::string active_present_mode_name() const { return active_present_mode_; }
     std::string hdr_format_name() const { return hdr_format_name_; }
     bool shadow_cache_enabled() const { return shadow_cache_enabled_; }
+    // Decode the offline contact sheet on demand. Only the renderer uploads it.
+    bool prepare_ui_views();
     void configure(RenderChoice choice);
     RenderChoice choice() const { return choice_; }
+    bool temporal_available() const { return temporal_pipeline_ && !history_failed_; }
+    bool temporal_supported() const { return temporal_pipeline_!=nullptr; }
+    bool transfer_active() const { return transfer_tex_ && transfer_.valid(); }
+    bool transfer_ready() const { return transfer_active() && rad_valid_; }
+    bool has_radiance_grid() const { return radiance_grid_.valid(); }
+    bool transfer_resource_failed() const { return transfer_resource_failed_; }
+    auto transfer_status() const { return transfer_.status(); }
     std::uint32_t display_width() const { return display_w_; }
     std::uint32_t display_height() const { return display_h_; }
     std::uint32_t last_width() const { return target_w_; }
     std::uint32_t last_height() const { return target_h_; }
 
 private:
+    template<class Pack,class Props>
+    std::unique_ptr<StagedMap> stage_resources(Pack& pack,Props* props,const SignPack* signs,
+                                               MapUploadStats* measurement,bool fail,std::size_t page_bytes);
     RenderChoice choice_;
     RenderBudget budget_ = render_budget(choice_.quality);
     std::uint32_t display_w_ = 0, display_h_ = 0;
@@ -282,6 +307,12 @@ private:
     // Indirect lighting state (lighting-field + radiance-volume)
     RadianceGrid radiance_grid_;
     std::uint32_t map_generation_ = 0;
+    std::string reference_map_, reference_revision_;
+    std::uint32_t reference_crc_=0;
+    TransferCache transfer_;
+    bool transfer_resource_failed_=false;
+    SDL_GPUTexture* transfer_tex_=nullptr;
+    void refresh_transfer();
     std::uint32_t canopy_map_gen_ = 0;
     WeatherKind canopy_weather_ = WeatherKind::Day;
     bool canopy_valid_ = false;
@@ -299,25 +330,27 @@ private:
 
     // Pipelines
     SDL_GPUGraphicsPipeline* cloud_bake_pipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* sky_pipeline_ = nullptr;
-    enum class SurfacePass { Opaque, RoadDepth, WetRoad, Count };
-    // The second index selects back-face culling.
-    SDL_GPUGraphicsPipeline* surfaces_[int(SurfacePass::Count)][2][2]{};
-    SDL_GPUGraphicsPipeline* map_reflect_pipeline_ = nullptr;
+    enum class SurfacePass { Opaque, Depth, Visible, Count };
+    struct ScenePipelines {
+        SDL_GPUGraphicsPipeline* sky_pipeline_ = nullptr;
+        SDL_GPUGraphicsPipeline* surfaces_[int(SurfacePass::Count)][2][2]{};
+        SDL_GPUGraphicsPipeline* world_cull_pipeline_ = nullptr;
+        SDL_GPUGraphicsPipeline* world_nocull_pipeline_ = nullptr;
+        SDL_GPUGraphicsPipeline* map_reflect_pipeline_ = nullptr;
+        SDL_GPUGraphicsPipeline* prop_depth_pipeline_ = nullptr;
+        SDL_GPUGraphicsPipeline* prop_visible_pipeline_ = nullptr;
+        SDL_GPUGraphicsPipeline* label_pipeline_ = nullptr;
+        SDL_GPUGraphicsPipeline* ghost_pipeline_ = nullptr;
+    } scene_pipelines_[2];
     SDL_GPUGraphicsPipeline* map_shadow_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* map_field_pipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* world_cull_pipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* world_nocull_pipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* prop_cull_pipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* prop_nocull_pipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* label_pipeline_ = nullptr;
-    SDL_GPUGraphicsPipeline* ghost_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* shadow_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* prop_shadow_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* field_depth_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* prop_field_depth_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* field_gather_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* rad_inject_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* rad_cached_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* rad_transfer_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* rain_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* mote_pipeline_ = nullptr;
@@ -332,8 +365,17 @@ private:
     SDL_GPUGraphicsPipeline* bloom_down_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* bloom_up_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* tone_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* temporal_pipeline_ = nullptr;
+    bool history_failed_=false, history_reported_=false;
+    std::string history_pipeline_error_;
+    SDL_GPUTexture* history_[2]{};
+    unsigned history_slot_=0;
+    view_history::Frame previous_frame_{};
+    Mat4 previous_vp_{};
     SDL_GPUGraphicsPipeline* fxaa_swapchain_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* fxaa_capture_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* motion_swapchain_pipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* motion_capture_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* hud_swapchain_pipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* hud_capture_pipeline_ = nullptr;
 
@@ -356,6 +398,10 @@ private:
     SDL_GPUTexture* far_shadow_target_ = nullptr;
     SDL_GPUTexture* near_shadow_target_ = nullptr;
     SDL_GPUTexture* font_tex_ = nullptr;
+    using UiSurface=std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)>;
+    std::future<UiSurface> views_decode_;
+    SDL_GPUTexture* views_tex_ = nullptr;
+    bool views_failed_ = false;
     unsigned font_version_ = 0;
     SDL_GPUTexture* cloud_density_tex_ = nullptr;
     SDL_GPUTexture* ground_noise_tex_ = nullptr;
@@ -500,7 +546,7 @@ private:
     SDL_GPUTexture* upload_rgba8_texture(std::uint32_t w, std::uint32_t h, const std::uint8_t* pixels);
     SDL_GPUTexture* upload_r8_texture(std::uint32_t w, std::uint32_t h, const std::uint8_t* pixels,
                                       double* wait_ms=nullptr,MeshUpload* batch=nullptr);
-    double submit_and_wait_ms(SDL_GPUCommandBuffer* cmd);
+    double submit_and_wait_ms(SDL_GPUCommandBuffer* cmd, bool* submissions_ok=nullptr);
 };
 
 } // namespace forzero

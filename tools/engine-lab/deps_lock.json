@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "dependencies": [
+    {
+      "name": "cgltf",
+      "repo": "https://github.com/jkuhlmann/cgltf",
+      "version": "v1.15",
+      "commit": "360db1a95480fe102ae9c69b27c5d101167ff5ba",
+      "url": "https://codeload.github.com/jkuhlmann/cgltf/tar.gz/360db1a95480fe102ae9c69b27c5d101167ff5ba",
+      "archive_name": "cgltf-v1.15.tar.gz",
+      "archive_sha256": "445d135cf793232ae6a585ca1404e4ff28d4f4dbca070689034fe780370ac84a",
+      "required_files": [
+        "cgltf.h",
+        "LICENSE"
+      ],
+      "license_file": "LICENSE"
+    },
+    {
+      "name": "imgui",
+      "repo": "https://github.com/ocornut/imgui",
+      "version": "v1.93.1",
+      "commit": "1ddd7ee13d12cf2663ca175141e38398fab39711",
+      "url": "https://codeload.github.com/ocornut/imgui/tar.gz/1ddd7ee13d12cf2663ca175141e38398fab39711",
+      "archive_name": "imgui-v1.93.1.tar.gz",
+      "archive_sha256": "746b8d9c2e5c636cb539b5495db4085b58bf724ec6d3f91d4a2dd2e02780196f",
+      "required_files": [
+        "imgui.h",
+        "imgui.cpp",
+        "imgui_draw.cpp",
+        "imgui_tables.cpp",
+        "imgui_widgets.cpp",
+        "backends/imgui_impl_sdl3.h",
+        "backends/imgui_impl_sdl3.cpp",
+        "backends/imgui_impl_sdlgpu3.h",
+        "backends/imgui_impl_sdlgpu3.cpp",
+        "LICENSE.txt"
+      ],
+      "license_file": "LICENSE.txt"
+    },
+    {
+      "name": "yyjson",
+      "repo": "https://github.com/ibireme/yyjson",
+      "version": "0.13.0",
+      "commit": "6447536015f3d600f3d65323b10976103b337ca7",
+      "url": "https://codeload.github.com/ibireme/yyjson/tar.gz/6447536015f3d600f3d65323b10976103b337ca7",
+      "archive_name": "yyjson-0.13.0.tar.gz",
+      "archive_sha256": "13d53411c9d818836a2dc0b3f4be40c34ee4e0fcd21ff903e0aebbfd52e9e08d",
+      "required_files": [
+        "src/yyjson.h",
+        "src/yyjson.c",
+        "LICENSE"
+      ],
+      "license_file": "LICENSE"
+    }
+  ]
+}

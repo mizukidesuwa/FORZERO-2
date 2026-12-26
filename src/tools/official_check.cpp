@@ -1,6 +1,8 @@
 #include "race/official_courses.hpp"
+#include "render/gate_mesh.hpp"
 
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <set>
@@ -94,10 +96,30 @@ void check_clock(const OfficialCourse& course, MapWorldQuery& world, VehicleId v
     }
 }
 
+void check_guidance(MapWorldQuery& world, const CustomRoute& route) {
+    // Sample every leg, including reversed courses and lap boundaries.
+    for (size_t i=1;i<route.gates.size();++i) {
+        const auto pos=route.gates[i-1].pos;
+        const auto marks=road_arrows(route,int(i),pos,world);
+        const auto label=route.id+" leg "+std::to_string(i);
+        check(!marks.empty() && marks.size()<=30,label+" arrow count");
+        double nearest=std::numeric_limits<double>::infinity();
+        for (const auto& m:marks) {
+            check(std::isfinite(m.x+m.z+m.y+m.slope+m.cross+m.ahead_m) &&
+                  std::abs(std::hypot(m.dx,m.dz)-1.)<1e-6,label+" arrow geometry");
+            nearest=std::min(nearest,std::hypot(m.x-pos.x,m.z-pos.z));
+        }
+        check(nearest<=4.,label+" gap in guidance at checkpoint");
+    }
+}
+
 void check_map(const Sample& sample, std::set<std::string>& ids) {
     const auto dir = "assets/maps/" + sample.campus + "/";
     MapWorldQuery world(dir + "world.fzwq");
     const auto courses = load_official_courses(world, dir + "official.json");
+    for (const auto& c:courses) check_guidance(world,c.route);
+    if (std::filesystem::exists(dir+"designed.json"))
+        for (const auto& c:load_designed_courses(world,dir+"designed.json")) check_guidance(world,c.route);
     check(static_cast<int>(courses.size()) == sample.variants, sample.campus + " variant count");
     const auto* probe = find_official_course(courses, sample.id, true, sample.laps);
     check(probe && std::abs(probe->route.gates.at(1).pos.x - sample.gate_x) < 1e-9

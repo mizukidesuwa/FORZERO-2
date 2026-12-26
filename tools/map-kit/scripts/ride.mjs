@@ -4,16 +4,18 @@ import {spawnSync} from 'node:child_process';
 import {join,resolve,relative} from 'node:path';
 import {TextDecoder} from 'node:util';
 import {parseMapPackage} from '../src/world/map-package-format.js';
-import {mapAuthoringLimits} from '../src/data/map-authoring.js';
+import {mapAuthoringLimits,trafficMapPackageVersion} from '../src/data/map-authoring.js';
 import {compileScene} from './native/compile.mjs';
 import {stockBike} from './native/bike.mjs';
 
 // The independent ZIP can target a built checkout via FORZERO_ROOT.
 const root=resolve(process.env.FORZERO_ROOT || resolve(import.meta.dirname,'../../..'));
-function convert(file) {
+function convert(file,convertOnly) {
   if(statSync(file).size>mapAuthoringLimits.bytes+3) throw Error('地图超过字节限制');
   const text=new TextDecoder('utf-8',{fatal:true}).decode(readFileSync(file));
   const pack=parseMapPackage(text);
+  // Native v3 previews need the validated source. A baked mesh and world omit traffic.
+  if(!convertOnly && pack.schemaVersion===trafficMapPackageVersion) return resolve(file);
   if (pack.id==='tai-tam-tuk') {
     // The supplied Hong Kong example may be previewed, never overlaid on the official map.
     pack.id='preview-tai-tam-tuk';
@@ -33,7 +35,7 @@ function convert(file) {
   }
   console.log('[OK]',pack.id+'@'+pack.mapRevision,entries.map(e=>e.name).join(','),
     'spawns='+spawns.length,'bridges='+data.bridges.length,'obstacles='+data.footprints.length,dir);
-  return dir;
+  return relative(root,dir);
 }
 
 try {
@@ -42,11 +44,12 @@ try {
     console.log('node scripts/ride.mjs <map.json> [--convert-only] [--preset=reset-1] [--fullscreen]');
     if(!file) process.exitCode=1;
   } else {
-    const folder=convert(file);
-    if(!args.includes('--convert-only')) {
+    const convertOnly=args.includes('--convert-only');
+    const preview=convert(file,convertOnly);
+    if(!convertOnly) {
       const exe=join(root,'build',process.platform==='win32'?'FORZERO 2.exe':'FORZERO 2');
       console.log('[CLIENT]',exe);
-      const run=spawnSync(exe,['--preview-map='+relative(root,folder),
+      const run=spawnSync(exe,['--preview-map='+preview,
         '--save-dir=build/map-preview/sessions/compat',...args],{cwd:root,stdio:'inherit'});
       if(run.error) throw run.error;
       process.exitCode=run.status??1;

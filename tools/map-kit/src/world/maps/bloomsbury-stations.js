@@ -4,7 +4,7 @@ import { signSource } from '../../core/sign-source.js';
 import { stations, stationBlocks } from '../../data/bloomsbury-stations.js';
 import { frontageMaterial as finish } from '../../data/map-assets.js';
 import { emitFanlight, emitFrontageCourse, faceNormal, localModel } from '../assets/index.js';
-import { addLampSite, masonry, plate, treeSites } from '../geometry.js';
+import { addLampSite, masonry, namedSign, plate, treeSites } from '../geometry.js';
 import { elevation } from './bloomsbury-terrain.js';
 
 /** @typedef {import('./bloomsbury-layout.js').Layout} Layout
@@ -203,6 +203,8 @@ function tubeHouses(){
   faience(russell,27.86,4);
   entrance(frame(604.85,93.56,-2.774),'russell-square',10.4,1.37,dark);
   blade(russell,-12.67);
+  russell.box([2.58,3.43,.28],[3.72,.82,.14],dark);
+  plate(namedSign('BERNARD STREET','CAMDEN     WC1',white,dark),russell.p(2.58,3.43,.377),3.62,.72,russell.yaw);
   for(const u of [2.54,9.47]){
     russell.box([u,1.93,.111],[4.32,3.84,.093],dark);
     for(let i=-1;i<=1;i++)russell.box([u+i*1.35,2.04,.174],[1.26,3.23,.052],glass);
@@ -446,7 +448,10 @@ function euston(){
   for(const y of [3.6,6.52,9.61,12.57])f.box([0,y,.27],[75.48,.19,.31],metal);
   f.box([0,13.89,-.12],[76.2,1.81,1.56],'#d7d6cb');
   f.box([0,4.07,1.16],[75.89,.49,2.6],slate);
-  entrance(frame(-29.89,-412.96,.579),'euston',12.15,5.2);
+  const threshold=frame(-29.89,-412.96,.579);
+  entrance(threshold,'euston',12.15,5.2);
+  threshold.box([0,2.79,4.78],[4.76,.77,.13],dark);
+  plate(namedSign('EUSTON ROAD','UCL    /    GORDON STREET',dark,white),threshold.p(0,2.79,4.69),4.69,.74,.579+Math.PI);
   for(const u of [-4.05,4.05])shopGlass(frame(-29,-411.6,.579),u,4.26);
   entrance(frame(-3.1,-428.4,.579),'euston',6.84,2.6);
   roundel(f,10.32,5.41,.66,1.09);

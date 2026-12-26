@@ -2,15 +2,15 @@
 
 #include "sim/params.hpp"
 #include "sim/terrain_contact.hpp"
-#include "sim/world_query.hpp"
+#include "sim/road_query.hpp"
 
 namespace forzero {
 
-struct Rider;
+struct RiderMotion;
 
 double wheel_contact(
-    Rider& rider,
-    WorldQuery& query,
+    RiderMotion& rider,
+    RoadQuery& query,
     const TerrainContact* contact,
     bool exploring,
     bool wet,

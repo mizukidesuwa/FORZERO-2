@@ -1,4 +1,5 @@
 #include "world/scenery.hpp"
+#include "core/atomic_file.hpp"
 #include "world/scenery_models.hpp"
 #include "core/json.hpp"
 
@@ -173,14 +174,10 @@ Scenery Scenery::read(const fs::path& path) {
 }
 void Scenery::save(const fs::path& path) const {
     if(!path.parent_path().empty()) fs::create_directories(path.parent_path());
-    auto tmp=path;
-    tmp+=".tmp";
     auto text=encode();
-    std::ofstream out(tmp,std::ios::binary|std::ios::trunc);
-    out<<text<<'\n';
-    out.close();
-    if(!out) throw std::runtime_error("无法保存场景");
-    fs::rename(tmp,path);
+    AtomicFile file(path);
+    file.stream()<<text<<'\n';
+    if(!file.commit()) throw std::runtime_error("无法保存场景");
 }
 
 // Bake like materials into one submission. Editor changes rebuild the scene

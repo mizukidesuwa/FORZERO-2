@@ -91,6 +91,46 @@ function streets(layout){
   }
 }
 
+// Follow the surveyed footways to Euston Grove. The station forecourt
+// changes during construction so these are removable surface treatments.
+function campusApproaches() {
+  /** @param {number} x @param {number} z @param {number} yaw */
+  function surface(x,z,yaw) {
+    const c=Math.cos(yaw),s=Math.sin(yaw);
+    /** @param {number} u @param {number} v @param {number} lift */
+    function point(u,v,lift) {
+      const a=x+c*u+s*v, b=z-s*u+c*v;
+      return [a,elevation(a,b)+ROAD_Y+lift,b];
+    }
+    /** @param {number} u @param {number} v @param {number} w @param {number} d @param {string} color */
+    return (u,v,w,d,color,lift=.013)=>{
+      const a=u-w/2,b=u+w/2,l=v-d/2,r=v+d/2;
+      road.quad(point(a,l,lift),point(a,r,lift),point(b,r,lift),point(b,l,lift),color);
+    };
+  }
+  // Pelican crossings at OSM nodes 9736083294 and 7050696570.
+  for(const [x,z] of [[-138.6,-75.2],[-115,-39.9]]){
+    const mark=surface(x,z,-.982);
+    for(const side of [-1,1]){
+      for(let j=-8;j<=8;j++)mark(side*1.54,j*.49,.18,.15,'#f5f2dc',.026);
+      mark(0,side*4.92,3.13,1.09,'#bc8366',.024);
+      for(let j=-6;j<=6;j++)mark(j*.23,side*4.92,.06,.91,'#d8a686',.03);
+    }
+  }
+  const walk=[[-26.4,-407.2],[-16.8,-404.2],[-11.3,-378.8],[-.5,-364.1],[1.3,-360.9],
+    [5.1,-355.6],[7.1,-353.5],[11.8,-349],[17.8,-343],[19.9,-339.1]];
+  for(let i=1;i<walk.length;i++){
+    const [x,z]=walk[i-1], dx=walk[i][0]-x,dz=walk[i][1]-z;
+    const length=Math.hypot(dx,dz), n=Math.ceil(length/1.85), step=length/n;
+    const tile=surface(x,z,-Math.atan2(dz,dx));
+    for(let k=0;k<n;k++) {
+      const u=(k+.5)*step;
+      tile(u,0,step-.035,2.36,k%2?'#b8b2a5':'#c6beb0',.009+(i%2)*.004);
+      for(const side of [-1,1])tile(u,side*1.1,step-.04,.116,'#7c8583',.021+(i%2)*.004);
+    }
+  }
+}
+
 function flagStops(){
   const paper='#f5f0df',ink='#223747',red='#c52f35';
   const flag=namedSign('BUS STOP','EUSTON ROAD',red,paper);
@@ -119,6 +159,7 @@ export function* buildLondon(layout) {
     !campusIds.has(id) && !stationBlocks.has(id)),layout.lines);
   yield;
   streets(layout);
+  campusApproaches();
   flagStops();
   plantTrees(layout);
   yield;

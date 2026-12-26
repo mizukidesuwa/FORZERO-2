@@ -3,8 +3,30 @@
 export const mapPackageFormat = 'forzero-map';
 export const legacyMapPackageVersion = 1;
 export const mapPackageVersion = 2;
+export const trafficMapPackageVersion = 3;
 export const legacyMapAssetCatalogVersion = 1;
 export const mapAssetCatalogVersion = 9;
+export const mapTrafficDirections = Object.freeze(['forward', 'reverse', 'both']);
+export const mapTrafficVehicleKinds = Object.freeze(['bike', 'shared', 'ebike', 'shuttle', 'car', 'service', 'cab', 'bus']);
+export const mapTrafficBarrierTypes = Object.freeze(['panel', 'ballast']);
+// Authoring geometry/clearance bounds matching src/world/traffic.cpp safe_site and work_barrier.hpp anchor.
+// No L1 physics parameters (mass, inertia, friction, restitution, joint limits) live here.
+export const mapTrafficSiteRules = Object.freeze({
+  minRouteLength: 25,
+  minWorkHalfWidth: 4.72,
+  curbInset: 1.12,
+  minWorkBypass: 3.6,
+  workEndMargin: 59,
+  workApproach: 42,
+  workRecovery: 25,
+  workStraightDot: 0.99,
+  workSampleStep: 3.5,
+  workSeparation: 145,
+  coneCount: 4,
+  coneSpacing: 3.8,
+  coneTaper: 0.28,
+  barrierLead: 10,
+});
 export const cycleBridgeStyle = Object.freeze({
   halfWidth: 1.85, rampLength: 49, height: 5.58,
   steel: '#365c59', concrete: '#b9bcaf', deck: '#ba9e82', accent: '#dca776',
@@ -15,28 +37,37 @@ export const streetTreeBedStyle = Object.freeze({
 const fullTurn = Math.PI * 2;
 
 export const mapAuthoringLimits = Object.freeze({
-  bytes: 240_000,
-  installedBytes: 1_500_000,
-  installedRevisions: 16,
+  bytes: 16 * 1024 * 1024,
+  installedBytes: 1024 * 1024 * 1024,
+  installedRevisions: 1000,
   mapCoordinate: 4000,
   minMapSpan: 20,
   maxAngle: fullTurn,
   terrainHeight: 400,
   terrainGrid: 97,
-  roads: 48,
-  roadNodes: 128,
-  roadMeters: 10_000,
+  roads: 1024,
+  roadNodes: 2048,
+  // Cap the actual work expanded by street() and joinTrack(), even if
+  // hundreds of short declarations refer to the same long road.
+  totalRoadNodes: 8192,
+  roadMeters: 200_000,
   minRoadNodeSeparation: 1,
   minRoadHalfWidth: 1.5,
   maxRoadHalfWidth: 12,
-  courses: 16,
-  sections: 32,
-  gates: 64,
-  assets: 640,
-  resetPoints: 32,
+  courses: 256,
+  sections: 128,
+  gates: 1024,
+  totalCourseMeters: 160_000,
+  totalSections: 4096,
+  totalGates: 16_384,
+  assets: 20_000,
+  resetPoints: 512,
   hazardRegions: 32,
   minHazardSpan: 0.5,
-  courierSites: 32,
+  courierSites: 512,
+  trafficRoutes: 512,
+  trafficWorks: 16,
+  trafficVehicleKinds: 8,
   label: 96,
   description: 160,
   minGateHalfWidth: 1,
@@ -46,7 +77,7 @@ export const mapAuthoringLimits = Object.freeze({
   revision: 64,
   sectionConnection: 0.5,
   minCourseLength: 25,
-  maxCourseLength: 8000,
+  maxCourseLength: 100_000,
   minGateSpacing: 5,
 });
 

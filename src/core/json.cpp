@@ -338,8 +338,7 @@ private:
     }
 };
 
-void escape_string(const std::string& s, std::string& out) {
-    out.push_back('"');
+void append_escaped(std::string_view s, std::string& out) {
     for (unsigned char c : s) {
         switch (c) {
             case '"': out += "\\\""; break;
@@ -360,6 +359,11 @@ void escape_string(const std::string& s, std::string& out) {
                 break;
         }
     }
+}
+
+void escape_string(const std::string& s, std::string& out) {
+    out.push_back('"');
+    append_escaped(s, out);
     out.push_back('"');
 }
 
@@ -443,6 +447,13 @@ std::vector<JsonValue> parse_jsonl_file(const std::string& path) {
         rows.push_back(std::move(val));
     });
     return rows;
+}
+
+std::string json_escape(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    append_escaped(text, out);
+    return out;
 }
 
 std::string to_json_string(const JsonValue& value) {

@@ -1,4 +1,5 @@
 #pragma once
+#include "core/path_utf8.hpp"
 #include <SDL3/SDL.h>
 #include <filesystem>
 #include <stdexcept>
@@ -30,7 +31,7 @@ struct ClientPaths {
 #else
         // A portable build keeps runtime data next to the executable.
         if(const auto* base=SDL_GetBasePath()) {
-            const fs::path executable{std::u8string(reinterpret_cast<const char8_t*>(base))};
+            const fs::path executable=path_from_utf8(base);
             if(fs::exists(executable/"baselines/hk-dam-r5/params.json")) {
                 fs::current_path(executable);
                 shaders="shaders";

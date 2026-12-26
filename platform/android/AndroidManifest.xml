@@ -11,6 +11,9 @@
                  android:allowBackup="false" android:extractNativeLibs="true"
                  android:enableOnBackInvokedCallback="false" android:hasCode="true"
                  android:appCategory="game">
+        <provider android:name="org.forzero.ride.ChallengeProvider"
+                  android:authorities="org.forzero.ride.challenge"
+                  android:exported="false" android:grantUriPermissions="true" />
         <activity android:name=".RideActivity" android:exported="true"
                   android:launchMode="singleTask"
                   android:alwaysRetainTaskState="true"

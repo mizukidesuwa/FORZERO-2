@@ -14,6 +14,22 @@ import java.io.IOException;
 
 /** SDL runs main on a worker, so first-time installation never blocks the UI thread. */
 public class RideActivity extends SDLActivity {
+    public boolean shareChallenge(byte[] json, boolean result) {
+        try {
+            Intent chooser = ChallengeProvider.chooser(this, json, result);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                try { startActivity(chooser); }
+                catch (android.content.ActivityNotFoundException e) {
+                    android.widget.Toast.makeText(this, "无法打开分享面板，请另存文件", android.widget.Toast.LENGTH_LONG).show();
+                }
+            });
+            return true;
+        } catch (IOException | SecurityException e) {
+            return false;
+        }
+    }
+
     // SDL's Android picker sends the MIME type but omits the suggested name.
     @Override public void startActivityForResult(Intent intent, int requestCode) {
         if (Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction()) && !intent.hasExtra(Intent.EXTRA_TITLE)) {

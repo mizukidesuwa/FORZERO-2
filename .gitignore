@@ -12,6 +12,7 @@ build-*/
 compile_commands.json
 assets/**/*.fzmesh
 assets/maps/*/scene.fzmb
+assets/maps/*/scene.fztr
 assets/**/*.fzwq
 assets/maps/*/workshop.json
 assets/maps/*/official.json
@@ -22,6 +23,7 @@ assets/maps/*/rejoin.fzsp
 assets/city-map/
 assets/traffic/*.fzms
 assets/traffic/*.json
+assets/traffic/stations/*.json
 assets/garage/
 assets/maps/*/props.fzpr
 saves/

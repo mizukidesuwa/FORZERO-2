@@ -198,6 +198,40 @@ struct AssemblyEditor {
     }
 };
 
+// Inspection changes only the projection of the current preview. In particular,
+// tapping a label here must not reset a staged part or a library selection.
+struct GarageView {
+    enum Control { Open, Drag, Left, Right, Smaller, Larger, Reset, Labels, Show, Pan, Part };
+    bool open = false, pure = false, names = true, pan = false, moved = false;
+    float zoom = 1, x = 0, y = 0, last_x = 0, last_y = 0;
+    int focus = -1;
+
+    void apply(int command, float& angle) {
+        if (command >= Part && command < Part + 5) focus = command - Part;
+        else if (command == Left || command == Right)
+            angle = std::remainder(angle + (command == Left ? -.392699f : .392699f), 6.2831853f);
+        else if (command == Smaller || command == Larger)
+            zoom = std::clamp(zoom * (command == Smaller ? .8f : 1.25f), .64f, 2.5f);
+        else if (command == Reset) { angle = x = y = 0; zoom = 1; pan = false; }
+        else if (command == Labels) names = !names;
+        else if (command == Pan) pan = !pan;
+        else if (command == Show || (command == Drag && !moved && pure)) pure = !pure;
+    }
+
+    void drag(float u, float v, bool press, float& angle) {
+        if (press) { last_x = u; last_y = v; moved = false; return; }
+        const float dx = u - last_x, dy = v - last_y;
+        if (!moved && std::abs(dx) + std::abs(dy) < .008f) return;
+        moved = true;
+        if (pan) {
+            x = std::clamp(x + dx, -.45f, .45f);
+            y = std::clamp(y + dy, -.4f, .4f);
+        } else angle = std::remainder(angle + dx * 6.2831853f, 6.2831853f);
+        last_x = u;
+        last_y = v;
+    }
+};
+
 struct GarageStateData {
     const GarageModels* models = nullptr;
     BikeStyle equipped_style{}, pending_style{};
@@ -206,6 +240,7 @@ struct GarageStateData {
     int style_row = 0;
     bool styling = false;
     float angle = 0;
+    GarageView view;
 
     const SimParams* params = nullptr;
     const GarageLibrary* library = nullptr;
@@ -217,6 +252,7 @@ struct GarageStateData {
     std::optional<BikeParts> assembly;
     std::optional<BikeBenchResult> baseline, tested, original;
     bool can_test = false, repeat = false, detail = false, show_bench = false;
+    std::string_view test_reason;
     std::optional<GarageLoadout> donor;
     GarageHistory history;
     // A result preview uses the fitted bike. Leave an unrelated saved draft
@@ -422,6 +458,7 @@ struct GarageState : GarageStateData {
         draft.reset();
         assembly.reset();
         angle = 0;
+        view = {};
         in_library = naming = false;
         pending = preview_slot = -1;
         preview_key.clear();

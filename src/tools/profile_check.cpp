@@ -1,5 +1,6 @@
 #include "app/ride_bindings.hpp"
 #include "platform/client_lifecycle.hpp"
+#include "race/time_trial.hpp"
 #include "render/hud_overlay.hpp"
 #include <algorithm>
 #include <chrono>
@@ -58,16 +59,31 @@ int main() try {
     const auto path = dir.root / "profile.json";
     check(SDL_Init(SDL_INIT_EVENTS), "SDL events");
     PlayerProfile p, saved;
+    const std::string label = "gate \"A\"\\\b\f\x01";
+    {
+        CustomRoute route;
+        route.name = label;
+        route.gate_names = {label, "finish"};
+        route.gates.resize(2);
+        const auto route_path = dir.root / "routes" / "example.json";
+        check(save_route_json(route, route_path.string()), "write escaped route");
+        const auto read = load_route_json(route_path.string());
+        check(read && read->name == label && read->gate_names == route.gate_names &&
+              bytes(route_path).find("\\b\\f\\u0001") != std::string::npos, "route string escaping");
+    }
     {
         const ProfileFile fresh(path.string(), p);
         check(!fresh.loaded() && fresh.writable(), "missing file treated as corrupt");
         ClientLifecycle desktop(fresh);
         p.last_map = "bloomsbury";
+        p.last_route = label;
         check(desktop.checkpoint(p, true), "initial save");
     }
     {
         const ProfileFile current(path.string(), p);
         check(current.loaded() && p.last_map == "bloomsbury", "new profile not readable");
+        check(p.last_route == label && bytes(path).find("\\b\\f\\u0001") != std::string::npos,
+              "profile string escaping");
         ClientLifecycle mobile(current);
         mobile.watch_background();
         p.last_map = "zzu";
@@ -85,6 +101,12 @@ int main() try {
           !load_player_profile(path.string(), saved, ProfileFormat::CurrentOnly), "legacy compatibility");
     check(legacy.save(p) && load_player_profile(path.string(), saved, ProfileFormat::CurrentOnly),
           "legacy upgrade");
+    check(p.audio_mix==AudioSettings{}, "legacy mix defaults");
+    p.audio_mix.gains=audio_presets[2].gains;
+    p.audio_mix.slots[2][Bell]={SlotMode::Original,60};
+    p.audio_mix.slots[0][PersonalBest]={SlotMode::Silent,-1};
+    check(legacy.save(p) && load_player_profile(path.string(),saved) &&
+          saved.audio_mix==p.audio_mix, "mix and scoped sound settings");
     std::ofstream(path) << R"({"touchSwapped":true})";
     check(load_player_profile(path.string(), saved) && saved.touch_swapped, "legacy touch settings");
     for (const char* input : {"", "{\"schema\":", "[]", "null", "{}", R"({"unrelated":1})",

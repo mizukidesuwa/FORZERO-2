@@ -17,10 +17,11 @@ STEPS = ["export-maps", "roadside/export", "traffic/export", "city-map/export",
          "official-courses/export", "route-workshop/export", "rivals/export",
          "activities/export", "venues/export", "export-vehicles"]
 SUPPORT = ["bake-content.mjs", "city-map/london.mjs", "official-courses/designed.mjs",
+           "traffic/compile-stations.mjs", "traffic/stations.mjs",
            "rivals/reference.json", "venues/marquee.json",
            *["roadside/"+name+".mjs" for name in
              ("props","clearance","rock-colliders","trunks","whut-trees","palms","puddles")]]
-TABLES = ["world/roadside_landmarks", "world/city_map_labels", "race/venues_data",
+TABLES = ["world/roadside_landmarks", "world/city_map_labels", "world/map_traffic_fleet", "race/venues_data",
           "race/venue_beats", "tools/arcade_reference", "render/arcade_kit"]
 
 
@@ -116,6 +117,11 @@ def verify(folder, report, baker, checks):
     committed = {name: data[1] for group in index.values() for name,data in group["files"].items()}
     outputs = [name for name in assets() if name.startswith(("assets/maps/","assets/traffic/",
                "assets/city-map/","assets/vehicles/","assets/arcade/"))]
+    # A new authored station must not disappear when the closed runtime list is packaged.
+    unlisted = [p.name for p in (folder/"assets/traffic/stations").glob("*.json")
+                if p.relative_to(folder).as_posix() not in outputs]
+    if unlisted:
+        raise ValueError(f"Missing traffic files in runtime_content.TRAFFIC_STATIONS: {unlisted}")
     outputs.extend("assets/maps/"+name+"/scene.fzmb" for name in MAPS)
     outputs.extend("src/"+name+".inc" for name in TABLES)
     def checksum(file):

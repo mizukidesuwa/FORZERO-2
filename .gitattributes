@@ -1,7 +1,13 @@
 *.sh text eol=lf
 *.ico binary
 *.png binary
+*.mp3 binary
+*.pcm binary
 *.zip binary
 *.otf binary
+# Preserve the pinned upstream bytes on Windows.
+third_party/cgltf/cgltf.h text eol=lf whitespace=-blank-at-eol
+third_party/cgltf/LICENSE text eol=lf
+third_party/dr_mp3/dr_mp3.h text eol=lf whitespace=-blank-at-eol
 tools/map-kit/src/data/bloomsbury-survey.json text eol=lf
 tools/map-kit/lab/art/quaternius-bench.glb binary

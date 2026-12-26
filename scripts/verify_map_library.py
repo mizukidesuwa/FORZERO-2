@@ -22,12 +22,13 @@ def fixtures(dest):
     save("reserved",id="whut")
     save("retired",id="szu")
     save("conflict",name="Different")
-    save("oversize",240001)
+    save("oversize",(16 << 20)+1)
+    save("at-limit",16 << 20,mapRevision="wide")
     save("invalid",assetVersion=999)
     (dest/"utf8.json").write_bytes(b'{"id":"bad","name":"\xff"}')
     for i in range(16):
         save(str(i),mapRevision=f"r{i}")
-        if i<7: save(f"large{i}",240000,mapRevision=f"r{i}")
+        if i<7: save(f"large{i}",240001,mapRevision=f"r{i}")
     with ZipFile(BUILD/"map-kit"/f"FORZERO-2-map-kit-{version}.zip") as kit:
         story=kit.read("stories/deck-story.json").decode("utf8")
     (dest/"story.json").write_text(story,encoding="utf8")
@@ -41,7 +42,14 @@ def main():
     fixtures(dest)
     report.run("bundle","node",kit/"native/build-importer.mjs","--check")
     report.run("library",checker,"--library",dest)
-    report.run("rooms",BUILD/"forzero_friends_check.exe","--room-maps",dest)
+    quarry=dest/"quarry.json"
+    report.run("large-fixture","node",kit/"verify-capacity.mjs","--fixture",quarry)
+    report.run("rooms",BUILD/"forzero_friends_check.exe","--room-maps",dest,quarry)
+    if report.game("large-install","library="+quarry.as_posix()):
+        large=next((report.folder/"large-install/profiles").glob("verify-*"))
+        if (large/"exchange/FORZERO-map.json").read_bytes()!=quarry.read_bytes():
+            raise ValueError("Large map export changed the original file")
+        report.game("large-restart","library="+large.as_posix())
     for name in ["cycle-crossing","deck","straight","harbor","riverworks","tai-tam-tuk"]:
         report.run(name,checker,"--compile",dest/(name+".json"),report.folder/name)
     if report.game("install","library="+(dest/"cycle-crossing.json").as_posix()):

@@ -84,6 +84,81 @@ void check_mesh_valid(const RiderLimbsMesh& mesh,const std::string& label) {
 }
 
 void rider_pose_checks(const SkinPtr& skin) {
+    // Exercise the live view without a graphics device. A wheel's local up
+    // must cancel the rolling phase before the contact patch is flattened.
+    {
+        Rider r{};
+        r.has_terrain_contact = r.has_suspension = true;
+        r.suspension.front.travel = .025;
+        r.speed = 12.;
+        r.travel = 25.;
+        r.steering = -.8;
+        r.pedal_phase = -.9;
+        SupportMotion m{};
+        m.bank = -.55;
+        m.look = -.8;
+        m.front = .8;
+        m.rear = .2;
+        RiderPackLayout pack{};
+        pack.has_trail_pack = true;
+        RiderDrawList draws;
+        RiderSceneInput in{};
+        in.rider = &r;
+        in.motion = &m;
+        RiderPoseBuilder builder;
+        for (bool trail : {false, true}) {
+            r.vehicle = trail ? VehicleId::Trail : VehicleId::Bike;
+            m.push = 1.;
+            m.brace = 0.;
+            auto drive = solve_rider_kinematics(r, trail, &m);
+            m.push = 0.;
+            m.brace = 1.;
+            auto brake = solve_rider_kinematics(r, trail, &m);
+            const Vec3 shoulder{0., 1.34, 0.};
+            check(mat4_transform_point(drive.body_pose, shoulder).x >
+                  mat4_transform_point(brake.body_pose, shoulder).x + .07, "shoulder transfer");
+            check(brake.head_pose.m != brake.body_pose.m, "independent head");
+            const auto steer = mat4_placement({}, 0., .2);
+            for (double side : {-1., 1.}) {
+                const auto target = mat4_multiply(trail_support_pitch(.08), steer);
+                auto arm = solve_trail_arm(side, target, brake.body_pose);
+                const auto wrist = mat4_transform_point(trail_support_pitch(-.08),
+                    {arm.wrist.x + kTrailMount.x, arm.wrist.y + kTrailMount.y, arm.wrist.z});
+                const auto grip = mat4_transform_point(steer, {kTrailGripBase.x, kTrailGripBase.y, side*kTrailGripBase.z});
+                check(std::hypot(wrist.x-grip.x, wrist.y-grip.y, wrist.z-grip.z) < 1e-6, "grip closure");
+                Vec3 rest{kTrailFootrest.x, kTrailFootrest.y, side*kTrailFootrest.z};
+                auto foot = mat4_transform_point(trail_support_pitch(-.08), rest);
+                check(std::hypot(foot.x-rest.x, foot.y-rest.y, foot.z-rest.z)<1e-6, "footrest axis");
+            }
+            in.player_skin = skin.get();
+            builder.build(in, pack, draws);
+            check_mesh_valid(draws.player_limbs, "live skin");
+            auto vertices = draws.player_limbs.vertices;
+            auto capacity = draws.player_limbs.vertices.capacity();
+            builder.build(in, pack, draws);
+            check(draws.player_limbs.vertices == vertices && draws.player_limbs.vertices.capacity() == capacity,
+                  "paused redraw");
+            int tyres = 0;
+            for (auto& draw : draws.opaque_draws) if (draw.tyre[3] > 0.f) {
+                const auto& t = draw.tyre;
+                check(t[3] < .02f && std::abs(t[0]*t[0]+t[1]*t[1]-1.) < 1e-6, "bounded wheel pressure");
+                const auto hub = mat4_transform_point(draw.model, {});
+                const auto up = mat4_transform_point(draw.model, {t[0], t[1], 0.});
+                check(up.y - hub.y > .999, "wheel contact stays below hub");
+                ++tyres;
+            }
+            check(tyres == 2, "two loaded wheels");
+            in.motion = nullptr;
+            builder.build(in, pack, draws);
+            for (auto& draw : draws.opaque_draws) check(draw.tyre[3] == 0.f, "no inferred playback load");
+            in.motion = &m;
+        }
+        RiderFeedback feedback;
+        feedback.motion = m;
+        r.has_terrain_contact = false;
+        feedback.step(r, SimParams{});
+        check(feedback.motion.brace == 0. && feedback.motion.front == 0., "relocation clears load");
+    }
     // 1. Unified 2-bone IK & default rider kinematics (bike + trail, no GPU/SDL3)
     {
         const Vec3 hip{-0.222,0.990,0.109}, ankle{-0.15,0.42,0.146};

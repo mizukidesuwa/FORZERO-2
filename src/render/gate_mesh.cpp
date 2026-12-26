@@ -1,61 +1,129 @@
 #include "render/gate_mesh.hpp"
+#include "world/race_arch.hpp"
 
 namespace forzero {
 
-std::vector<RoadArrow> road_arrows(const CustomRoute& route,int next,Vec3 rider,MapWorldQuery& world) {
+const std::vector<RoadArrow>& RoadArrowCache::draw(const CustomRoute& route,std::uint64_t attempt,int next,
+                                                  Vec3 rider,MapWorldQuery& world,RoadArrowWork* work) {
+    static const std::vector<RoadArrow> empty;
     const auto& line=route.preview;
-    if(line.size()<2 || next<0 || size_t(next)>=route.gates.size()) return {};
+    if(line.size()<2 || next<0 || size_t(next)>=route.gates.size()) return empty;
     // Limit matching to the current leg at crossings. Preview covers one lap.
     const int stride=int(route.gates.size()-1)/std::max(1,route.laps);
-    if(!stride) return {};
-    const int leg=next ? (next-1)%stride+1 : 0;
-    auto nearest=[&](Vec3 p,size_t begin,size_t end) {
-        double best=1e30;
-        size_t result=begin;
-        for(size_t i=begin;i<=end;++i) {
-            const double x=line[i].x-p.x,z=line[i].z-p.z,d=x*x+z*z;
-            if(d<best) {best=d;result=i;}
-        }
-        return result;
-    };
+    if(!stride) return empty;
     const size_t last=line.size()-1;
-    const size_t start=leg<=1?0:nearest(route.gates[next-1].pos,0,last);
-    const size_t end=!leg?0:leg==stride?last:nearest(route.gates[next].pos,start,last);
-    const size_t here=nearest(rider,start,end);
-    std::vector<RoadArrow> out;
-    // Anchor spacing to the course so the markings stay still as the bike moves.
-    double distance=0,mark=2;
-    const bool raised=route.gates[next].rise>0 || (next && route.gates[next-1].rise>0);
-    for(size_t i=1;i<=last && out.size()<16;++i) {
-        const auto a=line[i-1],b=line[i];
-        const double len=std::hypot(b.x-a.x,b.z-a.z);
-        if(len<.001) continue;
-        if(i+1<here) {
-            distance+=len;
-            mark=2+4*std::ceil((distance-2)/4);
-            continue;
+    if(route_!=&route || attempt_!=attempt || world_!=&world) {
+        route_=&route;
+        attempt_=attempt;
+        world_=&world;
+        next_=-1;
+        anchored_=false;
+        length_.resize(line.size());
+        prefix_.resize(line.size());
+        prefix_[0]=0;
+        for(size_t i=1;i<=last;++i) {
+            const auto a=line[i-1],b=line[i];
+            const double len=std::hypot(b.x-a.x,b.z-a.z);
+            length_[i]=len;
+            prefix_[i]=prefix_[i-1];
+            if(len>=.001) prefix_[i]+=len;
         }
-        const double dx=(b.x-a.x)/len,dz=(b.z-a.z)/len;
-        for(;mark<distance+len && out.size()<16;mark+=4) {
-            const double x=a.x+dx*(mark-distance),z=a.z+dz*(mark-distance);
-            if(std::hypot(x-rider.x,z-rider.z)>75) return out;
-            auto height=[&](double px,double pz) {
-                if(raised) if(auto deck=world.course_deck_at(px,pz,{dx,0,dz})) return *deck;
-                return world.ride_elevation(px,pz)+kRoadY;
-            };
-            const double slope=height(x+.5*dx,z+.5*dz)-height(x-.5*dx,z-.5*dz);
-            const double cross=height(x-.5*dz,z+.5*dx)-height(x+.5*dz,z-.5*dx);
-            out.push_back({x,z,dx,dz,height(x,z)+.045,slope,cross});
-        }
-        distance+=len;
+        if(work) work->lengths+=last;
     }
-    return out;
+    const int leg=next ? (next-1)%stride+1 : 0;
+    if(next_!=next) {
+        auto nearest=[&](Vec3 p,size_t begin,size_t end) {
+            if(work) work->gate_samples+=end-begin+1;
+            double best=1e30;
+            size_t result=begin;
+            for(size_t i=begin;i<=end;++i) {
+                const double x=line[i].x-p.x,z=line[i].z-p.z,d=x*x+z*z;
+                if(d<best) {best=d;result=i;}
+            }
+            return result;
+        };
+        start_=leg<=1?0:nearest(route.gates[next-1].pos,0,last);
+        end_=!leg?0:leg==stride?last:nearest(route.gates[next].pos,start_,last);
+        next_=next;
+    }
+    // Measure the window along the route, including the exit of an upcoming
+    // bend. Project onto this leg only, even when another leg crosses it.
+    constexpr double spacing=4, behind=6, ahead=112;
+    double best=1e30, here=0;
+    if(work) work->project_segments+=end_-start_;
+    for(size_t i=start_+1;i<=end_;++i) {
+        const auto a=line[i-1],b=line[i];
+        const double x=b.x-a.x,z=b.z-a.z,len=length_[i];
+        if(len<.001) continue;
+        const double rx=rider.x-a.x,rz=rider.z-a.z;
+        const double t=std::clamp((rx*x+rz*z)/(len*len),0.,1.);
+        const double d=(rx-t*x)*(rx-t*x)+(rz-t*z)*(rz-t*z);
+        if(d<best) {best=d;here=prefix_[i-1]+t*len;}
+    }
+    if(start_==end_) here=prefix_[end_];
+    const double anchor=spacing*std::round(here/spacing);
+    const bool raised=route.gates[next].rise>0 || (next && route.gates[next-1].rise>0);
+    const bool changed=!anchored_ || anchor_!=anchor || raised_!=raised;
+    if(changed) {
+        if(work) ++work->anchors;
+        anchored_=true;
+        anchor_=anchor;
+        raised_=raised;
+        projected_=0;
+        candidates_.clear();
+        candidates_.reserve(size_t((ahead+behind)/spacing)+1);
+        const double limit=anchor+ahead;
+        double mark=std::max(2.,anchor-behind);
+        // Prefix sums use the same addition order as the original scan.
+        // upper_bound skips collapsed segments and exact end-of-segment marks.
+        const auto begin=std::upper_bound(prefix_.begin(),prefix_.end(),mark);
+        for(size_t i=size_t(begin-prefix_.begin());i<=last && mark<=limit;++i) {
+            const auto a=line[i-1],b=line[i];
+            const double len=length_[i],distance=prefix_[i-1];
+            if(len<.001 || mark>=prefix_[i]) continue;
+            const double dx=(b.x-a.x)/len,dz=(b.z-a.z)/len;
+            for(;mark<prefix_[i] && mark<=limit;mark+=spacing) {
+                const double x=a.x+dx*(mark-distance),z=a.z+dz*(mark-distance);
+                candidates_.push_back({x,z,dx,dz,0,0,0,mark-anchor});
+            }
+        }
+    }
+    // The cutoff remains dependent on the current rider position, even on
+    // frames sharing an anchor. Only the visible prefix needs height samples.
+    size_t count=0;
+    while(count<candidates_.size()) {
+        const auto& a=candidates_[count];
+        if(std::hypot(a.x-rider.x,a.z-rider.z)>ahead+behind) break;
+        ++count;
+    }
+    if(work && count>projected_) work->height_marks+=count-projected_;
+    while(projected_<count) {
+        auto& a=candidates_[projected_++];
+        const double x=a.x,z=a.z,dx=a.dx,dz=a.dz;
+        auto height=[&](double px,double pz) {
+            if(raised) if(auto deck=world.course_deck_at(px,pz,{dx,0,dz})) return *deck;
+            return world.ride_elevation(px,pz)+kRoadY;
+        };
+        a.slope=height(x+.5*dx,z+.5*dz)-height(x-.5*dx,z-.5*dz);
+        a.cross=height(x-.5*dz,z+.5*dx)-height(x+.5*dz,z-.5*dx);
+        a.y=height(x,z)+.045;
+    }
+    if(changed || count!=visible_.size())
+        visible_.assign(candidates_.begin(),candidates_.begin()+count);
+    return visible_;
+}
+
+std::vector<RoadArrow> road_arrows(const CustomRoute& route,int next,Vec3 rider,MapWorldQuery& world) {
+    return RoadArrowCache{}.draw(route,0,next,rider,world);
 }
 
 void append_road_arrow(const RoadArrow& a,std::vector<float>& vertices,std::vector<std::uint32_t>& indices) {
+    // Route material only: normal carries heading and preview distance,
+    // UV carries the horizontal offset from the fixed centre of the arrow.
     auto point=[&](double forward,double side) {
         for(double v:{a.x+a.dx*forward-a.dz*side,a.y+a.slope*forward+a.cross*side,
-                      a.z+a.dz*forward+a.dx*side,0.,1.,0.,.035,.88,1.,0.,0.})
+                      a.z+a.dz*forward+a.dx*side,a.dx,a.ahead_m,a.dz,.035,.88,1.,
+                      a.dx*forward-a.dz*side,a.dz*forward+a.dx*side})
             vertices.push_back(float(v));
     };
     const auto i=std::uint32_t(vertices.size()/11);
@@ -65,69 +133,63 @@ void append_road_arrow(const RoadArrow& a,std::vector<float>& vertices,std::vect
 }
 
 void append_gate_mesh(const RouteGate& gate, bool terminal, bool active, bool workshop,
-                      std::vector<float>& vertices, std::vector<std::uint32_t>& indices) {
-    // FORZERO-6 world/geometry.js trackBanner measures heights from terrain,
-    // while RouteGate::pos already includes ROAD_Y. Keep timing bounds unmodified.
-    const Vec3 side = gate.side, fwd = gate.forward;
-    const double scale = (gate.half_width + .08) / 4.13;
-    const double road = gate.pos.y + gate.rise - kRoadY;
-    const auto point = [&](double x, double y, double z) {
-        const double dy = (x < 0 ? gate.left_dy : gate.right_dy) * std::abs(x) / std::max(.001, gate.half_width);
-        return Vec3{gate.pos.x + side.x*x + fwd.x*z, road + y + dy, gate.pos.z + side.z*x + fwd.z*z};
+                      std::vector<float>& vertices, std::vector<std::uint32_t>& indices,bool finish) {
+    const Vec3 side=gate.side, fwd=gate.forward;
+    const double half=std::max(.001,gate.half_width), road=gate.pos.y+gate.rise-kRoadY;
+    const double t=std::clamp(half*.15,.39,.59);
+    const arch::Color target=workshop?0xff781d:active?0x02edff:arch::blue;
+    const arch::Color trim=workshop?0xff781d:!terminal?arch::ivory:finish?arch::gold:0x2ce099;
+    // Even the feet are outside the timing plane. The checks and their
+    // borders follow a single chord between the two original supports.
+    const arch::Layout frame{half+.414*t,5.09-.082,t,target,trim};
+    const double span=(half+.08)*4.15/4.13;
+    const double centre=.5*(gate.left_dy+gate.right_dy)*span/half;
+    const auto point=[&](double x,double y,double z) {
+        const double arc=centre+(gate.right_dy-gate.left_dy)*x/(2*half);
+        const double ground=(x<0?gate.left_dy:gate.right_dy)*std::abs(x)/half;
+        const double dy=y>=frame.clearance-.01?arc:ground;
+        return Vec3{gate.pos.x+side.x*x+fwd.x*z,road+y+dy,gate.pos.z+side.z*x+fwd.z*z};
     };
-    const auto vertex = [&](Vec3 p, Vec3 normal, Vec3 rgb) {
-        for (auto v : {p.x, p.y, p.z, normal.x, normal.y, normal.z, rgb.x, rgb.y, rgb.z, 0., 0.})
-            vertices.push_back(static_cast<float>(v));
+    // The route material also draws arrows. Negative UV tags reserve the
+    // solid arch and the filtered checkerboard without another draw call.
+    const auto vertex=[&](Vec3 p,Vec3 n,arch::Color color,double u,double v) {
+        for(double value:{p.x,p.y,p.z,n.x,n.y,n.z,((color>>16)&255)/255.,((color>>8)&255)/255.,
+                          (color&255)/255.,u,v}) vertices.push_back(float(value));
     };
-    const auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 n, Vec3 color) {
-        const auto i = static_cast<std::uint32_t>(vertices.size() / 11);
-        for (auto p : {a, b, c, d}) vertex(p, n, color);
-        indices.insert(indices.end(), {i, i+1, i+2, i, i+2, i+3});
+    const auto quad=[&](Vec3 a,Vec3 b,Vec3 c,Vec3 d,Vec3 n,arch::Color color,int checks=0,double tag=-2.) {
+        const auto i=std::uint32_t(vertices.size()/11);
+        const double u=checks?-3.:tag;
+        vertex(a,n,color,u,0);
+        vertex(b,n,color,u-checks,0);
+        vertex(c,n,color,u-checks,checks?3:0);
+        vertex(d,n,color,u,checks?3:0);
+        indices.insert(indices.end(),{i,i+1,i+2,i,i+2,i+3});
     };
-    const auto box = [&](double x, double y, double w, double h, double d, Vec3 color) {
-        const auto a = point(x-w,y-h,-d), b = point(x+w,y-h,-d), c = point(x+w,y+h,-d), e = point(x-w,y+h,-d);
-        const auto f = point(x-w,y-h, d), g = point(x+w,y-h, d), j = point(x+w,y+h, d), k = point(x-w,y+h, d);
-        quad(f,g,j,k,fwd,color);
-        quad(b,a,e,c,{-fwd.x,0,-fwd.z},color);
+    const auto box=[&](double x,double y,double width,double height,double depth,arch::Color color,int checks=0) {
+        const double w=width*.5,h=height*.5,d=depth*.5;
+        const auto a=point(x-w,y-h,-d),b=point(x+w,y-h,-d),c=point(x+w,y+h,-d),e=point(x-w,y+h,-d);
+        const auto f=point(x-w,y-h,d),g=point(x+w,y-h,d),j=point(x+w,y+h,d),k=point(x-w,y+h,d);
+        quad(f,g,j,k,fwd,color,checks);
+        quad(b,a,e,c,{-fwd.x,0,-fwd.z},color,checks);
         quad(a,f,k,e,{-side.x,0,-side.z},color);
         quad(g,b,c,j,side,color);
         quad(e,k,j,c,{0,1,0},color);
         quad(a,b,g,f,{0,-1,0},color);
     };
-    const auto tube = [&](bool upright, double axis, double start, double end, double r0, double r1, Vec3 color) {
-        const int sides = upright ? 9 : 8;
-        const auto base = static_cast<std::uint32_t>(vertices.size() / 11);
-        for (int i = 0; i < sides; ++i) {
-            const double a = kTau*i/sides, u = std::cos(a), v = std::sin(a);
-            const Vec3 n = upright ? Vec3{side.x*u + fwd.x*v,0,side.z*u + fwd.z*v}
-                                   : Vec3{fwd.x*v,u,fwd.z*v};
-            auto ring = [&](double offset, double r) {
-                return upright ? point(axis+r*u,offset,r*v) : point(offset,axis+r*u,r*v);
-            };
-            vertex(ring(start,r0),n,color);
-            vertex(ring(end,r1),n,color);
-            const auto j = base + i*2, k = base + ((i+1)%sides)*2;
-            indices.insert(indices.end(), {j,j+1,k+1,j,k+1,k});
-        }
-    };
-
-    const Vec3 tone = terminal ? Vec3{.81,.82,.50} : Vec3{.61,.71,.30};
-    const Vec3 dark{.037,.082,.052};
-    const Vec3 accent = workshop ? Vec3{1,.67,.09} : active ? Vec3{.06,.81,.94} : tone;
-    tube(false, 5.09, -4.15*scale, 4.15*scale, .082, .082, dark);
-    tube(false, 5.52, -4.15*scale, 4.15*scale, .079, .079, {.043,.093,.061});
-    for (double x : {-4.13*scale,4.13*scale}) {
-        tube(true, x, .008, 5.70, .109, .091, {.038,.095,.063});
-        tube(true, x, 4.88, 5.72, .118, .118, tone);
-        box(x, .078, .29, .078, .245, {.12,.13,.085});
-        box(x, 1.26, .135, .27, .115, accent);
+    arch::build(frame,box,[&](double width,double y,double height,double depth) {
+        const int columns=std::clamp(int(std::round(width/.48))*2,8,80);
+        box(0,y,width,height,depth,arch::iron,columns);
+    });
+    if(terminal || active || workshop) for(double s:{-1.,1.}) {
+        const double x=s*frame.post;
+        box(x,4.45,.45*t,.61,.58*t,target);
+        if(terminal) box(x,1.41,.45*t,.25,.58*t,trim);
     }
-    box(0, 5.31, 3.97*scale, .265, .096, accent);
-    for (int i = 0; i < 13; ++i) {
-        const double x = (-3.4 + i*.525)*scale, w = .20*scale, y = kRoadY+.018;
-        const Vec3 color = terminal ? (i%2 ? Vec3{.89,.80,.56} : dark) : (i%2 ? tone : Vec3{.60,.69,.34});
-        quad(point(x-w,y,-.30), point(x+w,y,-.30), point(x+w,y,.30), point(x-w,y,.30), {0,1,0}, color);
+    // Road paint stays at the previous positions, with a distinct finish.
+    for(int i=0;i<13;++i) {
+        const double scale=(half+.08)/4.13,x=(-3.4+i*.525)*scale,w=.20*scale,y=kRoadY+.018;
+        const auto color=terminal?(i%2?trim:arch::iron):(i%2?target:arch::ivory);
+        quad(point(x-w,y,-.30),point(x+w,y,-.30),point(x+w,y,.30),point(x-w,y,.30),{0,1,0},color,0,0);
     }
 }
-
 } // namespace forzero

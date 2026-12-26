@@ -48,18 +48,20 @@ std::string route_title(const std::string& name);
 std::string weather_text(const HudState& s);
 std::string mode_text(const HudState& s);
 std::string ride_text(const HudState& s);
+int travel_photo(std::string_view id);
 
 struct Canvas {
     float w, h;
     const float pixels;
     HudMargins margins{};
-    std::vector<HudVertex> verts;
+    std::vector<HudVertex>& verts;
     std::vector<UiButton>* buttons;
 
-    Canvas(int width, int height, std::vector<UiButton>* controls);
+    Canvas(int width, int height, std::vector<UiButton>* controls,std::vector<HudVertex>& vertices);
     HudVertex point(float x, float y, Color c, float u = .001f, float v = .001f) const;
     void quad(HudVertex a, HudVertex b, HudVertex c, HudVertex d);
     void rect(float x, float y, float width, float height, Color c);
+    void photo(int index,float x,float y,float width,float height);
     void gradient(float x, float y, float width, float height, Color top, Color bottom, float radius = 0);
     void box(float x, float y, float width, float height, Color c, float r = 7);
     void disc(float x, float y, float r, Color c);
@@ -121,14 +123,24 @@ void draw_section_editor(Canvas& c, const HudState& s);
 void draw_section_result(Canvas& c, const HudState& s);
 void draw_launch_hint(Canvas& c, const HudState& s);
 void draw_ride_guide(Canvas& c, const HudState& s);
+void draw_guide_book(Canvas& c,const HudState& s);
+void draw_work_art(Canvas& c,int kind,float x,float y,float w,float h);
 
 void draw_menu(Canvas& c, const HudState& s);
+void draw_creation(Canvas& c, const HudState& s, const std::vector<MenuEntry>& rows);
+void draw_settings(Canvas& c, const HudState& s, const std::vector<MenuEntry>& rows);
+void draw_confirmation(Canvas& c,const HudState& s);
+void draw_touch_sample(Canvas& c,const HudState& s,float x,float y,float w,float h);
+void option_row(Canvas& c, const HudState& s, const MenuEntry& row, int i, float x, float y, float w, float h);
+std::vector<MenuEntry> display_options(const HudState& s);
 void draw_sizes_preview(Canvas& c, const HudState& s, int width, int height);
 
 void draw_garage_parts(Canvas& c, const HudState& s);
 void draw_drawer(Canvas& c, const HudState& s);
+void draw_travel(Canvas& c,const HudState& s);
 
 void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout);
+void draw_skyline(Canvas& c,std::string_view map,float x,float lake,float w,Color horizon,Color shore,Color steel,Color glow);
 void draw_journey_prompt(Canvas& c, const HudState& s, bool bus_stop);
 void draw_playback(Canvas& c, const HudState& s);
 
@@ -137,6 +149,10 @@ void draw_trial_result(Canvas& c, const HudState& s);
 void draw_route_editor(Canvas& c, const HudState& s);
 void draw_scene_studio(Canvas& c, const HudState& s);
 void draw_city_map(Canvas& c, const HudState& s);
+void draw_exploration(Canvas& c,const HudState& s);
+void draw_honors(Canvas& c,const HudState& s);
+void draw_ride_log(Canvas& c,const HudState& s);
+void draw_badge_notice(Canvas& c,const HudState& s);
 void draw_city_minimap(Canvas& c, const HudState& s, float cx, float cy, float r, float ratio);
 void draw_bus_prompt(Canvas& c, const HudState& s);
 void draw_bus_ride(Canvas& c, const HudState& s);

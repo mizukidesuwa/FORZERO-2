@@ -62,6 +62,8 @@ struct PlaybackRecord {
 struct PlaybackFile {
     std::string campus,kind;
     PlaybackRecord record;
+    // Only the bound map may turn this optional extension into a scene.
+    std::string traffic_plan,map_hash;
 };
 // Decode personal, shared and backup copies with the same bounded reader.
 PlaybackFile read_playback(const std::filesystem::path& path);
@@ -92,6 +94,8 @@ public:
     const PlaybackTrack& comparison() const;
     const std::string& peer_name() const;
     bool roadside() const { return roadside_; }
+    // Live camera continuity only. Never stored in a recording.
+    unsigned view_generation() const { return view_generation_; }
     const Rider& anchor() const { return anchor_; }
     int side() const { return side_; }
     double scene_time() const { return scene_; }
@@ -132,6 +136,9 @@ private:
     std::array<std::optional<PlaybackFrame>,3> last_peer_{};
     std::vector<RivalPose> opponents_;
     std::size_t focus_=0;
+    std::size_t shown_focus_=0;
+    int shown_shot_=-1;
+    unsigned view_generation_=0;
     const PlaybackPeer* selected_peer() const {
         return switched() && !current_->peers.empty()?&current_->peers.at(focus_-1):nullptr;
     }
@@ -141,7 +148,7 @@ private:
     double ms_=0, scene_=0, traffic_=0, brake_pitch_=0;
     Rider rider_, anchor_;
     std::optional<GhostPose> ghost_;
-    void refresh();
+    void refresh(bool discontinuity=false);
     double clip_duration() const;
     void save(const PlaybackRecord& record, const char* type);
     void load(PlaybackRecord& result, const char* type);

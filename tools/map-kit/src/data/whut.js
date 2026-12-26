@@ -156,6 +156,18 @@ lot('W06','南湖街坊','city',123,966,102,149,9,-.25);
 lot('W06','建安街商业楼','office',104,1080,72,39,6,-.12);
 court(-32,1018,82,93);
 court(1181,297,78,48);
+// Beyond the two existing dead ends, pave a turning apron without adding a
+// through street to the workshop graph. The same courts drive wheel contact.
+export const whutTurnarounds=[
+  {end:'xWest',approach:'xGate',radius:22,advance:16},
+  {end:'market',approach:'parkGate',radius:12,advance:8},
+].map(({end,approach,radius,advance})=>{
+  const [u,v]=whut.nodes[approach],[a,b]=whut.nodes[end];
+  const heading=Math.atan2(b-v,a-u);
+  const x=a+advance*Math.cos(heading),z=b+advance*Math.sin(heading);
+  whut.courts.push({x,z,rx:radius,rz:radius,form:'ring',seating:false});
+  return {x,z,yaw:-heading,radius,end};
+});
 // Secondary wings and services. Small service clusters are approximations
 // between the road axes, not a directory of current tenants.
 lot('W01','智园服务站','shops',347,266,36,11,2,-.16);

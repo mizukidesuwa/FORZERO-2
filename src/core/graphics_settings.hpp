@@ -25,6 +25,9 @@ struct GraphicsSettings {
     int fps=0;
     GraphicsDetail custom{};
     bool show_fps=false, developer=false, air_motes=true;
+    bool sky_lighting=false, surface_response=false;
+    bool temporal=false, motion_filter=false, place_dressing=false;
+    bool transfer_lighting=false;
     bool operator==(const GraphicsSettings&) const = default;
 
     void load(double tier,double percent,double limit) {

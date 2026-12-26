@@ -101,6 +101,27 @@ void exercise(const fs::path& root) {
     session.select("result",ctx);
     auto record=parse_json_file((dir/"outbox/FORZERO-ChallengeResult.json").string());
     session.cancel();
+    session.select("review:best",ctx);
+    check(session.exchange() && to_json_string(session.exchange()->data)==to_json_string(record),"personal best source");
+    session.back();
+    {
+        const auto copy=root/"review";
+        fs::create_directories(copy/"challenges");
+        fs::copy_file(archive,copy/"challenges/archive.json");
+        BudgetChallenges review;
+        review.load(copy.string());
+        review.select("issue",ctx);
+        review.select("review:best",ctx);
+        check(!review.exchange(),"no result for fresh ticket");
+        review.select("review:result",ctx);
+        check(review.exchange() && review.exchange()->description.find("其他挑战单")!=std::string::npos &&
+              to_json_string(review.exchange()->data)==to_json_string(record),"latest result from other ticket");
+        const auto prior=copy/"challenges/outbox/FORZERO-ChallengeResult.json";
+        fs::create_directories(prior.parent_path());
+        put(prior,issued);
+        review.select("outbox",ctx);
+        check(to_json_string(parse_json_file(prior.string()))==to_json_string(issued),"previous export preserved");
+    }
     check(!session.activate_retry(),"late retry");
     auto friend_root=root/"friend";
     auto inbox=friend_root/"challenges/inbox";

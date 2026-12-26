@@ -2,7 +2,7 @@
 import { signSource } from '../../core/sign-source.js';
 import { engineering, entranceFixtures } from '../../data/bloomsbury.js';
 import { localModel } from '../assets/index.js';
-import { addLampSite, masonry, plate, scenery } from '../geometry.js';
+import { addLampSite, masonry, namedSign, plate, scenery } from '../geometry.js';
 
 // The building runs west from the closed glass doors. Coordinates are in
 // metres relative to the main entrance, including the two open street gates.
@@ -110,6 +110,10 @@ function exterior(){
     for(const x of [-32.16,.262])box([x,y,8.245],[.151,.119,2.36],wood);
   }
   box([-15.95,4.01,9.29],[32.56,.117,.56],iron);
+  // Read from Torrington Place before turning through the gates.
+  box([-3.28,3.27,9.16],[5.76,1.18,.21],shadow);
+  plate(namedSign('UCL Engineering','MALET PLACE   >',shadow,'#fff5df'),p(-3.28,3.27,9.29),5.65,1.10,yaw);
+  box([-3.28,2.69,9.28],[5.76,.086,.071],'#ef531d');
   doors();
 }
 

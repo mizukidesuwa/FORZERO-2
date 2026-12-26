@@ -9,11 +9,16 @@ const coal='#263335',slate='#56706b',rim='#b8c3be',paper='#fff5df';
 /** A six-place open rack. Two larger electric frames break up the pedals.
  * @param {number} index @param {Mesh} mesh */
 function rack(index,mesh) {
-  const paints=['#2c8eaa','#f7b400','#da6044','#405d79','#dadbd2','#1e9a77'];
+  const paints=['#2c8eaa','#e0a629','#da6044','#405d79','#dadbd2','#1e9a77'];
+  const steel='#4f5d60';
   mesh.box([0,.04,0],[6.4,.08,2.48],'#aba596');
   for(const side of [-1,1])mesh.box([0,.091,1.18*side],[6.39,.022,.09],paper);
+  // Continuous steel rear wheel-stop bar (replaces 15 tubular lock hoops to keep prototype triangles lean)
+  mesh.box([0,.15,-.96],[6.12,.09,.10],steel);
+  mesh.box([0,.42,-.96],[6.12,.06,.07],steel);
+  for(const px of [-2.95,0,2.95])mesh.box([px,.26,-.96],[.08,.36,.08],steel);
   for(let i=0;i<6;i++) {
-    const x=(i-2.5)*1.02,z=Math.cos((i+index)*4)*.16,paint=paints[(i+index*2)%6];
+    const x=(i-2.5)*1.02,z=Math.cos((i+index)*4)*.14,paint=paints[(i+index*2)%6];
     const electric=(i+index)%3===1;
     const radius=electric?.247:.329;
     for(const s of [-1,1]){
@@ -37,6 +42,7 @@ function rack(index,mesh) {
       mesh.box([x,.94,z+.36],[.4,.14,.65],coal);
       mesh.box([x,1.2,z-.58],[.31,.15,.16],paper);
       mesh.box([x,1.06,z+.73],[.48,.46,.42],paint);
+      mesh.box([x,1.08,z+.95],[.30,.12,.04],paper);
     }else{
       mesh.tube([x,.83,z-.32],[x,.4,z+.02],.044,.044,paint,5,false);
       mesh.tube([x,.4,z+.02],[x,1.03,z+.23],.043,.035,paint,5,false);
@@ -81,30 +87,55 @@ export function emitCampusStreetLife({mode,index},{scenery:m}) {
   else if(mode==='rack')rack(index,m);
   else if(mode==='shelter') {
     emitCycleShelter({x:0,z:0},{scenery:m});
+    // Rear charging rail & status lights
+    m.box([0,1.02,-.84],[5.9,.08,.08],slate);
     for(let i=-2;i<=2;i++){
       m.box([i,1.32,-.8],[.34,.4,.2],paper);
       m.box([i,1.37,-.69],[.21,.1,.03],'#18a768');
     }
-    m.box([0,2.52,1.47],[6.5,.19,.06],'#1c837f');
+    // Warm timber soffit under roof + crisp WHUT teal front fascia + side corner rain guards
+    m.box([0,2.43,0],[6.46,.04,2.52],'#9a6f47');
+    m.box([0,2.52,1.47],[6.6,.22,.08],'#167874');
+    m.box([0,2.63,1.48],[6.6,.04,.10],paper);
+    for(const s of [-1,1])m.box([s*3.0,1.55,.28],[.08,1.82,.08],slate);
   }
   else if(mode==='parterre') {
-    emitLowHedgeBorder({x:0,z:0,length:6.75},{scenery:m});
-    for(let k=-1;k<=1;k++)emitAzaleaBed({x:k*2.21,y:.20,z:0,size:1+.16*Math.sin(k),yaw:.04,flowering:k===0},{foliage:m});
+    // Low granite planter curb with soil bed, compact sculpted shrubs & central flowering azalea (lean <=181 tris)
+    m.box([0,.14,0],[6.75,.28,1.44],'#b6afa0');
+    m.box([0,.31,0],[6.86,.06,1.52],'#d4cbb9');
+    m.box([0,.26,0],[6.42,.08,1.12],'#4c3f31');
+    for(const bx of [-2.05,2.05]){
+      m.ellipsoid([bx,.50,0],[1.06,.34,.52],bx<0?'#578246':'#4e7a44',5,3,0,bx*.1);
+    }
+    emitAzaleaBed({x:0,y:.22,z:.02,size:.88,yaw:.06,flowering:true},{foliage:m});
+    for(const bx of [-1.08,1.08]){
+      m.ellipsoid([bx,.46,.16],[.30,.17,.26],'#d9a542',4,2);
+    }
   } else if(mode==='notice'){
-    for(const x of [-1.65,1.65])m.box([x,1.22,0],[.11,2.44,.13],slate);
-    m.box([0,1.65,0],[3.7,1.42,.21],'#135e61');
-    m.box([0,2.49,.07],[4.02,.17,.75],slate);
+    // Granite base plinths, teal steel frame, rain hood, glass showcase & campus posters
+    for(const x of [-1.65,1.65]){
+      m.box([x,.16,0],[.28,.32,.30],'#b9b2a4');
+      m.box([x,1.30,0],[.12,2.28,.14],slate);
+    }
+    m.box([0,1.68,0],[3.72,1.46,.22],'#135e61');
+    m.box([0,2.52,.09],[4.12,.16,.84],slate);
+    m.box([0,2.42,.42],[4.06,.05,.12],'#e8dfc9');
+    m.box([0,1.68,.115],[3.48,1.24,.04],'#e7e1d1');
     for(let i=-2;i<=2;i++) {
-      m.box([i*.67,1.61,.118],[.56,1,.024],paper);
-      m.box([i*.67,1.88,.14],[.5,.23,.024],i%2?'#c45f41':'#2a8496');
-      for(let j=0;j<3;j++)m.box([i*.67,1.3+j*.14,.14],[.41,.055,.024],slate);
+      m.box([i*.67,1.65,.138],[.55,1.02,.02],paper);
+      m.box([i*.67,1.93,.152],[.50,.22,.018],i%2?'#c45f41':i===0?'#d9a13b':'#2a8496');
+      for(let j=0;j<3;j++)m.box([i*.67,1.34+j*.14,.152],[.40,.05,.018],slate);
     }
   } else if(mode==='locker'){
-    m.box([0,1.1,0],[4.71,2.2,.7],'#185963');
-    m.box([0,2.32,0],[5,.26,1.28],paper);
-    for(let i=-5;i<=5;i++)for(let j=0;j<5;j++)m.box([i*.42,.25+j*.42,.361],[.403,.392,.069],
-      i===0?coal:j===4?'#edb249':'#8ebec0');
-    m.box([0,1.46,.41],[.28,.42,.045],'#74e4dd');
+    // Raised concrete base, smart parcel kiosk with screen, roof overhang & color-coded doors
+    m.box([0,.08,0],[4.86,.16,.92],'#aba596');
+    m.box([0,1.18,0],[4.71,2.08,.7],'#185963');
+    m.box([0,2.34,.08],[5.06,.24,1.36],paper);
+    m.box([0,2.22,.70],[5.02,.06,.08],'#167874');
+    for(let i=-5;i<=5;i++)for(let j=0;j<5;j++)m.box([i*.42,.36+j*.39,.361],[.40,.36,.065],
+      i===0?coal:j===4?'#edb249':(i+j)%3===0?'#76b3b8':'#9bc7c9');
+    m.box([0,1.46,.41],[.30,.46,.04],'#74e4dd');
+    m.box([0,1.02,.41],[.24,.10,.05],paper);
   }else if(mode==='seat')emitParkBench({x:0,z:0,yaw:0},{scenery:m,groundAt:()=>0});
   else throw Error('Unknown campus prop '+mode);
 }

@@ -24,7 +24,8 @@ struct CityMap {
     struct View {
         float w, h, top, bottom, scale;
         Point center;
-        Point mid() const { return {w / 2, (top + bottom) / 2}; }
+        float left = 0;
+        Point mid() const { return {(w + left) / 2, (top + bottom) / 2}; }
         Point pixel(Point p) const {
             return {mid().x + (p.x - center.x) * scale, mid().y + (p.y - center.y) * scale};
         }
@@ -32,7 +33,7 @@ struct CityMap {
             return {center.x + (p.x - mid().x) / scale, center.y + (p.y - mid().y) / scale};
         }
         bool contains(Point p, float margin = 0) const {
-            return p.x >= margin && p.x < w - margin && p.y >= top + margin && p.y < bottom - margin;
+            return p.x >= left + margin && p.x < w - margin && p.y >= top + margin && p.y < bottom - margin;
         }
     };
     struct Pointer { std::uint64_t id; Point p; std::uint64_t down_ns=0; };
@@ -47,6 +48,15 @@ struct CityMap {
     std::optional<Point> pin;
     static constexpr std::uint64_t double_tap_ns = 310000000;
     int selected = -1, filter = 0;
+    enum class Popup { None, Categories, Spawn };
+    Popup popup = Popup::None;
+    int popup_cursor = 0;
+    bool exploring = false, folded = false, entry_target = false;
+    std::optional<Point> probe;
+    float probe_radius = 0;
+    bool has_filter(int kind) const;
+    int next_filter(int from, int direction) const;
+    void set_filter(int kind);
     float zoom = 1;
     std::span<const CityLabel> labels;
     std::vector<MapWorldQuery::RoadLine> roads;

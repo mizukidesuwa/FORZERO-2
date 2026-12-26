@@ -5,6 +5,7 @@
 #include "sim/params.hpp"
 #include "sim/world_query.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <iosfwd>
@@ -25,6 +26,9 @@ struct MapSpawnPoint {
 
 class MapWorldQuery : public WorldQuery {
 public:
+    // Read only the published identity, never the terrain or road tables.
+    // A preview or unknown file is not an official map revision.
+    static std::string published_revision(const std::string& path,const std::string& id);
     explicit MapWorldQuery(
         const std::string& world_path,
         FlyoverClearance clearance = {},
@@ -35,8 +39,10 @@ public:
     const std::string& campus() const override { return id_; }
     const std::string& map_revision() const override { return map_revision_; }
     const std::vector<MapSpawnPoint>& spawns() const { return spawns_; }
-    struct RoadLine { double x, z, end_x, end_z; };
-    std::vector<RoadLine> nearby_roads(double x, double z, double radius) const;
+    std::vector<RoadLine> nearby_roads(double x, double z, double radius) const override;
+    std::vector<RoadLine> road_overview() const;
+    double road_elevation(double x, double z, Vec3 forward) override;
+    bool terrain_wind_shelter() const override { return id_=="shunde" || id_=="shunde2"; }
     const MapSpawnPoint* find_spawn(const std::string& id) const;
 
     Vec3 course_ground(const CourseParams& course, const Vec3& spawn) override;
@@ -78,6 +84,7 @@ public:
     bool preview() const { return preview_; }
     const std::string& preview_name() const { return preview_name_; }
     double preview_rotation() const { return preview_rotation_; }
+    std::array<double,4> map_bounds() const { return {min_x_,max_x_,min_z_,max_z_}; }
     bool matches_bounds(const float* b) const {
         return b[0]==float(min_x_) && b[1]==float(max_x_) && b[2]==float(min_z_) && b[3]==float(max_z_);
     }
@@ -85,6 +92,9 @@ public:
     bool binary() const { return binary_; }
 
     bool rival_paved(double x, double z, double margin) const { return is_paved(x,z,-margin); }
+    bool clear_of_roads(double x,double z,double margin) const {
+        return margin>=0 && margin<=7.5 && !on_road(x,z,margin,true);
+    }
 private:
     struct Box2D {
         double min_x = 0.0;
@@ -310,7 +320,8 @@ private:
 
     double height_at_grid(int col, int row) const;
     double ride_elevation_inside(double x, double z) const;
-    bool is_paved(double x, double z, double extra) const;
+    bool on_road(double x,double z,double extra,bool all_surfaces) const;
+    bool is_paved(double x, double z, double extra) const { return on_road(x,z,extra,false); }
     bool on_plaza(double x, double z) const;
     bool submerged(double x, double z) const;
     std::optional<double> sample_flyover_deck(double x, double z, const Vec3* forward = nullptr) const;

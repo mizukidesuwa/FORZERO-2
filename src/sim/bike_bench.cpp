@@ -1,6 +1,7 @@
 #include "sim/bike_bench.hpp"
 
 #include "sim/rider.hpp"
+#include "sim/ride_sky.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -107,7 +108,7 @@ BikeBenchResult run_vehicle_bench(const SimParams& params, VehicleId vehicle,con
         result.brake_30_m = stopping_distance(day);
         const auto rain = params.weathers.find("rain");
         if (rain != params.weathers.end() && rain->second.rain)
-            result.wet_brake_30_m = stopping_distance(rain->second);
+            result.wet_brake_30_m = stopping_distance(standard_sky(true).climate().road(params));
     }
 
     if (!bike.sprint_enabled) return result;

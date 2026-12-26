@@ -54,6 +54,7 @@ PLANS_DEP_SUFFIXES = CPP_SUFFIXES | {
 }
 INTERNAL_LAYERS = {
     "core",
+    "engine",
     "sim",
     "career",
     "race",
@@ -178,7 +179,7 @@ def check_layer_boundaries(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     src_root = root / "src"
     if src_root.is_dir():
-        for layer in ("core", "career", "sim", "race", "online"):
+        for layer in ("core", "engine", "career", "sim", "race", "online"):
             layer_dir = src_root / layer
             if not layer_dir.is_dir():
                 continue
@@ -201,6 +202,12 @@ def check_layer_boundaries(root: Path = ROOT) -> list[str]:
                             errors.append(
                                 f"{rel}:{lineno}: src/core must stay dependency-free "
                                 f"(found #include {inc}); keep platform/game coupling out of core/."
+                            )
+                    elif layer == "engine":
+                        if is_sdl or (prefix and prefix not in {"engine", "core"}) or ".." in inc.split("/"):
+                            errors.append(
+                                f"{rel}:{lineno}: src/engine must depend only on C++ stdlib, core/ and engine/ "
+                                f"(found #include {inc})."
                             )
                     elif layer == "career":
                         if is_sdl or (prefix in INTERNAL_LAYERS and prefix != "career"):

@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "../src/render/scene_depth.h"
 
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
@@ -13,7 +15,7 @@ layout(set = 3, binding = 0) uniform SsaoUBO {
 float linearize(float d) {
     float n = uClipTan.x;
     float f = uClipTan.y;
-    return (n * f) / max(f - d * (f - n), 1e-4);
+    return sceneDistance(d, n, f);
 }
 
 float ign(vec2 xy) {
@@ -46,7 +48,7 @@ void main() {
     vec2 uvC = (vec2(px) + 0.5) * invSize;
 
     float dC = texelFetch(uDepth, px, 0).r;
-    if (dC >= 0.9999) {
+    if (dC <= 0.0001) {
         outColor = vec4(1.0);
         return;
     }

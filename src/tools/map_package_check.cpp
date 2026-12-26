@@ -1,6 +1,8 @@
 #include "world/map_manager.hpp"
 #include "world/map_import.hpp"
+#include "world/map_limits.hpp"
 #include "tools/map_library_check.hpp"
+#include "tools/map_traffic_check.hpp"
 #include "race/time_trial.hpp"
 #include "sim/rider.hpp"
 #include "core/json.hpp"
@@ -15,6 +17,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 using namespace forzero;
 namespace fs = std::filesystem;
@@ -25,15 +28,16 @@ void check(bool ok, const char* message) {
 
 void check_checksums() {
     check(crc32_bytes("123456789",9)==0xcbf43926u,"IEEE CRC32 vector");
-    std::uint8_t bytes[321];
+    std::uint8_t bytes[1050];
     for(std::size_t i=0;i<sizeof(bytes);++i) bytes[i]=std::uint8_t(i*131+i/7);
     for(int start=0;start<16;++start) {
         std::uint32_t bits=0xffffffffu;
         const auto* p=bytes+start;
-        for(int n=0;n<=301;++n) {
+        for(int n=0;n<=1025;++n) {
             const int split=(n*37)%(n+1);
             auto crc=crc32_update(0xffffffffu,p,split);
-            check(bits==crc32_update(crc,p+split,n-split) && bits==crc32_update(0xffffffffu,p,n),
+            check(bits==crc32_update(crc,p+split,n-split) && bits==crc32_update(0xffffffffu,p,n) &&
+                  bits==crc32_detail::portable(0xffffffffu,p,n),
                   "unaligned incremental CRC32");
             bits^=p[n];
             for(int bit=0;bit<8;++bit) bits=(bits>>1)^((bits&1)?0xedb88320u:0);
@@ -395,7 +399,65 @@ void check_preview(const std::string& folder, bool deck_fixture) {
 }
 } // namespace
 
+// Opt-in stress run. Install distinct, valid revisions using the same converter,
+// then time only the index open. Never point this at a live player profile.
+static void check_catalog(const fs::path& sample,const fs::path& root) {
+    using Clock=std::chrono::steady_clock;
+    check(fs::create_directory(root),"catalog stress needs a new directory");
+    auto raw=parse_json_file(sample.string());
+    const auto draft=root/"draft.json";
+    const auto start=Clock::now();
+    {
+        MapLibrary library(root);
+        library.load(true);
+        for(std::size_t i=0;i<map_limits::revisions;++i) {
+            raw.set("mapRevision",JsonValue::make_string("test"+std::to_string(i)));
+            std::ofstream(draft,std::ios::binary)<<to_json_string(raw);
+            check(library.install(library.prepare(draft)),"catalog revision install");
+            library.release_inactive({});
+            if((i+1)%100==0) std::cout<<"[catalog] installed "<<i+1<<std::endl;
+        }
+        check(fs::is_empty(root/".map-cache"),"inactive installs retained after release");
+    }
+    const auto reopen=Clock::now();
+    MapLibrary library(root);
+    library.load(true);
+    const auto end=Clock::now();
+    check(library.maps().size()==map_limits::revisions,"catalog size");
+    for(auto& map:library.maps())
+        check(map->deferred && map->source.empty() && map->courses.empty(),"eager catalog load");
+    check(fs::is_empty(root/".map-cache"),"world compiled during index load");
+    for(auto& map:{library.maps().front(),library.maps().back()})
+        check(!resolve_local_map(map)->courses.empty(),"course missing on demand");
+    std::cout<<"[PASS] "<<library.maps().size()<<" installed revisions, index="<<library.snapshot().size()
+             <<" B, install="<<std::chrono::duration<double>(reopen-start).count()
+             <<" s, reopen="<<std::chrono::duration<double,std::milli>(end-reopen).count()<<" ms\n";
+}
+
 int main(int argc,char** argv) try {
+    if(argc==4 && std::string(argv[1])=="--capacity") {
+        const fs::path suite=argv[2],root=argv[3];
+        check(fs::create_directory(root),"capacity test needs a new directory");
+        MapLibrary library(root);
+        for(auto name:{"district","switchbacks","stone-yard","quarry-grid"}) {
+            const auto begin=std::chrono::steady_clock::now();
+            auto map=library.prepare(suite/(std::string(name)+".json"));
+            check(map->desc.id.starts_with(std::string(name)+"@") && !map->courses.empty(),"capacity map identity");
+            if(std::string_view(name)=="district")
+                check(map->sites.size()==map_limits::courier_sites && map->desc.traffic &&
+                      map->courses.size()>=map_limits::courses,"district lost traffic, deliveries or courses");
+            if(std::string_view(name)=="switchbacks")
+                check(map->courses.front().route.gates.size()==map_limits::gates,"long course lost gates");
+            check_preview(map->directory.string(),false);
+            check(library.install(map),"install capacity map");
+            std::cout<<"[PASS] "<<name<<" source="<<map->source.size()<<" B, canonical="<<map->canonical.size()
+                     <<" B, import and preview="
+                     <<std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count()<<" s"<<std::endl;
+        }
+        return 0;
+    }
+    if(argc==4 && std::string(argv[1])=="--catalog") {check_catalog(argv[2],argv[3]);return 0;}
+    if(argc==3 && std::string(argv[1])=="--map-traffic") {check_map_traffic(argv[2]);return 0;}
     if(argc==3 && std::string(argv[1])=="--library") {check_library(argv[2]);return 0;}
     if(argc==4 && std::string(argv[1])=="--compile") {
         fs::create_directories(argv[3]);

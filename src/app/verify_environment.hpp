@@ -1,13 +1,18 @@
 #pragma once
 #include "app/verify_ride_ui.hpp"
 #include "race/player_profile.hpp"
+#include "world/traffic.hpp"
 
 namespace forzero {
 
 class EnvironmentCheck : public RideUiCheck {
     int stage = 0, graphics_step = 0, auto_motes_step = 0;
-    bool opened=false,adjusted=false;
+    bool opened=false,adjusted=false,compared=false,home_seen=false,reset_seen=false,dependency_seen=false;
     int first_tick = 0;
+    int timeline_step=0,traffic_mode=-1;
+    int version_step=0,notice_step=0;
+    std::uint64_t fleet=0;
+    double start_minute=0;
     double selected = 0;
     SkyMode preset = SkyMode::Clear;
     Vec3 before{};
@@ -18,7 +23,8 @@ public:
     void advance(const RideNavigation& nav, const RideSky& sky, int ticks,
                  int width, int height, const std::string& dir, const std::string& profile,
                  double elapsed,const Rider& rider,const BikeParts& equipped,const DrivingTuning& tune,
-                 bool obstacle,bool loading,const RenderChoice& active_render,const RenderChoice& applied_render) {
+                 bool obstacle,bool loading,const RenderChoice& active_render,const RenderChoice& applied_render,
+                 bool temporal_available,const TrafficSystem& traffic,int traffic_setting,bool release_reminder) {
         if (elapsed > 20000) throw std::runtime_error("Environment menu timed out");
         capture.clear();
         auto tap=[&](UiAction action){ click(nav,action,true,width,height); };
@@ -28,11 +34,94 @@ public:
         switch (stage) {
         case 0: key(SDL_SCANCODE_ESCAPE); break;
         case 1:
+            if(version_step==1) {
+                if(nav.section!=SettingsPage::About) throw std::runtime_error("Main version link");
+                key(SDL_SCANCODE_END);save("version-effects.bmp"); ++version_step;return;
+            }
+            if(version_step==2) {
+                tap(UiAction::GuideVisit);++version_step;return;
+            }
+            if(version_step==3) {
+                if(nav.section!=SettingsPage::Graphics) throw std::runtime_error("Release note destination");
+                key(SDL_SCANCODE_ESCAPE);++version_step;return;
+            }
+            if(version_step==4) {
+                if(nav.section!=SettingsPage::About || nav.section_row!=guide_chapters-1)
+                    throw std::runtime_error("Release note return");
+                key(SDL_SCANCODE_ESCAPE);++version_step;return;
+            }
             if (!nav.root || nav.reveal<1) return;
+            if(!version_step) {
+                if(!release_reminder) throw std::runtime_error("Missing first version reminder");
+                tap(UiAction::VersionLink); save("version.bmp"); ++version_step; return;
+            }
+            if(nav.settings || nav.nested()) throw std::runtime_error("Version link should return home");
+            if(release_reminder) throw std::runtime_error("Duplicate version reminder");
             tap(UiAction::Options); break;
         case 2:
             if (!nav.settings) return;
+            if(!home_seen) { save("settings-home.bmp"); home_seen=true; return; }
+            if(notice_step<4) {
+                switch(notice_step++) {
+                case 0:
+                    fleet=traffic.generation();
+                    traffic_mode=traffic_setting;
+                    tap(UiAction::Interface);
+                    break;
+                case 1: tap(UiAction::RideNotices); save("notices.bmp"); break;
+                default: {
+                    PlayerProfile saved;
+                    if(!load_player_profile(profile,saved) || saved.ride_notices!=(notice_step==4) ||
+                        !saved.traffic_hints || traffic_mode!=traffic_setting || fleet!=traffic.generation())
+                        throw std::runtime_error("Notice option changed traffic or was not saved");
+                    if(notice_step==3) tap(UiAction::RideNotices);
+                    else key(SDL_SCANCODE_ESCAPE);
+                    break;
+                }
+                }
+                return;
+            }
             if(!opened) { tap(UiAction::Environment); opened=true;return; }
+            if(timeline_step<9) {
+                const auto b=std::find_if(nav.buttons.begin(),nav.buttons.end(),
+                    [](const auto& b) { return b.action==UiAction::Timeline; });
+                if(b==nav.buttons.end()) throw std::runtime_error("Missing time scrubber");
+                auto drag=[&](Uint32 type,float t,float v=.5f){stick(type,b->x+t*b->w,b->y+v*b->h);};
+                if(timeline_step && timeline_step<8 && traffic.generation()!=fleet)
+                    throw std::runtime_error("Clock change restarted the fleet");
+                if(timeline_step>=1 && timeline_step<=4 && sky.minute!=start_minute)
+                    throw std::runtime_error("Clock committed a preview or cancellation");
+                switch(timeline_step++) {
+                case 0:
+                    start_minute=sky.minute; fleet=traffic.generation(); traffic_mode=traffic_setting;
+                    drag(SDL_EVENT_FINGER_DOWN,.11f);
+                    break;
+                case 1: drag(SDL_EVENT_FINGER_MOTION,.93f); save("time-preview.bmp"); break;
+                case 2:
+                    if(nav.preview_minute<1338) throw std::runtime_error("Clock preview did not follow drag");
+                    drag(SDL_EVENT_FINGER_UP,.93f,2.25f);
+                    break;
+                case 3: drag(SDL_EVENT_FINGER_DOWN,.13f);break;
+                case 4: drag(SDL_EVENT_FINGER_UP,.75035f);break;
+                case 5:
+                    if(sky.minute!=1080) throw std::runtime_error("Time not applied on release");
+                    key(SDL_SCANCODE_TAB);break;
+                case 6:
+                    if(sky.minute!=1320) throw std::runtime_error("Time preset key failed");
+                    click(nav,UiAction::TimePreset,true,width,height,390);break;
+                case 7:
+                    if(sky.minute!=390) throw std::runtime_error("Time preset tap failed");
+                    key(SDL_SCANCODE_END);key(SDL_SCANCODE_UP);key(SDL_SCANCODE_LEFT);
+                    save("traffic-adjusted.bmp");break;
+                case 8:
+                    if(traffic_setting!=(traffic_mode+4)%5 || traffic.generation()==fleet ||
+                       (!traffic_setting && (traffic.density() || !traffic.site_events().empty() || !traffic.actors().empty())))
+                        throw std::runtime_error("Traffic setting did not reach dynamic events");
+                    tap(UiAction::Traffic);break;
+                }
+                return;
+            }
+            if(traffic_setting!=traffic_mode) throw std::runtime_error("Traffic density not restored");
             selected=sky.minute;
             preset=sky.mode;
             tap(UiAction::Hour); break;
@@ -55,7 +144,7 @@ public:
                 return;
             }
             PlayerProfile saved;
-            if(!load_player_profile(profile,saved) || !saved.sky.day_minutes ||
+            if(!load_player_profile(profile,saved) || saved.last_ui_version!=FZ_VERSION || !saved.sky.day_minutes ||
                saved.sky.mode!=sky.mode || int(saved.sky.minute)!=int(sky.minute) ||
                !saved.sky.wind.speed || !saved.sky.wind.gusts ||
                saved.sky.day_minutes!=sky.day_minutes)
@@ -80,6 +169,11 @@ public:
         case 14: tap(UiAction::Graphics); break;
         case 15: tap(UiAction::ResetGraphics); break;
         case 16: {
+            if(nav.pending_confirmation==UiAction::ResetGraphics) {
+                if(!reset_seen) { save("graphics-reset.bmp"); reset_seen=true; return; }
+                click(nav,UiAction::ConfirmChoice,true,width,height,1);
+                return;
+            }
             PlayerProfile saved;
             if(!load_player_profile(profile,saved) || active_render!=applied_render)
                 throw std::runtime_error("Auto graphics state out of sync after reset");
@@ -106,7 +200,7 @@ public:
             break;
         }
         case 17: tap(UiAction::Quality); break;
-        case 18: key(SDL_SCANCODE_DOWN);key(SDL_SCANCODE_LEFT);break;
+        case 18: key(SDL_SCANCODE_HOME); key(SDL_SCANCODE_DOWN);key(SDL_SCANCODE_LEFT);break;
         case 19: tap(UiAction::FrameLimit); break;
         case 20: {
             PlayerProfile saved;
@@ -118,14 +212,47 @@ public:
         case 21: {
             constexpr UiAction edits[]{UiAction::Fxaa,UiAction::Shadows,UiAction::Reflections,
                 UiAction::Occlusion,UiAction::VolumeLight,UiAction::Bloom,UiAction::Scenery,
-                UiAction::AirMotes,UiAction::ShowFps,UiAction::Developer};
-            if(graphics_step<int(std::size(edits))) { tap(edits[graphics_step++]); return; }
+                UiAction::AirMotes,UiAction::SkyLighting,UiAction::SurfaceResponse,
+                UiAction::MotionFilter,UiAction::Temporal,UiAction::PlaceDressing,UiAction::TransferLighting,
+                UiAction::ShowFps,UiAction::Developer};
+            if(graphics_step<int(std::size(edits))) {
+                const int tab=graphics_step<7?1:graphics_step==7?0:graphics_step<14?2:0;
+                if(nav.graphics_tab!=tab) {
+                    if(graphics_step==14 && !dependency_seen) { save("graphics-dependency.bmp"); dependency_seen=true; return; }
+                    if(graphics_step==0) key(SDL_SCANCODE_TAB);
+                    else {
+                        if(tab==2) save("graphics-after.bmp");
+                        click(nav,UiAction::GraphicsTab,true,width,height,tab);
+                    }
+                    return;
+                }
+                if(graphics_step==8 && !compared) {
+                    if(!nav.compare_after) {
+                        save("graphics-before.bmp");
+                        compared=true;
+                        return;
+                    }
+                    tap(UiAction::CompareEffect);
+                    return;
+                }
+                if(graphics_step==11) save("graphics-motion.bmp");
+                tap(edits[graphics_step++]);
+                return;
+            }
             PlayerProfile saved;
             GraphicsSettings expected{GraphicsMode::Custom,95,30};
             expected.custom.fxaa=false;
             expected.custom.volume=false;
             expected.show_fps=expected.developer=true;
             expected.air_motes=false;
+            expected.sky_lighting=expected.surface_response=true;
+            expected.motion_filter=expected.place_dressing=true;
+            expected.temporal=temporal_available;
+            expected.transfer_lighting=true;
+            if(!active_render.sky_lighting || !active_render.surface_response ||
+               !active_render.motion_filter || !active_render.transfer_lighting ||
+               active_render.temporal!=expected.temporal || applied_render!=active_render)
+                throw std::runtime_error("Optional lighting preferences did not reach the renderer");
             if(!load_player_profile(profile,saved) || saved.graphics!=expected)
                 throw std::runtime_error("Custom graphics or performance HUD lost on disk");
             if(graphics_step++==int(std::size(edits))) { save("graphics-custom.bmp"); return; }

@@ -3,8 +3,11 @@
 #include "core/math.hpp"
 #include "core/json.hpp"
 
+#include <array>
 #include <cstddef>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -57,6 +60,7 @@ public:
 
 private:
     friend class ActivitySession;
+    friend class Exploration;
     bool matches(const MapWorldQuery& world) const;
     using Index = std::size_t;
     using Path = std::vector<WorkshopSample>;
@@ -85,6 +89,21 @@ private:
                                     const std::vector<bool>& used, bool streets_only = false) const;
     Vec3 edge_point(Index edge, double distance) const;
     void layout(std::vector<Index> sections, WorkshopRoute& route) const;
+};
+
+// Retain only the two most recently compiled road graphs in a ride. A pending
+// switch copies the references. Cancelling it cannot modify the live cache.
+class WorkshopCache {
+    struct Entry {
+        std::string bytes;
+        WorkshopNetwork graph;
+        Entry(std::string_view source, const JsonValue& data) : bytes(source), graph(data) {}
+    };
+    std::array<std::shared_ptr<const Entry>, 2> recent_{};
+public:
+    // A different file with the same map revision still needs full validation.
+    // An unsupported rule version returns null. Invalid input throws.
+    std::shared_ptr<const WorkshopNetwork> load(std::string_view source);
 };
 
 } // namespace forzero

@@ -12,6 +12,8 @@ namespace forzero {
 class ReadOnlyFile {
 public:
     bool open(const std::filesystem::path& path);
+    bool open_buffered(const std::filesystem::path& path);
+    bool mapped() const { return bool(mapped_); }
     const std::uint8_t* data() const { return mapped_?mapped_.get():buffer_.data(); }
     std::size_t size() const { return mapped_?mapped_.get_deleter().size:buffer_.size(); }
     std::span<const std::uint8_t> bytes() const { return {data(),size()}; }

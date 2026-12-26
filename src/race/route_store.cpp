@@ -1,4 +1,5 @@
 #include "race/route_store.hpp"
+#include "core/atomic_file.hpp"
 #include "world/map_library.hpp"
 
 #include "race/player_profile.hpp"
@@ -156,20 +157,6 @@ WorkshopRoute build_workshop_from_ref(const J& ref, const std::string& campus, c
     return workshop;
 }
 
-std::string json_escape(const std::string& s) {
-    std::string out;
-    out.reserve(s.size() + 2);
-    for (char c : s) {
-        if (c == '\\') out += "\\\\";
-        else if (c == '"') out += "\\\"";
-        else if (c == '\n') out += "\\n";
-        else if (c == '\r') out += "\\r";
-        else if (c == '\t') out += "\\t";
-        else out += c;
-    }
-    return out;
-}
-
 bool safe_route_id(std::string_view id) {
     if (id.empty()) return false;
     if (id.find('/') != std::string_view::npos || id.find('\\') != std::string_view::npos ||
@@ -179,27 +166,39 @@ bool safe_route_id(std::string_view id) {
     return true;
 }
 
-bool atomic_write_text(const fs::path& path, const std::string& content, bool overwrite) {
+// The Windows CRT can reject a path of 260 UTF-16 units even when the
+// directory exists. A record's temporary sibling needs four more units.
+// Keep the stored path and filename unchanged; extend only the I/O spelling.
+fs::path record_io_path(const fs::path& path, std::size_t suffix = 0) {
+#ifdef _WIN32
+    if (path.native().starts_with(L"\\\\?\\") || path.native().starts_with(L"\\\\.\\")) return path;
     std::error_code ec;
-    if (!overwrite && fs::exists(path, ec)) return false;
-    if (path.has_parent_path()) fs::create_directories(path.parent_path(), ec);
-    const fs::path temp = path.string() + ".tmp";
-    {
-        std::ofstream ofs(temp, std::ios::binary | std::ios::trunc);
-        if (!ofs) return false;
-        ofs << content;
-        ofs.close();
-        if (!ofs) {
-            fs::remove(temp, ec);
-            return false;
+    auto full = fs::absolute(path, ec);
+    if (!ec) {
+        full = full.lexically_normal().make_preferred();
+        const auto& native = full.native();
+        if (native.size() + suffix >= 260 && full.is_absolute()) {
+            if (native.starts_with(L"\\\\"))
+                return fs::path(L"\\\\?\\UNC\\" + native.substr(2));
+            return fs::path(L"\\\\?\\" + native);
         }
     }
-    fs::rename(temp, path, ec);
-    if (ec) {
-        fs::remove(temp, ec);
-        return false;
+#else
+    (void)suffix;
+#endif
+    return path;
+}
+
+bool atomic_write_text(const fs::path& path, const std::string& content, bool overwrite) {
+    std::error_code ec;
+    if (!overwrite && (fs::exists(path, ec) || ec)) return false;
+    if (path.has_parent_path()) {
+        fs::create_directories(path.parent_path(), ec);
+        if (ec) return false;
     }
-    return true;
+    AtomicFile file(path);
+    file.stream() << content;
+    return file.commit(&ec);
 }
 
 std::string serialize_route_json(const CustomRoute& route) {
@@ -829,13 +828,29 @@ RouteImport RouteStore::collect_route(std::string_view text, MapWorldQuery& worl
 }
 
 bool RouteStore::save_record_file(const RunRecord& rec, const std::string& path) {
-    return atomic_write_text(fs::path(path), serialize_record_json(rec), true);
+    try {
+        return atomic_write_text(record_io_path(path, 4), serialize_record_json(rec), true);
+    } catch (const fs::filesystem_error&) {
+        return false;
+    }
 }
 
 std::optional<RunRecord> RouteStore::load_record_file(const std::string& path) {
-    if (!fs::exists(path)) return std::nullopt;
     try {
+        const auto file = record_io_path(path);
+        std::error_code ec;
+        if (!fs::exists(file, ec) || ec) return std::nullopt;
+#ifdef _WIN32
+        // Open the native wide path. A narrow stream may interpret UTF-8
+        // according to the process code page, even for a short filename.
+        std::ifstream input(file, std::ios::binary);
+        if (!input) return std::nullopt;
+        std::ostringstream text;
+        text << input.rdbuf();
+        const JsonValue root = parse_json(text.str());
+#else
         const JsonValue root = parse_json_file(path);
+#endif
         RunRecord rec;
         rec.route_id = root.at("routeId").as_string();
         rec.campus = root.at("campus").as_string();
@@ -921,10 +936,17 @@ std::optional<RunRecord> RouteStore::load_best(const CustomRoute& route, BudgetC
 
 bool RouteStore::save_best(const CustomRoute& route, const RunRecord& record, BudgetClass budget,
                            const std::string& weather, VehicleId vehicle, int traffic_density) const {
-    const auto file=record_path(route,budget,weather,vehicle,traffic_density);
-    if(!route.package_distances.empty() && fs::exists(file) &&
-        !load_best(route,budget,weather,vehicle,traffic_density)) return false;
-    return save_record_file(record,file);
+    try {
+        const auto file = record_path(route, budget, weather, vehicle, traffic_density);
+        if (!route.package_distances.empty()) {
+            std::error_code ec;
+            const bool exists = fs::exists(record_io_path(file), ec);
+            if (ec || (exists && !load_best(route, budget, weather, vehicle, traffic_density))) return false;
+        }
+        return save_record_file(record, file);
+    } catch (const fs::filesystem_error&) {
+        return false;
+    }
 }
 
 void RouteStore::refresh_best(RouteLibraryEntry& entry, BudgetClass budget, const std::string& weather,

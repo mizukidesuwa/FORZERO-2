@@ -2,6 +2,7 @@
 #include "online/friends.hpp"
 #include "race/tuning_io.hpp"
 #include "world/map_library.hpp"
+#include "world/map_limits.hpp"
 #include <future>
 
 #include <algorithm>
@@ -55,6 +56,7 @@ struct Endpoint {
     string ip;
     std::uint16_t port=0;
     string code;
+    bool speed=false;
 
     bool set(const string& host_ip, int p) {
         if (p<0 || p>65535 || !parse_local_ipv4(host_ip)) return false;
@@ -64,28 +66,45 @@ struct Endpoint {
     }
     bool parse(string s) {
         while (!s.empty() && (s.back()=='\r' || s.back()=='\n' || s.back()==' ')) s.pop_back();
-        if (!s.starts_with("FZ2-1 ") || s.size()>64) return false;
-        auto split=s.find(':',6), hash=s.find('#',split);
+        speed=s.starts_with("FZ2-C1 ");
+        if ((!speed && !s.starts_with("FZ2-1 ")) || s.size()>64) return false;
+        const std::size_t first=speed?7:6;
+        auto split=s.find(':',first), hash=s.find('#',split);
         if (split==s.npos || hash==s.npos || hash+9!=s.size()) return false;
         code=s.substr(hash+1);
         int p=0;
         auto [ptr,error]=std::from_chars(s.data()+split+1,s.data()+hash,p);
         return error==std::errc{} && ptr==s.data()+hash && p>=1024 && p<=65535
             && code.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")==code.npos
-            && set(s.substr(6,split-6),p);
+            && set(s.substr(first,split-first),p);
     }
     string text() const {
-        return "FZ2-1 "+ip+":"+to_string(port)+"#"+code;
+        return (speed?"FZ2-C1 ":"FZ2-1 ")+ip+":"+to_string(port)+"#"+code;
+    }
+};
+
+// A visitor explicitly asks for each piece. A slow reader never makes the
+// host queue a whole map, and leaving the room stops the requests.
+constexpr size_t map_chunk=48*1024;
+struct MapDownload {
+    string id,revision,hash,text;
+    size_t bytes=0;
+    Time progress{};
+    string status() const {
+        return "正在接收地图  "+to_string(text.size()*100/bytes)+"%  "+
+            to_string(text.size()/1024)+" KiB，共 "+to_string((bytes+1023)/1024)+" KiB";
     }
 };
 
 struct Link {
     // A single compact, validated skin spec per seat before a race.
-    static constexpr size_t skin_line=131072+16, map_line=240000+192,
+    static constexpr size_t skin_line=131072+16, map_line=map_chunk+32,
                             max_queue=4*skin_line+map_line+65536;
     std::unique_ptr<FriendsConnection> conn;
     int seat=-1;
-    bool connecting=false,waiting_map=false,draining=false;
+    bool connecting=false,waiting_map=false,draining=false,pack2=false,resuming=false;
+    size_t sent_map=0;
+    Time map_progress{};
     string rx,tx;
     Time last{};
 
@@ -132,16 +151,20 @@ struct Link {
     template<class F> bool pump(Time now,F handle) {
         if (!conn || ms(now,last)>(seat<0 ? 8000 : 15000) || !connected()) return false;
         if (connecting) return true;
-        char buffer[16384];
+        char buffer[65536];
         size_t n=0;
         const auto status=conn->recv_bytes(buffer,sizeof(buffer),n);
         if (status==FriendsConnection::IoStatus::Closed) return false;
         if (status==FriendsConnection::IoStatus::Ok && n>0) rx.append(buffer,n);
-        if (rx.size()>map_line+sizeof(buffer)) return false;
+        if (rx.size()>skin_line+sizeof(buffer)) return false;
         for (int count=0;count<64;++count) {
+            // Reject the old, potentially very long, one-line package before
+            // waiting for its body or applying the generic frame-size check.
+            if(rx.starts_with("PACK ")) {handle("PACK");return false;}
             auto end=rx.find('\n');
             if (end==rx.npos) break;
-            if (end>(rx.starts_with("SKIN ")?skin_line:rx.starts_with("PACK ")?map_line:16384) || !handle(rx.substr(0,end))) return false;
+            if (end>(rx.starts_with("SKIN ")?skin_line:rx.starts_with("PART2 ")?map_line:
+                     rx.starts_with("RESULT-C1 ")?65536:16384) || !handle(rx.substr(0,end))) return false;
             rx.erase(0,end+1);
             last=now;
         }
@@ -250,6 +273,8 @@ struct Player {
     int result=0,wins=0,points=0,finishes=0,total=0;
     BikeParts parts{};
     DrivingTuning tuning{};
+    SpeedVerdict speed=SpeedVerdict::Pending;
+    double speed_time=0;
 };
 
 struct State {
@@ -309,6 +334,8 @@ struct State {
         phase=Race;
         for (auto& p:players) {
             p.result=p.here?0:(p.result?-1:0);
+            p.speed=SpeedVerdict::Pending;
+            p.speed_time=0;
             p.cloak_start=-1;
             p.stock=p.here && (!p.ready || !accepts(p.parts,p.tuning));
             if (p.stock) { p.parts={}; p.tuning={}; p.ready=true; }
@@ -601,6 +628,9 @@ struct FriendsRoom::Impl {
     std::unique_ptr<FriendsListener> listener;
     std::vector<std::unique_ptr<Link>> links,closing;
     std::vector<string> addresses{"127.0.0.1"};
+    enum class Panel { Lobby, Create, Invite, Leave };
+    Panel panel=Panel::Lobby;
+    std::optional<Endpoint> preview;
     int address=0, me=-1, accepted_version=0;
     Endpoint endpoint;
     State room;
@@ -611,7 +641,8 @@ struct FriendsRoom::Impl {
     const MapLibrary* library=nullptr;
     LocalEntry package,pending;
     string layout;
-    std::future<LocalEntry> compiling;
+    std::future<LocalEntry> compiling,abandoned;
+    std::optional<MapDownload> download;
     bool receiving=false;
     bool waiting() const {
         return std::any_of(links.begin(),links.end(),[](auto& link){return link->waiting_map;});
@@ -620,32 +651,75 @@ struct FriendsRoom::Impl {
         if(library) for(auto& m:library->maps()) if(m->desc.id==id+"@"+rev) return m;
         return {};
     }
-    bool shareable(const LocalEntry& m) const {
-        return m && !m->temporary && m->canonical.size()<=240000 && !m->courses.empty();
+    static bool shareable(const LocalEntry& m) {
+        return m && !m->temporary && !m->canonical.empty() && m->canonical.size()<=map_limits::transfer_bytes && !m->courses.empty();
     }
-    void arrived(Link& peer) {
-        peer.queue("ARRIVED "+package->desc.id.substr(0,package->desc.id.find('@'))+" "+
+    void arrived(Link& peer,bool cached=false) {
+        peer.queue(string(cached?"HAVE2 ":"ARRIVED ")+package->desc.id.substr(0,package->desc.id.find('@'))+" "+
                    package->revision+" "+package->hash);
     }
-    bool receive_package(Link& peer,std::istringstream& in,const BudgetContext& ctx) {
-        string id,rev,hash,text;
-        if(!library || peer.seat<0 || !destination.empty() || compiling.valid() ||
-           (room.phase!=Lobby && !reconnecting()) || !(in>>id>>rev>>hash) || in.get()!=' ' ||
+    bool begin_package(Link& peer,std::istringstream& in,Time current) {
+        string id,rev,hash;
+        size_t bytes;
+        if(!library || peer.seat<0 || !destination.empty() || receiving || compiling.valid() ||
+           (room.phase!=Lobby && !reconnecting()) || !(in>>id>>rev>>hash>>bytes) || !end(in) ||
            id.size()>48 || rev.size()>64 || hash.size()!=64 ||
            id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")!=string::npos ||
            rev.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._")!=string::npos ||
            hash.find_first_not_of("0123456789abcdef")!=string::npos ||
-           !std::getline(in,text) || text.size()>240000)
+           !bytes || bytes>map_limits::transfer_bytes) {
+            notice="房间地图信息无效或超过传输上限";
             return false;
+        }
+        // A brief reconnect keeps the previously validated room package.
+        // Re-downloading it could consume the whole seat reservation.
+        if(reconnecting() && package && package->desc.id==id+"@"+rev &&
+           package->canonical.size()==bytes && package->hash==hash) {
+            arrived(peer,true);
+            return true;
+        }
+        download.emplace(MapDownload{id,rev,hash,{},bytes,current});
+        receiving=dirty=true;
+        peer.queue("NEXT2 0");
+        return true;
+    }
+    bool receive_piece(Link& peer,std::istringstream& in,const BudgetContext& ctx,Time current) {
+        size_t offset;
+        string piece;
+        if(!download || !(in>>offset) || offset!=download->text.size() || in.get()!=' ' ||
+           !std::getline(in,piece) || piece.size()!=std::min(map_chunk,download->bytes-offset)) {
+            notice="房间地图分块不完整，请重新加入";
+            return false;
+        }
+        download->text+=piece;
+        download->progress=current;
+        dirty=true;
+        if(download->text.size()<download->bytes) {
+            peer.queue("NEXT2 "+to_string(download->text.size()));
+            return true;
+        }
+        auto incoming=std::move(*download);
+        download.reset();
+        receiving=false;
+        auto& id=incoming.id;
+        auto& rev=incoming.revision;
+        auto& hash=incoming.hash;
+        auto& text=incoming.text;
         auto key=id+"@"+rev;
         auto local=lookup(id,rev);
         if(package && package->desc.id==key) local=package;
+        const bool current_map=ctx.world.campus()==id && ctx.world.map_revision()==rev;
+        if(local && current_map) {
+            // The active scene already resolved its library entry on load.
+            try { local=resolve_local_map(local); }
+            catch(const std::exception&) {notice="本机地图读取失败，请检查原稿";return false;}
+        }
         if(local) {
-            if(local->canonical!=text || local->hash!=hash) {
+            if(local->hash!=hash || (!local->deferred && local->canonical!=text)) {
                 notice="同修订地图内容不同，请房主另存新修订";
                 return false;
             }
-            if(ctx.world.campus()==id && ctx.world.map_revision()==rev) {
+            if(current_map) {
                 package=local;
                 arrived(peer);
                 return true;
@@ -653,15 +727,16 @@ struct FriendsRoom::Impl {
         }
         if(room.phase!=Lobby) return false;
         dirty=true;
-        if(local) {
+        if(local && !local->deferred) {
             destination=key;
             pending=local;
         } else {
             // Keep the game and TCP heartbeat running even on slow phones.
             try {
-                compiling=std::async(std::launch::async,[copy=*library,key,hash,text=std::move(text)]{
-                    auto map=copy.receive(text);
-                    if(map->desc.id!=key || map->hash!=hash || map->canonical!=text || map->courses.empty())
+                compiling=std::async(std::launch::async,[copy=*library,local,key,hash,text=std::move(text)]() mutable {
+                    auto map=local?resolve_local_map(local):copy.receive(std::move(text));
+                    if(local && map->canonical!=text) throw std::runtime_error("同修订地图内容不同");
+                    if(map->desc.id!=key || map->hash!=hash || map->courses.empty())
                         throw std::runtime_error("房间地图内容不一致");
                     return map;
                 });
@@ -677,6 +752,12 @@ struct FriendsRoom::Impl {
     std::array<Time,capacity> expires{};
     Time retry_until{},next_retry{};
     int pending_result=0;
+    string pending_wire;
+    std::optional<SpeedResult> local_speed,award;
+    int credited_version=0;
+    // Only the previous confirmed round can be missed by a returning seat.
+    // Keep its original map/rules until the next race or ticket release.
+    std::array<string,capacity> resume_states{};
 
     Impl(std::shared_ptr<FriendsTransport> transport, std::shared_ptr<FriendsClock> clock)
         : transport_(std::move(transport)), clock_(std::move(clock)) {}
@@ -699,7 +780,12 @@ struct FriendsRoom::Impl {
     }
     void request_map(Link& peer) {
         peer.waiting_map=true;
-        if(package) peer.queue("PACK "+route.campus+" "+route.map_revision+" "+package->hash+" "+package->canonical);
+        peer.sent_map=0;
+        peer.map_progress=now();
+        if(package) {
+            if(peer.pack2) peer.queue("PACK2 "+route.campus+" "+route.map_revision+" "+package->hash+" "+
+                                     to_string(package->canonical.size()));
+        }
         else peer.queue("MAP "+route.campus+" "+route.map_revision);
     }
     void loaded(const BudgetContext& ctx) {
@@ -781,12 +867,21 @@ struct FriendsRoom::Impl {
     bool active() const { return host() || reconnecting() || !links.empty(); }
     void publish() { dirty=broadcast=true; }
     void fail(string why) {
+        panel=Panel::Lobby;
+        preview.reset();
         listener.reset();
-        package.reset(); pending.reset(); receiving=false;
+        // Destroying a live async future would block the UI. Retain at most
+        // one cancelled job beside the current one, and ignore its result.
+        if(compiling.valid() && !abandoned.valid()) abandoned=std::move(compiling);
+        package.reset(); pending.reset(); download.reset(); receiving=false;
         links.clear();
         room={};
         destination.clear(); revision.clear(); maps.clear(); loading=false;
         tickets={}; expires={}; retry_until={}; pending_result=0; route={};
+        // A CLOSE can follow the final STATE in the same receive buffer.
+        // The already confirmed award belongs to the caller until taken.
+        pending_wire.clear(); local_speed.reset(); credited_version=0;
+        resume_states={};
         poses.clear();
         radar.clear(); impulses.clear(); skins={}; sent_skins={};
         tracks={};
@@ -816,8 +911,11 @@ struct FriendsRoom::Impl {
     void open(const BudgetContext& ctx) {
         if(ctx.world.preview()) {
             package=lookup(ctx.world.campus(),ctx.world.map_revision());
+            // Hosting starts from the already loaded map, so this is a cache hit.
+            try { if(package) package=resolve_local_map(package); }
+            catch(const std::exception&) {fail("本机地图读取失败，请检查原稿");return;}
             if(!shareable(package)) {
-                fail("需要已安装且规范化后不超过 240000 字节的地图");
+                fail("需要已安装、有赛道且规范化后不超过 "+to_string(map_limits::transfer_bytes)+" 字节的地图");
                 return;
             }
         }
@@ -834,6 +932,7 @@ struct FriendsRoom::Impl {
             return;
         }
         endpoint.port=bound_port;
+        endpoint.speed=false;
         endpoint.code=room_code();
         me=0;
         room.players[me].here=true;
@@ -845,19 +944,34 @@ struct FriendsRoom::Impl {
         room.vehicle=ctx.vehicle;
         publish();
     }
-    void join(const BudgetContext& ctx,string message) {
-        if (!endpoint.parse(std::move(message))) {
-            notice="请先复制房主发来的完整二代邀请";
-            return;
+    std::optional<Endpoint> parse_invite(string message) {
+        if(message.empty()) { notice="剪贴板为空，请先复制完整邀请"; return {}; }
+        if (message.starts_with("FZ2-C") && !message.starts_with("FZ2-C1 ")) {
+            notice="保速挑战版本不支持，请与房主更新到同一版本";
+            return {};
         }
+        Endpoint target;
+        if (!target.parse(std::move(message))) {
+            notice="请先复制房主发来的完整二代邀请";
+            return {};
+        }
+        return target;
+    }
+    void join(const BudgetContext& ctx,string message) {
+        auto target=parse_invite(std::move(message));
+        if(!target) return;
+        endpoint=std::move(*target);
         if (!dial(ctx)) fail("连接失败，请检查地址和房间码");
     }
     bool dial(const BudgetContext& ctx) {
         auto conn=transport_->dial(endpoint.ip,endpoint.port);
         if (!conn) return false;
         auto peer=std::make_unique<Link>(std::move(conn),true,now());
-        peer->queue("HELLO4 "+endpoint.code+" "+ctx.world.campus()+" "+ctx.world.map_revision()+" "+
+        peer->queue((endpoint.speed?"HELLO-C1 ":"HELLO4 ")+endpoint.code+" "+ctx.world.campus()+" "+ctx.world.map_revision()+" "+
             (me<0?"-":tickets[me]));
+        // Version zero is outside race versions. Older hosts ignore the
+        // optional capability and can still serve their built-in maps.
+        if(library) peer->queue("CAPS 0 PACK2");
         links.push_back(std::move(peer));
         return true;
     }
@@ -867,7 +981,7 @@ struct FriendsRoom::Impl {
         if (!conn) return;
         links.push_back(std::make_unique<Link>(std::move(conn),false,now()));
     }
-    void snapshot(Time current) {
+    string state_payload(Time current) const {
         std::ostringstream out;
         out<<" "<<room.version<<" "<<room.phase<<" "<<room.format<<" "<<room.round<<" "
            <<room.traffic;
@@ -876,6 +990,7 @@ struct FriendsRoom::Impl {
            <<" "<<room.collision<<" "<<room.illegal<<" "<<room.random_budget<<" "<<room.tuning<<" "<<room.cap<<" "<<room.hunter<<" "<<room.minimum<<" "<<room.maximum<<" "<<room.custom
            <<" "<<int(room.phase==Tuning?clamp(ms(deadline,current),0,180000):clamp(ms(go,current),0,5000))<<" "<<route.route_code;
         if(package) out<<" "<<package->hash<<" "<<layout;
+        if(endpoint.speed) out<<" "<<SpeedResult::version<<" "<<speed_target(room.vehicle);
         if (room.format==District) {
             auto& d=room.district;
             out<<" "<<d.runner<<" "<<d.trigger<<" "<<d.at<<" "<<d.exit<<" "<<d.winner;
@@ -883,8 +998,12 @@ struct FriendsRoom::Impl {
         for (auto& p:room.players) {
             out<<" "<<p.here<<" "<<p.ready<<" "<<p.result<<" "<<p.wins<<" "<<p.points<<" "<<p.finishes<<" "<<p.total<<" "<<p.stock<<" "<<p.cloak_start<<" "<<p.offline;
             if (p.ready) write_build(out,p.parts,p.tuning);
+            if (endpoint.speed) out<<" "<<int(p.speed)<<" "<<std::setprecision(17)<<p.speed_time;
         }
-        const auto data=out.str();
+        return out.str();
+    }
+    void snapshot(Time current) {
+        const auto data=state_payload(current);
         for (auto& link:links) if (link->seat>=0 && !link->waiting_map) {
             link->queue("STATE "+to_string(link->seat)+data);
             // Warm peer caches during setup so large models do not delay countdown.
@@ -894,6 +1013,7 @@ struct FriendsRoom::Impl {
     }
 
     void kickoff(const BudgetContext& ctx,int delay) {
+        resume_states={};
         raced=room.players;
         auto budget=room.illegal?BudgetClass::Party:room.random_budget?BudgetClass::Open:room.budget;
         parts=raced[me].parts;
@@ -920,17 +1040,38 @@ struct FriendsRoom::Impl {
             std::max(1,int(std::round(delay*.12))),room.mode?std::optional{RideMode(room.mode-1)}:std::nullopt};
         reported=false;
         pending_result=0;
+        pending_wire.clear();
+        local_speed.reset();
         tracks={};
         poses.clear();
         dirty=true;
+    }
+    void confirm_speed() {
+        // The terminal version is the race version plus the ready reset.
+        if (!endpoint.speed || me<0 || room.phase!=Done || room.round!=1 ||
+            credited_version==room.version || !local_speed) return;
+        const auto& local=room.players[me];
+        if (local.speed==SpeedVerdict::Passed && local_speed->verdict==local.speed &&
+            local_speed->attempt+1==std::uint64_t(room.version) && local.result>0 &&
+            local_speed->section==speed_section(route,room.vehicle) &&
+            std::abs(local.speed_time-local_speed->metrics.elapsed_ms)<.001) {
+            award=local_speed;
+            credited_version=room.version;
+        }
     }
     bool receive_state(Link& link,std::istringstream& in,const BudgetContext& ctx,Time current) {
         State next;
         int id,budget,vehicle,delay;
         string code;
         double elapsed_sky;
-        if (!(in>>id>>next.version>>next.phase>>next.format>>next.round>>next.traffic) ||
-            !read_sky(in,next.sky) || !(in>>elapsed_sky) || !(elapsed_sky>=0 && elapsed_sky<=1e12) ||
+        if (!(in>>id>>next.version>>next.phase>>next.format>>next.round>>next.traffic)) return false;
+        // A second reconnect can repeat an already consumed Done + Lobby
+        // pair, possibly after a map change. Never roll back to those states.
+        if (endpoint.speed && reconnecting() && id==me && id==link.seat && credited_version &&
+            room.phase==Lobby && next.version<room.version &&
+            ((next.phase==Done && next.version==credited_version) ||
+             (next.phase==Lobby && next.version==credited_version+1))) return true;
+        if (!read_sky(in,next.sky) || !(in>>elapsed_sky) || !(elapsed_sky>=0 && elapsed_sky<=1e12) ||
             !(in>>budget>>vehicle>>next.mode>>next.collision>>next.illegal>>next.random_budget>>next.tuning
                 >>next.cap>>next.hunter>>next.minimum>>next.maximum>>next.custom>>delay>>code) || next.mode<0 || next.mode>3 ||
             id<1 || id>=capacity || (me>=0 && me!=id) || next.version<room.version || next.version>1000000000 ||
@@ -947,6 +1088,15 @@ struct FriendsRoom::Impl {
         }
         next.budget=BudgetClass(budget);
         next.vehicle=VehicleId(vehicle);
+        if (endpoint.speed) {
+            unsigned rules;
+            int target;
+            if (next.format!=Single || !(in>>rules>>target) || rules!=SpeedResult::version ||
+                target!=speed_target(next.vehicle)) {
+                notice="保速挑战规则版本不一致";
+                return false;
+            }
+        }
         if (next.format==District) {
             auto& d=next.district;
             const auto* s=district_scene(ctx.world.campus(),ctx.world.map_revision());
@@ -965,8 +1115,19 @@ struct FriendsRoom::Impl {
                 p.cloak_start< -1 || p.cloak_start>duration_ms ||
                 p.result<-1 || p.result>12120000 || p.wins<0 || p.points<0 || p.finishes<0 || p.total<0) return false;
             if (p.ready && (!p.here || !read_build(in,next,p.parts,p.tuning))) return false;
+            if (endpoint.speed) {
+                int verdict;
+                if (!(in>>verdict>>p.speed_time) || verdict<0 || verdict>int(SpeedVerdict::Incomplete) ||
+                    !(p.speed_time>=0 && p.speed_time<=std::max(0,p.result)+1) ||
+                    ((p.result<=0)!=(verdict==int(SpeedVerdict::Pending))) ||
+                    (verdict==int(SpeedVerdict::Passed) && p.speed_time<=0)) return false;
+                p.speed=SpeedVerdict(verdict);
+            }
         }
         if (!end(in) || !next.players[id].here || !next.players[0].here || tickets[id].empty()) return false;
+        if (endpoint.speed && next.phase==Done && next.round &&
+            ((room.phase!=Race && room.phase!=Done) || next.version!=room.version+int(room.phase==Race) ||
+             next.vehicle!=room.vehicle || next.round!=room.round || code!=route.route_code)) return false;
         if (next.format==District && next.count()>2) return false;
         if (me<0 && next.phase!=Lobby) return false;
         const bool starting=next.phase==Race && room.phase!=Race;
@@ -1005,10 +1166,12 @@ struct FriendsRoom::Impl {
         sky_origin=current-std::chrono::milliseconds(std::int64_t(elapsed_sky));
         room=next;
         me=link.seat=id;
+        // One TCP read can contain both the finish and a rematch.
+        confirm_speed();
         if (reconnecting()) {
             retry_until={};
             if (room.phase==Race && !starting && pending_result && !room.players[id].result)
-                link.queue("RESULT "+to_string(room.version)+" "+to_string(pending_result));
+                link.queue(pending_wire);
             if (room.phase!=Race && room.phase!=Done && accepted_version==room.version && !room.players[id].ready
                 && eligible(ctx) && unchanged(ctx)) ready(ctx,true);
         }
@@ -1058,13 +1221,77 @@ struct FriendsRoom::Impl {
         kickoff(ctx,5000);
         publish();
     }
-    void finish(int result) {
+    // C1 rooms send measurements, never a client-issued pass. The host checks
+    // this round's ordered splits, elapsed time and distance before applying
+    // the exact same threshold as a solo attempt. This is a trusted LAN game,
+    // not an authoritative replay of remote input.
+    string speed_report(const TimeTrialSession& trial) {
+        const auto* s=trial.speed_result();
+        if (!s || !trial.last_record() || s->attempt!=std::uint64_t(room.version) ||
+            s->section!=speed_section(route,room.vehicle) || s->rules!=SpeedResult::version ||
+            s->verdict==SpeedVerdict::Interrupted || s->verdict==SpeedVerdict::Incomplete) return " 0";
+        local_speed=*s;
+        const auto& m=s->metrics;
+        std::ostringstream out;
+        out<<std::setprecision(17)<<" "<<s->rules<<" "<<s->attempt<<" "<<m.gates<<" "<<m.elapsed_ms
+           <<" "<<m.distance<<" "<<m.min_speed<<" "<<m.max_speed;
+        for (double split:trial.last_record()->splits_ms) out<<" "<<std::llround(split*1000);
+        return out.str();
+    }
+    bool settle_speed(Player& p,std::istringstream& in,int duration,Time current) {
+        SpeedResult s;
+        if (!(in>>s.rules)) return false;
+        if (s.rules==0 && end(in)) {
+            p.speed=SpeedVerdict::Interrupted;
+            return true;
+        }
+        auto& m=s.metrics;
+        if (s.rules!=SpeedResult::version ||
+            !(in>>s.attempt>>m.gates>>m.elapsed_ms>>m.distance>>m.min_speed>>m.max_speed) ||
+            s.attempt!=std::uint64_t(room.version) || m.gates!=int(route.gates.size()) ||
+            !(m.min_speed>=-1000 && m.max_speed<=1000 && m.max_speed>=m.min_speed &&
+              m.elapsed_ms>0 && m.distance>0 && m.distance<=m.elapsed_ms*1.5)) return false;
+        double first=0,last=0,lower_bound=0;
+        for (int i=0;i<m.gates;++i) {
+            std::int64_t us;
+            if (!(in>>us) || us<0 || us>std::int64_t(duration+1)*1000) return false;
+            const double at=us*.001;
+            if (i==0) first=at;
+            else {
+                if (at<=last) return false;
+                const auto& a=route.gates[i-1];
+                const auto& b=route.gates[i];
+                const double d=std::hypot(a.pos.x-b.pos.x,a.pos.z-b.pos.z);
+                lower_bound+=std::max(0.,d-a.half_width-b.half_width-3.2);
+            }
+            last=at;
+        }
+        if (!end(in) || std::abs(last-duration)>.501 || std::abs(last-first-m.elapsed_ms)>.002 ||
+            m.distance+1<lower_bound || duration>ms(current,go)+1000) return false;
+        s.section=speed_section(route,room.vehicle);
+        const auto verdict=judge_speed(s,route,room.vehicle,room.version);
+        if (verdict==SpeedVerdict::Incomplete) return false;
+        p.speed=verdict;
+        p.speed_time=m.elapsed_ms;
+        return true;
+    }
+    void finish(int result,const TimeTrialSession* trial=nullptr) {
         if (reported || room.phase!=Race || room.players[me].result) return;
         reported=true;
-        if (host()) { room.players[me].result=result; publish(); }
+        const string report=endpoint.speed && result>0 && trial?speed_report(*trial):string{};
+        if (host()) {
+            auto& p=room.players[me];
+            if (!report.empty()) {
+                std::istringstream in(report);
+                if (!settle_speed(p,in,result,now())) p.speed=SpeedVerdict::Incomplete;
+            }
+            p.result=result;
+            publish();
+        }
         else {
             pending_result=result;
-            if (!reconnecting()) links.front()->queue("RESULT "+to_string(room.version)+" "+to_string(result));
+            pending_wire=(endpoint.speed?"RESULT-C1 ":"RESULT ")+to_string(room.version)+" "+to_string(result)+report;
+            if (!reconnecting()) links.front()->queue(pending_wire);
         }
     }
 
@@ -1095,14 +1322,15 @@ struct FriendsRoom::Impl {
     bool command(Link& peer,std::istringstream& in,const string& op,Time current) {
         if (peer.seat<0) {
             string key,map,rev,ticket;
-            if (op!="HELLO4" || !(in>>key>>map>>rev>>ticket) || !end(in) || key!=endpoint.code) return false;
             auto reject=[&](const string& reason) {
                 peer.queue(reason);
                 peer.flush();
                 return false;
             };
+            if (op!=(endpoint.speed?"HELLO-C1":"HELLO4")) return reject("RULES");
+            if (!(in>>key>>map>>rev>>ticket) || !end(in) || key!=endpoint.code) return false;
             // An in-flight host swap has no stable map to advertise until loaded().
-            if(!destination.empty()) return ticket=="-" ? reject("SWAPPING") : false; // Retry a known seat after the swap.
+            if(receiving || !destination.empty()) return ticket=="-" ? reject("SWAPPING") : false; // Retry a known seat after the swap.
             if (ticket=="-") {
                 if (room.phase!=Lobby) return reject("BUSY");
                 if (room.count()==(room.format==District?2:capacity)) return reject(room.format==District?"DUEL":"FULL");
@@ -1122,10 +1350,13 @@ struct FriendsRoom::Impl {
                 if (peer.seat<0) return reject("EXPIRED");
             }
             const int id=peer.seat;
+            peer.resuming=ticket!="-";
             room.players[id].here=true;
             room.players[id].offline=false;
             expires[id]={};
             peer.queue("TICKET "+to_string(id)+" "+tickets[id]);
+            if (endpoint.speed && room.phase==Lobby && ticket!="-" && !resume_states[id].empty())
+                peer.queue(resume_states[id]);
             if (package || map!=route.campus || rev!=route.map_revision) request_map(peer);
             publish();
             return true;
@@ -1134,12 +1365,26 @@ struct FriendsRoom::Impl {
             disconnect(std::exchange(peer.seat,-1));
             return false;
         }
-        if (op=="ARRIVED") {
+        if (op=="NEXT2") {
+            size_t offset;
+            if(!peer.waiting_map || !package || !(in>>offset) || !end(in) || offset!=peer.sent_map ||
+               offset>=package->canonical.size()) return false;
+            const size_t count=std::min(map_chunk,package->canonical.size()-offset);
+            peer.queue("PART2 "+to_string(offset)+" "+package->canonical.substr(offset,count));
+            peer.sent_map+=count;
+            peer.map_progress=current;
+            dirty=true;
+            return true;
+        }
+        if (op=="ARRIVED" || op=="HAVE2") {
             string map,rev;
             string hash;
+            if(op=="HAVE2" && (!package || peer.sent_map || !peer.resuming)) return false;
             if (!(in>>map>>rev) || !peer.waiting_map || map!=route.campus || rev!=route.map_revision ||
-                (package && (!(in>>hash) || hash!=package->hash)) || !end(in)) return false;
+                (package && ((op=="ARRIVED" && peer.sent_map!=package->canonical.size()) ||
+                             !(in>>hash) || hash!=package->hash)) || !end(in)) return false;
             peer.waiting_map=false;
+            peer.resuming=false;
             publish();
             return true;
         }
@@ -1154,15 +1399,19 @@ struct FriendsRoom::Impl {
             if (!(in>>enable)) return false;
             if (enable && !read_build(in,room,p.parts,p.tuning)) return false;
             if (!end(in)) return false;
+            if (room.phase==Lobby) resume_states[peer.seat].clear();
             p.ready=enable;
             publish();
             return true;
         }
-        if (op=="RESULT" && room.phase==Race) {
+        if (op==(endpoint.speed?"RESULT-C1":"RESULT") && room.phase==Race) {
             int duration;
-            if (!(in>>duration) || !end(in)) return false;
+            if (!(in>>duration)) return false;
             if (p.result) return true;
             if (duration!=-1 && (chasing() || duration<1 || duration>limit_ms(route)+120000 || current<go || ms(current,go)>=limit_ms(route))) return false;
+            if (endpoint.speed && duration>0) {
+                if (!settle_speed(p,in,duration,current)) return false;
+            } else if (!end(in)) return false;
             p.result=duration;
             publish();
             return true;
@@ -1171,6 +1420,21 @@ struct FriendsRoom::Impl {
     }
 
     bool receive(Link& peer,const string& line,const BudgetContext& ctx,Time current) {
+        if(host() && peer.seat>=0 && !peer.pack2) {
+            if(line=="CAPS 0 PACK2") {
+                peer.pack2=true;
+                if(peer.waiting_map && package) request_map(peer);
+                return true;
+            }
+            if(peer.waiting_map && package && line!="LEAVE") {
+                // RULES is also understood by clients predating PACK2.
+                peer.queue("RULES");
+                peer.flush();
+                disconnect(std::exchange(peer.seat,-1));
+                notice="访客地图协议不一致，请使用同版游戏";
+                return false;
+            }
+        }
         if (line=="PING") return peer.seat>=0;
         std::istringstream in(line);
         string op;
@@ -1219,6 +1483,7 @@ struct FriendsRoom::Impl {
             p.paint=paints[id];
             p.side={-std::sin(p.heading),0,std::cos(p.heading)};
             tracks[id].push(p,current);
+            if (host() && room.phase==Lobby) resume_states[id].clear();
             if (host()) for (auto& other:links)
                 if (other->seat>=0 && other->seat!=id && !other->waiting_map) other->queue(line,true);
             return true;
@@ -1233,12 +1498,15 @@ struct FriendsRoom::Impl {
             peer.seat=id;
             return true;
         }
-        if (op=="PACK") return receive_package(peer,in,ctx);
+        if (op=="PACK2") return begin_package(peer,in,current);
+        if (op=="PART2") return receive_piece(peer,in,ctx,current);
+        if (op.starts_with("PACK")) notice="房间地图协议不一致，请与房主更新到同一版本";
         if (op=="STATE") return !receiving && destination.empty() && receive_state(peer,in,ctx,current);
         if (op=="CLOSE") notice="房主已解散房间";
         if (op=="EXPIRED") notice="重连已超时，席位已释放";
         if (op=="DUEL") notice="街区捉人仅限两人";
         if (op=="FULL") notice="房间已有四人";
+        if (op=="RULES") notice="邀请或挑战版本不一致，请重新复制邀请";
         if (op=="SWAPPING") notice="房主正在换图，请稍后重新加入";
         if (op=="BUSY") notice="比赛已经开始，请等待房主重开";
         if (op=="MAP") {
@@ -1273,6 +1541,7 @@ struct FriendsRoom::Impl {
         auto& p=room.players[id];
         skins[id].reset();
         tickets[id].clear();
+        resume_states[id].clear();
         expires[id]={};
         tracks[id]={};
         p.offline=false;
@@ -1396,6 +1665,7 @@ struct FriendsRoom::Impl {
             auto t=now();
             std::erase_if(closing,[&](auto& link){return link->drain(t);});
         }
+        if(abandoned.valid() && abandoned.wait_for(0ms)==std::future_status::ready) abandoned={};
         if(compiling.valid() && compiling.wait_for(0ms)==std::future_status::ready) {
             try {
                 auto result=compiling.get();
@@ -1406,12 +1676,20 @@ struct FriendsRoom::Impl {
                     dirty=true;
                 }
             } catch(const std::exception&) {
-                if(receiving) close_room("房间地图校验失败，请检查内容和版本");
+                if(receiving && host()) {
+                    notice="地图无法分享，请检查原稿、容量和赛道";
+                    receiving=false;
+                    dirty=true;
+                } else if(receiving) close_room("房间地图校验失败，请检查内容和版本");
             }
         }
         if (!active()) return;
         local_vehicle=ctx.vehicle;
         auto current=now();
+        if(download && current-download->progress>15s) {
+            close_room("房间地图传输超时，请重新加入");
+            return;
+        }
         if (me>=0 && !route.campus.empty() && (ctx.world.campus()!=route.campus || ctx.world.map_revision()!=route.map_revision)) {
             fail("地图已切换，已离开房间");
             return;
@@ -1431,13 +1709,16 @@ struct FriendsRoom::Impl {
         for (auto it=links.begin();it!=links.end();) {
             auto& link=**it;
             bool rejected=false;
-            if (link.pump(current,[&](const string& line){
+            if(host() && link.waiting_map && package && link.sent_map<package->canonical.size() &&
+               current-link.map_progress>15s) rejected=true;
+            if (!rejected && link.pump(current,[&](const string& line){
                 rejected=!receive(link,line,ctx,current);
                 return !rejected;
             })) { ++it; continue; }
             if (!host()) {
                 if (me<0 || rejected || loading || receiving || !destination.empty()) {
-                    close_room(!notice.empty()?notice:me<0?"未能加入，请检查邀请和游戏版本":"与房主的房间状态不一致");
+                    close_room(!notice.empty()?notice:receiving?"房间地图接收中断，请重新加入":
+                               me<0?"未能加入，请检查邀请和游戏版本":"与房主的房间状态不一致");
                     return;
                 }
                 if (!reconnecting()) {
@@ -1448,7 +1729,9 @@ struct FriendsRoom::Impl {
                 }
             } else if (link.seat>=0) {
                 const int id=link.seat;
-                if (rejected) disconnect(id);
+                // An incomplete lobby download is discarded by the guest.
+                // Release that seat rather than reserving it for a lost ticket.
+                if (rejected || (room.phase==Lobby && package && link.waiting_map && !link.resuming)) disconnect(id);
                 else {
                     room.players[id].offline=true;
                     expires[id]=current+grace;
@@ -1477,7 +1760,7 @@ struct FriendsRoom::Impl {
                     (trial.phase()!=TrialPhase::Countdown && trial.phase()!=TrialPhase::Racing &&
                      trial.phase()!=TrialPhase::Finished)) finish(-1);
                 else if (!chasing() && trial.phase()==TrialPhase::Finished && current>=go)
-                    finish(std::max(1,int(std::round(trial.last_finish_ms()))));
+                    finish(std::max(1,int(std::round(trial.last_finish_ms()))),&trial);
                 else if (!reconnecting() && ms(current,sent)>=pose_period) { sent=current; send_pose(rider,trial.next_gate()); }
             }
             if (host()) {
@@ -1485,6 +1768,7 @@ struct FriendsRoom::Impl {
                 else if (ms(current,go)>=limit_ms(route))
                     for (auto& p:room.players) if (p.here && !p.result) p.result=-1;
                 if (room.settle(elapsed(current))) {
+                    confirm_speed();
                     tracks={};
                     if (room.phase==Between && room.format==Blind) draw_route(ctx);
                     launch.reset();
@@ -1509,23 +1793,58 @@ struct FriendsRoom::Impl {
         for (auto& link:links) link->flush();
     }
 
+    bool back() {
+        if(panel==Panel::Lobby && maps.empty()) return false;
+        maps.clear();
+        panel=Panel::Lobby;
+        preview.reset();
+        notice.clear();
+        dirty=true;
+        return true;
+    }
+    bool can_pick_route() const {
+        return host() && room.phase==Lobby && room.format!=Blind && room.format!=District &&
+               !waiting() && destination.empty();
+    }
     void select(const string& id,const BudgetContext& ctx,string clipboard) {
         dirty=true;
         notice.clear();
+        if(id=="back") {back();return;}
         if (!active()) {
             if(ctx.world.preview() && (id=="host" || id=="join") && !lookup(ctx.world.campus(),ctx.world.map_revision())) {
                 notice="请先切换到内置地图再联机";
                 return;
             }
-            if (id=="address") {
+            if(id=="prepare-host") {
+                addresses=transport_->local_addresses();
+                if(std::find(addresses.begin(),addresses.end(),"127.0.0.1")==addresses.end())
+                    addresses.push_back("127.0.0.1");
+                std::stable_partition(addresses.begin(),addresses.end(),[](const auto& a){return !a.starts_with("127.");});
+                address=0;
+                panel=Panel::Create;
+                if(addresses.size()==1) notice="未找到可用局域网地址，可以创建仅本机房间";
+            } else if(id.starts_with("net:") && panel==Panel::Create) {
+                for(int i=0;i<int(addresses.size());++i)
+                    if(addresses[i]==id.substr(4)) address=i;
+            } else if(id=="preview-invite") {
+                panel=Panel::Invite;
+                preview=parse_invite(std::move(clipboard));
+            } else if (id=="address") {
                 addresses=transport_->local_addresses();
                 if (addresses.empty()) addresses={"127.0.0.1"};
                 address=(address+1)%int(addresses.size());
                 if (addresses.size()==1) notice="当前只找到本机地址";
-            } else if (id=="host") open(ctx);
-            else if (id=="join") join(ctx,std::move(clipboard));
+            } else if (id=="host") {panel=Panel::Lobby;open(ctx);}
+            else if (id=="join") {
+                if(panel==Panel::Invite && !preview) return;
+                if(preview) clipboard=preview->text();
+                preview.reset();
+                panel=Panel::Lobby;
+                join(ctx,std::move(clipboard));
+            }
             return;
         }
+        if(id=="ask-leave") {panel=Panel::Leave;return;}
         if (id=="leave") { close_room("已离开房间"); return; }
         if (me<0 || receiving || reconnecting() || !destination.empty() || route.campus.empty()) return;
         if (!maps.empty()) {
@@ -1533,6 +1852,18 @@ struct FriendsRoom::Impl {
                 host() && room.phase==Lobby && !waiting()) {
                 if(auto split=map.find('@'); split!=string::npos) {
                     auto next=lookup(map.substr(0,split),map.substr(split+1));
+                    if(next && next->deferred) {
+                        if(compiling.valid()) {notice="上一张地图正在取消，请稍后再试";break;}
+                        try {
+                            compiling=std::async(std::launch::async,[next] {
+                                auto result=resolve_local_map(next);
+                                if(!shareable(result)) throw std::runtime_error("不支持分享");
+                                return result;
+                            });
+                            receiving=true;
+                        } catch(const std::exception&) {notice="无法开始校验本机地图";}
+                        break;
+                    }
                     if(!shareable(next)) {notice="地图不支持分享，请检查容量和赛道";break;}
                     pending=std::move(next);
                 }
@@ -1563,6 +1894,15 @@ struct FriendsRoom::Impl {
                 room.reset_ready();
             } else start(ctx,now());
         } else if (id=="again" && room.phase==Done) {
+            // A disconnect can be detected after the host has already pressed
+            // Again. Retain every confirmed guest's states, not just offline seats.
+            const bool keep_final=endpoint.speed && room.round==1;
+            if (keep_final) {
+                const auto done=state_payload(now());
+                for (int i=1;i<capacity;++i)
+                    if (room.players[i].here && room.players[i].speed==SpeedVerdict::Passed)
+                        resume_states[i]="STATE "+to_string(i)+done;
+            }
             room.phase=Lobby;
             room.round=0;
             room.hunter=-1;
@@ -1571,8 +1911,22 @@ struct FriendsRoom::Impl {
             if (room.format==Blind) draw_route(ctx);
             for (auto& p:room.players) { bool offline=p.offline; p={p.here}; p.offline=offline; }
             room.reset_ready();
+            if (keep_final) {
+                const auto lobby=state_payload(now());
+                for (int i=1;i<capacity;++i)
+                    if (!resume_states[i].empty()) resume_states[i]+="\nSTATE "+to_string(i)+lobby;
+            }
         } else if (room.phase==Lobby) {
-            if (id=="format") {
+            if (id=="speed") {
+                if (room.format!=Single || room.count()!=1 || !links.empty() || waiting()) {
+                    notice="保速挑战仅限单场，请在好友加入前切换";
+                    return;
+                }
+                endpoint.speed=!endpoint.speed;
+                endpoint.code=room_code();
+                notice="邀请已更新，请重新复制";
+            } else if (id=="format") {
+                if (endpoint.speed) return;
                 room.format=(room.format+1)%(District+1);
                 if (room.format==District) {
                     const auto* d=scene();
@@ -1624,9 +1978,9 @@ struct FriendsRoom::Impl {
                     room.maximum=room.minimum==0?300:700;
                 } else room.budget=BudgetClass((int(room.budget)+1)%3);
             }
-            else if (id=="route" && room.format!=Blind) {
+            else if (id=="route" && can_pick_route()) {
                 if (!ctx.selected || !set_course(ctx,route_variant_code(*ctx.selected))) {
-                    notice="请先按 L 选择一条内置或工坊赛道";
+                    notice="这条路线无法同步，请另选带路线码的赛道";
                     return;
                 }
             } else if (id=="import" && room.format!=Blind) {
@@ -1660,42 +2014,82 @@ struct FriendsRoom::Impl {
         return budget_class_label(room.budget);
     }
     JourneyPage page(const BudgetContext& ctx) const {
-        JourneyPage page{"好友联机","二至四人局域网同游与竞速",notice};
+        JourneyPage page{"实时联机","友人对战    2 至 4 人局域网同游与竞速",notice};
+        page.format=JourneyPage::Lobby;
         auto add=[&](string title,string detail,string id,bool enabled=true) {
             page.rows.push_back({std::move(title),std::move(detail),std::move(id),enabled});
         };
         if (!active()) {
-            if (page.body.empty()) page.body="加入时自动切换地图。跨设备建房请选局域网地址。";
-            add("创建房间",ctx.world.preview()?"向房内好友分享本图，使用固定赛线":"进房即可同游，随时选择路线发车","host");
-            add("加入房间","读取剪贴板邀请，缺少的自制图仅临时加载","join");
-            add("房主地址  "+addresses[address],address?"点击切换本机网卡":"仅本机，点击切换局域网地址","address");
+            if(panel==Panel::Create) {
+                page.title="创建房间";
+                page.subtitle="先选连接方式，确认后才开始监听";
+                if(page.body.empty()) page.body=ctx.world.preview()?"会向访客临时分享本机地图。":"同一局域网的朋友可以使用房主邀请加入。";
+                for(int i=0;i<int(addresses.size());++i) {
+                    const bool loopback=addresses[i].starts_with("127.");
+                    add((i==address?string("已选    "):"")+(loopback?"仅本机":"局域网")+"    "+addresses[i],
+                        loopback?"仅这台设备上的其他客户端可以加入":"使用此网卡，同一局域网内可连接","net:"+addresses[i]);
+                }
+                add("确认创建","监听 "+addresses[address]+"，可在大厅复制邀请","host");
+                add("取消","不创建房间","back");
+                return page;
+            }
+            if(panel==Panel::Invite) {
+                page.title="预览邀请";
+                page.subtitle="确认加入后跟随房主切图，清空近期倒回与练习选段";
+                if(preview) {
+                    page.body=(preview->speed?string("保速挑战邀请"):string("普通房间邀请"))+
+                        (preview->ip.starts_with("127.")?"    仅本机":"    局域网")+"\n"+preview->ip+":"+to_string(preview->port)+
+                        "    房间码 "+preview->code+"\n地图由房主同步，缺少的玩家地图仅在房间内临时加载。";
+                    add("确认加入","使用上方已核对的邀请连接","join");
+                }
+                add("重新粘贴邀请","从剪贴板读取，暂不连接","preview-invite");
+                add("取消","留在当前地图","back");
+                return page;
+            }
+            if (page.body.empty()) page.body="建房后复制邀请，朋友粘贴后加入。\n可以自由同游，也可全员准备后发车。";
+            add("创建房间",ctx.world.preview()?"选择连接方式，临时分享本图":"选择局域网网卡或仅本机","prepare-host");
+            add("粘贴邀请","先预览房间，再确认加入与切图","preview-invite");
+            return page;
+        }
+        if(panel==Panel::Leave) {
+            page.title=host()?"解散房间？":"离开房间？";
+            page.subtitle="实时联机";
+            page.body=host()?"房内所有人会断开连接，本场联机结束。":"将退出当前房间，临时地图会卸载。";
+            if(room.phase==Race) page.body+="\n确认期间本轮仍在计时。";
+            add("留在房间","保留当前连接","back");
+            add(host()?"确认解散":"确认离开","结束本次连接","leave");
             return page;
         }
         if (!maps.empty()) {
             page.title="更换房间地图";
-            page.body="换图后全员需要重新准备，可按 L 重新选线";
+            page.body="换图后全员需要重新准备，邀请仍然有效";
             for (auto& [map,title]:maps) add(title,map.find('@')!=string::npos?"分享本机地图给房内好友":"切换到此地图","map:"+map,map!=forzero::destination(ctx.world));
             add("取消","","cancel");
             return page;
         }
         if (me<0 || receiving || !destination.empty() || route.campus.empty() || reconnecting()) {
-            page.body=receiving?"正在校验好友分享的临时地图":!destination.empty()?"正在加载房间地图  "+destination:
+            page.body=download?download->status():receiving?"正在校验房间地图":!destination.empty()?"正在加载房间地图  "+destination:
                 reconnecting()?"正在重新连接房主，比赛继续计时":"正在连接房主";
-            add("取消连接","","leave");
+            add(download?"取消接收并离开":"取消连接","","ask-leave");
             return page;
         }
         auto& p=room.players[me];
-        page.title=room.phase==Tuning?tuning_hud():room.phase==Done?"比赛结束":room.phase==Between?"本轮成绩":room.phase==Race?"比赛进行中":"好友房间";
+        page.title=room.phase==Tuning?tuning_hud():room.phase==Done?"比赛结束":room.phase==Between?"本轮成绩":room.phase==Race?"比赛进行中":"联机大厅";
         page.subtitle=route.name+"  "+formats[room.format]+"  "+to_string(room.count())+" 人";
         if(package) page.subtitle+=package->temporary?"  临时地图":"  本机地图";
         if (!route.official) page.subtitle+=string(route.reversed?"  反向":"  正向")+"  "+to_string(route.laps)+" 圈";
         if (!page.body.empty()) page.body+="\n";
         const string cap=cap_label();
-        page.body+=string(room.vehicle==VehicleId::Bike?"自行车":"摩托车")+"  "+cap
-            +"  "+conditions()+"  车流"+densities[room.traffic]+"  驾驶"+modes[room.mode];
-        if (room.collision) page.body+="  允许碰撞";
-        if (room.illegal) page.body+="  允许魔改";
-        if (room.before_tuning()) page.body+="  改车 "+to_string(room.seconds())+" 秒";
+        page.body+=string(room.vehicle==VehicleId::Bike?"自行车":"摩托车")+"    "+(cap=="OPEN"?"不限预算":cap);
+        page.body+=room.illegal?"    允许魔改":"    禁用魔改";
+        if (room.before_tuning()) page.body+="\n限时改车 "+to_string(room.seconds())+" 秒";
+        else if(room.phase==Lobby) page.body+="\n未开启限时改车";
+        page.body+="\n"+conditions()+"    "+densities[room.traffic]+"车流";
+        page.body+="\n驾驶"+string(modes[room.mode])+(room.collision?"    允许碰撞":"    关闭骑手碰撞");
+        if (endpoint.speed)
+            page.body+="\n保速挑战  首门后至少 "+to_string(speed_target(room.vehicle))+
+                " km/h，按序过门，复位或倒回中断";
+        if(room.phase==Race) page.body+="\n打开菜单时比赛仍在计时";
         if (room.phase==Tuning) {
             const int cost=build_cost(ctx.vehicle,ctx.parts,BudgetClass::Open,ctx.tuning).total_price;
             page.body+="\n已用 ¥"+to_string(cost)+"  超时未准备将使用原厂车";
@@ -1714,15 +2108,18 @@ struct FriendsRoom::Impl {
         }
         std::vector<int> order;
         for (int i=0;i<capacity;++i) if (room.players[i].here || room.players[i].result) order.push_back(i);
+        page.members=page.body.size();
         std::stable_sort(order.begin(),order.end(),[&](int a,int b){return room.score(a)>room.score(b);});
         for (int id:order) {
             auto& player=room.players[id];
-            page.body+="\n"+name(id)+(me==id?"（我）":"  ");
+            page.body+="\n"+name(id)+(me==id?"（我） ":"  ");
             if (!player.here) page.body+="已离开  ";
             else if (player.offline) page.body+="重连中  ";
-            else if(host() && room.phase==Lobby && std::any_of(links.begin(),links.end(),
-                [&](const auto& peer){return peer->seat==id && peer->waiting_map;})) {
-                page.body+="正在加载地图";
+            else if(auto it=std::find_if(links.begin(),links.end(),
+                [&](const auto& peer){return peer->seat==id && peer->waiting_map;});
+                host() && room.phase==Lobby && it!=links.end()) {
+                page.body+=package && (*it)->sent_map<package->canonical.size()
+                    ?"正在发送地图 "+to_string((*it)->sent_map*100/package->canonical.size())+"%":"正在加载地图";
                 continue;
             }
             if (room.round && room.phase!=Tuning) {
@@ -1731,13 +2128,16 @@ struct FriendsRoom::Impl {
                 else if (room.format==District && !chasing()) page.body+=seconds(player.result);
                 else if (room.hunter==id) page.body+=chasing()?"捉人中":player.result>0?"全部抓获":"未抓全";
                 else page.body+=player.result==duration_ms?"逃脱":player.result>0?seconds(player.result)+"被抓":"逃跑中";
+                if (endpoint.speed && player.result>0)
+                    page.body+=player.speed==SpeedVerdict::Passed?"  保速达成":
+                        player.speed==SpeedVerdict::Slow?"  失速":"  保速中断";
                 page.body+="  "+to_string(player.wins)+" 胜  "+to_string(player.points)+" 分";
                 if (room.phase==Done && (player.finishes || player.points) && room.score(id)==room.score(order.front())) page.body+="  冠军";
             }
             if (player.here && (room.phase==Lobby || room.phase==Between || room.phase==Tuning)) page.body+=player.ready?"  已准备":"  未准备";
         }
         if (room.phase!=Race && room.phase!=Tuning) {
-            add("自由同游","骑行中按 F4 或点好友返回房间","cruise");
+            add("自由同游","收起大厅，骑行时仍可返回房间","cruise");
             if(!host()) add("跟上房主","在房主附近安全的路面集合","meet");
         }
         if (room.phase==Race) {
@@ -1758,11 +2158,18 @@ struct FriendsRoom::Impl {
             if (host() && room.phase!=Tuning) add(room.before_tuning()?"开始改车":room.phase==Between?"开始下一轮":"开始比赛",
                 room.before_tuning()?"至少两人，全员准备后开始倒计时":"至少两人，全员准备后五秒发车","start",!waiting() && room.startable());
             if (host() && room.phase==Lobby) add("复制邀请",endpoint.text(),"copy");
-            add("前往车库","调整配装后按 F4 返回房间","garage",!p.ready);
+            add("进入车库",p.ready?"取消准备后可调整配装":"调整后返回房间","garage",!p.ready);
+            page.rules=int(page.rows.size());
+            if(host() && room.phase==Lobby && room.format!=Blind && room.format!=District)
+                add("选择路线",can_pick_route()?"前往赛事中心，确认后同步给全员":"请等待成员加载完成","route",can_pick_route());
             if (host() && room.phase==Lobby) {
+                if (room.format==Single) add(endpoint.speed?"保速挑战  开":"保速挑战  关",
+                    room.count()==1 && links.empty()?"切换后重新复制邀请，普通计时排名不变":"仅可在好友加入前切换",
+                    "speed",room.count()==1 && links.empty());
                 add("赛制  "+string(formats[room.format]),room.format==Blind?"三轮积分，每轮从本图内置赛道抽签":
                     room.format==Chase?"三轮捉人，靠近并保持视线即可抓获":
-                    room.format==District?"两人换位各跑一轮，使用自行车，无车流和碰撞":"点击切换赛制","format");
+                    room.format==District?"两人换位各跑一轮，使用自行车，无车流和碰撞":
+                    endpoint.speed?"保速挑战仅限单场":"点击切换赛制","format",!endpoint.speed);
                 add("驾驶模式  "+string(modes[room.mode]),"点击切换，比赛结束后恢复个人设置","mode");
                 add("天气  "+conditions(),"点击切换晴天和小雨","weather");
                 if(room.format!=District) add("使用个人骑行环境","同步个人时刻、天气和风况","sky");
@@ -1777,14 +2184,13 @@ struct FriendsRoom::Impl {
                 add(room.collision?"骑手碰撞  开":"骑手碰撞  关","点击切换骑手之间的碰撞","collision");
                 add("车流  "+string(densities[room.traffic]),"点击切换密度","traffic");
                 if (room.format!=Blind) {
-                    add("更换赛道","按 L 选线后返回此处确认","route",ctx.selected && !ctx.selected->route_code.empty());
                     add("导入路线码","复制当前地图的 R1 路线码后点击","import");
                 }
                 add("更换房间地图","好友将自动跟随，换图后需重新准备","maps",
                     !waiting());
             }
         }
-        add(host()?"解散房间":"离开房间",host()?"本场联机将结束":"退出当前房间","leave");
+        add(host()?"解散房间":"离开房间",host()?"本场联机将结束":"退出当前房间","ask-leave");
         return page;
     }
 };
@@ -1832,13 +2238,20 @@ FriendsRoom::ChaseResult FriendsRoom::chase_result() const {
     return result;
 }
 JourneyPage FriendsRoom::page(const BudgetContext& ctx) const { return impl_->page(ctx); }
+bool FriendsRoom::back() { return impl_->back(); }
+bool FriendsRoom::can_pick_route() const { return impl_->can_pick_route(); }
+std::string FriendsRoom::selected_route() const { return route_variant_code(impl_->route); }
 void FriendsRoom::select(const string& id,const BudgetContext& ctx,string text) { impl_->select(id,ctx,std::move(text)); }
 string FriendsRoom::invite() const { return impl_->host()?impl_->endpoint.text():string{}; }
 void FriendsRoom::update(const BudgetContext& ctx,const Rider& r,const TimeTrialSession& tt) { impl_->update(ctx,r,tt); }
 std::optional<FriendsLaunch> FriendsRoom::take_launch() { return std::exchange(impl_->launch,{}); }
 bool FriendsRoom::active() const { return impl_->active(); }
-bool FriendsRoom::needs_update() const { return active() || impl_->compiling.valid() || !impl_->closing.empty(); }
+bool FriendsRoom::needs_update() const { return active() || impl_->compiling.valid() || impl_->abandoned.valid() || !impl_->closing.empty(); }
 bool FriendsRoom::racing() const { return impl_->room.phase==Race; }
+std::uint64_t FriendsRoom::speed_round() const {
+    return racing() && impl_->endpoint.speed?std::uint64_t(impl_->room.version):0;
+}
+std::optional<SpeedResult> FriendsRoom::take_speed_result() { return std::exchange(impl_->award,{}); }
 bool FriendsRoom::changed() { return std::exchange(impl_->dirty,false); }
 Vec3 FriendsRoom::traffic_spawn() const { return impl_->route.start_pos; }
 void FriendsRoom::set_skin(SkinPtr skin) { impl_->skin=std::move(skin); }
@@ -1893,6 +2306,8 @@ string FriendsRoom::hud() const {
     if (!active()) return {};
     auto& r=impl_->room;
     if (reconnecting()) return "正在重连  比赛继续计时";
+    if (impl_->download) return impl_->download->status();
+    if (impl_->receiving) return "正在校验房间地图";
     if (!impl_->destination.empty()) return "正在加载房间地图";
     if (impl_->me<0) return "正在连接房主";
     if (r.phase==Tuning) return impl_->tuning_hud()+"  F4 返回";

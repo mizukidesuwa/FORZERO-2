@@ -2,9 +2,12 @@
 #include "race/phone.hpp"
 #include "race/player_profile.hpp"
 #include "race/profile_archive.hpp"
+#include "race/ride_journal.hpp"
 #include "race/time_trial.hpp"
 #include "sim/bike_build.hpp"
 #include "world/map_world_query.hpp"
+#include "world/map_library.hpp"
+#include "core/json.hpp"
 #include "world/scenery.hpp"
 
 #include <miniz.h>
@@ -45,8 +48,40 @@ void bad_zip(const fs::path& path,const std::string& name,const std::string& pro
     check(mz_zip_writer_finalize_archive(&z) && mz_zip_writer_end(&z),"test ZIP close");
 }
 
+void check_map_backup(const fs::path& root) {
+    using J=JsonValue;
+    check(save_player_profile({},(root/"profile.json").string()),"map profile");
+    const auto original=read("tools/map-kit/scripts/fixtures/cycle-crossing-ugc.json");
+    const auto old=to_json_string(J::make_object({{"version",J::make_number(1)},
+        {"maps",J::make_array({J::make_string(original)})}}));
+    std::ofstream(root/"maps.json",std::ios::binary)<<old;
+    ProfileArchive profiles(root);
+    profiles.backup(root/"legacy.zip");
+    check(read(root/"maps.json")==old && !fs::exists(root/"map-sources"),"backup modified legacy maps");
+    profiles.restore(root/"legacy.zip");
+    const auto migrated=ProfileArchive(root).active();
+    check(read(migrated/"maps-v1.json")==old,"legacy original missing");
+    const auto index=read(migrated/"maps.json");
+    const auto files=MapLibrary::source_paths(index);
+    check(files.size()==1 && read(migrated/files.front())==original,"legacy source changed");
+    const auto orphan=fs::path("map-sources/0000000200000000.json");
+    std::ofstream(migrated/orphan)<<"{}";
+    ProfileArchive split(root);
+    split.backup(root/"split.zip");
+    split.restore(root/"split.zip");
+    auto clone=ProfileArchive(root).active();
+    check(clone!=migrated && read(clone/"maps.json")==index && read(clone/files.front())==original &&
+          !fs::exists(clone/orphan) && !fs::exists(clone/"maps-v1.json"),"backup must contain only indexed maps");
+    std::ofstream(migrated/files.front(),std::ios::binary)<<std::string(original.size(),' ');
+    bool refused=false;
+    try { split.backup(root/"broken-map.zip"); } catch(...) { refused=true; }
+    check(refused && !fs::exists(root/"broken-map.zip"),"corrupt map was backed up");
+    std::cout<<"[PASS] Legacy ZIP, split-map restore, exact originals, orphan exclusion and corruption check\n";
+}
+
 int main() try {
     Scratch work;
+    check_map_backup(work.path/"map-backup");
     const auto root=work.path/"game";
     ProfileArchive profiles(root);
     PlayerProfile p;
@@ -60,6 +95,44 @@ int main() try {
     ActivityProgress progress;
     progress.total_deliveries=9;
     check(phone.save((root/"phone.json").string()) && progress.save((root/"activities.json").string()),"journey");
+    RideJournal journal;
+    {
+        RideJournal honors;
+        ActivityProgress rides;
+        auto& singles=rides.discovered["@explore:1:solo"];
+        singles.insert("@/missing/f/1/bike");
+        singles.insert("test@1/route/bike");
+        singles.insert("test@1/course/r/0/trail");
+        check(RideJournal::speed_count(rides,false)==0,"malformed combinations");
+        for(int i=0;i<20;++i) {
+            const auto key=std::string(i<16?"test@1":"rider@1#hash")+"/r"+std::to_string(i/8)+
+                (i%2?"/f/":"/r/")+std::to_string(1+(i/2)%2)+(i%8<4?"/bike":"/trail");
+            singles.insert(key);
+            if(i%4==0) rides.discovered["@explore:1:friends"].insert(key);
+        }
+        rides.wins=rides.total_deliveries=1;
+        honors.sync(rides,Exploration{},true,true);
+        honors.finish(true,true,true);
+        check(honors.latest.empty() && honors.earned.size()==RideJournal::Count &&
+              RideJournal::speed_count(rides,false,0)==16 && RideJournal::speed_count(rides,false,1)==4 &&
+              RideJournal::speed_count(rides,true,1)==1 && RideJournal::speed_count(rides,true)==5,
+              "history, riders, routes, versions and categories");
+    }
+    check(journal.open(root),"journal start");
+    journal.visit("test@1","Test map",false);
+    journal.ride(RideJournal::Ride,4,1,4,1);
+    journal.ride(RideJournal::Ride,3,1,3,.5); // replayed interval
+    journal.ride(RideJournal::Ride,1200,1,4,2); // teleport
+    journal.ride(RideJournal::Practice,2,.5,4,0);
+    journal.ride(RideJournal::Race,6,1,6,0);
+    journal.sync(progress,Exploration{},false,true);
+    journal.finish(true,false);
+    journal.change_notices();
+    check(journal.flush(),"save journal");
+    journal.visit("test@2","New revision",false);
+    check(journal.flush(),"save again");
+    check(RideJournal::stage(0,0)==0 && RideJournal::stage(1,8)==1 && RideJournal::stage(2,8)==2 &&
+          RideJournal::stage(4,8)==3 && RideJournal::stage(9,10)==4,"exploration stages");
     auto params=load_sim_params("baselines/hk-dam-r5/params.json");
     MapWorldQuery world("assets/maps/tai-tam-tuk/world.fzwq",params.flyover_clearance);
     auto route=make_starter_route(world,params);
@@ -96,6 +169,10 @@ int main() try {
         else check(read(item.path())==read(clone/rel),"restored file changed");
     }
     PlayerProfile restored;
+    RideJournal copy;
+    check(copy.open(clone) && !copy.notices && copy.earned.size()==3 && !copy.earned.at("gold").empty() &&
+          copy.earned.at("delivery").empty() && copy.maps.size()==2 && copy.maps.at("test@1").riding.meters==12 &&
+          RideJournal::sum(copy.lifetime).seconds==2.5 && RideJournal::sum(copy.session).meters==0,"restored honors and totals");
     check(load_player_profile((clone/"profile.json").string(),restored) && restored.graphics==p.graphics &&
         restored.loadouts==p.loadouts && restored.tuning.assembly==p.tuning.assembly &&
         restored.map_poses.at("bloomsbury").position.z==91.5,"restored garage/settings");
@@ -116,7 +193,8 @@ int main() try {
     };
     auto broken=work.path/"broken.zip";
     for(const char* key:{"../../outside.json","routes/..\\outside.json","profile.json","routes/con.json",
-                         "stories/invalid.json","scenes/disguised.fzscene","exports/test.json"}) {
+                         "stories/invalid.json","scenes/disguised.fzscene","exports/test.json",
+                         "map-sources/0000000200000000.json","map-sources/bad.json"}) {
         bad_zip(broken,key,read(root/"profile.json"));
         must_fail(broken);
     }
@@ -124,6 +202,13 @@ int main() try {
     must_fail(broken);
     fs::resize_file(file,fs::file_size(file)/2);
     must_fail(file);
+    for(const char* data:{"not json",R"({"schema":"forzero-ride-journal-v2"})"}) {
+        auto path=fresh/RideJournal::filename;
+        std::ofstream(path)<<data;
+        check(!copy.open(fresh) && copy.protected_file(),"unreadable journal");
+        copy.finish(true,true);
+        check(!copy.flush() && read(path)==data,"damaged journal overwritten");
+    }
     std::cout<<"[PASS] ZIP backup, original, restored and fresh slots, portable content, damaged and unsafe files rejected\n";
     return 0;
 } catch(const std::exception& e) { std::cerr<<e.what()<<"\n"; return 1; }

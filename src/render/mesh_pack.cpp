@@ -1,6 +1,7 @@
 #include "render/mesh_pack.hpp"
 #include "render/mesh_parts.hpp"
 
+#include "core/binary_reader.hpp"
 #include "core/crc32.hpp"
 
 #include <algorithm>
@@ -19,12 +20,6 @@ namespace {
 
 bool is_cancelled(const std::atomic<bool>* flag) {
     return flag && flag->load(std::memory_order_relaxed);
-}
-
-std::string read_fixed_cstr(const char* src, std::size_t max_len) {
-    std::size_t n = 0;
-    while (n < max_len && src[n] != '\0') ++n;
-    return std::string(src, n);
 }
 
 bool legacy_back_cull_rule(const std::string& name) {
@@ -313,6 +308,7 @@ static MeshPack read_mesh_pack(
     if (!ifs) throw std::runtime_error("Failed to open mesh pack: " + path);
     const std::streamsize size = ifs.tellg();
     if (size < 52) throw std::runtime_error("Mesh pack truncated: " + path);
+    if (static_cast<std::uint64_t>(size) > SIZE_MAX) throw std::runtime_error("Mesh pack too large: " + path);
     ifs.seekg(0, std::ios::beg);
 
     // Read metadata first. The payload will go directly into its final vectors,
@@ -326,84 +322,71 @@ static MeshPack read_mesh_pack(
             throw std::runtime_error("Failed to read mesh pack: "+path);
         io+=Clock::now()-start;
     };
-    std::vector<char> bytes(52);
-    read(bytes.data(),bytes.size());
+    std::vector<std::uint8_t> bytes;
+    // Rebind the metadata view each time the backing vector grows.
+    auto metadata = [&](std::size_t length) {
+        const auto old = bytes.size();
+        bytes.resize(length);
+        read(bytes.data() + old, length - old);
+        return BinaryReader(bytes, "Mesh pack metadata truncated");
+    };
+    auto r = metadata(52);
     if (std::memcmp(bytes.data(), "FZMS", 4) != 0) {
         throw std::runtime_error("Invalid mesh pack magic in: " + path);
     }
 
-    auto read_u32 = [&](std::size_t off) -> std::uint32_t {
-        std::uint32_t v = 0;
-        std::memcpy(&v, bytes.data() + off, 4);
-        return v;
-    };
-    auto read_u64 = [&](std::size_t off) -> std::uint64_t {
-        std::uint64_t v = 0;
-        std::memcpy(&v, bytes.data() + off, 8);
-        return v;
-    };
-    auto read_f32 = [&](std::size_t off) -> float {
-        float v = 0.0f;
-        std::memcpy(&v, bytes.data() + off, 4);
-        return v;
-    };
-
-    const std::uint32_t version = read_u32(4);
+    const std::uint32_t version = r.at<std::uint32_t>(4);
     if (version != 1 && version != 2 && version != 3 && version != 4 && version != 5) {
         throw std::runtime_error("Unsupported mesh pack version: " + std::to_string(version));
     }
 
     const std::size_t header_size = version == 5 ? 280u : (version >= 4) ? 156u : ((version == 3) ? 140u : ((version == 2) ? 56u : 52u));
     if (file_size < header_size) throw std::runtime_error("Mesh pack header truncated: " + path);
-    bytes.resize(header_size);
-    read(bytes.data()+52,header_size-52);
+    r = metadata(header_size);
 
     MeshPack pack;
     pack.version = version;
     pack.file_bytes = file_size;
-    const std::uint32_t count = read_u32(8);
-    pack.rear[0] = read_f32(12); pack.rear[1] = read_f32(16); pack.rear[2] = read_f32(20);
-    pack.front[0] = read_f32(24); pack.front[1] = read_f32(28); pack.front[2] = read_f32(32);
-    pack.pivot[0] = read_f32(36); pack.pivot[1] = read_f32(40); pack.pivot[2] = read_f32(44);
-    pack.tyre_radius = read_f32(48);
+    const std::uint32_t count = r.at<std::uint32_t>(8);
+    pack.rear[0] = r.at<float>(12); pack.rear[1] = r.at<float>(16); pack.rear[2] = r.at<float>(20);
+    pack.front[0] = r.at<float>(24); pack.front[1] = r.at<float>(28); pack.front[2] = r.at<float>(32);
+    pack.pivot[0] = r.at<float>(36); pack.pivot[1] = r.at<float>(40); pack.pivot[2] = r.at<float>(44);
+    pack.tyre_radius = r.at<float>(48);
 
-    const std::uint32_t lamp_count = (version >= 2) ? read_u32(52) : 0u;
+    const std::uint32_t lamp_count = (version >= 2) ? r.at<std::uint32_t>(52) : 0u;
     std::uint32_t cover_offset = 0u;
     if (version >= 3) {
-        pack.map_id = read_fixed_cstr(bytes.data() + 56, 32);
-        pack.map_revision = read_fixed_cstr(bytes.data() + 88, 32);
-        pack.bounds[0] = read_f32(120);
-        pack.bounds[1] = read_f32(124);
-        pack.bounds[2] = read_f32(128);
-        pack.bounds[3] = read_f32(132);
-        pack.crc32 = read_u32(136);
+        pack.map_id = r.cstr_at(56, 32);
+        pack.map_revision = r.cstr_at(88, 32);
+        pack.bounds[0] = r.at<float>(120);
+        pack.bounds[1] = r.at<float>(124);
+        pack.bounds[2] = r.at<float>(128);
+        pack.bounds[3] = r.at<float>(132);
+        pack.crc32 = r.at<std::uint32_t>(136);
         if (version == 5) {
-            pack.map_id = read_fixed_cstr(bytes.data()+156,52);
-            pack.map_revision = read_fixed_cstr(bytes.data()+208,68);
-            pack.preview_world_crc = read_u32(276);
+            pack.map_id = r.cstr_at(156, 52);
+            pack.map_revision = r.cstr_at(208, 68);
+            pack.preview_world_crc = r.at<std::uint32_t>(276);
         }
 
     }
     if (version >= 4) {
-        pack.cover_origin_x = read_f32(140);
-        pack.cover_origin_z = read_f32(144);
-        pack.cover_size = read_u32(148);
-        cover_offset = read_u32(152);
+        pack.cover_origin_x = r.at<float>(140);
+        pack.cover_origin_z = r.at<float>(144);
+        pack.cover_size = r.at<std::uint32_t>(148);
+        cover_offset = r.at<std::uint32_t>(152);
     }
     if (is_cancelled(cancel_flag)) throw std::runtime_error("Map load cancelled");
 
-    const std::size_t table_bytes = static_cast<std::size_t>(count) * 64u;
-    const std::size_t lamp_bytes = static_cast<std::size_t>(lamp_count) * 12u;
-    if (table_bytes > file_size - header_size) {
+    if (count > (file_size - header_size) / 64u) {
         throw std::runtime_error("Mesh pack submesh table out of bounds: " + path);
     }
-    const std::size_t table_end = header_size + table_bytes;
-    if (lamp_bytes > file_size - table_end) {
+    const std::size_t table_end = header_size + static_cast<std::size_t>(count) * 64u;
+    if (lamp_count > (file_size - table_end) / 12u) {
         throw std::runtime_error("Mesh pack lamp table out of bounds: " + path);
     }
-
-    bytes.resize(table_end+lamp_bytes);
-    read(bytes.data()+header_size,bytes.size()-header_size);
+    const std::size_t lamp_bytes = static_cast<std::size_t>(lamp_count) * 12u;
+    r = metadata(table_end + lamp_bytes);
     struct Region {
         std::size_t offset,length;
         std::vector<float>* vertices=nullptr;
@@ -418,13 +401,13 @@ static MeshPack read_mesh_pack(
         if (is_cancelled(cancel_flag)) throw std::runtime_error("Map load cancelled");
         const std::size_t base = header_size + static_cast<std::size_t>(i) * 64u;
         SubmeshData sm;
-        sm.name = read_fixed_cstr(bytes.data() + base, 32);
-        sm.material_id = read_u32(base + 32);
-        sm.vertex_count = read_u32(base + 36);
-        sm.index_count = read_u32(base + 40);
-        sm.flags = (version >= 3) ? read_u32(base + 44) : 0u;
-        const std::uint64_t v_off = read_u64(base + 48);
-        const std::uint64_t i_off = read_u64(base + 56);
+        sm.name = r.cstr_at(base, 32);
+        sm.material_id = r.at<std::uint32_t>(base + 32);
+        sm.vertex_count = r.at<std::uint32_t>(base + 36);
+        sm.index_count = r.at<std::uint32_t>(base + 40);
+        sm.flags = (version >= 3) ? r.at<std::uint32_t>(base + 44) : 0u;
+        const std::uint64_t v_off = r.at<std::uint64_t>(base + 48);
+        const std::uint64_t i_off = r.at<std::uint64_t>(base + 56);
 
         if (version < 3 && legacy_back_cull_rule(sm.name)) {
             sm.flags |= SubmeshData::kFlagBackCull;
@@ -433,12 +416,12 @@ static MeshPack read_mesh_pack(
             throw std::runtime_error("Mesh pack index_count not divisible by 3: " + sm.name);
         }
 
-        const std::size_t v_bytes = static_cast<std::size_t>(sm.vertex_count) * 11u * sizeof(float);
-        const std::size_t i_bytes = static_cast<std::size_t>(sm.index_count) * sizeof(std::uint32_t);
-        if (v_off > file_size || v_bytes > file_size - static_cast<std::size_t>(v_off) ||
-            i_off > file_size || i_bytes > file_size - static_cast<std::size_t>(i_off)) {
+        if (v_off > file_size || sm.vertex_count > (file_size - v_off) / (11u * sizeof(float)) ||
+            i_off > file_size || sm.index_count > (file_size - i_off) / sizeof(std::uint32_t)) {
             throw std::runtime_error("Mesh pack buffer out of bounds for submesh: " + sm.name);
         }
+        const std::size_t v_bytes = static_cast<std::size_t>(sm.vertex_count) * 11u * sizeof(float);
+        const std::size_t i_bytes = static_cast<std::size_t>(sm.index_count) * sizeof(std::uint32_t);
 
         pack.submeshes.push_back(std::move(sm));
         if(parts) parts->push_back({std::size_t(v_off),std::size_t(i_off)});
@@ -450,15 +433,14 @@ static MeshPack read_mesh_pack(
     pack.lamp_sites.reserve(lamp_count);
     for (std::uint32_t i = 0; i < lamp_count; ++i) {
         const std::size_t loff = table_end + static_cast<std::size_t>(i) * 12u;
-        pack.lamp_sites.push_back({read_f32(loff), read_f32(loff + 4), read_f32(loff + 8)});
+        pack.lamp_sites.push_back({r.at<float>(loff), r.at<float>(loff + 4), r.at<float>(loff + 8)});
     }
 
     if (version >= 4 && pack.cover_size > 0u) {
-        const std::size_t cover_bytes = static_cast<std::size_t>(pack.cover_size) * static_cast<std::size_t>(pack.cover_size);
-        if (static_cast<std::size_t>(cover_offset) > file_size ||
-            cover_bytes > file_size - static_cast<std::size_t>(cover_offset)) {
+        if (cover_offset > file_size || pack.cover_size > (file_size - cover_offset) / pack.cover_size) {
             throw std::runtime_error("Mesh pack groundCover out of bounds: " + path);
         }
+        const std::size_t cover_bytes = static_cast<std::size_t>(pack.cover_size) * pack.cover_size;
         regions.push_back({cover_offset,cover_bytes});
     }
 

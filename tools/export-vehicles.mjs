@@ -3,30 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
+import { crc32Update } from './map-kit/scripts/native/formats.mjs';
 import { placement, transform } from './map-kit/src/core/math.js';
 import { poweredRiderPose, riderSkinBodyCache, uploadPoweredRig } from './map-kit/src/ride/models.js';
 import { skinForProfile } from './map-kit/src/ride/rider-skin.js';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 const FLAG_BACK_CULL = 1 << 0;
-
-// Standard IEEE 802.3 CRC32 (0xEDB88320)
-const CRC32_TABLE = (() => {
-  const t = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    t[i] = c >>> 0;
-  }
-  return t;
-})();
-
-function crc32Update(crc, buf, start = 0, len = buf.byteLength - start) {
-  let c = crc >>> 0;
-  const end = start + len;
-  for (let i = start; i < end; i++) c = (CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)) >>> 0;
-  return c >>> 0;
-}
 
 function auditWinding(name, vArr, vCount, iArr, iCount) {
   const triCount = Math.floor(iCount / 3);

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 from pathlib import Path
 import re
 from statistics import median, mean
@@ -10,6 +11,9 @@ import subprocess
 import sys
 from capture_retention import rotate
 from runtime_content import ROOT, checked, digest, MAPS
+
+VISUAL_FLAGS = ('--sky-lighting', '--surface-response', '--motion-filter', '--temporal',
+                '--place-dressing', '--transfer-lighting')
 
 
 def number(s):
@@ -47,6 +51,14 @@ def summarize(log,case,loops=2):
         raise ValueError("Incomplete frame stream")
     samples=frames[120:]
     out['wall']=distribution(r['interval'] for r in samples)
+    passes=[fields(line) for line in lines if line.startswith('[SCENE] ')]
+    if passes:
+        if len(passes)!=len(frames) or len({r['probe'] for r in passes})!=1:
+            raise ValueError('Incomplete or mixed main scene probe')
+        out['scene_probe']=passes[0]['probe']
+        stages=('static','props','sky','signs','dynamicFx')
+        if 'depth' in passes[0]: stages=('depth',*stages)
+        out['scene_ms']={key:distribution(row[key] for row in passes[120:]) for key in stages}
     out['slowest']=sorted(samples,key=lambda r:-r['interval'])[:10]
     out['font_bytes']=sum(r['font_bytes'] for r in frames[1:])
     out['font_wait']=sum(r['font_wait'] for r in frames[1:])
@@ -131,6 +143,8 @@ def run(args,folder,case,index):
     cmd=[str(exe),'--no-audio','--width=1600','--height=900','--quality=clear','--render-scale=100',
          '--present-mode=immediate','--warmup-frames=120','--save-dir='+(base/'profiles').as_posix()]
     if args.adapter=='low': cmd.append('--low-power')
+    visuals=[flag for flag in VISUAL_FLAGS if getattr(args,flag[2:].replace('-','_'))]
+    cmd.extend(visuals)
     if args.gpu!='off': cmd.append('--profile-gpu='+args.gpu)
     if case in ('maps','ride'):
         cmd.extend(['--verify-perf-'+case,'--map-loops='+str(args.loops)])
@@ -145,13 +159,21 @@ def run(args,folder,case,index):
             cmd+=['--trace-camera','--capture-ticks=120,360,620,1500,1950,2200,2440']
     path=base.with_suffix('.log')
     print(name,flush=True)
+    env=os.environ.copy()
+    env.pop('FZ_SCENE_PROBE',None)
+    if args.scene_probe: env['FZ_SCENE_PROBE']=args.scene_probe
     with path.open('xb') as log:
-        result=subprocess.run(cmd,cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,timeout=420,
+        result=subprocess.run(cmd,cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=420,
                               creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     text=path.read_text(encoding='utf-8',errors='replace')
     if result.returncode or 'app exited cleanly' not in text or 'Garage meshes:' in text:
         raise RuntimeError(str(path)+'\n'+text[-800:])
     row=summarize(text,case,args.loops)
+    if row.get('scene_probe')!=args.scene_probe:
+        raise ValueError('Client did not produce requested scene probe in '+str(path))
+    if args.scene_probe:
+        print('Diagnostic scene waits (ms)',{k:round(v['mean'],3) for k,v in row['scene_ms'].items()})
+    row['visuals']=visuals
     if args.time and row['time']!=args.time:
         raise ValueError('Unexpected time in '+str(path))
     if row['drawable']!='1600x900' or row['render']!='1600x900' or row['quality']!='clear' or row['scale']!=100:
@@ -168,6 +190,9 @@ def main():
     p.add_argument('--name',required=True)
     p.add_argument('--adapter',choices=('low','high'),default='low')
     p.add_argument('--gpu',choices=('off','stages','frame'),default='off')
+    p.add_argument('--scene-probe',choices=('full','geometry'),
+                   help='Dry scene diagnostic only. Geometry uses a 1x1 scissor and cannot measure final frame cost.')
+    for flag in VISUAL_FLAGS: p.add_argument(flag,action='store_true')
     p.add_argument('--weather',choices=('day','rain'),default='day')
     p.add_argument('--time',help='Use a fixed time of day for scripted rides, e.g. 20:00')
     p.add_argument('--cases',nargs='+',choices=('ride','maps',*MAPS),default=['ride','maps'])
@@ -176,6 +201,8 @@ def main():
                    help='Number of London to Yuehai round trips per maps run')
     p.add_argument('--capture',action='store_true')
     args=p.parse_args()
+    if args.scene_probe and (args.gpu!='stages' or args.capture or args.weather!='day' or 'maps' in args.cases):
+        p.error('Scene probes require --gpu stages with a dry ride or individual map, without captures')
     if not re.fullmatch(r'[\w-]+',args.name) or args.repeat<=0 or len(set(args.cases))!=len(args.cases):
         p.error('Use a fresh label, positive repeat count and unique cases')
     if args.capture and 'maps' in args.cases: p.error("Use individual map names for captures")
@@ -200,7 +227,9 @@ def main():
             print('First visit and repeats included, median worst transition interval',
                   round(median(r['transition_max'] for r in selected),3),'ms')
     if args.capture:
-        series=json.dumps([args.adapter,args.gpu,args.weather,args.time,sorted(args.cases)])
+        key=[args.adapter,args.gpu,args.weather,args.time,sorted(args.cases)]
+        if rows[0]['visuals']: key.append(rows[0]['visuals'])
+        series=json.dumps(key)
         rotate(folder,series=series)
     return 0
 

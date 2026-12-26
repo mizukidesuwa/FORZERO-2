@@ -425,10 +425,22 @@ int CheckSession::three_maps() const {
         start("whut");
         start("yuehai");
         if(wait()!=AsyncLoadState::Ready) throw std::runtime_error("Staged retry failed: "+loader.error());
+        const auto status=loader.diagnostics();
+        if(status.target!="yuehai" || !status.advances || !status.error.empty())
+            throw std::runtime_error("Stale load diagnostics");
+        std::cout<<"[LOAD] target="<<status.target<<" generation="<<status.generation
+                 <<" advances="<<status.advances<<'\n';
         auto bundle=loader.take_ready();
         if(!bundle || bundle->world->campus()!="yuehai" || !bundle->preparation)
             throw std::runtime_error("Stale map generation won");
         auto& next=dynamic_cast<RideMapSwitch&>(*bundle->preparation);
+        const auto& stats=next.stats;
+        if(!stats.upload_blocks || !stats.page_bytes || stats.page_bytes>MeshUpload::page_limit ||
+           stats.page_bytes%4 || stats.staging_bytes!=stats.page_bytes*std::min(stats.upload_blocks,MeshUpload::ring_size) ||
+           stats.upload_blocks>stats.upload_frames*MeshUpload::ring_size)
+            throw std::runtime_error("Invalid staged page accounting");
+        std::cout<<"[UPLOAD] blocks="<<stats.upload_blocks<<" page_bytes="<<stats.page_bytes
+                 <<" staging="<<stats.staging_bytes<<" moved_bytes="<<stats.moved_bytes<<'\n';
         const std::vector<RouteGate> test_gates(1);
         const std::vector<RoadArrow> test_arrows{{rider.position.x,rider.position.z,0.,1.,rider.position.y,0.,0.}};
         {
@@ -500,12 +512,15 @@ int CheckSession::eight_maps() const {
         hs.ride.gear = r.gear;
         hs.ride.rpm = r.rpm;
         hs.menu.maps_open = show_maps_overlay;
+        std::vector<HudMapItem> items;
         if (show_maps_overlay) {
+            hs.menu.photos=renderer.prepare_ui_views();
             for (std::size_t i = 0; i < catalog.size(); ++i) {
                 const bool act = (catalog[i].id == w.campus());
                 if (act) hs.menu.map_cursor = static_cast<int>(i);
-                hs.menu.map_items.push_back({catalog[i].id, short_map_label(catalog[i].id), static_cast<int>(i + 1), act});
+                items.push_back({catalog[i].id, short_map_label(catalog[i].id), static_cast<int>(i + 1), act,{},{}});
             }
+            hs.menu.map_items=items;
         }
         return build_game_hud(hs, pw, ph);
     };

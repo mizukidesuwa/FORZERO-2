@@ -13,7 +13,7 @@ const CRC32_TABLE = (() => {
   return t;
 })();
 
-function crc32Update(crc, buf, start = 0, len = buf.byteLength - start) {
+export function crc32Update(crc, buf, start = 0, len = buf.byteLength - start) {
   let c = crc >>> 0;
   const end = start + len;
   for (let i = start; i < end; i++) c = (CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)) >>> 0;
@@ -73,7 +73,8 @@ export function encodeMesh({ mapId, mapRevision, bounds, entries, mounts, lamps,
 
     const f32 = vArr instanceof Float32Array
       ? vArr.subarray(0, vCount * 11)
-      : Float32Array.from(vArr.slice(0, vCount * 11));
+      : vArr instanceof Float64Array ? new Float32Array(vArr.subarray(0, vCount * 11))
+        : Float32Array.from(vArr.slice(0, vCount * 11));
     const rawU32 = iArr instanceof Uint32Array
       ? iArr.subarray(0, iCount)
       : Uint32Array.from(iArr.slice(0, iCount));

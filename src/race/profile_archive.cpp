@@ -1,4 +1,7 @@
 #include "race/profile_archive.hpp"
+#include "core/atomic_file.hpp"
+#include "core/path_utf8.hpp"
+#include "race/ride_journal.hpp"
 #include "world/map_library.hpp"
 
 #include "core/json.hpp"
@@ -33,14 +36,10 @@ constexpr std::size_t max_entries=32768;
 constexpr std::uint64_t MiB=1024*1024;
 constexpr string_view marker="forzero-backup.json";
 constexpr std::array folders{"","routes","records","playback","scenes","skins","challenges",
-                             "stories","stories/progress","audio"};
+                             "stories","stories/progress","audio","audio/bike","audio/trail"};
 
 void require(bool condition,const char* message) {
     if(!condition) throw std::runtime_error(message);
-}
-string utf8(const fs::path& p) {
-    auto text=p.generic_u8string();
-    return string(reinterpret_cast<const char*>(text.data()),text.size());
 }
 
 bool plain_file(const fs::path& p) {
@@ -78,6 +77,10 @@ std::uint64_t limit(string_view name) {
     const auto dot=leaf.rfind('.');
     if(leaf.empty() || leaf.front()=='.' || dot==leaf.npos || dot==0 || leaf[dot-1]==' ' ||
        std::any_of(leaf.begin(),leaf.end(),[](unsigned char c){return c<32 || c==127;})) return 0;
+    if(folder=="map-sources") {
+        return leaf.size()==21 && leaf.ends_with(".json") &&
+            leaf.substr(0,16).find_first_not_of("0123456789abcdef")==leaf.npos ? map_limits::source_bytes : 0;
+    }
     if(slash!=name.npos && (folder.empty() ||
         std::find(folders.begin(),folders.end(),folder)==folders.end())) return 0;
     // Reject reserved Windows device names on every platform.
@@ -86,13 +89,13 @@ std::uint64_t limit(string_view name) {
     if(stem=="CON" || stem=="AUX" || stem=="NUL" || stem=="PRN" || stem=="CONIN$" || stem=="CONOUT$" ||
        (stem.size()==4 && stem.back()>='0' && stem.back()<='9' && (stem.starts_with("COM") || stem.starts_with("LPT")))) return 0;
 
-    if(name=="maps.json") return 15000000;
+    if(name=="maps.json") return map_limits::index_bytes;
     if(name=="skins/library.json") return 32*MiB;
-    if(name=="profile.json" || name=="phone.json" || name=="activities.json" ||
+    if(name=="profile.json" || name=="phone.json" || name=="activities.json" || name==RideJournal::filename ||
        name=="challenges/archive.json") return 16*MiB;
     if(folder=="scenes" && leaf.ends_with(".fzscene")) return 24*MiB;
     if(folder=="playback" && leaf.ends_with(".jsonl")) return 16*MiB;
-    if(folder=="audio" && (leaf=="checkpoint.wav" ||
+    if((folder=="audio" || folder=="audio/bike" || folder=="audio/trail") && (leaf=="checkpoint.wav" ||
         std::any_of(sound_slots.begin(),sound_slots.end(),[&](auto slot){return leaf==slot.file;}))) return 16*MiB;
     if(!leaf.ends_with(".json")) return 0;
     if(folder=="stories") return 128000;
@@ -121,9 +124,40 @@ struct Payload {
     std::uint64_t size;
 };
 
-std::vector<Payload> contents(const fs::path& root) {
+struct ArchiveBudget {
+    std::uint64_t profile=0,maps=0;
+    std::size_t sources=0;
+    void add(string_view name,std::uint64_t size) {
+        const auto bound=limit(name);
+        require(bound && size<=bound,"备份含有不支持的文件或数据过大");
+        if(name.starts_with("map-sources/")) {
+            require(++sources<=map_limits::revisions && size<=map_limits::library_bytes-maps,
+                    "备份中的地图数量或容量超限");
+            maps+=size;
+        } else if(name!="maps.json") {
+            require(size<=ProfileArchive::profile_bytes-profile,"存档过大，请先单独保存大型作品");
+            profile+=size;
+        }
+    }
+};
+
+std::vector<Payload> contents(const fs::path& root,string_view index) {
     std::vector<Payload> files;
-    std::uint64_t total=0;
+    ArchiveBudget budget;
+    // Archive the exact snapshot that was validated. A directory scan would
+    // also pick up deleted revisions and files left by an interrupted write.
+    if(!index.empty()) {
+        budget.add("maps.json",index.size());
+        files.push_back({{},"maps.json",index.size()});
+        for(const auto& relative:MapLibrary::source_paths(index)) {
+            const auto path=root/relative;
+            require(plain_folder(path.parent_path()) && plain_file(path),"地图库缺少原稿");
+            const auto n=fs::file_size(path);
+            auto name=generic_path_utf8(relative);
+            budget.add(name,n);
+            files.push_back({path,std::move(name),n});
+        }
+    }
     for(string_view folder:folders) {
         auto dir=root;
         bool valid=true;
@@ -134,13 +168,11 @@ std::vector<Payload> contents(const fs::path& root) {
         if(!valid) continue;
         for(const auto& entry:fs::directory_iterator(dir)) {
             if(!fs::is_regular_file(entry.symlink_status())) continue;
-            auto name=utf8(entry.path().lexically_relative(root));
-            auto bound=limit(name);
-            if(!bound) continue;
+            auto name=generic_path_utf8(entry.path().lexically_relative(root));
+            if(name=="maps.json" || !limit(name)) continue;
             const auto n=entry.file_size();
-            require(n<=bound && n<=ProfileArchive::max_bytes-total && files.size()<max_entries,
-                "存档过大，请先单独保存大型作品");
-            total+=n;
+            require(files.size()<max_entries,"存档文件过多");
+            budget.add(name,n);
             files.push_back({entry.path(),std::move(name),n});
         }
     }
@@ -156,6 +188,9 @@ void validate_entry(const fs::path& p,const string& name) {
     } else if(name=="phone.json") {
         Phone phone;
         require(phone.load(p.string()),"备份中的手机进度无效");
+    } else if(name==RideJournal::filename) {
+        RideJournal journal;
+        require(journal.open(p.parent_path()),"骑行记录或荣誉版本不支持，原档未改动");
     } else if(name=="activities.json") {
         ActivityProgress progress;
         require(progress.load(p.string()),"活动进度无效");
@@ -189,7 +224,7 @@ void extract(const fs::path& path,const fs::path& temporary) {
     const auto count=mz_zip_reader_get_num_files(archive);
     require(count>=2 && count<=max_entries+1,"请使用二代导出的备份");
     std::set<string> names;
-    std::uint64_t total=0;
+    ArchiveBudget budget;
     // Preflight everything before writing. The marker is checked independently
     // of entry order and all writes are exclusive, inside a fresh directory.
     std::vector<string> paths;
@@ -208,10 +243,7 @@ void extract(const fs::path& path,const fs::path& temporary) {
             require(info.string_or("schema","")=="forzero-backup-v1" &&
                     info.number_or("entries",0)==count-1,"请使用二代导出的完整备份");
         } else {
-            const auto bound=limit(name);
-            require(bound && st.m_uncomp_size<=bound && st.m_uncomp_size<=ProfileArchive::max_bytes-total,
-                    "备份含有不支持的文件或数据过大");
-            total+=st.m_uncomp_size;
+            budget.add(name,st.m_uncomp_size);
         }
         paths.push_back(std::move(name));
     }
@@ -219,17 +251,27 @@ void extract(const fs::path& path,const fs::path& temporary) {
     for(mz_uint i=0;i<count;++i) {
         const auto& name=paths[i];
         if(name==marker) continue;
-        const auto destination=temporary/fs::path(std::u8string(reinterpret_cast<const char8_t*>(name.c_str())));
+        const auto destination=temporary/path_from_utf8(name);
         fs::create_directories(destination.parent_path());
         auto output=open_file(destination,true);
         require(output && mz_zip_reader_extract_to_cfile(archive,i,output.get(),0) &&
                 std::fclose(output.release())==0,"解压失败，原档案已保留");
     }
+    // Check the original ZIP membership before any legacy index migration.
+    if(names.contains("maps.json")) {
+        std::ifstream file(temporary/"maps.json",std::ios::binary);
+        const string index{std::istreambuf_iterator<char>(file),{}};
+        const auto sources=MapLibrary::source_paths(index);
+        require(sources.size()==budget.sources,"备份地图与索引不一致");
+        for(const auto& source:sources)
+            require(names.contains(generic_path_utf8(source)),"备份缺少地图原稿");
+    } else require(!budget.sources,"备份缺少地图库索引");
     MapLibrary library(temporary);
-    library.load();
+    library.load(true);
+    library.verify_sources();
     MapValidationScope scope(library.maps());
-    for(auto& name:paths) if(name!=marker) {
-        validate_entry(temporary/fs::path(std::u8string(reinterpret_cast<const char8_t*>(name.c_str()))),name);
+    for(auto& name:paths) if(name!=marker && name!="maps.json" && !name.starts_with("map-sources/")) {
+        validate_entry(temporary/path_from_utf8(name),name);
     }
 }
 } // namespace
@@ -265,13 +307,9 @@ std::vector<string> ProfileArchive::choices() const {
 void ProfileArchive::choose(const string& id) {
     fs::create_directories(root_);
     const auto target=root_/"next-profile.txt";
-    auto temporary=target;
-    temporary+=".tmp";
-    std::ofstream out(temporary,std::ios::trunc);
-    out<<id<<'\n';
-    out.close();
-    require(bool(out),"无法保存启动选择");
-    fs::rename(temporary,target);
+    AtomicFile file(target,std::ios::out);
+    file.stream()<<id<<'\n';
+    require(file.commit(),"无法保存启动选择");
     next_=id;
 }
 void ProfileArchive::cycle(int direction) {
@@ -283,9 +321,11 @@ void ProfileArchive::cycle(int direction) {
 
 void ProfileArchive::backup(const fs::path& path) const {
     MapLibrary library(active());
-    library.load();
+    library.load(true,false);
+    library.verify_sources(false);
     MapValidationScope scope(library.maps());
-    const auto entries=contents(active());
+    const auto index=library.snapshot();
+    const auto entries=contents(active(),index);
     const auto info=to_json_string(J::make_object({{"schema",J::make_string("forzero-backup-v1")},
         {"entries",J::make_number(double(entries.size()))}}));
     auto output=open_file(path,true);
@@ -296,7 +336,12 @@ void ProfileArchive::backup(const fs::path& path) const {
         require(mz_zip_writer_init_cfile(archive,output.get(),0) &&
                 mz_zip_writer_add_mem(archive,marker.data(),info.data(),info.size(),1),"无法创建备份");
         for(const auto& f:entries) {
-            validate_entry(f.path,f.name);
+            if(f.name=="maps.json") {
+                require(mz_zip_writer_add_mem(archive,f.name.c_str(),index.data(),index.size(),1),
+                        "无法备份地图库索引");
+                continue;
+            }
+            if(!f.name.starts_with("map-sources/")) validate_entry(f.path,f.name);
             auto file=open_file(f.path,false);
             require(file && mz_zip_writer_add_cfile(archive,f.name.c_str(),file.get(),f.size,nullptr,
                     nullptr,0,1,nullptr,0,nullptr,0),"备份中断，请检查存储空间");

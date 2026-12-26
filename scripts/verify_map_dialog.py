@@ -1,4 +1,5 @@
 """Windows SDL picker round trip. Only address the isolated game's own dialogs."""
+import argparse
 import ctypes as c
 from ctypes import wintypes as w
 import subprocess
@@ -49,9 +50,16 @@ def choose(process,path,previous=None):
     raise RuntimeError("No file dialog for test process")
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--large",action="store_true",help="Import a bridge map larger than the old picker limit")
+    args=parser.parse_args()
     folder=evidence_dir("acceptance")
     source=folder/"白石天桥.json"
-    source.write_bytes((ROOT/"tools/map-kit/scripts/fixtures/cycle-crossing-ugc.json").read_bytes())
+    if args.large:
+        subprocess.run(["node",ROOT/"tools/map-kit/scripts/verify-capacity.mjs","--room-fixture",source],
+                       cwd=ROOT,check=True)
+    else:
+        source.write_bytes((ROOT/"tools/map-kit/scripts/fixtures/cycle-crossing-ugc.json").read_bytes())
     output=folder/"导出副本.json"
     with (folder/"picker.log").open("wb") as log:
         game=subprocess.Popen([BUILD/"FORZERO 2.exe","--verify-map-dialog","--no-audio",

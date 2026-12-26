@@ -3,7 +3,7 @@ import { frontageMaterial as finish, groundCover, londonBoundaryRail } from '../
 import { add, clamp, mix, ROAD_Y, scale, WATER_Y } from '../core/math.js';
 import { flyoverClearance } from '../data/traffic.js';
 import { terrainStepRules } from '../data/surfaces.js';
-import { facadeMaterials, mapAuthoringLimits as limits, mapColliderMargin, mapTerrainAppearance } from '../data/map-authoring.js';
+import { facadeMaterials, mapAuthoringLimits as limits, mapColliderMargin, mapTerrainAppearance, mapTrafficSiteRules } from '../data/map-authoring.js';
 import {
   emitRockBench, emitTransferPlant, emitPortalCrane, emitSawtoothHall, emitLockGate, emitCampusArcade, emitCycleShelter,
   emitFloweringTree, emitMountainTree, emitMasonryArch, emitStoneParapet,
@@ -209,6 +209,7 @@ export function createMapPackageScene(pack, {decorate} = {}) {
     return recovery.reduce((best, item) => Math.hypot(x - item.p[0], z - item.p[2]) < Math.hypot(x - best.p[0], z - best.p[2]) ? item : best);
   }
 
+  let courseMeters = 0;
   const events = courses.map(course => {
     const sections = course.sections.map(part => {
       const lane = laneById.get(part.road);
@@ -217,6 +218,8 @@ export function createMapPackageScene(pack, {decorate} = {}) {
     });
     const totalLength = sections.reduce((sum, part) => sum + Math.abs(part.end - part.start), 0);
     if (totalLength > limits.maxCourseLength) throw new MapPackageError(course.id, 'course exceeds ' + limits.maxCourseLength + ' m');
+    courseMeters += totalLength;
+    if (courseMeters > limits.totalCourseMeters) throw new MapPackageError('courses', 'total course length exceeds ' + limits.totalCourseMeters + ' m');
     for (let i = 1; i < sections.length; i++) {
       const previous = sections[i - 1], current = sections[i];
       const a = along(previous.path, previous.end), b = along(current.path, current.start);
@@ -304,6 +307,22 @@ export function createMapPackageScene(pack, {decorate} = {}) {
 
   const detailedTerrain = rows > 33 || columns > 33;
   const useMarkedRoadUvs = detailedTerrain || pack.assetVersion >= 7;
+  /** @param {number} length */
+  const sectionCount = length => Math.max(1, Math.ceil(length / .72));
+  /** @param {number} halfWidth */
+  const stripCount = halfWidth => {
+    const n = Math.max(4, Math.ceil((halfWidth * 2) / 1.6));
+    return n + n % 2;
+  };
+  // The native writer reserves contiguous storage before tessellating. A
+  // skipped flyover span can leave part of this upper bound unused.
+  const roadCapacity = { vertices: 0, indices: 0 };
+  for (const lane of lanes) {
+    const spans = sectionCount(lane.path.length);
+    const strips = useMarkedRoadUvs ? stripCount(lane.halfWidth) : 1;
+    roadCapacity.vertices += spans * strips * (useMarkedRoadUvs ? 6 : 4);
+    roadCapacity.indices += spans * strips * 6;
+  }
   // Use one metre per texel only if the whole terrain and guard band fit.
   // Coarse grids and oversized worlds keep their original ground material.
   const span = Math.max(maxX - minX, maxZ - minZ) + 2 * groundCover.margin;
@@ -312,6 +331,169 @@ export function createMapPackageScene(pack, {decorate} = {}) {
     x: (minX + maxX - size) / 2, z: (minZ + maxZ - size) / 2, size, shoulders: true,
   } : undefined;
   const flyoverRoadIds = new Set(courses.filter(course => course.flyover).flatMap(course => course.sections.map(part => part.road)));
+  const laneIndexById = new Map(lanes.map((lane, index) => [lane.id, index]));
+
+  /** @typedef {{ point: [number, number], forward: [number, number], offset: number }} TrafficArrowPreview */
+  /** @typedef {{ id: string, road: string, laneIndex: number, direction: 'forward'|'reverse'|'both', vehicleKinds: string[], length: number, arrows: TrafficArrowPreview[] }} TrafficRoutePreview */
+  /** @typedef {{ id: string, route: string, road: string, laneIndex: number, fraction: number, at: number, anchor: [number, number, number], forward: [number, number, number], laneOffset: number, cones: { distance: number, offset: number, point: [number, number, number] }[], barrier: { distance: number, offset: number, point: [number, number, number], forward: [number, number, number], initialBarrierType: 'panel'|'ballast', initialBarrierTypeId: 1|2 } }} TrafficWorkPreview */
+  /** @type {{ leftHand: boolean, routes: TrafficRoutePreview[], works: TrafficWorkPreview[] } | null} */
+  let trafficAuthoring = null;
+  if (pack.traffic) {
+    const handSign = pack.traffic.leftHand ? -1 : 1;
+    /** @type {TrafficRoutePreview[]} */
+    const routePreviews = [];
+    /** @type {Map<string, TrafficRoutePreview>} */
+    const routePreviewById = new Map();
+    for (let i = 0; i < pack.traffic.routes.length; i++) {
+      const route = pack.traffic.routes[i];
+      const laneIndex = laneIndexById.get(route.road);
+      if (laneIndex === undefined) throw new MapPackageError(`traffic.routes[${i}].road`, 'unknown road ' + route.road);
+      const lane = lanes[laneIndex];
+      const path = lane.path;
+      if (path.length < mapTrafficSiteRules.minRouteLength) {
+        throw new MapPackageError(`traffic.routes[${i}].road`, `road length must be at least ${mapTrafficSiteRules.minRouteLength} m (actual ${path.length.toFixed(1)} m)`);
+      }
+      if (flyoverRoadIds.has(lane.id)) {
+        throw new MapPackageError(`traffic.routes[${i}].road`, 'flyover deck road cannot host ground-layer traffic (ambiguous layer)');
+      }
+      const probeHalf = lane.halfWidth * 0.75;
+      for (let d = 0, count = Math.ceil(path.length / 2); d <= count; d++) {
+        const frame = courseFrame(path, path.length * d / count);
+        for (const offset of [-probeHalf, 0, probeHalf]) {
+          const [x, , z] = offsetVertex(frame, offset, 0);
+          if (flyoverAt(x, z) !== null) {
+            throw new MapPackageError(`traffic.routes[${i}].road`, 'road crosses a bridge/underpass zone; layer cannot be uniquely determined');
+          }
+          if (waterHazardAt(x, z)) {
+            throw new MapPackageError(`traffic.routes[${i}].road`, 'traffic route intersects a water hazard');
+          }
+          if (cliffHazardAt(x, z)) {
+            throw new MapPackageError(`traffic.routes[${i}].road`, 'traffic route intersects a cliff hazard');
+          }
+        }
+      }
+      const arrowOffset = lane.halfWidth * 0.45;
+      const sampleCount = Math.max(1, Math.floor(path.length / 28));
+      /** @type {TrafficArrowPreview[]} */
+      const arrows = [];
+      const directions = route.direction === 'both' ? [1, -1] : [route.direction === 'forward' ? 1 : -1];
+      for (const dir of directions) {
+        const offset = dir * handSign * arrowOffset;
+        for (let s = 0; s < sampleCount; s++) {
+          const dist = path.length * (s + 0.5) / sampleCount;
+          const frame = courseFrame(path, dist);
+          const [x, , z] = offsetVertex(frame, offset, 0);
+          arrows.push({ point: [x, z], forward: [frame.f[0] * dir, frame.f[2] * dir], offset });
+        }
+      }
+      const previewRoute = {
+        id: route.id,
+        road: route.road,
+        laneIndex,
+        direction: route.direction,
+        vehicleKinds: [...route.vehicleKinds],
+        length: path.length,
+        arrows,
+      };
+      routePreviews.push(previewRoute);
+      routePreviewById.set(route.id, previewRoute);
+    }
+
+    /** @type {TrafficWorkPreview[]} */
+    const workPreviews = [];
+    for (let i = 0; i < pack.traffic.works.length; i++) {
+      const work = pack.traffic.works[i];
+      const route = routePreviewById.get(work.route);
+      if (!route) throw new MapPackageError(`traffic.works[${i}].route`, 'unknown traffic route ' + work.route);
+      if (route.direction !== 'both') {
+        throw new MapPackageError(`traffic.works[${i}].route`, 'work site requires a two-way (both) traffic route');
+      }
+      const lane = lanes[route.laneIndex];
+      const path = lane.path;
+      if (lane.halfWidth < mapTrafficSiteRules.minWorkHalfWidth) {
+        throw new MapPackageError(`traffic.works[${i}].route`, `work site requires road halfWidth >= ${mapTrafficSiteRules.minWorkHalfWidth} m (actual ${lane.halfWidth} m)`);
+      }
+      const at = path.length * work.fraction;
+      if (at < mapTrafficSiteRules.workEndMargin || path.length - at < mapTrafficSiteRules.workEndMargin) {
+        throw new MapPackageError(`traffic.works[${i}].fraction`, `work site needs at least ${mapTrafficSiteRules.workEndMargin} m from both road ends (at ${at.toFixed(1)} m of ${path.length.toFixed(1)} m)`);
+      }
+      const anchorFrame = courseFrame(path, at);
+      const curbLane = lane.halfWidth - mapTrafficSiteRules.curbInset;
+      const laneOffset = handSign * curbLane;
+      const barrierDist = at - mapTrafficSiteRules.coneCount * mapTrafficSiteRules.coneSpacing - mapTrafficSiteRules.barrierLead;
+      const lastConeDist = at - mapTrafficSiteRules.coneCount * mapTrafficSiteRules.coneSpacing;
+      const approachStart = at - mapTrafficSiteRules.workApproach;
+      const approachEnd = at + mapTrafficSiteRules.workRecovery;
+      const sampleDistances = [];
+      for (let d = approachStart; d <= approachEnd; d += mapTrafficSiteRules.workSampleStep) {
+        sampleDistances.push(d);
+      }
+      sampleDistances.push(approachStart, barrierDist, lastConeDist, at, approachEnd);
+      for (const d of sampleDistances) {
+        const frame = courseFrame(path, d);
+        if (frame.f[0] * anchorFrame.f[0] + frame.f[2] * anchorFrame.f[2] < mapTrafficSiteRules.workStraightDot) {
+          throw new MapPackageError(`traffic.works[${i}].fraction`, 'work site requires a straight approach segment (bend too sharp)');
+        }
+      }
+      // Fine-step clearance check so thin transverse obstacles (e.g. 0.4 m barrier) cannot fall between samples.
+      for (let d = approachStart; d <= approachEnd; d += 0.5) {
+        const frame = courseFrame(path, d);
+        for (const offset of [-curbLane, 0, curbLane]) {
+          const [x, , z] = offsetVertex(frame, offset, 0);
+          if (flyoverAt(x, z) !== null) {
+            throw new MapPackageError(`traffic.works[${i}].fraction`, 'work site overlaps a bridge/underpass zone');
+          }
+          if (waterHazardAt(x, z) || cliffHazardAt(x, z)) {
+            throw new MapPackageError(`traffic.works[${i}].fraction`, 'work site overlaps a water or cliff hazard');
+          }
+        }
+        for (const offset of [laneOffset, 0, -handSign * lane.halfWidth * 0.5]) {
+          const [x, , z] = offsetVertex(frame, offset, 0);
+          if (buildingAt(x, z, mapColliderMargin)) {
+            throw new MapPackageError(`traffic.works[${i}].fraction`, 'work site approach or bypass lane is blocked by an obstacle');
+          }
+        }
+      }
+      const [ax, , az] = offsetVertex(anchorFrame, laneOffset, 0);
+      for (const other of workPreviews) {
+        if (Math.hypot(ax - other.anchor[0], az - other.anchor[2]) < mapTrafficSiteRules.workSeparation) {
+          throw new MapPackageError(`traffic.works[${i}].fraction`, `work sites must be at least ${mapTrafficSiteRules.workSeparation} m apart`);
+        }
+      }
+      const cones = [];
+      for (let k = 0; k < mapTrafficSiteRules.coneCount; k++) {
+        const dist = at - (k + 1) * mapTrafficSiteRules.coneSpacing;
+        const offset = handSign * (curbLane - (mapTrafficSiteRules.coneCount - 1 - k) * mapTrafficSiteRules.coneTaper);
+        const frame = courseFrame(path, dist);
+        const [cx, , cz] = offsetVertex(frame, offset, 0);
+        cones.push({ distance: dist, offset, point: [cx, rideElevation(cx, cz) + ROAD_Y, cz] });
+      }
+      const barrierDistance = at - mapTrafficSiteRules.coneCount * mapTrafficSiteRules.coneSpacing - mapTrafficSiteRules.barrierLead;
+      const barrierFrame = courseFrame(path, barrierDistance);
+      const [bx, , bz] = offsetVertex(barrierFrame, laneOffset, 0);
+      workPreviews.push({
+        id: work.id,
+        route: work.route,
+        road: lane.id,
+        laneIndex: route.laneIndex,
+        fraction: work.fraction,
+        at,
+        anchor: [ax, rideElevation(ax, az) + ROAD_Y, az],
+        forward: [anchorFrame.f[0], 0, anchorFrame.f[2]],
+        laneOffset,
+        cones,
+        barrier: {
+          distance: barrierDistance,
+          offset: laneOffset,
+          point: [bx, rideElevation(bx, bz) + ROAD_Y, bz],
+          forward: [barrierFrame.f[0], 0, barrierFrame.f[2]],
+          initialBarrierType: work.initialBarrierType,
+          initialBarrierTypeId: work.initialBarrierType === 'ballast' ? 2 : 1,
+        },
+      });
+    }
+    trafficAuthoring = { leftHand: pack.traffic.leftHand, routes: routePreviews, works: workPreviews };
+  }
 
   function buildScene() {
     // Terrain and road triangle writers synchronously copy every channel.
@@ -408,9 +590,8 @@ export function createMapPackageScene(pack, {decorate} = {}) {
       const matchingGravelWidth = pt => gravelEndpoints.find(ep => Math.hypot(pt[0] - ep.x, pt[2] - ep.z) <= limits.sectionConnection)?.halfWidth ?? null;
       for (const lane of lanes) {
         const len = lane.path.length;
-        const sections = Math.max(1, Math.ceil(len / 0.72));
-        const rawStrips = Math.max(4, Math.ceil((lane.halfWidth * 2) / 1.6));
-        const strips = rawStrips % 2 === 0 ? rawStrips : rawStrips + 1;
+        const sections = sectionCount(len);
+        const strips = stripCount(lane.halfWidth);
         const markedPaved = lane.surface === 'paved' && lane.halfWidth >= 2.6;
         const roadOffsetY = ROAD_Y + (lane.surface === 'paved' ? 0.012 : 0.005);
         const isFlyoverLane = flyoverRoadIds.has(lane.id);
@@ -540,7 +721,7 @@ export function createMapPackageScene(pack, {decorate} = {}) {
   return {
     arrival,
     events,
-    authoring: { lanes, footprints, bridges, drawAsset },
+    authoring: { lanes, footprints, bridges, traffic: trafficAuthoring, drawAsset, roadCapacity },
     provider: {
       // Verge masks need the authored road coordinates before GPU narrowing.
       visualSolids: true, visualRoads: !cover?.shoulders,
@@ -571,5 +752,63 @@ export function createMapPackageScene(pack, {decorate} = {}) {
         return rideElevation(x + a, z + b) - rideElevation(x - a, z - b);
       },
     },
+  };
+}
+
+/**
+ * Serialize validated traffic declarations into a deduplicated, C++-ready structure
+ * reusing the existing scene lane path tables without repeating road polylines.
+ * @param {MapPackage} pack
+ * @param {ReturnType<typeof createMapPackageScene>} scene
+ */
+export function buildTrafficDetails(pack, scene) {
+  if (!pack.traffic || !scene.authoring.traffic) return null;
+  const { lanes, traffic } = scene.authoring;
+  /** @type {Map<number, number>} */
+  const pathIndexByLane = new Map();
+  /** @type {{ road: string, surface: 'paved' | 'gravel', length: number, width: number, rows: number[] }[]} */
+  const paths = [];
+  /** @param {number} laneIndex */
+  const internPath = laneIndex => {
+    const existing = pathIndexByLane.get(laneIndex);
+    if (existing !== undefined) return existing;
+    const lane = lanes[laneIndex];
+    const index = paths.length;
+    pathIndexByLane.set(laneIndex, index);
+    paths.push({
+      road: lane.id,
+      surface: lane.surface,
+      length: lane.path.length,
+      width: lane.halfWidth,
+      rows: lane.path.rows.flatMap((/** @type {{ distance: number, p: number[] }} */ row) => {
+        const [x, , z] = row.p;
+        return [row.distance, x, scene.provider.rideElevation(x, z) + ROAD_Y, z];
+      }),
+    });
+    return index;
+  };
+  const routes = traffic.routes.map(route => ({
+    id: route.id,
+    road: route.road,
+    path: internPath(route.laneIndex),
+    direction: route.direction,
+    vehicleKinds: [...route.vehicleKinds],
+  }));
+  const works = traffic.works.map(work => ({
+    id: work.id,
+    route: work.route,
+    road: work.road,
+    path: internPath(work.laneIndex),
+    fraction: work.fraction,
+    at: work.at,
+    initialBarrierType: work.barrier.initialBarrierType,
+    initialBarrierTypeId: work.barrier.initialBarrierTypeId,
+  }));
+  return {
+    schema: 1,
+    leftHand: traffic.leftHand,
+    paths,
+    routes,
+    works,
   };
 }

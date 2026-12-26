@@ -2,12 +2,13 @@
 // A private mesh collects every visual layer. Labels are measured, never drawn into a DOM.
 import * as assets from '../../src/world/assets/index.js';
 import * as styles from '../../src/data/map-assets.js';
+import { ROAD_Y } from '../../src/core/math.js';
 import { whut } from '../../src/data/whut.js';
 import { arcadePose } from '../../src/data/whut-arcade.js';
 import { underpass } from '../../src/world/maps/campuses/underpass.js';
 import { shunde2Road } from '../../src/data/shunde2-road.js';
 import { Shape } from '../../src/core/shape.js';
-import { campusFootprint, facadeOf } from '../../src/world/geometry.js';
+import { campusFootprint, facadeOf, travelTable } from '../../src/world/geometry.js';
 import { structureIssues } from '../../src/ui/asset-structure.js';
 import { inspectGeometry } from '../../src/ui/asset-inspection.js';
 
@@ -23,6 +24,24 @@ const outline=[[-18,-12],[18,-12],[18,12],[-18,12]];
 
 // Preserve the dimensions and orientation of the campus lot, centred in the preview.
 const whutSite=name=>[{...whut.lots.find(site=>site.name===name),...origin},{inscription:()=>{},lamp:()=>{}}];
+// Isolated corridor fixture for Zhiyuan paving, crosswalk, drain grates and tree pits.
+function whutZhiyuanGroundsFixture() {
+  const lines=whut.roads
+    .filter(spec=>spec.name==='智园路'||spec.name==='博学西路')
+    .map(spec=>({...spec,path:travelTable(spec.nodes.map(id=>{const [x,z]=whut.nodes[id];return [x,ROAD_Y,z];}),spec.half)}));
+  const transitSites=[
+    {mode:'shelter',x:-775,z:76,yaw:-0.16},
+    {mode:'rack',x:-762,z:78,yaw:-0.16},
+    {mode:'plane',x:-785,z:88,yaw:-0.17},
+    {mode:'plane',x:-740,z:95,yaw:-0.17},
+  ];
+  const makeCtx=solids=>({
+    clear:()=>true,
+    indexSolid:()=>{},
+    put:(x,z,w,d,yaw,top)=>solids.push(campusFootprint(x,z,w,d,yaw,top)),
+  });
+  return [{lines,survey:whut},{transitSites,addLampSite:()=>{}},makeCtx];
+}
 export const recipes={
   emitEastTeachingFour:()=>whutSite('东院教四楼'),
   emitBoxueHall:()=>whutSite('博学主楼'),
@@ -32,6 +51,10 @@ export const recipes={
   emitBaigangMall:()=>whutSite('维佳佰港城'),
   emitCampusStation:()=>whutSite('智园站'),
   emitMafangshanGate:()=>whutSite('卓越门'),
+  emitWhutCanteenFrontage:()=>whutSite('智苑食堂'),
+  emitWhutServiceFrontage:()=>whutSite('智园服务站'),
+  emitWhutDormFrontage:()=>whutSite('智园二舍'),
+  emitWhutZhiyuanGrounds:()=>whutZhiyuanGroundsFixture(),
   emitSpeedBump:()=>[{...origin,y:0,dx:1,dz:0,tiles:8}],
   emitCampusStreetLife:()=>[{mode:'rack',index:0}],
   emitUnderpass:()=>[underpass(whut.nodes.mouth,whut.nodes.exit,4.3),{lamp:()=>{}}],
@@ -95,18 +118,19 @@ export const recipes={
 
 export function internalInputs(symbol) {
   const mesh=new Shape(), solids=[];
-  const [spec,dependencies={}]=recipes[symbol]();
+  const [spec,dependencies={},makeCtx]=recipes[symbol]();
   const sinks={road:mesh,scenery:mesh,masonry:mesh,foliage:mesh,urban:mesh,pavement:mesh,water:mesh,shape:mesh,
     footprint:(x,z,w,d,yaw,top)=>solids.push(campusFootprint(x,z,w,d,yaw,top)),...dependencies};
   if(symbol==='emitUclArrivalCourtDetails') {
     sinks.footprint=({x,z,width,depth,yaw,height})=>solids.push(campusFootprint(x,z,width,depth,yaw,height));
   }
-  return {spec,sinks,mesh,solids};
+  const ctx=makeCtx?makeCtx(solids):null;
+  return {spec,sinks,...(ctx?{ctx}:{}),args:ctx?[spec,ctx,sinks]:[spec,sinks],mesh,solids};
 }
 
 export function internalSample(symbol) {
-  const {spec,sinks,mesh,solids}=internalInputs(symbol);
-  assets[symbol](spec,sinks);
+  const {spec,sinks,args,mesh,solids}=internalInputs(symbol);
+  assets[symbol](...args);
   for(const f of sinks.campusFixtures??[]) solids.push(campusFootprint(f.x,f.z,f.w,f.depth,0,f.height));
   const report=inspectGeometry(symbol,spec,mesh,solids);
   if(symbol==='emitCourtyardBench') report.issues.push(...structureIssues({id:symbol,...spec},mesh,solids,()=>0));

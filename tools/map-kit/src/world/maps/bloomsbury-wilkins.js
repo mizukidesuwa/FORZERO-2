@@ -2,7 +2,7 @@
 import { randomSource, TAU } from '../../core/math.js';
 import { signSource } from '../../core/sign-source.js';
 import {
-  quadBeds, quadCafe, quadGates, quadLetters, quadPaving, southFlight, wilkinsSite,
+  quadBeds, quadCafe, quadGates, quadLetters, quadPaving, southFlight, streetRails, wilkinsSite,
 } from '../../data/bloomsbury-wilkins.js';
 import { frontageMaterial } from '../../data/map-assets.js';
 import {
@@ -476,11 +476,34 @@ function lodge(side) {
     }
   }
   const [x,,z]=p(u-side*(w/2-.32),0,v+3.12);
+  // Hang from the street side of each lodge, clear of both gate leaves.
+  const outer=u+side*(w/2-.58);
+  box([outer,3.88,v+3.81],[.12,.1,1.8],iron);
+  box([outer,3.38,v+3.91],[.105,.89,1.53],'#302635');
+  for(const direction of [-1,1])
+    plate(plaque,p(outer+direction*.069,3.38,v+3.91),1.43,.66,yaw+direction*halfPi);
   treeSites.push({x,z,kind:'quadlamp'});
   emitLondonLantern({x,z},{scenery,lamp:addLampSite});
 }
 
 function gates() {
+  for(const {u,v,w,depth,height} of streetRails) {
+    box([u,.103,v],[w,.24,depth],shade);
+    for(const y of [.32,1.03,1.19])box([u,y,v],[w,.055,.069],iron);
+    const spans=Math.round(w/2.05), pitch=(w-.1)/spans;
+    for(let k=0;k<=spans;k++) {
+      const x=u+(k-spans*.5)*pitch;
+      box([x,.72,v],[.096,1.12,.096],iron);
+      if(k===spans)continue;
+      // Narrow rods share a flat profile on both sides of the frame.
+      for(let j=1;j<9;j++) {
+        const a=x+j*pitch/9;
+        const A=p(a-.018,.21,v),B=p(a+.018,.21,v),C=p(a+.018,height-.05,v),D=p(a-.018,height-.05,v);
+        masonry.quad(A,B,C,D,iron,direction(0,0,1));
+        masonry.quad(D,C,B,A,iron,direction(0,0,-1));
+      }
+    }
+  }
   for(const {u,v,w,depth,height} of quadGates) {
     for(const y of [.26,.49,1.99]) box([u,y,v],[.088,.065,depth],iron);
     for(const d of [-1,1]) box([u,1.14,v+d*(depth/2-.075)],[w,2.23,.15],iron);

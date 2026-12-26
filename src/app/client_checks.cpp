@@ -1,6 +1,7 @@
 #include "app/client_checks.hpp"
 #include "race/phone.hpp"
 #include "race/story_day.hpp"
+#include "world/map_library.hpp"
 #include <fstream>
 #include <chrono>
 #include <filesystem>
@@ -42,15 +43,17 @@ bool CheckRequest::parse(std::string_view arg) {
         {"three-maps",C::ThreeMaps,Standalone}, {"eight-maps",C::EightMaps,Standalone},
         {"p4",C::TimeTrial,Standalone}, {"p5-practice",C::Practice,Standalone},
         {"p5-trail",C::Trail,Standalone}, {"visual-parity",C::Framing,Standalone}, {"ride-ui",C::Ride,Ui},
-        {"route",C::Route,Ui}, {"traffic-stop",C::TrafficStop,Ui}, {"hazard",C::Hazard,Ui},
+        {"route",C::Route,Ui}, {"traffic-stop",C::TrafficStop,Ui}, {"traffic-race",C::TrafficRace,Ui},
+        {"hazard",C::Hazard,Ui}, {"light",C::Light,Ui},
         {"controller",C::Controller,Ui}, {"pin",C::Pin,Ui}, {"courses",C::Courses,Ui},
         {"designed",C::Designed,Ui}, {"story",C::Story,ProfileUi}, {"phone",C::Phone,ProfileUi},
+        {"handset",C::Handset,ProfileUi},
         {"arcade",C::Arcade,ProfileUi}, {"storage",C::Storage,ProfileUi}, {"library",C::Library,ProfileUi}, {"scenery",C::Scenery,ProfileUi},
         {"environment",C::Environment,ProfileUi}, {"assembly",C::Assembly,ProfileUi}, {"trail-assembly",C::TrailAssembly,ProfileUi},
         {"bike-lab",C::BikeLab,ProfileUi}, {"trail-lab",C::TrailLab,ProfileUi}, {"style",C::Style,ProfileUi},
         {"skin",C::Skin,ProfileUi}, {"playback",C::Playback,ProfileUi}, {"host",C::Host,ProfileUi},
         {"guest",C::Guest,ProfileUi}, {"budget",C::Budget,ProfileUi}, {"events",C::Events,ProfileUi},
-        {"chase",C::Chase,ProfileUi}, {"team",C::Team,ProfileUi}, {"bus",C::Bus,ProfileUi},
+        {"explore",C::Explore,ProfileUi}, {"chase",C::Chase,ProfileUi}, {"team",C::Team,ProfileUi}, {"bus",C::Bus,ProfileUi},
         {"delivery",C::Delivery,ProfileUi}, {"workshop",C::Workshop,ProfileUi},
         {"workshop-reopen",C::Reopen,ProfileUi},
     };
@@ -61,7 +64,7 @@ bool CheckRequest::parse(std::string_view arg) {
     }
     for (const auto& spec : checks) {
         if (spec.name!=name) continue;
-        if (spec.task==C::Route || spec.task==C::Reopen || spec.task==C::Library) {
+        if (spec.task==C::Route || spec.task==C::Reopen || spec.task==C::Library || spec.task==C::Light) {
             if (eq==arg.npos || eq+1==arg.size()) throw std::runtime_error("Missing verification source");
             source_=arg.substr(eq+1);
         } else if (eq!=arg.npos) throw std::runtime_error("Unexpected verification value");
@@ -90,8 +93,14 @@ std::string CheckRequest::scratch(const std::string& save_dir) const {
         const fs::path source=source_;
         if(fs::is_directory(source)) {
             for(auto file:{"profile.json","maps.json"}) fs::copy_file(source/file,dir/file);
+            std::ifstream index(dir/"maps.json",std::ios::binary);
+            const std::string data{std::istreambuf_iterator<char>(index),{}};
+            for(const auto& path:MapLibrary::source_paths(data)) {
+                fs::create_directories((dir/path).parent_path());
+                fs::copy_file(source/path,dir/path);
+            }
             fs::create_directory(dir/"records");
-            for(const auto& e:fs::directory_iterator(source/"records"))
+            if(fs::is_directory(source/"records")) for(const auto& e:fs::directory_iterator(source/"records"))
                 if(e.is_regular_file() && e.path().extension()==".json") fs::copy_file(e.path(),dir/"records"/e.path().filename());
         } else {
             fs::create_directory(dir/"exchange");

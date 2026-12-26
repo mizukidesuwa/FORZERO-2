@@ -1,22 +1,56 @@
 import { showAssetPreview } from './asset-preview.js';
-import { inspectPlacement } from './asset-inspection.js';
+import {
+  evaluateMapCandidate,
+  findUnsupportedMapFields,
+  formatUnsupportedFieldsMessage,
+  inspectPlacement,
+  parseEditorMapPackage,
+  stripUtf8Bom,
+} from './asset-inspection.js';
 import { initialPlacement, starter } from '../data/asset-examples.js';
-import { mapAuthoringLimits as limits, mapPackageVersion } from '../data/map-authoring.js';
-import { footprintCorners } from '../world/geometry.js';
+import {
+  mapAuthoringLimits as limits,
+  mapPackageVersion,
+  mapTrafficBarrierTypes,
+  mapTrafficDirections,
+  mapTrafficVehicleKinds,
+  trafficMapPackageVersion,
+} from '../data/map-authoring.js';
+import { footprintCorners, pointDistance } from '../world/geometry.js';
 import { parseMapPackage } from '../world/map-package-format.js';
 import { createMapPackageScene } from '../world/map-package-scene.js';
 
+export {
+  evaluateMapCandidate,
+  findUnsupportedMapFields,
+  formatUnsupportedFieldsMessage,
+  parseEditorMapPackage,
+  stripUtf8Bom,
+};
+
+function initEditor() {
 const byId = id => document.getElementById(id);
 const canvas = byId('canvas'), ctx = canvas.getContext('2d');
 const inspector = byId('inspector'), viewport = byId('viewport');
 const selection = { type:'map', index:0, sub:0 };
 const typeLabel = { map:'地图', roads:'道路', assets:'资产', courses:'赛线', spawn:'出生点',
-  resetPoints:'复位点', terrain:'高度节点', water:'水域', cliffs:'落崖区', courierSites:'闪送地标' };
+  resetPoints:'复位点', terrain:'高度节点', water:'水域', cliffs:'落崖区', courierSites:'闪送地标',
+  trafficRoutes:'交通路线', trafficWorks:'施工点' };
+const vehicleKindLabel = {
+  bike:'自行车 bike', shared:'共享单车 shared', ebike:'电动车 ebike', shuttle:'校车 shuttle',
+  car:'轿车 car', service:'施工车 service', cab:'出租车 cab', bus:'大巴 bus',
+};
+const directionLabel = { both:'双向 both', forward:'正向 forward', reverse:'反向 reverse' };
+const barrierTypeLabel = { panel:'红白轻围挡 panel', ballast:'黄黑配重板 ballast' };
 const groups = ['roads','assets','courses','resetPoints','water','cliffs','courierSites'];
 const modes = document.querySelectorAll('[data-mode]');
 const snap = value => Math.round(value * 10) / 10;
 let catalog = JSON.parse(byId('asset-catalog').textContent);
 let draft = starter(), preview, checked, pendingCheck, drag, previous = [], next = [];
+let hasEditableDraft = false;
+let blockedMessage = null;
+let pendingRepair = null;
+let openRequestId = 0;
 let mode = 'select', placement = null;
 let view = { x:0, z:0, scale:1, width:1, height:1 };
 let terrainCanvas, terrainCtx, cachedTerrainVersion = -1, terrainVersion = 0;
@@ -47,26 +81,58 @@ function editAvailability() {
   byId('redo').disabled = !next.length;
 }
 
+function clearPendingRepair() {
+  pendingRepair = null;
+  byId('repair-prompt').hidden = true;
+}
+
+function showPendingRepair(candidate) {
+  pendingRepair = candidate;
+  byId('repair-prompt').hidden = false;
+  byId('repair-dismiss').hidden = candidate.fromInitial;
+}
+
 function restore(from, to) {
-  if (!from.length) return;
+  if (!hasEditableDraft || !from.length) return;
+  clearPendingRepair();
   to.push(draft);
   draft = from.pop();
   terrainVersion++;
   select('map');
-  scheduleCheck();
+  check();
   editAvailability();
 }
 
-function replaceDraft(value) {
-  remember();
+function replaceDraft(value, { recordHistory = true, prechecked = null } = {}) {
+  clearPendingRepair();
+  blockedMessage = null;
+  if (recordHistory && hasEditableDraft) remember();
+  else if (!recordHistory) {
+    previous = [];
+    next = [];
+    editAvailability();
+  }
+  hasEditableDraft = true;
   draft = value;
   terrainVersion++;
   select('map');
   fit();
-  scheduleCheck();
+  if (prechecked) {
+    clearTimeout(pendingCheck);
+    pendingCheck = null;
+    checked = prechecked.pack;
+    preview = prechecked.scene;
+    byId('export-map').disabled = false;
+    reportCapacity(checked, preview);
+    paint();
+  } else {
+    check();
+  }
 }
 
 function change(apply, rebuild = true) {
+  if (!hasEditableDraft) return;
+  clearPendingRepair();
   remember();
   apply();
   if (rebuild) renderInspector();
@@ -104,15 +170,63 @@ function report(text, invalid = false) {
   status.classList.toggle('invalid', invalid);
 }
 
-function check() {
+function reportCapacity(pack, scene) {
+  const distance = scene.authoring.lanes.reduce((sum, lane) => sum + lane.path.length, 0);
+  const nodes = pack.roads.reduce((sum, road) => sum + road.points.length, 0);
+  const gates = pack.courses.reduce((sum, course) => sum + course.gates.length, 0);
+  const forwardOnly = scene.events.filter(event => event.supportsReverse === false).map(event => event.id);
+  report(`${pack.name} · ${pack.mapRevision} · 校验通过 · ${(distance/1000).toFixed(2)} km · ${nodes} 节点 · ${pack.assets.length} 物件 · ${gates} 门`
+    + (forwardOnly.length ? ` · 仅正向(${forwardOnly.join('、')})` : ''));
+}
+
+function syncDraftStateSilent() {
   clearTimeout(pendingCheck);
+  pendingCheck = null;
+  if (!hasEditableDraft || blockedMessage) {
+    checked = null;
+    preview = null;
+    byId('export-map').disabled = true;
+    return;
+  }
   try {
     const pack = parseMapPackage(JSON.stringify(draft));
+    const unsupported = findUnsupportedMapFields(draft, pack);
+    if (unsupported.length) throw new Error(formatUnsupportedFieldsMessage(unsupported));
     preview = createMapPackageScene(pack);
     checked = pack;
     byId('export-map').disabled = false;
-    const forwardOnly = preview.events.filter(event => event.supportsReverse === false).map(event => event.id);
-    report(pack.name + ' · ' + pack.mapRevision + ' · 校验通过' + (forwardOnly.length ? ` · 仅正向(${forwardOnly.join('、')})` : ''));
+  } catch {
+    checked = null;
+    preview = null;
+    byId('export-map').disabled = true;
+  }
+}
+
+function reportRejection(message) {
+  syncDraftStateSilent();
+  report(message, true);
+  paint();
+}
+
+function check() {
+  clearTimeout(pendingCheck);
+  pendingCheck = null;
+  if (!hasEditableDraft || blockedMessage) {
+    checked = null;
+    preview = null;
+    byId('export-map').disabled = true;
+    if (blockedMessage) report(blockedMessage, true);
+    paint();
+    return;
+  }
+  try {
+    const pack = parseMapPackage(JSON.stringify(draft));
+    const unsupported = findUnsupportedMapFields(draft, pack);
+    if (unsupported.length) throw new Error(formatUnsupportedFieldsMessage(unsupported));
+    preview = createMapPackageScene(pack);
+    checked = pack;
+    byId('export-map').disabled = false;
+    reportCapacity(pack, preview);
   } catch (error) {
     checked = null;
     preview = null;
@@ -124,6 +238,8 @@ function check() {
 
 function selected() {
   const {type,index} = selection;
+  if (type === 'trafficRoutes') return draft.traffic?.routes?.[index];
+  if (type === 'trafficWorks') return draft.traffic?.works?.[index];
   return groups.includes(type) ? draft[type]?.[index] : draft[type];
 }
 
@@ -147,6 +263,16 @@ function renderObjects() {
     items.push(button(typeLabel[type] + ' · ' + (item.id ?? index + 1), () => select(type,index),
       { 'aria-pressed':String(selection.type === type && selection.index === index) }));
   }
+  if (draft.traffic) {
+    for (const [index, item] of (draft.traffic.routes ?? []).entries()) {
+      items.push(button(typeLabel.trafficRoutes + ' · ' + item.id, () => select('trafficRoutes', index),
+        { 'aria-pressed':String(selection.type === 'trafficRoutes' && selection.index === index) }));
+    }
+    for (const [index, item] of (draft.traffic.works ?? []).entries()) {
+      items.push(button(typeLabel.trafficWorks + ' · ' + item.id, () => select('trafficWorks', index),
+        { 'aria-pressed':String(selection.type === 'trafficWorks' && selection.index === index) }));
+    }
+  }
   byId('objects').replaceChildren(...items);
 }
 
@@ -164,13 +290,15 @@ function field(label, value, update, choices = null) {
     if (input.type === 'number') input.step = 'any';
     input.value = value ?? '';
   }
+  let current = value;
   input.addEventListener('change', () => {
     const updated = typeof value === 'boolean' ? (choices ? input.value === 'true' : input.checked) :
       typeof value === 'number' ? input.valueAsNumber : input.value;
     if (typeof updated === 'number' && !Number.isFinite(updated)) {
-      input.value = value;
+      input.value = current;
       return;
     }
+    current = updated;
     change(() => update(updated), false);
   });
   wrap.append(input);
@@ -241,6 +369,44 @@ function resizeGrid(key, input) {
   renderInspector();
 }
 
+function nextTrafficId(list, prefix) {
+  let n = 1;
+  const ids = new Set((list ?? []).map(item => item.id));
+  while (ids.has(prefix + n)) n++;
+  return prefix + n;
+}
+
+function addTrafficRoute() {
+  if (!draft.traffic) return;
+  const used = new Set((draft.traffic.routes ?? []).map(route => route.road));
+  const road = draft.roads.find(item => !used.has(item.id));
+  if (!road) return report('没有可用的未绑定道路，请先添加道路。', true);
+  change(() => {
+    draft.traffic.routes.push({
+      id: nextTrafficId(draft.traffic.routes, 'route-'),
+      road: road.id,
+      direction: 'both',
+      vehicleKinds: ['bike', 'ebike'],
+    });
+    Object.assign(selection, { type: 'trafficRoutes', index: draft.traffic.routes.length - 1, sub: 0 });
+  });
+}
+
+function addTrafficWork() {
+  if (!draft.traffic) return;
+  const twoWay = (draft.traffic.routes ?? []).find(route => route.direction === 'both');
+  if (!twoWay) return report('施工点需要一条双向（both）交通路线。', true);
+  change(() => {
+    draft.traffic.works.push({
+      id: nextTrafficId(draft.traffic.works, 'work-'),
+      route: twoWay.id,
+      fraction: 0.5,
+      initialBarrierType: 'panel',
+    });
+    Object.assign(selection, { type: 'trafficWorks', index: draft.traffic.works.length - 1, sub: 0 });
+  });
+}
+
 function renderMapFields(target) {
   fields(target,draft,[['name','地图名'],['station','旅行站'],['id','地图 ID'],['mapRevision','修订'],['assetVersion','资产版本'],['rotation','旋转 / rad']]);
   fields(target,draft.bounds,[['minX','最小 X'],['maxX','最大 X'],['minZ','最小 Z'],['maxZ','最大 Z']]);
@@ -255,12 +421,33 @@ function renderMapFields(target) {
       if (!draft.courses.length) return report('请先创建赛线。',true);
       addObject('courierSites',{id:nextId('courierSites','delivery-'),name:'投递点',district:draft.name,courseId:draft.courses[0].id,gateIndex:1});
     }));
+  target.append(element('h3', '交通与施工（候选 v3）'));
+  if (!draft.traffic) {
+    target.append(element('small', '未启用。保持 v1/v2 原格式与旧版兼容。'));
+    toolbar(target, button('启用交通与施工 (v3)', () => change(() => {
+      draft.schemaVersion = trafficMapPackageVersion;
+      draft.traffic = { leftHand: false, routes: [], works: [] };
+    }), { id: 'enable-traffic' }));
+  } else {
+    target.append(element('small', '候选格式 schemaVersion 3，当前已发行游戏暂不支持；实际车流、密度、种子与施工生成由游戏最终校验。'));
+    target.append(field('左行交通', Boolean(draft.traffic.leftHand), value => { draft.traffic.leftHand = value; }));
+    toolbar(target,
+      button('添加交通路线', addTrafficRoute, { id: 'add-traffic-route' }),
+      button('添加施工点', addTrafficWork, { id: 'add-traffic-work' }),
+      button('关闭交通', () => change(() => {
+        delete draft.traffic;
+        Object.assign(selection, { type: 'map', index: 0, sub: 0 });
+      }), { id: 'disable-traffic', class: 'danger' }));
+  }
 }
 
 function renderRoad(target, road) {
   target.append(field('道路 ID',road.id,value => {
     for (const course of draft.courses) for (const section of course.sections) {
       if (section.road === road.id) section.road = value;
+    }
+    for (const route of draft.traffic?.routes ?? []) {
+      if (route.road === road.id) route.road = value;
     }
     road.id = value;
   }));
@@ -318,6 +505,75 @@ function renderCourse(target, course) {
   })));
 }
 
+function labeledSelect(labelText, value, options, update) {
+  const wrap = element('label', labelText), input = element('select');
+  wrap.className = 'field';
+  for (const [optVal, optText] of options) input.add(new Option(optText, optVal));
+  input.value = String(value ?? '');
+  input.addEventListener('change', () => change(() => update(input.value), false));
+  wrap.append(input);
+  return wrap;
+}
+
+function renderTrafficRoute(target, route) {
+  target.append(field('路线 ID', route.id, value => {
+    for (const work of draft.traffic?.works ?? []) if (work.route === route.id) work.route = value;
+    route.id = value;
+  }));
+  target.append(field('关联道路', route.road, value => { route.road = value; }, draft.roads.map(road => road.id)));
+  target.append(labeledSelect('行驶方向', route.direction, mapTrafficDirections.map(d => [d, directionLabel[d]]), value => { route.direction = value; }));
+  target.append(element('h3', '允许车型'));
+  const group = element('div');
+  group.className = 'check-group';
+  for (const kind of mapTrafficVehicleKinds) {
+    const label = element('label');
+    const cb = element('input');
+    cb.type = 'checkbox';
+    cb.dataset.vehicleKind = kind;
+    cb.checked = route.vehicleKinds.includes(kind);
+    cb.addEventListener('change', () => change(() => {
+      const nextKinds = new Set(route.vehicleKinds);
+      if (cb.checked) nextKinds.add(kind);
+      else nextKinds.delete(kind);
+      route.vehicleKinds = mapTrafficVehicleKinds.filter(k => nextKinds.has(k));
+    }, false));
+    label.append(cb, element('span', vehicleKindLabel[kind] ?? kind));
+    group.append(label);
+  }
+  target.append(group);
+  target.append(element('small', '仅引用稳定车型 ID；物理参数与实际生成由游戏决定。'));
+  toolbar(target, button('删除交通路线', () => change(() => {
+    draft.traffic.works = (draft.traffic.works ?? []).filter(work => work.route !== route.id);
+    draft.traffic.routes.splice(selection.index, 1);
+    Object.assign(selection, { type: 'map', index: 0, sub: 0 });
+  }), { class: 'danger' }));
+}
+
+function renderTrafficWork(target, work) {
+  target.append(field('施工点 ID', work.id, value => { work.id = value; }));
+  const routeIds = (draft.traffic?.routes ?? []).map(route => route.id);
+  target.append(field('所属路线', work.route, value => { work.route = value; }, routeIds));
+  target.append(field('沿路比例', work.fraction, value => { work.fraction = value; }));
+  const liveWork = preview?.authoring.traffic?.works?.[selection.index];
+  if (liveWork && liveWork.id === work.id) {
+    const lane = preview.authoring.lanes[liveWork.laneIndex];
+    target.append(element('small', `按弧长定位：${liveWork.at.toFixed(1)} / ${lane.path.length.toFixed(1)} m（可直接在图上拖动施工点）`));
+  }
+  target.append(labeledSelect('首轮围挡预设', work.initialBarrierType, mapTrafficBarrierTypes.map(t => [t, barrierTypeLabel[t]]),
+    value => { work.initialBarrierType = value; }));
+  target.append(element('small', '仅声明首轮围挡意图；实际轮换、锥桶间距与物理碰撞均由游戏控制。'));
+  toolbar(target,
+    button('在图上沿路定位', () => {
+      setMode('select');
+      placement = { type: 'trafficWork' };
+      report('点击关联道路沿弧长定位施工点。');
+    }),
+    button('删除施工点', () => change(() => {
+      draft.traffic.works.splice(selection.index, 1);
+      Object.assign(selection, { type: 'map', index: 0, sub: 0 });
+    }), { class: 'danger' }));
+}
+
 function renderInspector() {
   const {type,index} = selection, item = selected();
   byId('inspector-title').textContent = typeLabel[type];
@@ -335,6 +591,8 @@ function renderInspector() {
   if (!item) return;
   if (type === 'roads') renderRoad(content,item);
   if (type === 'courses') renderCourse(content,item);
+  if (type === 'trafficRoutes') renderTrafficRoute(content,item);
+  if (type === 'trafficWorks') renderTrafficWork(content,item);
   if (type === 'assets') {
     const asset = catalog.assets[item.id];
     content.append(button('查看三维模型',()=>{
@@ -366,6 +624,12 @@ function renderInspector() {
   }
   if (groups.includes(type)) {
     toolbar(content,button('删除' + typeLabel[type],() => change(() => {
+      if (type === 'roads' && draft.traffic) {
+        const roadId = draft.roads[index].id;
+        const removedRoutes = new Set(draft.traffic.routes.filter(route => route.road === roadId).map(route => route.id));
+        draft.traffic.routes = draft.traffic.routes.filter(route => route.road !== roadId);
+        draft.traffic.works = draft.traffic.works.filter(work => !removedRoutes.has(work.route));
+      }
       draft[type].splice(index,1);
       Object.assign(selection,{type:'map',index:0,sub:0});
     }),{class:'danger'}));
@@ -546,6 +810,47 @@ function paint() {
       }
     }
   }
+  const trafficPreview = preview?.authoring.traffic;
+  if (trafficPreview) {
+    trafficPreview.routes.forEach((route, i) => {
+      const active = selection.type === 'trafficRoutes' && selection.index === i;
+      const lane = preview.authoring.lanes[route.laneIndex];
+      if (active && lane) {
+        line(lane.path.rows.map(({ p: [x, , z] }) => [x, z]), '#7cf5d0', 3);
+      }
+      for (const arrow of route.arrows) {
+        const [ax, az] = arrow.point, [fx, fz] = arrow.forward;
+        const sx = -fz, sz = fx;
+        const len = Math.max(2.2, Math.min(5, 10 / view.scale));
+        const wing = len * 0.48;
+        const color = active ? '#88ffdd' : '#a8e6cfcc';
+        line([
+          [ax - fx * wing + sx * wing, az - fz * wing + sz * wing],
+          [ax + fx * len * 0.65, az + fz * len * 0.65],
+          [ax - fx * wing - sx * wing, az - fz * wing - sz * wing],
+        ], color, active ? 2.5 : 1.75);
+      }
+    });
+    trafficPreview.works.forEach((work, i) => {
+      const active = selection.type === 'trafficWorks' && selection.index === i;
+      for (const cone of work.cones) {
+        marker([cone.point[0], cone.point[2]], '#ff9933', active ? 4 : 3);
+      }
+      const { point: [bx, , bz], forward: [fx, , fz], initialBarrierType } = work.barrier;
+      const sx = -fz, sz = fx;
+      const hw = 0.76, hd = 0.24;
+      const corners = [
+        [bx - sx * hw - fx * hd, bz - sz * hw - fz * hd],
+        [bx + sx * hw - fx * hd, bz + sz * hw - fz * hd],
+        [bx + sx * hw + fx * hd, bz + sz * hw + fz * hd],
+        [bx - sx * hw + fx * hd, bz - sz * hw + fz * hd],
+      ];
+      line(corners, active ? '#ffffff' : '#222222', active ? 2 : 1,
+        initialBarrierType === 'ballast' ? '#f5c23b' : '#f25749');
+      marker([work.anchor[0], work.anchor[2]], active ? '#ffffff' : '#ffd27f', active ? 6 : 4,
+        active ? `${work.id} (${initialBarrierType})` : work.id);
+    });
+  }
   for (const site of draft.courierSites ?? []) {
     const gate = preview?.events.find(course => course.id === site.courseId)?.gates[site.gateIndex];
     if (gate) marker([gate.p[0],gate.p[2]],'#f2a9eb',5,site.name);
@@ -575,12 +880,27 @@ function placeAsset(id, point) {
   });
 }
 
+function projectWorkFraction(work, worldPoint) {
+  const route = draft.traffic?.routes?.find(item => item.id === work?.route);
+  const roadIndex = route ? draft.roads.findIndex(item => item.id === route.road) : -1;
+  const path = roadIndex >= 0 ? preview?.authoring.lanes?.[roadIndex]?.path : null;
+  if (!path || path.length <= 0) return null;
+  const d = pointDistance(path, worldPoint);
+  const frac = Math.min(0.99, Math.max(0.01, d / path.length));
+  return Math.round(frac * 10000) / 10000;
+}
+
 function place(point) {
   const pending = placement;
   placement = null;
   if (pending.type==='assets') return placeAsset(pending.id,point);
   if (pending.type==='road-node') {
     change(() => { selected().points.splice(++selection.sub,0,point); });
+  } else if (pending.type==='trafficWork') {
+    const work = selected();
+    const frac = projectWorkFraction(work, point);
+    if (frac === null) return report('请先关联有效的交通路线与道路。', true);
+    change(() => { work.fraction = frac; });
   } else {
     change(() => { selected().point = point; });
   }
@@ -599,6 +919,7 @@ function nearestHandle(screenPoint) {
   if (mode==='terrain') {
     gridNodes().forEach((point,index) => probe(point,'terrain',index));
   } else {
+    (preview?.authoring.traffic?.works ?? []).forEach((work,index) => probe([work.anchor[0],work.anchor[2]],'trafficWorks',index));
     draft.assets.forEach(({x,z},index) => probe([x,z],'assets',index));
     draft.roads.forEach((road,index) => road.points.forEach((point,sub) => probe(point,'roads',index,sub)));
     probe(draft.spawn.point,'spawn',0);
@@ -649,6 +970,11 @@ canvas.addEventListener('pointermove', event => {
     case 'roads': item.points[drag.sub] = point; break;
     case 'spawn':
     case 'resetPoints': item.point = point; break;
+    case 'trafficWorks': {
+      const frac = projectWorkFraction(item, world(at));
+      if (frac !== null) item.fraction = frac;
+      break;
+    }
     case 'terrain': draft.terrain.heights[drag.index] = snap(drag.height + (drag.at[1]-at[1])*.1); terrainVersion++; break;
     case 'cliffs':
     case 'water':
@@ -683,23 +1009,140 @@ for (const item of modes) item.addEventListener('click',() => { setMode(item.dat
 byId('fit').addEventListener('click',fit);
 byId('undo').addEventListener('click',() => restore(previous,next));
 byId('redo').addEventListener('click',() => restore(next,previous));
-const localMap = document.getElementById('local-map');
-if (localMap) replaceDraft(parseMapPackage(localMap.textContent));
+function applyCandidate(text, source) {
+  const result = evaluateMapCandidate(text);
+  const rejectHost = message => source.connect?.({
+    changed() { return false; },
+    read() { throw new Error(message); },
+  });
+  if (result.status === 'ok') {
+    if (source.kind === 'local-map') {
+      replaceDraft(result.pack, { recordHistory: false, prechecked: result });
+    } else if (source.kind === 'host') {
+      const original = JSON.stringify(result.pack);
+      for (const id of ['new-map','open-map','open-catalog']) byId(id).hidden = true;
+      document.querySelector('.top h1').textContent = result.pack.name;
+      replaceDraft(result.pack, { recordHistory: false, prechecked: result });
+      source.connect({
+        changed() {
+          document.activeElement?.blur();
+          return JSON.stringify(draft) !== original;
+        },
+        read() {
+          document.activeElement?.blur();
+          check();
+          if (!checked) throw new Error(byId('validation').textContent);
+          return JSON.stringify(checked);
+        },
+      });
+    } else {
+      replaceDraft(result.pack, { recordHistory: hasEditableDraft, prechecked: result });
+    }
+    return { accepted: true, result };
+  }
+  if (result.status === 'invalid-scene') {
+    if (source.kind === 'host') {
+      rejectHost(result.error.message);
+      if (hasEditableDraft) {
+        reportRejection(result.error.message);
+      } else {
+        blockedMessage = result.error.message;
+        checked = null;
+        preview = null;
+        byId('export-map').disabled = true;
+        report(blockedMessage, true);
+        paint();
+      }
+      return { accepted: false, result };
+    }
+    if (source.kind === 'local-map') {
+      hasEditableDraft = false;
+      blockedMessage = '内嵌地图场景校验失败：' + result.error.message + '。点击「进入修复」可载入修改，或点击「新建」/「打开地图」。';
+      checked = null;
+      preview = null;
+      byId('export-map').disabled = true;
+      showPendingRepair({ pack: result.pack, error: result.error, name: result.pack.name, fromInitial: true });
+      report(blockedMessage, true);
+      paint();
+      return { accepted: false, result };
+    }
+    syncDraftStateSilent();
+    showPendingRepair({ pack: result.pack, error: result.error, name: source.name || result.pack.name, fromInitial: !hasEditableDraft });
+    report(`无法直接加载「${source.name || result.pack.name}」（场景校验失败：${result.error.message}）。当前草稿未改动；如需修复请点击「进入修复」。`, true);
+    paint();
+    return { accepted: false, result };
+  }
+  clearPendingRepair();
+  if (source.kind === 'host') {
+    rejectHost(result.error.message);
+    if (hasEditableDraft) {
+      reportRejection(result.error.message);
+    } else {
+      blockedMessage = result.error.message;
+      checked = null;
+      preview = null;
+      byId('export-map').disabled = true;
+      report(blockedMessage, true);
+      paint();
+    }
+    return { accepted: false, result };
+  }
+  if (source.kind === 'local-map') {
+    hasEditableDraft = false;
+    blockedMessage = result.error.message;
+    checked = null;
+    preview = null;
+    byId('export-map').disabled = true;
+    report(blockedMessage, true);
+    paint();
+    return { accepted: false, result };
+  }
+  reportRejection(result.error.message);
+  return { accepted: false, result };
+}
 
-byId('new-map').addEventListener('click',() => replaceDraft(starter()));
+byId('repair-accept').addEventListener('click', () => {
+  if (!pendingRepair) return;
+  ++openRequestId;
+  const candidate = pendingRepair;
+  clearPendingRepair();
+  replaceDraft(candidate.pack, { recordHistory: !candidate.fromInitial && hasEditableDraft });
+});
+byId('repair-dismiss').addEventListener('click', () => {
+  clearPendingRepair();
+  check();
+});
+
+const localMap = document.getElementById('local-map');
+
+byId('new-map').addEventListener('click', () => {
+  ++openRequestId;
+  replaceDraft(starter(), { recordHistory: hasEditableDraft });
+});
 byId('open-map').addEventListener('click',() => byId('map-file').click());
 byId('open-catalog').addEventListener('click',() => byId('catalog-file').click());
 
-async function readMap(file) {
+async function readMap(file, kind = 'file') {
+  const requestId = ++openRequestId;
   try {
-    if (file.size>limits.bytes) throw new Error('地图文件超出 '+limits.bytes+' 字节。');
-    replaceDraft(parseMapPackage(await file.text()));
-  } catch (error) { report(error.message,true); }
+    if (file.size>limits.bytes + 3) {
+      clearPendingRepair();
+      reportRejection('地图文件超出 '+limits.bytes+' 字节。');
+      return;
+    }
+    const text = await file.text();
+    if (requestId !== openRequestId) return;
+    applyCandidate(text, { kind, name: file.name || '地图文件' });
+  } catch (error) {
+    if (requestId !== openRequestId) return;
+    clearPendingRepair();
+    reportRejection(error.message);
+  }
 }
 
 byId('map-file').addEventListener('change',event => {
   const file = event.target.files[0];
-  if (file) void readMap(file);
+  if (file) void readMap(file, 'file');
   event.target.value = '';
 });
 
@@ -721,7 +1164,7 @@ byId('catalog-file').addEventListener('change',async event => {
     renderAssets();
     renderInspector();
     check();
-  } catch (error) { report(error.message,true); }
+  } catch (error) { reportRejection(error.message); }
 });
 
 canvas.addEventListener('dragover',event => { event.preventDefault(); });
@@ -730,7 +1173,7 @@ canvas.addEventListener('drop',event => {
   const id = event.dataTransfer.getData('application/x-forzero-asset');
   if (id) return placeAsset(id,world(eventScreen(event)).map(snap));
   const file = event.dataTransfer.files[0];
-  if (file) void readMap(file);
+  if (file) void readMap(file, 'drop');
 });
 
 byId('export-map').addEventListener('click',() => {
@@ -748,31 +1191,25 @@ byId('export-map').addEventListener('click',() => {
 
 // The host supplies data after the standalone page has loaded. Never interpolate a map into HTML.
 document.addEventListener('forzero-edit-map', ({ detail }) => {
-  const initial = parseMapPackage(detail.text);
-  const original = JSON.stringify(initial);
-  for (const id of ['new-map','open-map','open-catalog']) byId(id).hidden = true;
-  document.querySelector('.top h1').textContent = initial.name;
-  replaceDraft(initial);
-  previous = [];
-  editAvailability();
-  check();
-  detail.connect({
-    changed() {
-      document.activeElement?.blur();
-      return JSON.stringify(draft) !== original;
-    },
-    read() {
-      document.activeElement?.blur();
-      check();
-      if (!checked) throw new Error(byId('validation').textContent);
-      return JSON.stringify(checked);
-    },
-  });
+  ++openRequestId;
+  applyCandidate(detail.text, { kind: 'host', name: '宿主地图', connect: detail.connect });
 }, { once:true });
 
 new ResizeObserver(() => { dimensions(); paint(); }).observe(viewport);
 renderAssets();
-select('map');
 setMode('select');
-fit();
-check();
+if (localMap) {
+  applyCandidate(localMap.textContent, { kind: 'local-map', name: '内嵌地图' });
+  if (!hasEditableDraft) {
+    select('map');
+    fit();
+  }
+} else {
+  hasEditableDraft = true;
+  select('map');
+  fit();
+  check();
+}
+}
+
+if (typeof document !== 'undefined') initEditor();

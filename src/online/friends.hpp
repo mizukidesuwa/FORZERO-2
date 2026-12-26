@@ -29,6 +29,9 @@ public:
     FriendsRoom(std::shared_ptr<FriendsTransport> transport, std::shared_ptr<FriendsClock> clock);
     ~FriendsRoom();
     JourneyPage page(const BudgetContext& ctx) const;
+    bool back();
+    bool can_pick_route() const;
+    std::string selected_route() const;
     void select(const std::string& id, const BudgetContext& ctx, std::string clipboard = {});
     std::string invite() const;
     using Maps=std::vector<std::pair<std::string,std::string>>;
@@ -54,6 +57,9 @@ public:
     bool active() const;
     bool needs_update() const;
     bool racing() const;
+    // Nonzero only while the host's opt-in speed round is active.
+    std::uint64_t speed_round() const;
+    std::optional<SpeedResult> take_speed_result();
     void set_skin(SkinPtr skin);
     int seat() const;
     int cap() const; // -1 if the room has no active spending limit.

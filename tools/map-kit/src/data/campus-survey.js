@@ -93,7 +93,7 @@ export function createSurvey(u0, v0, scale, northing=v=>v) {
   const lakes = [];
   /** @type {CampusRoute[]} */
   const routes = [];
-  /** @type {{x:number,z:number,rx:number,rz:number,form:string}[]} */
+  /** @type {{x:number,z:number,rx:number,rz:number,form:string,seating?:boolean}[]} */
   const courts=[];
   /** @type {[string,number,number][]} */
   const labels=[];

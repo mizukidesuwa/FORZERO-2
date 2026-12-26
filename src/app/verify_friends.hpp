@@ -11,9 +11,11 @@ namespace forzero {
 // Two independent game processes. Only the verification clipboard and completion
 // acknowledgement use files. Joining, riding and all results use the game socket.
 struct FriendsCheck : RideUiCheck {
-    bool host=false,shared_map=false;
-    std::string clipboard;
+    bool host=false,shared_map=false,speed=false;
+    std::string clipboard,original_route;
     int step=-4, drawn_budget=0, stopped_tick=0;
+    int last_step=-5;
+    double stalled_at=0;
     bool saw_peer=false,chase=false,district=false,custom=false,saw_loading=false,saw_outage=false;
     void advance(const RideNavigation& nav,Journey& j,const TimeTrialSession& trial,
                  const MapWorldQuery& world,const MapLibrary& library,bool paused,int ticks,int w,int h,const std::string& dir,double ms) {
@@ -31,6 +33,8 @@ struct FriendsCheck : RideUiCheck {
             expect(j.screen==Journey::Room || j.screen==Journey::Skins || j.screen==Journey::PlaybackMenu);
             const auto& rows=j.view.page.rows;
             auto it=std::find_if(rows.begin(),rows.end(),[&](auto& row){return row.id==id;});
+            const bool confirm=id=="leave" && it==rows.end();
+            if(confirm) it=std::find_if(rows.begin(),rows.end(),[](auto& row){return row.id=="ask-leave";});
             if (it==rows.end() || !it->enabled) return false;
             if (nav.buttons.empty() || rows.size()!=j.view.sheets.size()) return false;
             int index=int(it-rows.begin());
@@ -39,7 +43,8 @@ struct FriendsCheck : RideUiCheck {
                 return false;
             }
             click(nav,A::JourneyPick,true,w,h,index);
-            return true;
+            if(confirm) shot("10-leave-confirm");
+            return !confirm;
         };
         auto read=[&](const char* name) {
             std::ifstream input(base/name);
@@ -54,6 +59,15 @@ struct FriendsCheck : RideUiCheck {
         };
         capture.clear();
         expect(!dir.empty() && ms<120000);
+        if(last_step!=step) {last_step=step;stalled_at=ms;}
+        else if(ms-stalled_at>8000) {
+            std::cerr<<"[Friends check] "<<role<<" step="<<step<<" buttons="<<nav.buttons.size()
+                     <<" rows="<<j.view.page.rows.size()<<" sheets="<<j.view.sheets.size()
+                     <<" sheet="<<j.view.sheet<<" clipboardBytes="<<clipboard.size()<<" loading="<<room.loading_map()
+                     <<" page="<<j.view.page.title<<"\n";
+            shot("waiting-"+std::to_string(step));
+            stalled_at=ms+60000;
+        }
         if (room.loading_map()) {
             saw_loading=true;
             return;
@@ -62,8 +76,9 @@ struct FriendsCheck : RideUiCheck {
         case -4: {
             district=read("scenario.txt")=="district";
             chase=district || read("scenario.txt")=="chase";
-            shared_map=read("scenario.txt")=="map";
-            custom=shared_map || read("scenario.txt")=="custom";
+            speed=read("scenario.txt")=="speed" || read("scenario.txt")=="speed-map";
+            shared_map=read("scenario.txt")=="map" || read("scenario.txt")=="speed-map";
+            custom=speed || shared_map || read("scenario.txt")=="custom";
             if (host) { step=0; return; }
             SDL_Event event{};
             event.type=SDL_EVENT_KEY_DOWN;
@@ -87,10 +102,63 @@ struct FriendsCheck : RideUiCheck {
         case 1:
             if (!host) {
                 clipboard=read("invite.txt");
-                if (!clipboard.starts_with("FZ2-1 127.0.0.1:") || clipboard.find('#')+9!=clipboard.size()) return;
+                if (!clipboard.starts_with(speed?"FZ2-C1 127.0.0.1:":"FZ2-1 127.0.0.1:") || clipboard.find('#')+9!=clipboard.size()) return;
             }
-            if (!pick(host?"host":"join")) return;
+            if (!pick(host?"prepare-host":"preview-invite")) return;
+            shot(host?"01-network":"01-preview");
+            step=80;
+            return;
+        case 80:
+            expect(!room.active());
+            if(host && !pick("net:127.0.0.1")) return;
             break;
+        case 81:
+            expect(!room.active());
+            if (!pick(host?"host":"join")) return;
+            if(!host){step=2;return;}
+            shot("01-created");
+            break;
+        case 82:
+            expect(room.active() && room.can_pick_route());
+            original_route=room.selected_route();
+            if(!pick("route")) return;
+            shot("01-choose");
+            break;
+        case 83:
+            key(SDL_SCANCODE_DOWN);
+            break;
+        case 84:
+            key(SDL_SCANCODE_ESCAPE);
+            break;
+        case 85:
+            expect(room.selected_route()==original_route && j.screen==Journey::Room);
+            if(!pick("route")) return;
+            break;
+        case 86:
+            key(SDL_SCANCODE_LEFT);
+            break;
+        case 87:
+            click(nav,A::Select,true,w,h);
+            break;
+        case 88:
+            expect(room.selected_route()!=original_route && j.screen==Journey::Room);
+            if(!pick("route")) return;
+            break;
+        case 89:
+            key(SDL_SCANCODE_LEFT);
+            break;
+        case 90:
+            click(nav,A::Select,true,w,h);
+            break;
+        case 91:
+            expect(room.selected_route()==original_route && j.screen==Journey::Room);
+            if(!pick("ask-leave")) return;
+            break;
+        case 92:
+            expect(room.active() && !j.view.page.rows.empty() && j.view.page.rows.front().id=="back");
+            key(SDL_SCANCODE_RETURN);
+            step=2;
+            return;
         case 70:
             if(!pick("map:cycle-crossing@1")) {shot("01-map");return;}
             break;
@@ -110,6 +178,10 @@ struct FriendsCheck : RideUiCheck {
                 return;
             }
             if (host && custom) clipboard="371-419";
+            if (host && speed && !room.invite().starts_with("FZ2-C1 ")) {
+                pick("speed");
+                return;
+            }
             if (host && !chase && !pick(custom?"custom":"random")) return;
             break;
         case 3:
@@ -151,7 +223,7 @@ struct FriendsCheck : RideUiCheck {
         case 4:
             expect(room.active());
             if (host) {
-                expect(clipboard==room.invite() && clipboard.starts_with("FZ2-1 127.0.0.1:"));
+                expect(clipboard==room.invite() && clipboard.starts_with(speed?"FZ2-C1 127.0.0.1:":"FZ2-1 127.0.0.1:"));
                 write("invite.txt");
             }
             if (!pick("ready")) return;
@@ -200,6 +272,8 @@ struct FriendsCheck : RideUiCheck {
         case 7:
             expect(room.active());
             if (!room.racing() || (!district && room.poses().empty())) return;
+            if (speed) expect(room.speed_round() && trial.speed_result() &&
+                              trial.speed_result()->attempt==room.speed_round());
             if (district) {
                 expect(room.chasing() && room.locked()==host && trial.phase()==TrialPhase::Countdown &&
                        trial.isolated() && trial.active_route().route_code.starts_with("R1.bloomsbury.f."));
@@ -249,6 +323,7 @@ struct FriendsCheck : RideUiCheck {
                 j.view.page.body.find("冠军")!=std::string::npos &&
                 j.view.page.body.find(" 秒")!=j.view.page.body.rfind(" 秒"));
             shot("05-standings");
+            if (speed) expect(j.view.page.body.find("保速达成")!=std::string::npos);
             std::cout<<"["<<role<<"] "<<j.view.page.body<<'\n';
             break;
         case 72:

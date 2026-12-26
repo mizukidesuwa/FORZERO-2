@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/touch_layout.hpp"
+#include "core/audio_settings.hpp"
 #include "race/journey_page.hpp"
 #include "race/practice_session.hpp"
 #include "race/time_trial.hpp"
@@ -12,12 +13,14 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace forzero {
 
-enum class SettingsPage { Root, Bindings, RideTools, Create, Community, Environment, Sizes, Graphics, Storage, Library, Guide };
+enum class SettingsPage { Root, Bindings, RideTools, Create, Community, Environment, Sizes, Graphics, Storage, Library, Guide, Honors, RideLog,
+                          RouteCreation, Works, Controls, Interface, About, Shortcuts };
 struct SectionEditor;
 class SceneStudio;
 class Playback;
@@ -26,6 +29,7 @@ struct MeshPack;
 class SkinStudio;
 class VenueSession;
 struct GarageState;
+struct WorkCollection;
 struct RouteEditor;
 struct MedalTargets;
 struct CityMap;
@@ -55,6 +59,9 @@ struct HudMapItem {
     std::string label;
     int key_num = 1;
     bool active = false;
+    std::string progress;
+    std::vector<Vec3> course;
+    bool installed=true;
 };
 
 enum class UiAction {
@@ -66,16 +73,24 @@ enum class UiAction {
     Garage,
     Maps,
     Options, Bindings, Device, Bind, ResetBindings, Guide, RideTools, Create, Community,
+    RouteCreation, DrawRoute, MyRoutes, StoryStudio, Works, SaveRoute,
+    WorkType, WorkMap, WorkPage, WorkOpen, WorkRefresh,
+    Controls, ControlsTab, Interface, About, GraphicsTab, GraphicsFocus, GraphicsDecrease, CompareEffect,
+    ConfirmChoice, RestoreBinding, SelectMode,
+    GuideTopic, GuideVisit, Shortcuts, VersionLink, RideNotices,
     Skins, Style, Friends, Playback, PlaybackCommand, PlaybackSeek,
     Phone, Story, Challenges, Venue, JourneyPick, JourneyTurn, JourneyClose, PhoneDesktop, PhoneNotice, HideOffer,
     Activities, EventTab, EventChoice, EventOption, EventStart, EventRecover,
-    CityMapOpen, CityMapCommand, BusCommand,
+    CityMapOpen, CityMapCommand, CityFilters, CityFilterPick, BusCommand,
+    Explore, ExploreFilter, ExploreSelect, ExploreStep, ExploreGuide, ExploreFold,
+    Honors, HonorSelect, HonorStep, HonorVisit, HonorNotice, SpeedChallenge, RideLog, LogPage,
     Retry,
     Leave,
     Quit,
     Camera,
-    Mute,
+    Mute, Sounds, SoundSlotPick, SoundDecision, SoundPanel,
     Environment, Weather, QuickRain, Hour, Minute, DayLength, WindSpeed, WindDirection, Gusts,
+    Timeline, TimePreset,
     Mode,
     Detail,
     Traffic,
@@ -85,7 +100,8 @@ enum class UiAction {
     Sizes, ButtonSize, StickSize, InstrumentSize, ResetSizes,
     Graphics, Quality, RenderScale, FrameLimit, ResetGraphics,
     Fxaa, Shadows, Reflections, Occlusion, VolumeLight, Bloom, Scenery, AirMotes, ShowFps, Developer,
-    Library, MapCycle, MapImport, MapExport, MapEdit, MapNew, MapDelete, MapRide, MapPage,
+    SkyLighting, SurfaceResponse, Temporal, MotionFilter, PlaceDressing, TransferLighting,
+    Library, MapCycle, MapImport, MapExport, MapEdit, MapNew, MapDelete, MapRide, MapPage, MapFocus,
     Storage, ProfileCycle, ProfileNew, Backup, Restore, StoryImport,
 #ifdef __ANDROID__
     RepairContent,
@@ -104,7 +120,7 @@ enum class UiAction {
     Select,
     Budget,
     ShiftCog,
-    GarageCommand,
+    GarageCommand, GarageView,
     EditorCommand,
     OpenEditor,
     SceneStudio, SceneTool, SceneGround,
@@ -130,11 +146,15 @@ struct MenuEntry {
     std::string name, detail;
 };
 
+inline constexpr int guide_chapters=9;
+UiAction guide_target(SettingsPage page,int topic);
+
 constexpr bool menu_adjustable(UiAction action) {
     using A = UiAction;
     switch (action) {
     case A::Weather: case A::Hour: case A::Minute: case A::DayLength:
-    case A::WindSpeed: case A::WindDirection: case A::Gusts:
+    case A::WindSpeed: case A::WindDirection: case A::Gusts: case A::Traffic:
+    case A::WorkType: case A::WorkMap: case A::WorkPage:
     case A::MapCycle: case A::ProfileCycle: case A::Quality: case A::RenderScale: case A::FrameLimit:
     case A::Shadows: case A::Reflections: case A::Occlusion: case A::Bloom: case A::Scenery:
     case A::ButtonSize: case A::StickSize: case A::InstrumentSize: return true;
@@ -169,6 +189,7 @@ struct HudRide {
     bool visible = true;
     const MapWorldQuery* world = nullptr;
     std::string map_label;
+    std::string map_id;
     Vec3 position{};
     double heading = 0.0;
     double grade = 0.0;
@@ -198,6 +219,8 @@ struct HudRide {
     bool can_shift = false;
     bool can_travel = false;
     std::string toast_text;
+    bool activity_toast = false;
+    std::string_view save_notice;
 };
 
 struct HudInput {
@@ -213,6 +236,8 @@ struct HudInput {
     double stick_y = 0.0;
     RideSizes sizes{};
     std::vector<MenuEntry> binding_rows;
+    std::string_view waiting_for{};
+    bool binding_pad=false;
     std::vector<std::pair<std::string, std::string>> key_names;
 
     std::string shortcut(const std::string& original, std::string_view fallback = {}) const {
@@ -223,6 +248,10 @@ struct HudInput {
 };
 
 struct HudEnvironment {
+    static constexpr int presets[]{390,720,1080,1320};
+    int preview_minute = -1;
+    int live_traffic = 0;
+    bool scheduled = false;
     bool is_rain = false;
     bool weather_locked = false;
     bool gusts = false;
@@ -235,7 +264,12 @@ struct HudEnvironment {
 };
 
 struct HudMenu {
+    const struct Honors* honors=nullptr;
+    const struct RideJournal* journal=nullptr;
+    bool show_badge=false;
     std::string release;
+    bool new_version=false, ride_notices=true;
+    std::string_view chapter_lock;
     bool open = false;
     bool options_open = false;
     bool can_quit = true;
@@ -249,16 +283,27 @@ struct HudMenu {
 
     bool maps_open = false;
     int map_cursor = 0;
-    std::vector<HudMapItem> map_items;
+    std::span<const HudMapItem> map_items;
+    bool photos=false;
 
     std::string current_profile;
     std::string next_profile;
     std::string local_name, local_version, local_count;
+    const CustomRoute* local_preview=nullptr;
+    const WorkCollection* works=nullptr;
+    int local_sites=0;
+    bool discard_gates=false;
     bool local_delete=false, local_enabled=false;
     bool transfer_busy = false;
 
     GraphicsSettings graphics{};
     RenderChoice actual_graphics{};
+    int graphics_tab=0, controls_tab=0;
+    UiAction pending_confirmation=UiAction::None;
+    bool confirm_selected=false,compare_after=true;
+    bool temporal_available=false;
+    bool transfer_active=false;
+    std::string_view transfer_reason,place_reason,temporal_reason;
     int world_width = 0;
     int world_height = 0;
     int frame_rate = 0;
@@ -269,8 +314,11 @@ struct HudMenu {
     int main_triangles = 0;
 };
 
+enum class SoundPrompt { None, Reset, Replace, Remove };
+
 struct HudGarage {
     bool open = false;
+    bool from_challenge = false;
     const GarageState* state = nullptr;
     int tab = 0;  // 0=PARTS, 1=TUNING, 2=AUDIO
     int slot = 0;
@@ -287,12 +335,20 @@ struct HudGarage {
     float audio_volume = 1.0f;
     bool audio_use_custom = true;
     int custom_wav_count = 0;
-    int audio_row = 0;  // 0=VOL, 1=MUTE, 2=PACK, 3=PREVIEW, 4=RELOAD
-    int audio_preview_slot = 0;
+    int audio_row = 0;
+    int audio_preview_slot = 0, audio_scope = 0;
+    AudioSettings audio_mix;
+    bool sound_only = false, sound_confirm = false, audio_active = false;
+    SoundPrompt sound_prompt = SoundPrompt::None;
+    std::array<SoundSource,SoundCount> sources{};
 };
 
 struct HudRace {
+    std::string speed_result;
+    std::string speed_status;
+    bool speed_failed=false;
     bool routes_open = false;
+    bool my_routes = false;
     bool workshop_available = false;
     bool draft_available = false;
     const RouteEditor* editor = nullptr;
@@ -304,6 +360,7 @@ struct HudRace {
     const std::vector<MapWorldQuery::RoadLine>* course_roads = nullptr;
     bool can_reverse = false;
     bool can_repeat = false;
+    bool choosing_route = false, room_route = false;
     int lap = 1;
     int laps = 1;
     bool reverse = false;
@@ -354,6 +411,10 @@ struct HudPractice {
 };
 
 struct HudEvents {
+    std::string unavailable;
+    const struct ExplorationMap* survey = nullptr;
+    const class Exploration* exploration = nullptr;
+    std::string collection,awards;
     const CityMap* city_map = nullptr;
     const BusRide* bus = nullptr;
     const ActivitySession* active = nullptr;
@@ -424,6 +485,9 @@ std::string format_delta_time(double delta_ms);
 // Fractions relative to the usable width and height. Only panel backgrounds
 // extend here. Text, icons and hit targets remain inside the safe rectangle.
 struct HudMargins { float left = 0, top = 0, right = 0, bottom = 0; };
+void build_game_hud_into(const HudState& state, int width, int height,std::vector<HudVertex>& vertices,
+                         std::vector<UiButton>* buttons = nullptr,HudMargins margins = {},
+                         JourneyLayout* out_journey_layout = nullptr);
 std::vector<HudVertex> build_game_hud(const HudState& state, int width, int height,
                                       std::vector<UiButton>* buttons = nullptr,
                                       HudMargins margins = {},

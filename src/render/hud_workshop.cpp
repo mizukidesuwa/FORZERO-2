@@ -117,9 +117,11 @@ Color medal_color(const MedalTargets& m, double time) {
 }
 
 void city_button(Canvas& c, float x, float y, float w, std::string_view text, Action action, int param,
-                 bool primary = false) {
+                 bool primary = false, std::string_view shortcut = {}) {
     c.box(x, y, w, 44, primary ? blue : Color{.09f, .145f, .235f, 1}, 9);
-    c.text(x + w / 2, y + 28, 16, text, white, Face::Bold, .5f, w - 12);
+    const float extra=shortcut.empty()?0.f:std::max(25.f,c.measure(shortcut,13,Face::Bold)+14)+6;
+    c.text(x + (w-extra) / 2, y + 28, 16, text, white, Face::Bold, .5f, w - extra - 12);
+    if(!shortcut.empty()) keycap(c,x+w-6,y+22,shortcut);
     c.hit(action, param, x, y, w, 44);
 }
 } // namespace
@@ -144,16 +146,30 @@ void draw_route_library(Canvas& c, const HudState& s) {
     }
     const float head = wide ? 39.f : 31.f;
     c.chevron(pad + 6, head, -1, ice);
-    c.text(pad + 25, head + 9, wide ? 26.f : 23.f, "赛事中心", white, Face::Bold);
+    c.text(pad + 25, head + 9, wide ? 26.f : 23.f, s.race.my_routes?"我的路线":"赛事中心", white, Face::Bold);
     c.hit(Action::Back, 0, 0, 3, pad + 131, head * 2 - 5);
-    if (s.race.workshop_available) {
+    if (s.race.choosing_route) {
+        c.text(list - pad,head+6,16,s.race.room_route ? "房主选线" : "新挑战单",ice,Face::Bold,1,inner-137);
+    } else if (s.race.workshop_available) {
         const float width = std::min(146.f, inner - 138);
         race_button(c, Action::OpenEditor, 0, list - pad - width, head - 21, width, 42,
-                    string(s.race.draft_available ? "继续绘制" : "绘制新路线") + (s.input.touch_ui ? "" : "   N"), false, ice);
+                    s.race.draft_available ? "继续绘制" : "绘制新路线", false, ice);
+        if(!s.input.touch_ui && width>=146) keycap(c,list-pad-5,head,s.input.controller?"X":"N",ice);
     }
     const float share = (inner - 8 - page_space) * .5f;
-    race_button(c, Action::RouteCopy, 0, pad, share_y, share, 42, "复制路线", false, dim);
-    race_button(c, Action::RoutePaste, 0, pad + share + 8, share_y, share, 42, "粘贴路线", false, dim);
+    if (s.race.choosing_route)
+        c.text(pad,share_y+27,15,"选择赛道、方向与圈数",dim,Face::Body,0,inner-page_space);
+    else {
+        if(n) race_button(c, Action::RouteCopy, 0, pad, share_y, share, 42, "复制路线", false, dim);
+        race_button(c, Action::RoutePaste, 0, n?pad+share+8:pad, share_y, n?share:inner, 42, "粘贴路线", false, dim);
+    }
+    if(!n) {
+        const float l=wide?list+28:pad, w=c.w-l-pad;
+        c.text(l,c.h*.43f,23,"本图还没有自制路线",white,Face::Bold,0,w);
+        c.text(l,c.h*.43f+38,16,s.race.workshop_available?"从地图绘制、实骑设门或粘贴路线开始。":"当前地图可实骑设门，暂不支持地图绘制。",dim,Face::Body,0,w);
+        race_button(c,Action::Place,0,l,c.h*.43f+68,std::min(224.f,w),48,"从当前位置设门",true);
+        return;
+    }
     for (int i = base; i < std::min(base + rows, n); ++i) {
         const auto& item = s.race.route_items[i];
         const auto& course = item.route;
@@ -177,7 +193,7 @@ void draw_route_library(Canvas& c, const HudState& s) {
             const float tx = pad + size + 24, end = list - pad - 12;
             c.text(tx, mid - 2, 18, label, white, Face::Bold, 0, end - tx);
             const auto detail = course.length_m > 0 ? fmt("%.2f km", course.length_m * .001)
-                                                    : fmt("%d 道门", course.timed_gate_count());
+                                                    : fmt("%d 道门", int(course.gates.size()));
             c.text(tx, mid + 19, 14, type + "   " + detail, selected ? warning : dim, Face::Bold, 0, (end - tx) * .55f);
             const auto score = item.pb_ms ? format_race_time(*item.pb_ms)
                                           : course.length_m > 0 ? fmt("%d 道门", course.timed_gate_count()) : string{};
@@ -186,7 +202,7 @@ void draw_route_library(Canvas& c, const HudState& s) {
             c.text(pad + 11, mid + 5, 13, type, selected ? warning : dim, Face::Bold);
             c.text(pad + 49, mid + 6, 17, label, white, Face::Bold, 0, inner - 157);
             c.text(list - pad - 11, mid + 5, 14,
-                   item.pb_ms ? format_race_time(*item.pb_ms) : fmt("%d 道门", course.timed_gate_count()),
+                   item.pb_ms ? format_race_time(*item.pb_ms) : fmt("%d 道门", int(course.gates.size())),
                    selected ? white : ice, Face::Bold, 1, 90);
         }
         c.hit(Action::RoutePick, i, pad, y, inner, pitch - 5);
@@ -210,12 +226,12 @@ void draw_route_library(Canvas& c, const HudState& s) {
     const float mark = wide ? 37.f : 0.f;
     if (wide) race_flag(c, x + 4, y, 25, accent);
     c.text(x + mark, y + 21, wide ? 27.f : 21.f, route_title(route.name), white, Face::Bold, 0, w - mark - 106);
-    const auto stat = route.length_m > 0 ? fmt("%.2f km", route.length_m * .001) : fmt("%d 道门", route.timed_gate_count());
+    const auto stat = route.length_m > 0 ? fmt("%.2f km", route.length_m * .001) : fmt("%d 道门", int(route.gates.size()));
     c.text(x + w, y + 20, wide ? 19.f : 16.f, stat, ice, Face::Bold, 1, 97);
     const auto budget = summarize_build(s.ride.vehicle, s.garage.parts, s.garage.budget_class, s.garage.tuning);
     const float action_y = bottom - 54;
     const float tools = action_y - 57;
-    const float info = tools - 80;
+    const float info = s.race.choosing_route ? action_y-80 : tools-80;
     const float graph_y = y + (wide ? 42 : 33), graph_h = info - graph_y - (s.race.can_reverse ? 59 : 10);
     if (s.race.can_reverse) {
         const float half = (w - 8) * .5f;
@@ -231,6 +247,18 @@ void draw_route_library(Canvas& c, const HudState& s) {
             c.text(x + half + 8 + half * .5f, info - 23, 15, "单程", dim, Face::Body, .5f);
     }
     if (graph_h >= 65) course_diagram(c, s, route, x, graph_y, w, graph_h);
+    if(s.race.choosing_route) {
+        const bool valid=!route.route_code.empty() && route.gates.size()>=2;
+        c.text(x,info+22,17,valid ? (s.race.room_route?"确认后同步给全员":"只用于新建挑战单") : "本路线没有可用的路线码",
+               valid ? ice : warning,Face::Bold,0,w);
+        c.text(x,info+50,15,valid ? (s.race.room_route?"返回大厅后，请所有成员重新准备":"已创建的挑战单仍沿用原路线") : "请另选支持分享的路线",
+               dim,Face::Body,0,w);
+        const float bw=w*.34f;
+        race_button(c,Action::Back,0,x,action_y,bw,54,"取消");
+        if(valid) race_button(c,Action::Select,s.race.route_cursor,x+bw+8,action_y,w-bw-8,54,"使用此路线",true);
+        else c.text(x+(w+bw)*.5f,action_y+32,17,"无法使用此路线",dim,Face::Bold,.5f);
+        return;
+    }
     constexpr const char* road_conditions[]{"无车流", "稀疏车流", "标准车流", "高峰车流"};
     const auto conditions = (w > 560 ? s.ride.map_label + "    " : string{}) + weather_text(s) + "    " + road_conditions[s.race.traffic];
     c.text(x, info + 16, 15, conditions, dim, Face::Body, 0, w * .55f);
@@ -238,10 +266,15 @@ void draw_route_library(Canvas& c, const HudState& s) {
     const string limit = budget.limit > 0 ? fmt("预算 %d 元", budget.limit)
                        : s.garage.budget_class == BudgetClass::Party ? "派对组" : "不限预算";
     c.box(x, info + 27, w, 45, {.088f, .132f, .158f, 1}, 8);
-    c.text(x + 12, info + 56, 16, string(s.ride.vehicle == VehicleId::Bike ? "自行车" : "摩托车") + "    " + limit, white,
-           Face::Bold, 0, w * .55f);
-    c.text(x + w - 32, info + 56, 16, fmt("装车 %d 元", budget.total_price), budget.valid ? ice : warning, Face::Bold,
-           1, w * .38f);
+    icon(c,Action::Garage,x+20,info+49,ice);
+    c.text(x+39,info+56,16,"进入车库",ice,Face::Bold);
+    const bool keys=!s.input.touch_ui && !s.input.controller;
+    const bool hint=w>=472 && !s.input.touch_ui;
+    if(hint) keycap(c,x+156,info+49,keys?"Tab":"LB");
+    const float parts=x+(hint?170:118);
+    c.text(parts, info+56,15,string(s.ride.vehicle==VehicleId::Bike?"自行车":"摩托车")+"   "+limit,white,
+           Face::Body,0,x+w-parts-105);
+    c.text(x+w-31,info+56,15,fmt("¥%d",budget.total_price),budget.valid?ice:warning,Face::Bold,1,69);
     c.chevron(x + w - 16, info + 49, 1, ice);
     c.hit(Action::Garage, 0, x, info + 27, w, 45);
     const bool edit = s.race.workshop_available && !route.waypoints.empty();
@@ -276,13 +309,18 @@ void draw_route_library(Canvas& c, const HudState& s) {
                s.race.workshop_available ? "可在路线工坊绘制自己的路线" : "自由骑行时可以沿途放置检查门", dim);
     }
     const float side = (w - 16) * .29f, start_x = x + 2 * (side + 8);
-    race_button(c, Action::Garage, 0, x, action_y, side, 54, s.input.touch_ui ? "进车库" : "车库   Tab");
-    race_button(c, Action::Activities, 0, x + side + 8, action_y, side, 54, s.input.touch_ui ? "更多玩法" : "更多玩法   J");
-    race_button(c, Action::Select, s.race.route_cursor, start_x, action_y, x + w - start_x, 54,
-                s.input.touch_ui ? "开始计时" : "开始计时   Enter", true);
+    race_button(c,Action::Activities,0,x,action_y,side,54,"骑行活动");
+    race_button(c,Action::SpeedChallenge,0,x+side+8,action_y,side,54,"保速挑战",false,ice);
+    race_button(c,Action::Select,s.race.route_cursor,start_x,action_y,x+w-start_x,54,"开始计时",true);
+    if(!s.input.touch_ui && side>171) {
+        keycap(c,x+side-10,action_y+27,keys?"J":"RB");
+        keycap(c,x+side*2-2,action_y+27,keys?"S":"RS");
+        keycap(c,x+w-12,action_y+27,keys?"Enter":"A");
+    }
     if (wide)
         c.text(pad, c.h - 22, 14,
-               s.input.touch_ui ? "轻触配装栏进入车库" : "↑ ↓ 选择    Ctrl+C 复制    Ctrl+V 粘贴    F2 改名",
+               s.input.touch_ui ? "轻触配装栏进入车库" : s.input.controller ? "上下选线    LB 车库    RB 活动    按右摇杆保速" :
+               "↑ ↓ 选线    J 活动    S 保速    Ctrl+C 复制    Ctrl+V 收藏",
                dim, Face::Body, 0, inner);
     if (!s.race.confirm_delete && !s.race.renaming_route) return;
     if (c.buttons) c.buttons->clear();
@@ -310,9 +348,12 @@ void draw_trial_result(Canvas& c, const HudState& s) {
     const float header = wide ? 154.f : 145.f, pitch = wide ? 35.f : 34.f;
     const float grid = 35 + pitch * std::min(5, n - first);
     const float height = header + grid + (pages > 1 ? 46 : 0) + (s.race.advice ? 48 : 0) + 133;
-    const float y = (c.h - height) * .5f;
+    // Reuse part of the existing bottom padding when five splits, page controls
+    // and setup advice already fill the shortest supported canvas.
+    const float save_row = s.ride.save_notice.empty() ? 0.f : std::clamp(c.h - height - 20.f, 8.f, 24.f);
+    const float y = (c.h - height - save_row) * .5f;
     c.rect(0, 0, c.w, c.h, {.016f, .03f, .05f, .58f});
-    c.box(x, y, w, height, {.046f, .073f, .097f, .985f}, 15);
+    c.box(x, y, w, height + save_row, {.046f, .073f, .097f, .985f}, 15);
     c.gradient(x, y, w, header, {.155f, .218f, .24f, 1}, {.058f, .094f, .119f, 1}, 15);
     const auto medal = s.race.medals ? s.race.medals->medal(run.time_ms) : string{};
     const auto heading = s.journey.isolated ? string("挑战完成")
@@ -341,7 +382,8 @@ void draw_trial_result(Canvas& c, const HudState& s) {
     if (s.race.last_finish_delta_ms)
         c.text(info_end, y + (medal.empty() ? 94 : 106), wide ? 20.f : 16.f, format_delta_time(*s.race.last_finish_delta_ms),
                *s.race.last_finish_delta_ms <= 0 ? ice : warning, Face::Bold, 1, wide ? 124.f : 85.f);
-    const auto summary = s.journey.isolated ? s.journey.challenge_result
+    const auto summary = !s.race.speed_result.empty() ? s.race.speed_result
+                       : s.journey.isolated ? s.journey.challenge_result
                        : s.events.team_unranked ? "娱乐改装不计榜"
                        : s.events.team ? fmt("本赛道同档胜场 %d", s.events.team_wins)
                        : s.race.pb_ms ? "个人最佳  " + format_race_time(*s.race.pb_ms) : "首次完赛";
@@ -396,13 +438,17 @@ void draw_trial_result(Canvas& c, const HudState& s) {
                            (cost.over ? fmt("，超出预算 ¥%d", cost.over) : fmt("，整车 ¥%d", cost.total_price));
         race_button(c, Action::Garage, 1, x + 20, y + height - 170, w - 40, 40, label + "  ›");
     }
-    race_button(c, Action::Playback, 0, x + 20, y + height - 124, w * .5f - 24, 50,
-                s.input.touch_ui ? "查看回放" : "查看回放   F2");
-    race_button(c, Action::Retry, 0, x + w * .5f + 4, y + height - 124, w * .5f - 24, 50,
-                s.input.touch_ui ? "立即重试" : "立即重试   R", true);
+    race_button(c, Action::Playback, 0, x + 20, y + height - 124, w * .5f - 24, 50, "查看回放");
+    race_button(c, Action::Retry, 0, x + w * .5f + 4, y + height - 124, w * .5f - 24, 50, "立即重试", true);
+    if(!s.input.touch_ui && w>=394) {
+        if(!s.input.controller) keycap(c,x+w*.5f-12,y+height-99,"F2");
+        keycap(c,x+w-28,y+height-99,s.input.controller?"A":s.shortcut("R"));
+    }
     race_button(c, s.journey.isolated ? Action::Challenges : Action::Routes, 0, x + 20, y + height - 66, w * .5f - 24, 46,
                 s.journey.isolated ? "返回挑战" : "赛前准备");
     race_button(c, Action::Leave, 0, x + w * .5f + 4, y + height - 66, w * .5f - 24, 46, "自由骑行");
+    if (save_row > 0)
+        c.text(c.w / 2, y + height + save_row * .5f - 8, 16, s.ride.save_notice, warning, Face::Bold, .5f, w - 40);
 }
 
 // Use the same projection, hit targets and route as the editor.
@@ -578,7 +624,9 @@ void draw_route_editor(Canvas& c, const HudState& s) {
     auto button = [&](float x, float y, float w, int cmd, const string& label, bool enabled = true) {
         const bool save = cmd == E::Save;
         c.box(x, y, w, 46, enabled ? (save ? blue : key) : Color{.067f, .103f, .162f, 1}, 8);
-        c.text(x + w / 2, y + 29, 17, label, enabled ? white : quiet, Face::Bold, .5f, w - 10);
+        const bool hint=save && !compact && !s.input.touch_ui;
+        c.text(x + (w-(hint?54:0)) / 2, y + 29, 17, label, enabled ? white : quiet, Face::Bold, .5f, w - (hint?64:10));
+        if(hint) keycap(c,x+w-8,y+23,s.input.controller?"Start":"Enter",enabled?white:quiet);
         if (enabled) c.hit(cmd < 0 ? Action::Back : Action::EditorCommand, cmd, x, y, w, 46);
     };
     const float scale_y = v.bottom - 18;
@@ -597,7 +645,7 @@ void draw_route_editor(Canvas& c, const HudState& s) {
     c.text(edge + 81, 35, 23, "路线工坊", white, Face::Bold);
     c.text(edge + 81, 59, 14, s.ride.map_label, ice, Face::Body, 0, compact ? c.w - 220 : 155);
     button(c.w - edge - (compact ? 100 : 156), 17, compact ? 100.f : 156.f, E::Save,
-           compact ? "保存路线" : e.gamepad ? "Start  保存路线" : s.input.touch_ui ? "保存路线" : "Enter  保存路线",
+           compact ? "仅保存" : "仅保存路线",
            ready);
     const float x = compact ? edge : std::max(270.f, c.w * .35f), y = compact ? 96.f : 50.f;
     const double length = r.path.empty() ? r.span : r.path.back().distance;
@@ -647,7 +695,7 @@ void draw_route_editor(Canvas& c, const HudState& s) {
     button(left + 4 * pitch, row, pitch - 6, E::Fit, "预览", !empty);
     button(left + 5 * pitch, row, pitch - 6, E::Overview, "全图");
     const string controls =
-        e.gamepad ? "方向键移动    A 选点    X 撤销    Y 闭环    肩键缩放    Start 保存"
+        s.input.controller ? "方向键移动    A 选点    X 撤销    Y 闭环    肩键缩放    Start 保存"
         : s.input.touch_ui ? "轻触选点    拖动平移    双指缩放"
         : compact ? "方向键移动    空格选点    Z 撤销    C 闭环"
                   : "拖动平移    滚轮缩放    方向键移动    空格选点    Z 撤销    C 闭环    F 预览路线    R 定位";
@@ -705,18 +753,18 @@ void draw_scene_studio(Canvas& c, const HudState& state) {
     const float kw = narrow ? 51.f : 76.f;
     key(x + 6, pad + 6, kw, 45, "返回", T::Back);
     const float info = x + kw + 17;
-    const auto title = std::string("地图布置") + (studio.dirty() ? " *" : "");
-    c.text(info, pad + 24, 18, title, white, Face::Bold);
+    const auto title = studio.dirty() ? (narrow ? "未保存" : "场景布置    未保存") : "场景布置";
+    c.text(info, pad + 24, 18, title, studio.dirty()?warning:white, Face::Bold,0,w-kw*4-50);
     c.text(info, pad + 44, 13, std::to_string(scene.items.size()) + " 件  " + std::to_string(studio.triangles()) + " 面",
            dim, Face::Body, 0, w - kw * 4 - 50);
     float tx = x + w - kw * 3 - 2 * gap - 6;
     key(tx, pad + 6, kw, 45, studio.file_menu ? "工具" : "文件", T::Files, true, studio.file_menu ? blue : slate);
     key(tx + kw + gap, pad + 6, kw, 45, "分享", T::Share);
-    key(tx + (kw + gap) * 2, pad + 6, kw, 45, narrow ? "试骑" : "保存试骑", T::Play, true, blue);
+    key(tx + (kw + gap) * 2, pad + 6, kw, 45, narrow ? "保存" : "保存试骑", T::Play, true, blue);
     if (!narrow) {
         const std::string detail = scene.enabled ? "自由骑行中展示" : "布置已隐藏";
         c.text(tx - 16, pad + 25, 16, detail, ice, Face::Bold, 1);
-        c.text(tx - 16, pad + 44, 13, "比赛使用原地图", dim, Face::Body, 1);
+        c.text(tx - 16, pad + 44, 13, "计时与好友房使用原图", dim, Face::Body, 1);
     }
 
     c.box(x, tools, w, bottom - tools, ink, 14);
@@ -726,6 +774,7 @@ void draw_scene_studio(Canvas& c, const HudState& state) {
         key(x + 8 + i * (width + gap), tools + 8 + r * row, width, row - 6, label, action, enabled,
             active ? blue : slate, narrow ? 14.f : 16.f);
     };
+    constexpr std::array short_names{"拱门", "路锥", "长椅", "松树", "花箱", "路障"};
     if (studio.file_menu) {
         cell(0, 0, 2, "导入场景文件", T::ImportScene);
         cell(0, 1, 2, "导入 GLB 模型", T::ImportModel);
@@ -733,7 +782,6 @@ void draw_scene_studio(Canvas& c, const HudState& state) {
         cell(1, 1, 2, "粘贴场景", T::Paste);
         cell(2, 0, 1, "返回布置工具", T::Files, true, true);
     } else {
-        constexpr std::array short_names{"拱门", "路锥", "长椅", "松树", "花箱", "路障"};
         for (int i = 0; i < int(Scenery::catalog.size()); ++i)
             cell(0, i, int(Scenery::catalog.size()), short_names[i], T(int(T::Add) + i), true,
                  item && item->kind == Scenery::catalog[i]);
@@ -756,12 +804,16 @@ void draw_scene_studio(Canvas& c, const HudState& state) {
     key(x + w - side, pad + 162, side, 42, "定位", T::Recenter, true, ink);
     if (item) {
         const float pw = narrow ? 164.f : 234.f;
-        c.box(x, pad + 66, pw, 53, ink, 9);
-        c.text(x + 10, pad + 87, 15, fmt("X %.1f    Z %.1f", item->x, item->z), white, Face::Bold, 0, pw - 20);
-        c.text(x + 10, pad + 107, 14, fmt("%.0f°    %.0f%%", item->yaw * 180 / kPi, item->scale * 100), ice, Face::Body);
+        c.box(x, pad + 66, pw, 75, ink, 9);
+        auto kind=std::find(Scenery::catalog.begin(),Scenery::catalog.end(),item->kind);
+        const auto name=kind==Scenery::catalog.end()?"自定义模型":short_names[kind-Scenery::catalog.begin()];
+        c.text(x+10,pad+87,15,string(name)+(item->solid?"    有碰撞":"    仅装饰"),white,Face::Bold,0,pw-20);
+        c.text(x + 10, pad + 109, 14, fmt("X %.1f    Z %.1f", item->x, item->z), dim, Face::Body, 0, pw - 20);
+        c.text(x + 10, pad + 130, 14, fmt("%.0f°    %.0f%%", item->yaw * 180 / kPi, item->scale * 100), ice, Face::Body);
     }
-    const string tip = studio.file_menu ? "导入后可撤销，保存试骑后生效"
+    const string tip = studio.file_menu ? "场景需单独导出，不随地图原稿分享"
                      : !studio.notice().empty() ? studio.notice()
+                     : narrow ? (scene.enabled ? "仅本机自由骑行生效，计时与好友房用原图" : "场景已隐藏，保存后上路")
                      : state.input.touch_ui ? "点物件选中，点地面移动，试骑时保存"
                                             : "点物件选中，点地面移动   WASD 微调   拖入 GLB 或场景文件";
     const float tip_w = std::min(w, c.measure(tip, 15, Face::Body) + 32);
@@ -803,7 +855,7 @@ void draw_city_map(Canvas& c, const HudState& s) {
     const auto& map = *s.events.city_map;
     map.captions.clear();
     const auto v = map.canvas_view(c.w, c.h);
-    const bool compact = c.w < 710;
+    const bool compact = c.w < 850;
     const float edge = compact ? 14.f : 24.f;
     constexpr Color bar{.026f, .048f, .09f, 1}, road{.23f, .35f, .48f, 1}, grid{.52f, .74f, 1, .08f};
     constexpr Color mint{.34f, 1, .75f, 1}, gold{1, .83f, .4f, 1}, lilac{.84f, .7f, 1, 1};
@@ -827,6 +879,10 @@ void draw_city_map(Canvas& c, const HudState& s) {
     auto at = [&](double x, double z) { return v.pixel({float(x), float(z)}); };
     float thickness = std::clamp(1.7f + v.scale * 1.8f, 2.f, 8.f);
     for (const auto& r : map.roads) segment(at(r.x, r.z), at(r.end_x, r.end_z), thickness, road);
+    if (s.events.survey && s.events.exploration) {
+        draw_exploration(c,s);
+        return;
+    }
     if (s.events.guide_path && !(s.events.can_navigate && map.pin)) {
         const auto& line = *s.events.guide_path;
         for (std::size_t i = 1; i < line.size(); ++i)
@@ -915,17 +971,46 @@ void draw_city_map(Canvas& c, const HudState& s) {
 
     c.rect(0, 0, c.w, v.top, bar);
     c.rect(0, v.bottom, c.w, c.h - v.bottom, bar);
-    c.text(edge, compact ? 31.f : 46.f, 22, s.ride.map_label, white, Face::Bold, 0, c.w - (compact ? 142 : 455));
-    const float y = compact ? 49.f : 16.f;
-    const float start = compact ? edge : c.w - edge - 395;
-    city_button(c, start, y, 106, map.filter ? kinds[map.filter - 1] : "全部地点", command, M::Filter);
-    city_button(c, start + 114, y, 86, "定位", command, M::Locate);
-    city_button(c, start + 208, y, 78, "全图", command, M::Overview);
-    city_button(c, c.w - edge - 96, compact ? 3.f : y, 96, s.input.touch_ui ? "返回" : "返回  Esc", Action::Back, 0);
-    if (s.ride.can_travel)
-        city_button(c, edge, v.top + 16, 112,
-                    s.input.controller ? "切换地图 View" : s.input.touch_ui ? "切换地图" : "切换地图  T", Action::Maps, 0);
-    if (s.ride.can_travel && !s.env.weather_locked) city_button(c, edge, v.top + 68, 112, "返回出生点", Action::Spawn, 0);
+    const float head=compact?25.f:38.f, y = compact ? 51.f : 16.f;
+    const float back=compact?64:92, right=c.w-edge;
+    const float start=compact?edge:right-back-383;
+    const float end=compact?right-back-8:start-10;
+    const float change=!s.ride.can_travel?0.f:s.input.touch_ui?110.f:142.f;
+    const float font=compact?18.f:21.f;
+    const float title=std::min(c.measure(s.ride.map_label,font,Face::Bold),end-edge-change-12);
+    c.text(edge,head+font*.36f,font,s.ride.map_label,white,Face::Bold,0,title);
+    if(change>0) {
+        const float bx=edge+title+12;
+        c.box(bx,head-21,change,42,garage_selected);
+        for(float d : {-1.f,1.f}) {
+            const float py=head-4*d;
+            c.stroke(bx+11,py,bx+27,py,2,ice);
+            c.stroke(bx+19+8*d,py,bx+19+4*d,py-4*d,2,ice);
+        }
+        c.text(bx+37,head+5.5f,15,"切换地图",ice,Face::Bold);
+        if(s.input.controller) {
+            const float a=bx+change-24;
+            for(float d : {0.f,5.f}) {
+                c.rect(a-8+d,head-7+d,12,9,white);
+                c.rect(a-6+d,head-5+d,8,5,garage_selected);
+            }
+        } else if(!s.input.touch_ui) keycap(c,bx+change-9,head,"T");
+        c.hit(Action::Maps,0,bx,head-21,change,42);
+    }
+    const float unit_w=compact ? std::min(1.f,(right-start)/372.f) : 1.f;
+    city_button(c,start,y,114*unit_w,map.filter ? kinds[map.filter-1] : "全部地点",Action::CityFilters,0);
+    c.stroke(start+94*unit_w,y+20,start+98*unit_w,y+24,1.8f,ice);
+    c.stroke(start+98*unit_w,y+24,start+102*unit_w,y+20,1.8f,ice);
+    city_button(c,start+122*unit_w,y,68*unit_w,"定位",command,M::Locate);
+    city_button(c,start+198*unit_w,y,68*unit_w,"全图",command,M::Overview);
+    if(s.events.can_navigate)
+        city_button(c,start+274*unit_w,y,98*unit_w,"探索图层",Action::Explore,0);
+    city_button(c,right-back,head-22,back,"返回",Action::Back,0);
+    if (s.ride.can_travel && !s.env.weather_locked) {
+        c.box(edge,v.bottom-96,120,44,ink);
+        c.text(edge+60,v.bottom-68,15,"返回出生点",warning,Face::Bold,.5f);
+        c.hit(Action::Spawn,0,edge,v.bottom-96,120,44);
+    }
     city_button(c, c.w - edge - 46, v.top + 16, 46, "+", command, M::ZoomIn);
     city_button(c, c.w - edge - 46, v.top + 68, 46, "−", command, M::ZoomOut);
     c.box(edge - 5, v.bottom - 39, spacing + 77, 31, ink);
@@ -950,33 +1035,69 @@ void draw_city_map(Canvas& c, const HudState& s) {
                        std::hypot(s.ride.position.x - point.x, s.ride.position.z - point.y), point.x, point.y);
         c.text(edge, v.bottom + 61, 15, msg, ice, Face::Bold, 0, room);
     } else {
-        c.text(edge, v.bottom + 34, 17, s.events.can_navigate ? "轻点导航，长按查看详情" : "选择地点查看距离", white,
+        c.text(edge, v.bottom + 34, 17, s.events.can_navigate && !s.input.controller ? "轻点导航，长按查看详情" : "选择地点查看距离", white,
                Face::Bold, 0, room);
         c.text(edge, v.bottom + 59, 14,
                s.input.touch_ui ? "拖动平移，双指或双击缩放"
-               : compact        ? "滚轮缩放，R 定位"
-                                : "滚轮缩放    方向键平移    R 定位    Tab 切换类别    翻页键选地点",
+               : s.input.controller ? (s.events.can_navigate ? "肩键缩放    Y 切换类别    X 选地点    Start 导航"
+                                                              : "肩键缩放    Y 切换类别    X 选地点    A 定位地点")
+               : !s.events.can_navigate ? "滚轮缩放    R 定位    Tab 筛选    翻页键选地点"
+               : compact        ? "滚轮缩放    R 定位    Tab 筛选    X 探索"
+                                : "滚轮缩放    方向键平移    R 定位    Tab 筛选    翻页键选地点    X 探索",
                dim, Face::Body, 0, room);
     }
     const float controls = v.bottom + (compact ? 73 : 22);
     if (nav) {
         const bool cancel = map.cancel_selected();
-        const auto label = string(cancel ? "取消导航" : "导航到此") + (s.input.touch_ui ? "" : "  N");
-        city_button(c, compact ? edge : c.w - edge - 239, controls, 117, label, command, M::Navigate, !cancel);
+        city_button(c, compact ? edge : c.w - edge - 239, controls, 117, cancel ? "取消导航" : "导航到此",
+                    command, M::Navigate, !cancel, s.input.touch_ui ? "" : s.input.controller ? "Start" : "N");
     }
     city_button(c, c.w - edge - 114, controls, 53, "上个", command, M::Previous);
     city_button(c, c.w - edge - 53, controls, 53, "下个", command, M::Next);
+    if(map.popup!=M::Popup::None) {
+        if(c.buttons) c.buttons->clear();
+        c.rect(0,0,c.w,c.h,{0,0,0,.56f});
+        c.hit(Action::Back,0,0,0,c.w,c.h);
+        const bool filter=map.popup==M::Popup::Categories;
+        int count=0;
+        for(int i=0;i<=CityLabel::Road+1;++i) if(map.has_filter(i)) ++count;
+        const float pw=std::min(414.f,c.w-32), ph=filter?82.f+count*54:202.f;
+        const float px=(c.w-pw)*.5f,py=(c.h-ph)*.5f;
+        c.box(px,py,pw,ph,ink,14);
+        c.hit(Action::None,0,px,py,pw,ph);
+        c.text(px+22,py+40,21,filter?"选择地点分类":"返回出生点？",white,Face::Bold);
+        if(filter) {
+            city_button(c,px+pw-90,py+10,74,"取消",Action::Back,0);
+            int k=0;
+            for(int i=0;i<=CityLabel::Road+1;++i) if(map.has_filter(i)) {
+                const float line=py+63+54*k++;
+                bool active=i==map.popup_cursor;
+                c.box(px+16,line,pw-32,48,active?garage_selected:garage_slate);
+                c.disc(px+35,line+24,4,i?colors[i-1]:white);
+                c.text(px+52,line+30,17,i?kinds[i-1]:"全部地点",active?ice:white,Face::Bold);
+                if(i==map.filter) c.text(px+pw-31,line+30,15,"当前",ice,Face::Bold,1);
+                c.hit(Action::CityFilterPick,i,px+16,line,pw-32,48);
+            }
+        } else {
+            c.text(px+22,py+80,16,"当前骑行会停下，回到本图出生点。",white,Face::Body,0,pw-44);
+            c.text(px+22,py+107,15,"近期倒回和练习选段历史将清空。",warning,Face::Body,0,pw-44);
+            const float bw=(pw-48)/2;
+            race_button(c,Action::Back,0,px+18,py+132,bw,51,"留在这里",!map.popup_cursor);
+            race_button(c,Action::Spawn,1,px+30+bw,py+132,bw,51,"确认复位",map.popup_cursor);
+        }
+    }
 }
 
 void draw_bus_prompt(Canvas& c, const HudState& s) {
     const auto& b = *s.events.bus;
     const auto& stop = b.stops()[b.nearby(s.ride.position)];
-    const string text = stop.name + "    " + b.primary() + (s.input.touch_ui ? "" : "  E");
+    const string text = stop.name + "    " + b.primary();
     const TouchDashboard f(c, s);
-    const float width = std::min(s.input.touch_ui ? f.notice_w : c.w - 30, c.measure(text, 17, Face::Bold) + 38);
+    const float width = std::min(s.input.touch_ui ? f.notice_w : c.w - 30, c.measure(text, 17, Face::Bold) + (s.input.touch_ui ? 38 : 66));
     const float y = s.input.touch_ui ? f.notice_y
                                      : s.events.navigation ? (c.w < 650 ? 368.f : 190.f) : c.w < 650 ? 280.f : c.h - 118;
-    city_button(c, (c.w - width) / 2, y, width, text, Action::BusCommand, BusRide::Action, true);
+    city_button(c, (c.w - width) / 2, y, width, text, Action::BusCommand, BusRide::Action, true,
+                s.input.touch_ui ? "" : s.input.controller ? "A" : "E");
 }
 
 void draw_bus_ride(Canvas& c, const HudState& s) {
@@ -999,8 +1120,8 @@ void draw_bus_ride(Canvas& c, const HudState& s) {
             c.text(x + w - 25, top + 31, 15, b.detail(i), active ? white : dim, Face::Body, 1, 147);
             c.hit(Action::BusCommand, BusRide::Select + i, x + 12, top, w - 24, 50);
         }
-        city_button(c, x + 12, y + height - 59, w - 24, s.input.touch_ui ? "继续骑行" : "继续骑行  Esc",
-                    Action::BusCommand, BusRide::Cancel);
+        city_button(c, x + 12, y + height - 59, w - 24, "继续骑行", Action::BusCommand, BusRide::Cancel,
+                    false, s.input.touch_ui ? "" : s.input.controller ? "B" : "Esc");
         return;
     }
     const float y = 22;
@@ -1010,8 +1131,8 @@ void draw_bus_ride(Canvas& c, const HudState& s) {
     city_button(c, x + 14, y + 84, 94, "暂停", Action::Menu, 0);
     if (b.waiting()) city_button(c, x + 116, y + 84, 88, "取消", Action::BusCommand, BusRide::Cancel);
     if (!b.primary().empty())
-        city_button(c, x + w - 142, y + 84, 128, b.primary() + (s.input.touch_ui ? "" : "  E"),
-                    Action::BusCommand, BusRide::Action, true);
+        city_button(c, x + w - 142, y + 84, 128, b.primary(), Action::BusCommand, BusRide::Action, true,
+                    s.input.touch_ui ? "" : s.input.controller ? "A" : "E");
 }
 
 void draw_activity_panel(Canvas& c, const HudState& s) {
@@ -1024,17 +1145,22 @@ void draw_activity_panel(Canvas& c, const HudState& s) {
     c.text(l + 26, y + 46, 23, "骑行活动", white, Face::Bold);
     c.hit(Action::Back, 0, x, y, 172, 62);
     c.text(r, y + 44, 15, s.ride.map_label, dim, Face::Body, 1, inner - 156);
-    const char* names[]{"车队赛", "影子追捕", "闪送"};
-    const float span = (inner + 8) / 3;
-    for (int i = 0; i < 3; ++i)
+    if (!s.ride.save_notice.empty())
+        c.text(r, y + 66, 16, s.ride.save_notice, warning, Face::Bold, 1, inner);
+    const char* names[]{"车队赛", "影子追捕", "闪送", "保速挑战"};
+    const float span = (inner + 8) / 4;
+    for (int i = 0; i < 4; ++i)
         race_button(c, Action::EventTab, i, l + i * span, y + 75, span - 8, 48, names[i], s.events.tab == i);
     const int tab = s.events.tab;
     const auto& p = *s.events.progress;
-    c.text(l, y + 160, 15, tab == 2 ? "送达地点" : "比赛路线", dim);
-    c.text(r, y + 160, 15,
-           tab == 0 ? fmt("同档胜场 %d", s.events.team_wins)
-                    : tab == 1 ? fmt("已追上 %d 次", p.wins) : fmt("已送达 %d 单", p.total_deliveries),
-           ice, Face::Bold, 1);
+    if (tab==3) c.text(l,y+160,15,"选择保速路线",ice,Face::Bold,0,inner);
+    else {
+        c.text(l, y + 160, 15, tab == 2 ? "送达地点" : "比赛路线", dim);
+        c.text(r, y + 160, 15,
+               tab == 0 ? fmt("同档胜场 %d", s.events.team_wins)
+                        : tab == 1 ? fmt("已追上 %d 次", p.wins) : fmt("已送达 %d 单", p.total_deliveries),
+               ice, Face::Bold, 1);
+    }
     c.box(l, y + 174, inner, 77, {.055f, .105f, .185f, 1});
     for (int i : {-1, 1}) {
         c.chevron(i < 0 ? l + 21 : r - 21, y + 212, float(i), ice);
@@ -1043,6 +1169,18 @@ void draw_activity_panel(Canvas& c, const HudState& s) {
     c.text(c.w / 2, y + 207, 21, route_title(s.events.title), white, Face::Bold, .5f, inner - 98);
     c.text(c.w / 2, y + 232, 14, s.events.note, dim, Face::Body, .5f, inner - 98);
     constexpr const char* levels[]{"标准", "强劲", "精英", "个人最佳"};
+    if (tab==3) {
+        c.box(l,y+264,inner,55,garage_selected);
+        c.text(l+14,y+298,17,"首门至终点",white,Face::Bold);
+        c.text(r-14,y+299,21,fmt("至少 %d km/h",speed_target(s.ride.vehicle)),ice,Face::Bold,1,inner-142);
+        c.text(l,y+346,15,"自行车 10 km/h，摩托车 20 km/h，多圈全程保持。",dim,Face::Body,0,inner);
+        c.text(l,y+374,15,s.events.unavailable.empty()?"低于目标或复位会中断保速，计时继续。":s.events.unavailable,
+               s.events.unavailable.empty()?white:warning,Face::Body,0,inner);
+        race_button(c,Action::EventStart,0,l,y+396,inner,56,"开始保速挑战",s.events.unavailable.empty());
+        c.text(c.w/2,y+485,14,s.input.touch_ui?"轻触两侧箭头切换路线":s.input.controller?"左右换活动    上下换路线    A 开始":"左右换活动    上下换路线    Enter 开始",
+               dim,Face::Body,.5f,inner);
+        return;
+    }
     if (!tab) {
         race_button(c, Action::EventOption, 0, l, y + 268, inner * .5f - 4, 48, fmt("%d 名对手", s.events.team_size));
         race_button(c, Action::EventOption, 1, l + inner * .5f + 4, y + 268, inner * .5f - 4, 48,
@@ -1057,12 +1195,15 @@ void draw_activity_panel(Canvas& c, const HudState& s) {
                     : tab == 1 ? "目标先出发三秒，贴近并跟住它。" : "沿导航送到地标，连续接单时碰撞会扣时。",
            white, Face::Body, 0, inner);
     c.text(l, y + 375, 15,
-           tab == 0 ? "车队赛只记胜场，个人计时成绩不变。"
+           !s.events.unavailable.empty()?s.events.unavailable:tab == 0 ? "车队赛只记胜场，个人计时成绩不变。"
                     : tab == 1 ? "目标离开视线后，地图会短暂保留线索。" : "连续接单时优先指引最近的一单。",
-           dim, Face::Body, 0, inner);
-    race_button(c, Action::EventStart, 0, l, y + 396, inner, 56, tab == 0 ? "参加车队赛" : tab == 1 ? "开始追捕" : "原地接单", true);
+           s.events.unavailable.empty()?dim:warning, Face::Body, 0, inner);
+    race_button(c, Action::EventStart, 0, l, y + 396, inner, 56, tab == 0 ? "参加车队赛" : tab == 1 ? "开始追捕" : "原地接单", s.events.unavailable.empty());
     c.text(c.w / 2, y + 485, 14,
-           s.input.touch_ui ? "轻触选项切换设置" : "左右换活动    上下换地点    Q 和 E 调整    Enter 开始",
+           s.input.touch_ui ? (tab==2 ? "轻触两侧箭头切换送达地点" : "轻触选项切换设置")
+           : tab==2 ? (s.input.controller ? "左右换活动    上下换地点    A 接单" : "左右换活动    上下换地点    Enter 接单")
+           : s.input.controller ? "左右换活动    上下换路线    肩键调整    A 开始"
+           : "左右换活动    上下换路线    Q 和 E 调整    Enter 开始",
            dim, Face::Body, .5f, inner);
 }
 
@@ -1138,9 +1279,12 @@ void draw_event_result(Canvas& c, const HudState& s) {
            dim, Face::Body, 0, w - 42);
     const float span = (w - 32) / 3;
     race_button(c, Action::Leave, 0, x + 20, y + 189, span - 8, 54, "自由骑行");
-    race_button(c, Action::Playback, 0, x + 20 + span, y + 189, span - 8, 54,
-                s.input.touch_ui || w < 400 ? "查看回放" : "回放  F2");
+    const bool keyboard=!s.input.touch_ui && !s.input.controller && w>=400;
+    race_button(c, Action::Playback, 0, x + 20 + span, y + 189, span - 8, 54, keyboard?"回放":"查看回放");
+    if(keyboard) keycap(c,x+20+2*span-14,y+216,"F2");
     race_button(c, Action::Retry, 0, x + 20 + 2 * span, y + 189, span - 8, 54, "再来一次", true);
+    if (!s.ride.save_notice.empty())
+        c.text(c.w / 2, y + 275, 16, s.ride.save_notice, warning, Face::Bold, .5f, w - 40);
 }
 
 } // namespace forzero::hud

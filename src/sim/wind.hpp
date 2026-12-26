@@ -1,5 +1,6 @@
 #pragma once
-#include "sim/world_query.hpp"
+#include "sim/params.hpp"
+#include "sim/road_query.hpp"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -46,7 +47,7 @@ struct WindResponse {
     double along=0, drive=0, top_speed=1, drag=1, lateral_grip=1;
 };
 
-inline WindResponse ride_wind(WorldQuery& world, const WindSample& wind, Vec3 p,
+inline WindResponse ride_wind(RoadQuery& world, const WindSample& wind, Vec3 p,
         double heading, double dt, double scale, bool sensitive, double& exposure) {
     if(wind.x==0 && wind.z==0) {
         exposure=1.;
@@ -54,7 +55,7 @@ inline WindResponse ride_wind(WorldQuery& world, const WindSample& wind, Vec3 p,
     }
     const double speed=std::hypot(wind.x,wind.z);
     const double dx=wind.x/speed, dz=wind.z/speed;
-    const bool mountain=world.campus()=="shunde" || world.campus()=="shunde2";
+    const bool mountain=world.terrain_wind_shelter();
     bool sheltered=false;
     for(double distance : {7.,16.}) {
         const double x=p.x-distance*dx,z=p.z-distance*dz;

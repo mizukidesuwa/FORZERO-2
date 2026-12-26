@@ -20,7 +20,7 @@ PACKS = ROOT/"content"
 
 
 def references():
-    for name in ("drive-v8", "drive-v8-sources", "drive-grades"):
+    for name in ("drive-physics", "drive-grades"):
         yield f"build/{name}.json"
     for city in ("whut","yuehai"):
         yield f"build/city-map/{city}.json"

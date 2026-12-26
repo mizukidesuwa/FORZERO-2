@@ -45,35 +45,48 @@ void CityMap::open(const MapWorldQuery& world, Vec3 position) {
         fresh.destination = destination;
         fresh.destination_name = destination_name;
         fresh.destination_radius = destination_radius;
+        fresh.entry_target = entry_target;
         fresh.selected = fresh.destination_index = destination_index;
     }
     *this = std::move(fresh);
     rider = {float(position.x), float(position.z)};
     labels = items;
     const auto* data = dataset(world);
-    if (!data) return;
-    const auto b = data->bounds;
-    lo = {float(b.left), float(b.top)};
-    hi = {float(b.right), float(b.bottom)};
+    // A player map has no generated LabelSet. Project it using the validated
+    // world file's extent, including maps far away from the coordinate origin.
+    const auto [left,right,top,bottom] = world.map_bounds();
+    lo = {float(data ? data->bounds.left : left), float(data ? data->bounds.top : top)};
+    hi = {float(data ? data->bounds.right : right), float(data ? data->bounds.bottom : bottom)};
+    if (hi.x<=lo.x || hi.y<=lo.y) {
+        lo={rider.x-50,rider.y-50};
+        hi={rider.x+50,rider.y+50};
+    }
     center = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2};
-    roads = world.nearby_roads(center.x, center.y, std::max(b.right - b.left, b.bottom - b.top) / 2);
+    roads = world.road_overview();
 }
 
 CityMap::View CityMap::canvas_view(float w, float h) const {
-    float top = w < 710 ? 102 : 76, bottom = h - (w < 710 ? 130 : 88);
-    float scale = std::min((w - 64) / std::max(1.f, hi.x - lo.x),
+    float top = w < 850 ? 102 : 76, bottom = h - (w < 850 ? 130 : 88);
+    const float left=exploring && w>=810 ? std::clamp(w*.32f,314.f,420.f) : 0;
+    if(exploring) {
+        top=68;
+        bottom=h-(left>0 ? 52.f : folded ? 72.f : std::min(332.f,h*.49f));
+    }
+    float scale = std::min((w - left - 64) / std::max(1.f, hi.x - lo.x),
                            (bottom - top - 52) / std::max(1.f, hi.y - lo.y));
-    return {w, h, top, bottom, scale * zoom, center};
+    return {w, h, top, bottom, std::max(.0001f,scale) * zoom, center, left};
 }
 
 bool CityMap::arrived(Vec3 position, double speed) const {
     return destination && std::abs(speed) <= venue_stop_speed &&
         std::hypot(position.x-destination->x, position.z-destination->z) <= destination_radius &&
-        (destination_index < 0 || labels[destination_index].kind != CityLabel::Landmark ||
+        (entry_target ? std::abs(position.y-destination->y)<1.05 :
+         destination_index < 0 || labels[destination_index].kind != CityLabel::Landmark ||
          std::abs(position.y-destination->y)<3);
 }
 
 void CityMap::clear_destination() {
+    entry_target = false;
     pin.reset();
     last_tap_ns = 0;
     destination.reset();
@@ -88,10 +101,30 @@ bool CityMap::visible(const CityLabel& l) const {
 }
 
 bool CityMap::ready_to_navigate(std::uint64_t now) {
+    if (exploring || popup!=Popup::None) return false;
     if ((!pin && !(route_selection && selected>=0 && !cancel_selected())) || !fingers.empty() || !last_tap_ns || now < last_tap_ns || now-last_tap_ns < double_tap_ns)
         return false;
     last_tap_ns = 0;
     return true;
+}
+
+bool CityMap::has_filter(int kind) const {
+    return kind==0 || std::any_of(labels.begin(),labels.end(),[kind](const auto& l){return int(l.kind)==kind-1;});
+}
+int CityMap::next_filter(int from,int direction) const {
+    constexpr int count=CityLabel::Road+2;
+    do from=(from+count+(direction<0?-1:1))%count;
+    while(!has_filter(from));
+    return from;
+}
+void CityMap::set_filter(int kind) {
+    if(!has_filter(kind)) return;
+    filter=kind;
+    selected=-1;
+    last_tap_ns=0;
+    captions.clear();
+    pin.reset();
+    popup=Popup::None;
 }
 
 void CityMap::command(int index, MapWorldQuery* world) {
@@ -103,6 +136,7 @@ void CityMap::command(int index, MapWorldQuery* world) {
     case Navigate:
         if (cancel_selected()) clear_destination();
         else if (can_route()) {
+            entry_target=false;
             const auto* l = selected >= 0 ? &labels[selected] : nullptr;
             const double x = l ? l->x : pin->x, z = l ? l->z : pin->y;
             const double y = l && l->radius > 0 ? l->y : (world ? world->ride_elevation(x,z) : 0) + kRoadY;
@@ -128,9 +162,7 @@ void CityMap::command(int index, MapWorldQuery* world) {
         break;
     }
     case Filter:
-        selected = -1;
-        do filter = (filter + 1) % 6;
-        while (filter && std::none_of(labels.begin(), labels.end(), [this](const auto& l) { return visible(l); }));
+        set_filter(next_filter(filter,1));
         break;
     case Focus:
         if (selected >= 0 || pin) {
@@ -181,6 +213,11 @@ void CityMap::tap(const View& v, Point p, float radius, std::uint64_t time) {
     last_tap_ns = time;
     last_tap = p;
     pin.reset();
+    if(exploring) {
+        probe=v.unproject(p);
+        probe_radius=radius/v.scale;
+        return;
+    }
     for (const auto& c : captions) {
         if (std::abs(c.x-p.x) <= c.half_width && std::abs(c.y-p.y) <= 10) {
             selected = c.label;

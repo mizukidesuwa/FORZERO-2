@@ -1,4 +1,5 @@
 #include "render/baked_scene.hpp"
+#include "core/binary_reader.hpp"
 #include "core/crc32.hpp"
 #include "core/read_only_file.hpp"
 #include <algorithm>
@@ -20,27 +21,6 @@ void require(bool valid,const char* reason) {
 void checkpoint(const std::atomic_bool* cancel) {
     if(cancel && cancel->load(std::memory_order_relaxed)) throw std::runtime_error("Map load cancelled");
 }
-
-struct Reader {
-    Bytes data;
-    Bytes take(std::size_t count,std::size_t width=1) {
-        require(count<=data.size()/width,"section length");
-        const auto bytes=data.first(count*width);
-        data=data.subspan(bytes.size());
-        return bytes;
-    }
-    template<class T> T scalar() {
-        T value;
-        std::memcpy(&value,take(sizeof(T)).data(),sizeof(T));
-        return value;
-    }
-    template<class T> std::vector<T> array(std::size_t count) {
-        const auto bytes=take(count,sizeof(T));
-        std::vector<T> values(count);
-        if(count) std::memcpy(values.data(),bytes.data(),bytes.size());
-        return values;
-    }
-};
 
 std::string name(const char (&text)[32]) {
     auto end=std::find(text,text+32,'\0');
@@ -97,11 +77,19 @@ MeshPack load(const std::string& path,RadianceGrid& light,SignPack& signs,Pairin
     const auto t0=Clock::now();
     auto file=std::make_shared<ReadOnlyFile>();
     if(!file->open(path)) throw std::runtime_error("Cannot open FZMB: "+path);
-    Reader r{file->bytes()};
-    const auto h=r.scalar<Header>();
-    require(!std::memcmp(h.magic,"FZMB",4) && h.format==version,"magic or version");
+    read_ms=std::chrono::duration<double,std::milli>(Clock::now()-t0).count();
+    return decode(std::move(file),path,light,signs,pairing,cancel,decode_ms,grid_ms);
+}
+
+MeshPack decode(std::shared_ptr<const ReadOnlyFile> file,const std::string& label,
+                RadianceGrid& light,SignPack& signs,Pairing& pairing,
+                const std::atomic_bool* cancel,double& decode_ms,double& grid_ms) {
+    checkpoint(cancel);
     const auto mapped=Clock::now();
-    read_ms=std::chrono::duration<double,std::milli>(mapped-t0).count();
+    require(file && file->size(),"missing source");
+    BinaryReader r(file->bytes(), "Invalid FZMB section length");
+    const auto h=r.read<Header>();
+    require(!std::memcmp(h.magic,"FZMB",4) && h.format==version,"magic or version");
     std::uint32_t crc=0xffffffffu;
     auto payload=file->bytes().subspan(offsetof(Header,source_crc));
     while(!payload.empty()) {
@@ -110,7 +98,7 @@ MeshPack load(const std::string& path,RadianceGrid& light,SignPack& signs,Pairin
         crc=crc32_update(crc,payload.data(),n);
         payload=payload.subspan(n);
     }
-    if((crc^0xffffffffu)!=h.crc) throw std::runtime_error("FZMB CRC32 mismatch: "+path);
+    if((crc^0xffffffffu)!=h.crc) throw std::runtime_error("FZMB CRC32 mismatch: "+label);
     MeshPack pack;
     pack.check_ms=std::chrono::duration<double,std::milli>(Clock::now()-mapped).count();
     pack.baked=true;
@@ -133,12 +121,12 @@ MeshPack load(const std::string& path,RadianceGrid& light,SignPack& signs,Pairin
     pack.cover_origin_x=h.cover_x;
     pack.cover_origin_z=h.cover_z;
     pack.cover_size=h.cover_size;
-    require(!h.cover_size || h.cover_size<=r.data.size()/h.cover_size,"cover size");
+    require(!h.cover_size || h.cover_size<=r.remaining()/h.cover_size,"cover size");
     pack.cover_pixels=r.array<std::uint8_t>(std::size_t(h.cover_size)*h.cover_size);
-    require(h.lamps<=r.data.size()/12,"lamp count");
+    require(h.lamps<=r.remaining()/12,"lamp count");
     pack.lamp_sites.reserve(h.lamps);
     for(std::uint32_t i=0;i<h.lamps;++i) {
-        const float xyz[]{r.scalar<float>(),r.scalar<float>(),r.scalar<float>()};
+        const float xyz[]{r.read<float>(),r.read<float>(),r.read<float>()};
         pack.lamp_sites.push_back(point(xyz));
     }
 
@@ -148,11 +136,11 @@ MeshPack load(const std::string& path,RadianceGrid& light,SignPack& signs,Pairin
     light=RadianceGrid::from_packed(keys,r.array<std::uint32_t>(h.words));
     grid_ms=std::chrono::duration<double,std::milli>(Clock::now()-grid_start).count();
 
-    require(h.meshes && h.meshes<=r.data.size()/sizeof(Part),"mesh count");
+    require(h.meshes && h.meshes<=r.remaining()/sizeof(Part),"mesh count");
     pack.submeshes.reserve(h.meshes);
     for(std::uint32_t i=0;i<h.meshes;++i) {
         checkpoint(cancel);
-        const auto part=r.scalar<Part>();
+        const auto part=r.read<Part>();
         auto& sm=pack.submeshes.emplace_back();
         sm.name=name(part.name);
         sm.flags=part.flags;
@@ -162,11 +150,11 @@ MeshPack load(const std::string& path,RadianceGrid& light,SignPack& signs,Pairin
         const bool cpu=needs_cpu(sm.name,part.material);
         require(part.vertices && part.vertices<=UINT32_MAX/44 && part.indices && part.indices<=UINT32_MAX/4 &&
                 (part.index_bytes==4 || (!cpu && part.index_bytes==2)),"buffer size or layout");
-        require(part.chunks<=part.indices/3 && part.chunks<=r.data.size()/sizeof(Chunk),"chunk count");
+        require(part.chunks<=part.indices/3 && part.chunks<=r.remaining()/sizeof(Chunk),"chunk count");
         bounds(sm.view.lo,sm.view.hi,part.lo,part.hi);
         sm.chunks.reserve(part.chunks);
         for(std::uint32_t j=0;j<part.chunks;++j) {
-            const auto ch=r.scalar<Chunk>();
+            const auto ch=r.read<Chunk>();
             auto& dst=sm.chunks.emplace_back();
             dst.first_index=ch.first;
             dst.index_count=ch.count;
@@ -208,12 +196,12 @@ MeshPack load(const std::string& path,RadianceGrid& light,SignPack& signs,Pairin
         }
     }
     signs.crc32=h.signs_crc;
-    const auto groups=r.scalar<std::uint32_t>();
-    require(groups<=r.data.size()/sizeof(Sign),"sign group count");
+    const auto groups=r.read<std::uint32_t>();
+    require(groups<=r.remaining()/sizeof(Sign),"sign group count");
     signs.groups.reserve(groups);
     for(std::uint32_t i=0;i<groups;++i) {
         checkpoint(cancel);
-        const auto s=r.scalar<Sign>();
+        const auto s=r.read<Sign>();
         require((s.bpp==1 || s.bpp==4) && s.width && s.height && s.layers &&
                 s.width<=UINT32_MAX/s.height/s.layers/s.bpp,"sign dimensions");
         require(s.vertices && s.vertices%4==0 && s.vertices<=UINT32_MAX/60 &&
@@ -234,7 +222,7 @@ MeshPack load(const std::string& path,RadianceGrid& light,SignPack& signs,Pairin
             require(layer>=0 && layer<float(s.layers) && layer==std::floor(layer),"sign texture layer");
         }
     }
-    require(r.data.empty(),"trailing bytes");
+    require(r.remaining()==0,"trailing bytes");
     decode_ms=std::chrono::duration<double,std::milli>(Clock::now()-mapped).count();
     return pack;
 }

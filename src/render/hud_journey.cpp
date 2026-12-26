@@ -36,7 +36,8 @@ void draw_skin_preview(Canvas& c, const HudState& state, float x, float y, float
     if (full) {
         c.text(x + 18, y + 26, 14, trail ? "摩托车坐姿" : "自行车踩踏", ice, Face::Bold);
         if (frozen) c.text(x + w - 18, y + 26, 14, "已定格", ice, Face::Bold, 1);
-        c.text(x + w * .5f, y + h - 16, 16, skin.label, white, Face::Bold, .5f, w - 28);
+        const auto title = studio && !studio->preview() ? "示例    " + skin.label : skin.label;
+        c.text(x + w * .5f, y + h - 16, 16, title, white, Face::Bold, .5f, w - 28);
     }
 }
 
@@ -205,7 +206,8 @@ void wallpaper(Canvas& c, const Frame& f, const HudState& s) {
         c.box(x + 1 + a * (w - width - 2), lake - h * (.036f + .117f * b), width, float(1 + (i % 4)),
               rgb(0xffead7, night ? .045f : .24f), 2);
     }
-    for (int layer = 0; layer < 2; ++layer) {
+    const bool bridge=s.ride.map_id.empty() || s.ride.map_id=="whut";
+    for (int layer = 0; bridge && layer < 2; ++layer) {
         auto col = blend_tint(horizon, shore, layer ? .66f : .38f);
         for (int i = 0; i < 33; ++i) {
             float u = x + w * i / 33, height = h * (.012f + ((i * 31 + layer * 19) % 61) / 1100.f);
@@ -231,6 +233,8 @@ void wallpaper(Canvas& c, const Frame& f, const HudState& s) {
             c.box(sx + ((i * 13 % 37) / 37.f - .5f) * w * .135f - width * .5f, lake + u * h * .191f, width,
                   float(1 + (i % 3)), rgb(0xffefb7, (1 - u) * (night ? .5f : .86f)), 1);
         }
+    if(!bridge) draw_skyline(c,s.ride.map_id,x,lake,w,horizon,shore,steel,glow);
+    else {
     const float deck = lake - h * .021f;
     for (int j = 0; j < 2; ++j) {
         float tx = x + w * (j ? .618f : .235f), high = h * (j ? .072f : .116f), span = w * (j ? .15f : .218f);
@@ -250,7 +254,8 @@ void wallpaper(Canvas& c, const Frame& f, const HudState& s) {
     }
     c.rect(x, deck, w, 3.5f, steel);
     c.rect(x, deck - 2, w, .9f, steel);
-    if (!night && !wet)
+    }
+    if (!night && !wet && s.ride.map_id!="shunde2")
         for (int i = 0; i < 5; ++i) {
             const float u = x + w * (.4f + i * .045f), v = sy - h * (.015f + (i * 7 % 5) * .009f);
             const float size = i % 2 ? 3.5f : 5.f;
@@ -273,7 +278,46 @@ void app_icon(Canvas& c, std::string_view id, float x, float y) {
         c.box(x - 26, y - 23, 52, 52, rgb(0x071633, .23f), 15);
         c.gradient(x - 27, y - 27, 54, 54, rgb(a), rgb(b), 14);
     };
-    if (id == "ride") {
+    if(id=="explore") {
+        base(0x27b7b0,0x127987);
+        c.disc(x,y,20,paper);
+        c.disc(x,y,17,rgb(0x213c5b));
+        for(int i=0;i<8;++i) {
+            const float t=i*.785398f;
+            c.disc(x+14*std::cos(t),y+14*std::sin(t),1.1f,paper);
+        }
+        for(float d:{-1.f,1.f}) {
+            const auto tone=d<0?paper:rgb(0xff8259);
+            c.quad(c.point(x-4,y-3,tone),c.point(x+9*d,y-14*d,tone),
+                   c.point(x+4,y+3,tone),c.point(x-4,y-3,tone));
+        }
+        c.disc(x,y,2.4f,rgb(0x2d4564));
+    } else if(id=="honors") {
+        base(0xffb536,0xd44b36);
+        for(int i:{-1,1}) c.stroke(x+10*i,y-21,x+2*i,y-3,8,rgb(0x852e39));
+        c.disc(x,y+5,15,rgb(0xffe09d));
+        c.disc(x,y+5,12,rgb(0xed8c19));
+        for(int i=0;i<5;++i) {
+            const float t=(i-1.25f)*1.25664f;
+            auto ray=[&](float a,float r){return c.point(x+r*std::cos(a),y+5+r*std::sin(a),paper);};
+            c.quad(ray(t-.62832f,4.2f),ray(t,9.7f),ray(t+.62832f,4.2f),ray(t,0));
+        }
+    } else if(id=="community") {
+        base(0x6295f8,0x253f9d);
+        for(int i:{1,-1}) {
+            const float a=x+i*9, b=y+i*3;
+            const auto tone=i<0?paper:rgb(0x9df6e1);
+            c.disc(a,b-6,7,tone);
+            c.box(a-10,b+3,20,11,tone,5);
+        }
+    } else if(id=="ride-log") {
+        base(0x615b92,0x2b2f5a);
+        for(int i=0;i<4;++i) {
+            const float height=11+i*6;
+            c.box(x+i*10-18,y+15-height,6,height,i==3?rgb(0x57f8c0):paper,3);
+        }
+        c.rect(x-19,y+17,37,1.5f,rgb(0xb1afe4));
+    } else if (id == "ride") {
         base(0x284770, 0x11213e);
         for (int i = 0; i < 27; ++i) {
             float t = 3.74f - i * .16f;
@@ -402,12 +446,13 @@ void home(Canvas& c, const HudState& s, const JourneyView& view, JourneyLayout& 
     layout.sheet = 0;
     layout.reveal = false;
     int ride = -1, messages = -1;
-    std::vector<int> dock, others;
+    std::vector<int> dock, tools, others;
     for (int i = 0; i < n; ++i) {
         const auto& id = page.rows[i].id;
         if (id == "ride") ride = i;
         if (id == "messages") messages = i;
         if (id == "ride" || id == "venues" || id == "map" || id == "story") dock.push_back(i);
+        else if(id=="explore" || id=="honors" || id=="community" || id=="ride-log") tools.push_back(i);
         else others.push_back(i);
     }
     const bool night = s.env.clock_minute < 330 || s.env.clock_minute >= 1140;
@@ -424,9 +469,10 @@ void home(Canvas& c, const HudState& s, const JourneyView& view, JourneyLayout& 
     weather_icon(c, cx - length / 2 - 5, row - 7, s.env.is_rain, night);
     c.text(cx - length / 2 + 12, row - 1, 16, label, paper, Face::Bold, 0, w - 74);
 
-    const float dock_y = bottom - 87, top_y = dock_y - (h > 650 ? 115 : 99);
-    const float card_height = h > 650 ? 86.f : 72.f;
-    const float card = (others.empty() ? dock_y - 77 : top_y - 53) - card_height;
+    const int rows=(!others.empty())+(!tools.empty());
+    const float pitch=h>680?104:92,dock_y=bottom-84,top_y=dock_y-rows*pitch;
+    const float card_height = h > 650 ? 82.f : 68.f;
+    const float card=top_y-(rows?45:72)-card_height;
     const float l = x + 19, inner = w - 38;
     c.box(l, card + 3, inner, card_height, rgb(0x041328, .2f), 23);
     c.gradient(l, card, inner, card_height, rgb(0xfffffe, .97f), rgb(0xe2effc, .94f), 23);
@@ -466,7 +512,8 @@ void home(Canvas& c, const HudState& s, const JourneyView& view, JourneyLayout& 
             if (item.enabled) c.hit(Action::JourneyPick, i, a - step / 2, cy - 39, step, 88);
         }
     };
-    draw_row(others, top_y);
+    draw_row(tools, top_y);
+    draw_row(others, dock_y-pitch);
     draw_row(dock, dock_y);
     handle(c, f, paper);
 }
@@ -1066,6 +1113,153 @@ void playback_chart(Canvas& c, const HudState& s, float top, float bottom) {
     c.text(24, bottom - 2, 14, fmt("%.0f m", tick / scale), dim);
     c.rect(24, bottom + 5, tick, 2, dim);
 }
+
+// The summary stays beside the controls on a wide display. On a phone the
+// same information precedes the controls, with page breaks at card boundaries.
+void draw_directory(Canvas& c,const HudState& s,const JourneyView& view,JourneyLayout& layout) {
+    const auto& p=view.page;
+    const bool room=p.format==JourneyPage::Lobby, budget=p.format==JourneyPage::Budget;
+    const bool wide=c.w>=780, small=c.h<600;
+    const float w=std::min(c.w-24,wide?1110.f:570.f), h=std::min(c.h-20,820.f);
+    const float x=(c.w-w)*.5f,y=(c.h-h)*.5f,pad=wide?26:16,l=x+pad,r=x+w-pad;
+    const bool skins=s.journey.skin_page && s.journey.skin_preview;
+    const float header=y+(small?62:76),bottom=y+h-63;
+    const float preview=skins ? (wide?std::clamp(bottom-header-156,128.f,462.f):std::min(252.f,(bottom-header)*.36f)) : 0;
+    const float top=header+(skins && !wide ? preview+10 : 0);
+    const float summary=wide?std::min(w*.41f,440.f):r-l;
+    const float column=wide?l+summary+24:l, width=r-column;
+    const auto color=budget?warning:ice;
+    c.rect(0,0,c.w,c.h,{.008f,.022f,.036f,.66f});
+    c.gradient(x,y,w,h,{.070f,.115f,.151f,1},{.032f,.052f,.076f,1},18);
+    c.chevron(l+5,y+33,-1,ice);
+    c.text(l+24,y+41,wide?25.f:21.f,p.title,white,Face::Bold,0,r-l-97);
+    c.hit(Action::Back,0,x,y,60,61);
+    c.text(r,y+39,16,"收起",ice,Face::Bold,1);
+    c.hit(Action::JourneyClose,0,r-53,y,53+pad,61);
+    c.rect(l,header-8,r-l,1,hair);
+    if(skins) draw_skin_preview(c,s,l,header,summary,preview);
+
+    struct Line { int sheet; float y; std::string_view text; int kind; };
+    struct Card { int sheet,row; float y,h; std::string_view group; std::vector<std::string_view> detail; };
+    std::vector<Line> lines;
+    std::vector<Card> cards;
+    int sheet=0;
+    const float summary_y=top+4+(skins && wide?preview+10:0);
+    float at=summary_y;
+    auto write=[&](std::string_view text,int kind) {
+        const float size=kind==1?18:kind==2?14:16;
+        const auto face=kind?Face::Bold:Face::Body;
+        for(auto line:letter_lines(text,summary-34,size,face,true)) {
+            const float dy=kind>=3?28:kind==1?26:22;
+            if(at+dy>bottom) { ++sheet;at=summary_y; }
+            lines.push_back({sheet,at,line,kind});
+            at+=dy;
+        }
+    };
+    if(!p.subtitle.empty()) {write(p.subtitle,1);at+=8;}
+    const auto body=std::string_view(p.body);
+    if(p.members!=string::npos) {
+        write("本轮规则",2);
+        write(body.substr(0,p.members),0);
+        at+=10;
+        write("房间成员",2);
+        auto members=body.substr(std::min(body.size(),p.members+1));
+        while(!members.empty()) {
+            const auto end=members.find('\n');
+            const auto rider=letter_lines(members.substr(0,end),summary-34,16,Face::Bold,true);
+            if(at+28*rider.size()>bottom) {++sheet;at=top+4;write("房间成员",2);}
+            for(size_t j=0;j<rider.size();++j) {
+                lines.push_back({sheet,at,rider[j],j?4:3});
+                at+=28;
+            }
+            if(end==string::npos) break;
+            members.remove_prefix(end+1);
+        }
+    } else write(body,0);
+    const int intro=sheet;
+    if(wide) at=top;
+    else if(!lines.empty()) at+=14;
+    layout.sheets.clear();
+    auto group=[&](int i)->std::string_view {
+        const auto& id=p.rows[i].id;
+        if(skins) {
+            if(id=="angle" || id=="freeze" || id=="sheet") return "三维预览";
+            if(id=="apply" || id=="cancel") return "试穿中";
+            if(id=="default" || id=="example" || id.starts_with("wear:")) return "我的衣橱";
+            if(id=="paste" || id=="import" || id=="template") return "导入与创作";
+            if(id=="delete" || id=="rename" || id=="export" || id=="pin" || id=="upgrade") return "管理模型";
+            return "原稿与部件";
+        }
+        if(room) {
+            if(id=="ask-leave" || id=="leave") return "结束连接";
+            if(p.rules>=0 && i>=p.rules) return "调整房间规则";
+            return p.members!=string::npos?"房间操作":"连接选项";
+        }
+        if(budget) {
+            if(id=="route" || id=="limit" || id=="issue") return "新建挑战单";
+            if(id.starts_with("pick:")) return "已有挑战";
+            if(id.starts_with("compare:") || id.starts_with("rank:")) return "独立成绩";
+            if(id=="begin" || id=="garage") return "实车与挑战";
+            if(id=="back") return "返回";
+            return "离线交换";
+        }
+        return "回放目录";
+    };
+    for(int i=0;i<int(p.rows.size());++i) {
+        const auto& row=p.rows[i];
+        auto detail=letter_lines(row.detail,width-46,14,Face::Body,true);
+        const float row_h=detail.empty()?49.f:42+19*float(detail.size());
+        const auto name=group(i);
+        bool header=i==0 || group(i-1)!=name;
+        if(at+row_h+(header?29:0)>bottom && at>top) {++sheet;at=top;header=true;}
+        if(header) at+=29;
+        cards.push_back({sheet,i,at,row_h,header?name:std::string_view{},std::move(detail)});
+        layout.sheets.push_back(sheet);
+        at+=row_h+6;
+    }
+    layout.pages=sheet+1;
+    layout.sheet=std::clamp(layout.sheet,0,sheet);
+    if(layout.reveal && layout.focus>=0 && layout.focus<int(layout.sheets.size()))
+        layout.sheet=layout.sheets[layout.focus];
+    layout.reveal=false;
+    for(const auto& line:lines) {
+        if(line.sheet!=(wide?std::min(intro,layout.sheet):layout.sheet)) continue;
+        if(line.kind>=3) {
+            c.box(l,line.y-2,summary,26,{.10f,.165f,.20f,1},6);
+            if(line.kind==3) c.disc(l+12,line.y+11,3,ice);
+            else c.rect(l+10,line.y-6,3,25,ice);
+        }
+        c.text(l+(line.kind>=3?23:2),line.y+17,line.kind==1?18:line.kind==2?14:16,line.text,
+               line.kind==1?color:line.kind==2?dim:white,line.kind?Face::Bold:Face::Body,0,summary-26);
+    }
+    if(wide) {
+        c.rect(column-12,top+7,1,bottom-top-13,hair);
+        if(!s.input.touch_ui && at>=top && (lines.empty() || lines.back().y<bottom-47))
+            c.text(l,bottom-8,14,s.input.controller?"方向键选择    A 确认    B 返回":"上下选择    左右翻页    Enter 确认",dim,Face::Body,0,summary);
+    }
+    for(const auto& card:cards) {
+        if(card.sheet!=layout.sheet) continue;
+        if(!card.group.empty()) c.text(column+2,card.y-9,15,card.group,dim,Face::Bold);
+        const auto& row=p.rows[card.row];
+        const bool focused=row.enabled && card.row==layout.focus;
+        const bool leave=row.id=="ask-leave" || row.id=="leave" || (skins && row.id=="delete");
+        c.box(column,card.y,width,card.h,focused?Color{.103f,.235f,.285f,1}:Color{.085f,.132f,.169f,1},9);
+        if(focused) c.box(column,card.y+10,3,card.h-20,color,1.5f);
+        c.text(column+14,card.y+(card.detail.empty()?31:25),17,row.title,!row.enabled?dim:leave?warning:white,
+               Face::Bold,0,width-45);
+        float ty=card.y+47;
+        for(auto line:card.detail) {c.text(column+14,ty,14,line,focused?white:dim,Face::Body);ty+=19;}
+        if(row.enabled) {
+            c.chevron(r-16,card.y+card.h*.5f,1,leave?warning:color);
+            c.hit(Action::JourneyPick,card.row,column,card.y,width,card.h);
+        }
+    }
+    if(layout.pages>1) {
+        if(layout.sheet>0) race_button(c,Action::JourneyTurn,-1,column,bottom+8,84,44,"上一页");
+        if(layout.sheet<sheet) race_button(c,Action::JourneyTurn,1,r-84,bottom+8,84,44,"下一页");
+        c.text(column+width*.5f,bottom+35,15,fmt("第 %d 页，共 %d 页",layout.sheet+1,layout.pages),dim,Face::Bold,.5f,width-174);
+    }
+}
 } // namespace
 
 void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
@@ -1083,6 +1277,11 @@ void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
     auto finish = [&] {
         if (out_layout) *out_layout = std::move(layout);
     };
+    if(page.format==JourneyPage::Lobby || page.format==JourneyPage::Budget || page.format==JourneyPage::Directory) {
+        draw_directory(c,s,view,layout);
+        finish();
+        return;
+    }
     if (page.format == JourneyPage::Home) {
         handset::home(c, s, view, layout);
         finish();
@@ -1093,8 +1292,6 @@ void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
         finish();
         return;
     }
-    const bool preview = s.journey.skin_page && s.journey.skin_preview;
-    const float side = preview && c.w > 760 ? std::min(c.w - 540, 400.f) : 0;
     const bool scene = page.format == JourneyPage::Dialogue;
     const bool chat = page.format == JourneyPage::Message;
     if (s.journey.handset && !scene) {
@@ -1103,7 +1300,7 @@ void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
         return;
     }
     float w = std::min(c.w - 20, scene ? 820.f : 510.f), h = std::min(c.h - 24, scene ? 405.f : 748.f);
-    float x = (c.w - w + side) / 2, y = scene ? c.h - h - 12 : (c.h - h) / 2;
+    float x = (c.w - w) / 2, y = scene ? c.h - h - 12 : (c.h - h) / 2;
     if (!scene) c.rect(0, 0, c.w, c.h, {.01f, .025f, .05f, .52f});
     c.box(x, y, w, h, ink, 21);
     if (!scene) c.box(x + w / 2 - 28, y + 9, 56, 4, hair, 2);
@@ -1115,10 +1312,7 @@ void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
     c.hit(Action::JourneyClose, 0, x + w - 72, y + 16, 72, 54);
     c.text(l, y + 84, 16, page.subtitle, ice, Face::Bold, 0, inner);
     c.rect(l, y + 100, inner, 1, hair);
-    const float above = preview && !side ? std::clamp(h - 330, 0.f, 200.f) : 0;
-    if (side) draw_skin_preview(c, s, x - side, y, side - 12, h);
-    if (above > 20) draw_skin_preview(c, s, l, y + 112, inner, above - 8);
-    const float top = y + 115 + above, bottom = y + h - 70;
+    const float top = y + 115, bottom = y + h - 70;
     float at = top;
     struct Block { int sheet, row; float top, height; std::vector<std::string_view> lines; };
     std::vector<Block> blocks;
@@ -1190,7 +1384,8 @@ void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
         c.text(x + w / 2, bottom + 37, 15, fmt("%d/%d", layout.sheet + 1, layout.pages), dim, Face::Bold, .5f);
     } else {
         c.box(x + w / 2 - 48, y + h - 14, 96, 4, hair, 2);
-        if (!s.input.touch_ui) c.text(x + w / 2, bottom + 34, 14, "上下选择    Enter 确认    Esc 返回", dim, Face::Body, .5f);
+        if (!s.input.touch_ui) c.text(x + w / 2, bottom + 34, 14,
+            s.input.controller ? "上下选择    A 确认    B 返回" : "上下选择    Enter 确认    Esc 返回", dim, Face::Body, .5f);
     }
     finish();
 }
@@ -1213,9 +1408,11 @@ void draw_journey_prompt(Canvas& c, const HudState& s, bool bus_stop) {
         const float top = s.input.touch_ui ? f.notice_y
                                            : s.events.navigation ? (c.w < 650 ? 368.f : 192.f) : (c.w < 900 ? y + 58 : 92.f);
         c.box((c.w - w) / 2, top, w, 46, panel, 9);
-        c.text(c.w / 2, top + 29, 16,
-               venue ? (s.input.touch_ui ? "" : "E    ") + s.journey.venue_prompt : s.journey.story_hint,
-               ice, Face::Bold, .5f, w - 20);
+        const bool show_key=venue && !s.input.touch_ui;
+        c.text(c.w / 2 - (show_key ? 17 : 0), top + 29, 16,
+               venue ? s.journey.venue_prompt : s.journey.story_hint,
+               ice, Face::Bold, .5f, w - (show_key ? 54 : 20));
+        if(show_key) keycap(c,(c.w+w)/2-10,top+23,s.input.controller?"A":"E",ice);
         c.hit(venue ? Action::Venue : Action::Phone, 0, (c.w - w) / 2, top, w, 46);
     }
 }
@@ -1230,7 +1427,8 @@ void draw_playback(Canvas& c, const HudState& s) {
     if (p.map()) playback_chart(c, s, 98, y - 18);
     c.box(x, 12, width, 78, ink, 15);
     c.text(l, 44, 20, route_title(rec.title), white, Face::Bold, 0, inner - 94);
-    c.text(l + inner, 43, 16, s.input.touch_ui ? "退出" : "退出  Esc", ice, Face::Bold, 1);
+    c.text(l + inner - (s.input.touch_ui ? 0 : 44), 43, 16, "退出", ice, Face::Bold, 1);
+    if(!s.input.touch_ui) keycap(c,l+inner,37,s.input.controller?"B":"Esc",ice);
     c.hit(Action::PlaybackCommand, int(P::Exit), x + width - 96, 12, 96, 49);
     auto status = p.map() ? "走线" : p.roadside() ? "路边" : "跟车";
     if (p.comparing()) {

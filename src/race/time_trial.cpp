@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <random>
 
 namespace forzero {
 
@@ -64,10 +66,6 @@ Vec3 sub3(const Vec3& a, const Vec3& b) {
 
 Vec3 lerp3(const Vec3& a, const Vec3& b, double t) {
     return {mix(a.x, b.x, t), mix(a.y, b.y, t), mix(a.z, b.z, t)};
-}
-
-double round_q(double x, double factor) {
-    return std::round(x * factor) / factor;
 }
 
 // Keep the player's cassette. Try an existing climbing gear before quoting a
@@ -145,6 +143,15 @@ std::optional<double> crosses_gate(
         return at;
     }
     return std::nullopt;
+}
+
+GhostSample make_ghost_sample(double t_ms, const GhostPose& pose, MapWorldQuery& world) {
+    const auto& pos = pose.position;
+    const double y_rel = pos.y - world.ride_elevation(pos.x, pos.z);
+    auto quantize = [](double value) { return std::round(value * 1000.0) / 1000.0; };
+    return {quantize(t_ms), quantize(pos.x), quantize(y_rel), quantize(pos.z),
+            std::round(pose.heading * 10000.0) / 10000.0, quantize(pose.speed),
+            quantize(pose.travel), quantize(pose.steering), pose.motion};
 }
 
 GhostMotion ghost_motion(const Rider& rider) {
@@ -350,6 +357,7 @@ std::string TimeTrialSession::record_path_for(
 }
 
 void TimeTrialSession::enter_free_ride() {
+    speed_.reset();
     team_ = isolated_ = false;
     phase_ = TrialPhase::FreeRide;
     workshop_gates_.clear();
@@ -358,6 +366,7 @@ void TimeTrialSession::enter_free_ride() {
 }
 
 void TimeTrialSession::enter_workshop(const std::string& campus, const std::string& map_revision) {
+    speed_.reset();
     phase_ = TrialPhase::Workshop;
     ws_campus_ = campus;
     ws_revision_ = map_revision;
@@ -388,19 +397,24 @@ bool TimeTrialSession::undo_gate() {
     return true;
 }
 
+std::optional<CustomRoute> TimeTrialSession::save_workshop(MapWorldQuery& world) {
+    if (phase_ != TrialPhase::Workshop || workshop_gates_.size() < 2) return std::nullopt;
+    const std::string campus = ws_campus_.empty() ? world.campus() : ws_campus_;
+    const std::string revision = ws_revision_.empty() ? world.map_revision() : ws_revision_;
+    auto created = RouteStore(save_root_).create_manual_route(
+        campus, revision, ws_start_pos_, ws_start_heading_, workshop_gates_);
+    if (created) enter_free_ride();
+    return created;
+}
+
 bool TimeTrialSession::finish_workshop_and_race(
     MapWorldQuery& world,
     BudgetClass budget_cls,
     const std::string& weather,
     const BikeParts& parts,
     int countdown_ticks) {
-    if (phase_ != TrialPhase::Workshop || workshop_gates_.size() < 2) return false;
-    const std::string campus = ws_campus_.empty() ? world.campus() : ws_campus_;
-    const std::string revision = ws_revision_.empty() ? world.map_revision() : ws_revision_;
-    auto created = RouteStore(save_root_).create_manual_route(
-        campus, revision, ws_start_pos_, ws_start_heading_, workshop_gates_);
+    auto created = save_workshop(world);
     if (!created) return false;
-    workshop_gates_.clear();
     start_route(*created, budget_cls, weather, parts, countdown_ticks);
     return true;
 }
@@ -411,7 +425,14 @@ void TimeTrialSession::start_route(
     const std::string& weather,
     const BikeParts& parts,
     int countdown_ticks, bool team, bool isolated) {
+    speed_.reset();
     isolated_ = isolated;
+    if (!isolated && traffic_density_) {
+        // A fresh draw belongs to course selection, not begin_attempt (retry).
+        static thread_local std::mt19937 draws(std::random_device{}());
+        auto previous = traffic_nonce_;
+        do { traffic_nonce_ = draws(); } while (traffic_nonce_ == previous);
+    }
     team_ = team;
     route_ = route;
     active_budget_ = budget_cls;
@@ -421,6 +442,7 @@ void TimeTrialSession::start_route(
                  ? std::nullopt
                  : RouteStore(save_root_).load_best(route_, active_budget_, active_weather_, active_vehicle_,
                                                     traffic_density_));
+    last_pb_save_failed_ = false;
     begin_attempt(countdown_ticks);
 }
 
@@ -438,11 +460,14 @@ void TimeTrialSession::retry(
                      ? std::nullopt
                      : RouteStore(save_root_).load_best(route_, active_budget_, active_weather_, active_vehicle_,
                                                         traffic_density_));
+        last_pb_save_failed_ = false;
     }
     begin_attempt(countdown_ticks);
 }
 
 void TimeTrialSession::begin_attempt(int countdown_ticks) {
+    ++attempt_serial_;
+    if (speed_) start_speed_challenge();
     feedback_={};
     elapsed_ms_ = 0.0;
     next_sample_ms_ = 0.0;
@@ -460,23 +485,20 @@ void TimeTrialSession::begin_attempt(int countdown_ticks) {
 }
 
 void TimeTrialSession::record_sample(double t_ms, const Rider& rider, MapWorldQuery& world) {
-    if (!samples_.empty() && samples_.back().t_ms == round_q(t_ms, 1000.0)) samples_.pop_back();
+    const auto sample = make_ghost_sample(t_ms, {
+        rider.position, rider.heading, rider.speed, rider.travel, rider.steering,
+        rider.vehicle, ghost_motion(rider)}, world);
+    if (!samples_.empty() && samples_.back().t_ms == sample.t_ms) samples_.pop_back();
     if (samples_.size() >= RunRecord::max_samples) {
         compact_replay(samples_,route_.starts_before_gate);
         sample_interval_ms_ = route_.starts_before_gate ? std::min(250., sample_interval_ms_*1.5) : sample_interval_ms_*2;
     }
-    const double y_rel = rider.position.y - world.ride_elevation(rider.position.x, rider.position.z);
-    samples_.push_back({
-        round_q(t_ms, 1000.0),
-        round_q(rider.position.x, 1000.0),
-        round_q(y_rel, 1000.0),
-        round_q(rider.position.z, 1000.0),
-        round_q(rider.heading, 10000.0),
-        round_q(rider.speed, 1000.0),
-        round_q(rider.travel, 1000.0),
-        round_q(rider.steering, 1000.0),
-        ghost_motion(rider),
-    });
+    samples_.push_back(sample);
+}
+
+void TimeTrialSession::start_speed_challenge(std::uint64_t round) {
+    if (route_.starts_before_gate && route_.gates.size() >= 2 && !team_)
+        speed_.emplace().begin(route_,active_vehicle_,round ? round : attempt_serial_);
 }
 
 TrialStepEvent TimeTrialSession::step(
@@ -513,6 +535,7 @@ TrialStepEvent TimeTrialSession::step(
     const double prev_ms = elapsed_ms_;
     elapsed_ms_ += step_ms;
 
+    std::optional<segments::Hit> speed_hit;
     if (next_gate_ >= 0 && static_cast<std::size_t>(next_gate_) < route_.gates.size()) {
         const auto& gate = route_.gates[static_cast<std::size_t>(next_gate_)];
         const bool deck = gate.rise > .4;
@@ -528,6 +551,7 @@ TrialStepEvent TimeTrialSession::step(
             const double hit_ms = prev_ms + step_ms * (*cross);
             ev.gate_crossed = true;
             ev.gate_index = next_gate_;
+            speed_hit = segments::Hit{next_gate_,*cross};
             splits_ms_.push_back(hit_ms);
 
             // Old totals stay useful, but only a matching track can compare gates.
@@ -561,16 +585,22 @@ TrialStepEvent TimeTrialSession::step(
                 }
                 if (!team_ && !isolated_ && (!pb_record_.has_value() || hit_ms < pb_record_->time_ms)) {
                     last_new_pb_ = true;
-                    RouteStore(save_root_).save_best(route_, run, active_budget_, active_weather_, active_vehicle_,
-                                                     traffic_density_);
+                    try {
+                        last_pb_save_failed_ = !RouteStore(save_root_).save_best(
+                            route_, run, active_budget_, active_weather_, active_vehicle_, traffic_density_);
+                    } catch (const std::filesystem::filesystem_error&) {
+                        last_pb_save_failed_ = true;
+                    }
                     set_best(std::move(run));
                 }
                 ev.finished = true;
                 ev.new_pb = last_new_pb_;
+                ev.pb_save_failed = last_pb_save_failed_;
                 phase_ = TrialPhase::Finished;
             }
         }
     }
+    if (speed_) speed_->step(route_,active_vehicle_,prev_pos,rider.position,rider.speed,step_ms,speed_hit);
     // A finish can fall between ticks. Do not append a later pose before it.
     if (!ev.finished && elapsed_ms_ >= next_sample_ms_) {
         record_sample(elapsed_ms_, rider, world);

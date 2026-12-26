@@ -42,6 +42,7 @@ private:
 struct RecordedTick {
     int sim_tick = 0;
     double clock_sec = 0.0;
+    double traffic_sec = 0.0;
     double now_ms = 0.0;
     DriveInput input;
     std::optional<SkySample> sky;
@@ -140,7 +141,10 @@ public:
         double now_ms,
         const Rider& rider_before_step,
         const DriveInput& input,
-        const std::string& context_key, std::optional<SkySample> sky = {});
+        const std::string& context_key, std::optional<SkySample> sky = {},
+        std::optional<double> traffic_sec = {});
+
+    double traffic_time(double live) const;
 
     bool start_quick_rewind(
         double rewind_sec,

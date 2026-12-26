@@ -8,6 +8,7 @@ scripts/assets.mjs
 scripts/browser-runner.mjs
 scripts/build-map-author-kit.mjs
 scripts/deterministic-zip.mjs
+scripts/editor-test-harness.mjs
 scripts/fixtures/cycle-crossing-ugc.json
 scripts/fixtures/deck-contract.mjs
 scripts/fixtures/deck-story.json
@@ -27,8 +28,10 @@ scripts/native/map-content-hash.js
 scripts/native/package-world.mjs
 scripts/ride.mjs
 scripts/verify-asset-authoring.mjs
+scripts/verify-capacity.mjs
 scripts/verify-kit.py
 scripts/verify-map-author-editor.mjs
+scripts/zip-test-reader.mjs
 src/core/browser-storage.js
 src/core/canvas-size.js
 src/core/canvas.js
@@ -104,6 +107,7 @@ src/world/assets/water-basin.js
 src/world/assets/whut-arcade.js
 src/world/assets/whut-landmarks.js
 src/world/assets/whut-street.js
+src/world/assets/whut-zhiyuan.js
 src/world/collision-index.js
 src/world/foliage-layer.js
 src/world/geometry.js

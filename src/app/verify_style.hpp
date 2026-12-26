@@ -4,7 +4,7 @@
 #include <iostream>
 namespace forzero {
 struct StyleCheck : RideUiCheck {
-    int stage=0;
+    int stage=0, viewing=0;
     int start_tick=0;
     void advance(const RideNavigation& nav,const GarageState& g,const PlayerProfile& profile,
                  const std::string& path,int ticks,int w,int h,const std::string& dir) {
@@ -19,6 +19,34 @@ struct StyleCheck : RideUiCheck {
         auto press=[&](int code){click(nav,A::Style,true,w,h,code);};
         auto choose=[&](int code){click(nav,A::GarageCommand,true,w,h,code);};
         capture.clear();
+        using V=GarageView;
+        auto view=[&](int code){click(nav,A::GarageView,true,w,h,code);};
+        if(stage==1 && viewing<13) {
+            switch(viewing++) {
+            case 0: choose(G::test_section);shot("01a-reason");break;
+            case 1: view(V::Open);shot("01b-inspect");break;
+            case 2: require(g.view.open);view(V::Part+2);break;
+            case 3: require(g.view.focus==2 && !g.angle);pad(SDL_GAMEPAD_BUTTON_DPAD_UP);break;
+            case 4: require(g.view.zoom>1);key(SDL_SCANCODE_H);break;
+            case 5:
+                require(!g.view.names);
+                stick(SDL_EVENT_FINGER_DOWN,.31f,.45f);
+                stick(SDL_EVENT_FINGER_MOTION,.44f,.45f);
+                stick(SDL_EVENT_FINGER_UP,.44f,.45f);
+                shot("01c-turn");break;
+            case 6: require(g.angle>.6f);view(V::Pan);break;
+            case 7:
+                stick(SDL_EVENT_FINGER_DOWN,.4f,.32f);
+                stick(SDL_EVENT_FINGER_MOTION,.33f,.42f);
+                stick(SDL_EVENT_FINGER_UP,.33f,.42f);break;
+            case 8: require(g.view.x<0 && g.view.y>0);view(V::Show);shot("01d-clean");break;
+            case 9: require(g.view.pure);view(V::Drag);break;
+            case 10: require(!g.view.pure);pad(SDL_GAMEPAD_BUTTON_NORTH);break;
+            case 11: require(g.view.zoom==1 && !g.angle && !g.view.x && !g.view.y);pad(SDL_GAMEPAD_BUTTON_EAST);break;
+            case 12: require(!g.view.open && profile.parts==BikeParts{});break;
+            }
+            return;
+        }
         const BikeStyle look{1,1,1,1,1};
         switch (stage) {
         case 0: key(SDL_SCANCODE_TAB); shot("01-garage"); break;

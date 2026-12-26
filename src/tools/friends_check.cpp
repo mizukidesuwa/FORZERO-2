@@ -1,7 +1,10 @@
 #include "online/friends.hpp"
 #include "world/map_library.hpp"
+#include "world/map_limits.hpp"
+#include "world/traffic.hpp"
 #include "online/friends_memory_transport.hpp"
 #include "race/workshop_network.hpp"
+#include "race/activities.hpp"
 
 #include <array>
 #include <charconv>
@@ -285,6 +288,8 @@ void test_builds_bike_and_trail(const BudgetContext& base_ctx, const BudgetConte
         host.select("host", owner);
         guest.select("join", ctx, host.invite());
         g.pump_until(ctx_for, [&] { return g[1].enabled(ctx, "ready"); }, "assembly room");
+        check(TrafficCalendar::band(host.environment().minute)==6 &&
+              TrafficCalendar::band(guest.environment().minute)==6,"guest must use host commute clock");
         host.select("custom", owner, "0");
         check(!g[0].enabled(owner, "ready"), "extra rear tyre or cog bypassed price");
         host.select("custom", owner, "1500");
@@ -566,6 +571,155 @@ void test_four_player_bo3_and_rematch(MapWorldQuery& world,
     }
     host.leave();
     g.pump_until(ctx_for, [&] { return !g[2].room.active() && !g[3].room.active(); }, "host closes");
+}
+
+// Complete the real two-gate Bedford route using continuous fixed steps.
+void finish_speed(Client& c,MapWorldQuery& world) {
+    auto& trial=c.trial;
+    auto& rider=c.rider;
+    constexpr double dt=1000./120.;
+    while (trial.phase()==TrialPhase::Countdown) trial.step(rider.position,rider,world,dt);
+    rider.speed=10;
+    for (const auto& gate:trial.active_route().gates) {
+        const auto p=gate.pos,f=gate.forward,start=rider.position;
+        const Vec3 before{p.x-.05*f.x,p.y+gate.rise,p.z-.05*f.z};
+        if (trial.next_gate()>0) {
+            const int steps=std::max(1,int(std::ceil(std::hypot(before.x-start.x,before.z-start.z)*12)));
+            for (int i=1;i<=steps;++i) {
+                const auto prev=rider.position;
+                const double t=double(i)/steps;
+                rider.position={mix(start.x,before.x,t),mix(start.y,before.y,t),mix(start.z,before.z,t)};
+                trial.step(prev,rider,world,dt);
+            }
+        }
+        rider.position={p.x+.05*f.x,p.y+gate.rise,p.z+.05*f.z};
+        check(trial.step(before,rider,world,dt).gate_crossed,"speed gate");
+    }
+    check(trial.phase()==TrialPhase::Finished && trial.speed_result()->verdict==SpeedVerdict::Passed,
+          "continuous challenge result");
+}
+
+void test_speed_settlement(const BudgetContext& ctx) {
+    enum Scenario { Reconnect, Rematch, Buffered, Close };
+    for (const auto scenario:{Reconnect,Rematch,Buffered,Close}) {
+        RoomGroup<2> g;
+        auto& host=g[0].room;
+        auto& guest=g[1].room;
+        auto context=[&](size_t)->const BudgetContext& { return ctx; };
+        auto update=[&](int i){g[i].room.update(ctx,g[i].rider,g[i].trial);};
+        host.select("host",ctx);
+        host.select("speed",ctx);
+        guest.select("join",ctx,host.invite());
+        g.pump_until(context,[&]{return g[1].enabled(ctx,"ready");},"speed settlement join");
+        host.select("ready",ctx);
+        guest.select("ready",ctx);
+        g.pump_until(context,[&]{return g[0].enabled(ctx,"start");},"speed settlement ready");
+        host.select("start",ctx);
+        g.pump_until(context,[&]{return guest.racing();},"speed settlement start");
+        const auto round=host.speed_round();
+        for (auto& c:g.clients) {
+            auto launch=c->room.take_launch();
+            check(launch && c->room.speed_round()==round,"round identity");
+            const auto& s=launch->setup;
+            c->trial.start_route(s.route,s.budget,"day",s.parts,launch->countdown_ticks,false,true);
+            c->trial.start_speed_challenge(round);
+        }
+        g.advance_by(context,30000,100);
+        finish_speed(g[1],ctx.world);
+        update(1); update(0);
+        check(host.page(ctx).body.find("保速达成")!=std::string::npos && !guest.take_speed_result(),
+              "host must receive guest report before terminal confirmation");
+        if (scenario==Reconnect || scenario==Rematch) {
+            guest.reconnect();
+            update(1); update(0);
+            check(guest.reconnecting(),"guest outage before settlement");
+        }
+        finish_speed(g[0],ctx.world);
+        update(0);
+        check(!host.racing() && host.take_speed_result() && !host.take_speed_result(),"host credit once");
+        if (scenario==Rematch || scenario==Buffered) {
+            host.select("again",ctx);
+            update(0);
+        } else if (scenario==Close) host.leave();
+        if (scenario==Buffered || scenario==Close) {
+            update(1); // Race + Done + Lobby (or CLOSE) buffered in a single receive.
+            check(scenario==Close?!guest.active():g[1].enabled(ctx,"ready"),"coalesced terminal state");
+        } else {
+            g.pump_until(context,[&]{return !guest.reconnecting();},"guest grace reconnect");
+            check(guest.active() && !guest.racing(),"terminal state after reconnect");
+        }
+        auto result=guest.take_speed_result();
+        check(result && result->attempt==round && result->section==g[1].trial.speed_result()->section &&
+            !guest.take_speed_result(),"lost or repeated guest credit");
+        ActivityProgress progress;
+        check(collect_speed(progress,*result,true) && !collect_speed(progress,*result,true),
+              "duplicate activity settlement");
+        if (scenario!=Close) {
+            guest.reconnect();
+            update(1); update(0);
+            g.pump_until(context,[&]{return !guest.reconnecting();},"repeat reconnect");
+            check(guest.active() && !guest.take_speed_result() && !host.take_speed_result(),
+                  "terminal state replay awarded twice");
+        }
+    }
+    std::cout<<"[PASS] speed settlement: grace, rematch, buffered Done + Lobby, close and duplicate delivery\n";
+}
+
+void test_speed_invites(const BudgetContext& ctx) {
+    RoomGroup<2> g;
+    auto& host=g[0].room;
+    auto& guest=g[1].room;
+    auto ctx_for=[&](size_t)->const BudgetContext& { return ctx; };
+    host.select("host",ctx);
+    auto reject=[&](const std::string& prefix) {
+        const auto invite=host.invite();
+        guest.select("join",ctx,prefix+invite.substr(invite.find(' ')));
+        g.pump_until(ctx_for,[&]{return !guest.active();},"wrong invitation accepted");
+        check(!host.speed_round() && !guest.take_speed_result(),"wrong invitation credited");
+    };
+    reject("FZ2-C1");
+    host.select("speed",ctx);
+    check(host.invite().starts_with("FZ2-C1 "),"challenge invitation");
+    reject("FZ2-1");
+    reject("FZ2-C2");
+    guest.select("join",ctx,host.invite());
+    g.pump_until(ctx_for,[&]{return g[1].enabled(ctx,"ready");},"challenge join");
+    const auto current=host.invite();
+    host.select("speed",ctx);
+    check(!g[0].enabled(ctx,"speed") && host.invite()==current,"rules changed under joined guest");
+    guest.reconnect();
+    g.tick_all(ctx_for); g.tick_all(ctx_for);
+    host.select("speed",ctx);
+    check(guest.reconnecting() && host.invite()==current,"rules changed during grace");
+    g.pump_until(ctx_for,[&]{return !guest.reconnecting() && g[1].enabled(ctx,"ready");},"speed lobby reconnect");
+    for (int round=0;round<2;++round) {
+        host.select("ready",ctx);
+        guest.select("ready",ctx);
+        g.pump_until(ctx_for,[&]{return g[0].enabled(ctx,"start");},"challenge ready");
+        host.select("start",ctx);
+        g.pump_until(ctx_for,[&]{return guest.racing();},"speed start");
+        check(host.speed_round() && host.speed_round()==guest.speed_round(),"shared challenge round");
+        for (auto& c:g.clients) {
+            auto next=c->room.take_launch();
+            check(next.has_value(),"challenge launch");
+            auto& s=next->setup;
+            c->trial.start_route(s.route,s.budget,"day",s.parts,next->countdown_ticks,false,true);
+            c->trial.start_speed_challenge(c->room.speed_round());
+        }
+        g.advance_by(ctx_for,5300);
+        guest.reconnect();
+        g.tick_all(ctx_for);g.tick_all(ctx_for);
+        g.pump_until(ctx_for,[&]{return !guest.reconnecting() && guest.racing();},"race reconnect");
+        host.retire();
+        guest.retire();
+        g.pump_until(ctx_for,[&]{return !host.racing() && !guest.racing();},"retire challenge");
+        check(!guest.take_speed_result() && !host.take_speed_result(),"retired result credited");
+        if (!round) {
+            host.select("again",ctx);
+            g.pump_until(ctx_for,[&]{return g[1].enabled(ctx,"ready");},"challenge rematch");
+        }
+    }
+    host.leave();
 }
 
 void test_reconnect_grace_expiry(const BudgetContext& ctx) {
@@ -1061,7 +1215,7 @@ void test_real_tcp_loopback_smoke(const BudgetContext& ctx, const SkinPtr& skin)
     spin([&] { return !host.room.active() && !host.room.needs_update(); }, "clean TCP host close");
 }
 
-void test_room_maps(const std::filesystem::path& fixtures) {
+void test_room_maps(const std::filesystem::path& fixtures,const std::filesystem::path& stress) {
     namespace fs=std::filesystem;
     const auto root=fixtures/"rooms";
     check(fs::create_directory(root),"fresh map transfer test directory");
@@ -1083,7 +1237,7 @@ void test_room_maps(const std::filesystem::path& fixtures) {
     const BudgetContext c{u,large->courses,&large->courses.front().route,VehicleId::Bike,{},false,0};
     check(w.campus()==v.campus() && w.map_revision()!=v.map_revision(),"revision fixture");
     check(base->hash!=other->hash && base->hash.size()==64,"different content hash");
-    auto rejected=[&](const std::string& frame) {
+    auto rejected=[&](const std::string& frame,bool stall=false) {
         VirtualEnv env;
         auto transport=env.hub->make_transport();
         std::uint16_t port=0;
@@ -1095,20 +1249,59 @@ void test_room_maps(const std::filesystem::path& fixtures) {
         auto socket=server->accept();
         check(room.active() && socket,"test room connection");
         send_all(*socket,"TICKET 1 "+std::string(32,'A')+"\n"+frame+"\n");
+        if(stall) {
+            room.update(a,client.rider,client.trial);
+            check(room.page(a).body.find("正在接收地图")!=std::string::npos,"map download did not begin");
+            for(int i=0;i<8 && room.active();++i) {
+                send_all(*socket,"PING\n");
+                env.clock->advance_ms(2000);
+                room.update(a,client.rider,client.trial);
+            }
+            check(room.page(a).body.find("传输超时")!=std::string::npos,"heartbeat cannot hide stalled transfer");
+        }
         for(int i=0;i<5000 && room.active();++i) {
             room.update(a,client.rider,client.trial);
             check(room.begin_map_load().empty(),"invalid transfer accepted");
             if(room.active()) std::this_thread::sleep_for(1ms);
         }
         check(!room.active() && visitor.maps().size()==1,"invalid room data not rejected");
+        if(frame.starts_with("PACK ")) check(room.page(a).body.find("协议不一致")!=std::string::npos,
+                                              "legacy map protocol reported");
     };
-    const auto prefix="PACK "+v.campus()+" "+v.map_revision()+" ";
-    rejected(prefix+base->hash+" "+next->canonical);
-    rejected(prefix+base->hash+" "+base->canonical);
-    rejected(prefix+next->hash+" "+std::string(240001,'a'));
-    rejected(prefix+next->hash+" {");
-    rejected(prefix+next->hash+" "+next->canonical+" ");
+    const auto prefix="PACK2 "+v.campus()+" "+v.map_revision()+" ";
+    auto packet=[&](const std::string& hash,const std::string& body) {
+        return prefix+hash+" "+std::to_string(body.size())+"\nPART2 0 "+body;
+    };
+    rejected("PACK "+v.campus()+" "+v.map_revision()+" "+next->hash+" "+next->canonical);
+    rejected(packet(base->hash,next->canonical));
+    rejected(packet(base->hash,base->canonical));
+    rejected(packet(next->hash,"{"));
+    rejected(packet(next->hash,next->canonical+" "));
+    rejected("PART2 0 {}");
+    rejected(prefix+next->hash+" 0");
+    rejected(prefix+next->hash+" "+std::to_string(map_limits::transfer_bytes+1));
+    rejected(prefix+next->hash+" 3\nPART2 0 {}");
+    rejected(prefix+next->hash+" 2\nPART2 1 {}");
+    rejected(prefix+next->hash+" 2\n"+prefix+next->hash+" 2");
+    rejected(prefix+next->hash+" 2",true);
     rejected("MAP "+w.campus()+" "+w.map_revision());
+    {
+        VirtualEnv env;
+        auto host=env.make_client();
+        host->room.bind_maps(author);
+        host->room.select("host",a);
+        std::string code;
+        const auto [ip,port]=parse_invite_addr(host->room.invite(),code);
+        auto socket=env.hub->make_transport()->dial(ip,port);
+        send_all(*socket,"HELLO4 "+code+" whut 1 -\nPING\n");
+        host->room.update(a,host->rider,host->trial);
+        char buffer[1024];
+        size_t received=0;
+        socket->recv_bytes(buffer,sizeof(buffer),received);
+        auto response=std::string_view(buffer,received);
+        check(response.find("RULES\n")!=response.npos && response.find("PACK2 ")==response.npos &&
+              host->room.page(a).body.find("协议不一致")!=std::string::npos,"legacy guest rejected before sharing");
+    }
     {
         RoomGroup<2> g;
         auto& h=g[0].room;
@@ -1121,6 +1314,38 @@ void test_room_maps(const std::filesystem::path& fixtures) {
         g.pump_until([&](size_t)->const auto&{return a;},[&]{return !guest.active();},"same revision conflict");
         check(guest.page(a).body.find("同修订")!=std::string::npos && conflict.maps().front()==other,
               "preserve different local content");
+    }
+    {
+        // Both peers begin with an index-only copy. Selecting an unvisited
+        // map must not run conversion on the UI or heartbeat thread.
+        MapLibrary host_index(root/"host"),guest_index(root/"guest");
+        host_index.load(true);
+        guest_index.load(true);
+        RoomGroup<2> pair;
+        auto& owner=pair[0].room;
+        auto& receiver=pair[1].room;
+        owner.bind_maps(host_index);
+        receiver.bind_maps(guest_index);
+        owner.select("host",start);
+        receiver.select("join",start,owner.invite());
+        pair.pump_until([&](size_t)->const auto&{return start;},[&]{return pair[1].enabled(start,"ready");},"indexed room");
+        owner.show_maps({{base->desc.id,base->desc.title}});
+        owner.select("map:"+base->desc.id,start);
+        check(owner.begin_map_load().empty() && owner.page(start).body.find("正在校验")!=std::string::npos,
+              "host defers cold conversion");
+        for(int i=0;i<2;++i) {
+            auto& room=pair[i].room;
+            const auto deadline=std::chrono::steady_clock::now()+10s;
+            while(room.active() && !room.pending_map() && std::chrono::steady_clock::now()<deadline) {
+                pair.tick_all([&](size_t seat)->const auto&{return seat<size_t(i)?a:start;});
+                std::this_thread::sleep_for(1ms);
+            }
+            auto map=room.pending_map();
+            check(map && !map->temporary && map->canonical==base->canonical &&
+                  room.begin_map_load()==base->desc.id,"async library handoff");
+            room.map_loaded(a);
+        }
+        pair.pump_until([&](size_t)->const auto&{return a;},[&]{return pair[1].enabled(a,"ready");},"indexed guest ready");
     }
     RoomGroup<3> g;
     g.env.hub->max_chunk=97;
@@ -1174,6 +1399,67 @@ void test_room_maps(const std::filesystem::path& fixtures) {
           !fs::exists(root/"empty/maps.json"),"no visitor installation");
     h.leave();
     g.pump_until([&](size_t)->const auto&{return c;},[&]{return !guest.active() && !late.active();},"room shutdown");
+    if(!stress.empty()) {
+        auto big=author.prepare(stress);
+        check(big->canonical.size()>240000 && !big->courses.empty() && author.install(big),"large course fixture");
+        MapWorldQuery scene(big->desc.world_path);
+        const BudgetContext d{scene,big->courses,&big->courses.front().route,VehicleId::Bike,{},false,0};
+        auto ctx=[&](size_t i)->const auto&{return i?start:d;};
+        {
+            RoomGroup<2> drop;
+            auto& host=drop[0].room;
+            host.bind_maps(author);
+            host.select("host",d);
+            drop[1].room.bind_maps(empty);
+            drop[1].room.select("join",start,host.invite());
+            drop.pump_until(ctx,[&]{return drop[1].room.page(start).body.find("正在接收地图")!=std::string::npos;},
+                            "download started");
+            drop.clients[1]=drop.env.make_client(); // lose the socket without LEAVE
+            drop.pump_until(ctx,[&]{return host.hud().find("1 人")!=std::string::npos;},"lost transfer releases seat",10);
+            drop[1].room.bind_maps(empty);
+            drop[1].room.select("join",start,host.invite());
+            drop.pump_until(ctx,[&]{return drop[1].room.page(start).body.find("正在接收地图")!=std::string::npos;},
+                            "rejoin after interrupted transfer");
+        }
+        RoomGroup<2> pair;
+        auto& owner=pair[0].room;
+        auto& receiver=pair[1].room;
+        owner.bind_maps(author);
+        receiver.bind_maps(empty);
+        owner.select("host",d);
+        check(owner.active(),"large room creation");
+        pair.env.hub->max_chunk=4093;
+        receiver.select("join",start,owner.invite());
+        pair.pump_until(ctx,[&]{
+            auto text=receiver.page(start).body;
+            return text.find("正在接收地图")!=std::string::npos && text.find("  0%")==std::string::npos;
+        },"nonzero progress");
+        check(pair[1].enabled(start,"ask-leave") && !pair[0].enabled(d,"start"),"cancellable pending map");
+        receiver.select("ask-leave",start);
+        receiver.select("leave",start);
+        pair.pump_until(ctx,[&]{return owner.hud().find("1 人")!=std::string::npos;},"cancel releases slot");
+        check(!receiver.active() && !receiver.pending_map() && empty.maps().empty(),"cancel discards partial map");
+        receiver.select("join",start,owner.invite());
+        const auto deadline=std::chrono::steady_clock::now()+55s;
+        while(!receiver.pending_map() && receiver.active() && std::chrono::steady_clock::now()<deadline) {
+            pair.tick_all(ctx);
+            std::this_thread::sleep_for(1ms);
+        }
+        auto temp=receiver.pending_map();
+        check(temp && temp->temporary && temp->canonical==big->canonical && temp->hash==big->hash &&
+              receiver.begin_map_load()==big->desc.id && receiver.accept_map(scene),"large map integrity and handoff");
+        receiver.map_loaded(d);
+        auto both=[&](size_t)->const auto&{return d;};
+        pair.pump_until(both,[&]{return pair[1].enabled(d,"ready");},"large map ready");
+        receiver.reconnect();
+        pair.tick_all(both);
+        check(receiver.reconnecting(),"large map reconnect started");
+        pair.pump_until(both,[&]{return !receiver.reconnecting() && pair[1].enabled(d,"ready");},
+                        "reuse checked map before seat expires",40);
+        check(!receiver.pending_map(),"reconnect does not reload scene");
+        check(empty.maps().empty() && !fs::exists(root/"empty/maps.json"),"large map is temporary");
+        std::cout<<"[PASS] "<<big->canonical.size()<<" bytes, progress, cancel, rejoin and fragmented PACK2 transfer\n";
+    }
     std::cout<<"[PASS] shared fixed maps, fragmented transfer, conflicts, malformed data, long IDs, revisions, late join, shutdown\n";
 }
 
@@ -1190,6 +1476,10 @@ void run() {
     const auto skin = parse_skin(to_json_string(parse_json_file("tools/skin/example.json")));
 
     test_wire_motion_validation(ctx);
+    test_speed_invites(ctx);
+    auto speed_ctx=ctx;
+    speed_ctx.selected=&bedford;
+    test_speed_settlement(speed_ctx);
     test_map_handshake_and_swap(ctx, owner, world);
     test_free_ride_and_skins(ctx, owner, skin);
     test_builds_bike_and_trail(ctx, owner);
@@ -1205,8 +1495,8 @@ void run() {
 
 int main(int argc,char** argv) {
     try {
-        if(argc==3 && std::string_view(argv[1])=="--room-maps") {
-            test_room_maps(argv[2]);
+        if((argc==3 || argc==4) && std::string_view(argv[1])=="--room-maps") {
+            test_room_maps(argv[2],argc==4?argv[3]:"");
             return 0;
         }
         run();

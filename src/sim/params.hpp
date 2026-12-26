@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/math.hpp"
+#include "sim/terrain_contact.hpp"
 
 #include <array>
 #include <optional>
@@ -413,41 +414,9 @@ struct SurfacePhysics {
     double puddle_exit_time = 0.0;
 };
 
-struct TerrainStepRules {
-    double max_step_up = 0.0;
-    double probe_spacing = 0.0;
-    double refinement_spacing = 0.0;
-    double max_grass_uphill_grade = 0.0;
-};
-
-struct TerrainContactRules {
+struct VehicleTerrainRules : TerrainContactRules {
     std::array<double, 2> bike_axles = {0.0, 0.0};
     std::array<double, 2> trail_axles = {-0.68, 0.751};
-    double gravity = 0.0;
-    double pitch_rate = 0.0;
-    double max_pitch = 0.0;
-    double contact_travel = 0.0;
-    double contact_slop = 0.0;
-    double rest_height_epsilon = 0.0;
-    double paved_offset = 0.0;
-    double loose_offset = 0.0;
-    double offset_rate = 0.0;
-    double chassis_clearance = 0.0;
-    double support_velocity_rate = 0.0;
-    double max_support_speed = 0.0;
-    double landing_speed = 0.0;
-    double air_drag = 0.0;
-    double one_wheel_grip = 0.0;
-    double slope_window_meters = 0.0;
-    double crest_max_up_speed = 0.0;
-    double lip_min_grade = 0.0;
-    double lip_min_span = 0.0;
-    double lip_speed_scale = 0.0;
-    double lip_max_up_speed = 0.0;
-    double air_pitch_rate = 0.0;
-    double air_pitch_max_rate = 0.0;
-    double landing_speed_loss = 0.0;
-    double landing_recovery_time = 0.0;
 };
 
 struct RocketSkillParams {
@@ -533,7 +502,7 @@ struct SimParams {
     std::unordered_map<std::string, ContactMaterial> contact_materials;
     SurfacePhysics surface_physics;
     TerrainStepRules terrain_step;
-    TerrainContactRules terrain_contact;
+    VehicleTerrainRules terrain_contact;
     RocketSkillParams rocket_skill;
     TrailSkillParams trail_skill;
     BicycleSprintParams bicycle_sprint;

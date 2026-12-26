@@ -11,6 +11,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from prepare_content import prepare as restore_content
 from capture_retention import rotate
 from runtime_content import ROOT, content, checked, digest
+from third_party_licenses import common_binary_license_files, common_generated_licenses
 from verify import FLAGS, evidence_dir, profile_exit, workshop_save
 from check_client_launch import check_launch
 
@@ -60,8 +61,9 @@ def package(build: Path, output: Path, jobs: int):
     for f in ("SDL3/LICENSE.txt","libgcc/COPYING.RUNTIME","libgcc/COPYING3",
               "libiconv/COPYING.LIB","libiconv/COPYING","libwinpthread/COPYING"):
         files["licenses/"+f] = checked(gcc.parent/"share/licenses"/f)
-    files["licenses/miniz.txt"]=checked(ROOT/"third_party/miniz/LICENSE")
-    files["licenses/quickjs.txt"]=checked(ROOT/"third_party/quickjs/LICENSE")
+    for name, path in common_binary_license_files(ROOT).items():
+        files["licenses/"+name] = path
+    generated_licenses = common_generated_licenses(ROOT)
     files.update({name: checked(path) for name, path in WINDOWS_EXTRAS.items()})
     output.mkdir(parents=True,exist_ok=True)
     stamp = WINDOWS
@@ -73,7 +75,8 @@ def package(build: Path, output: Path, jobs: int):
         with ZipFile(staged, "w", compression=ZIP_DEFLATED, compresslevel=6) as z:
             for name, src in files.items():
                 z.write(src, f"{stamp}/{name}")
-            z.writestr(stamp+"/licenses/stb.txt",(ROOT/"third_party/stb/stb_truetype.h").read_text().split("ALTERNATIVE A - ")[-1].split("ALTERNATIVE B - ")[0])
+            for name, data in generated_licenses.items():
+                z.writestr(f"{stamp}/licenses/{name}", data)
         with ZipFile(staged) as z:
             z.extractall(tmp)
         exe = tmp/stamp/"FORZERO 2.exe"

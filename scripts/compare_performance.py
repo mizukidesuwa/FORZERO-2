@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from statistics import median
 
-from measure_performance import summarize
+from measure_performance import summarize, VISUAL_FLAGS
 
 SETTINGS = ("adapter", "driver", "drawable", "render", "quality", "scale", "present",
             "hdr", "map", "weather", "time")
@@ -27,6 +27,10 @@ def read(folder: Path, cases):
         seen.add(name)
         loops = len(meta.get("hops", ())) // 2
         row = summarize((folder / name).read_text(encoding="utf8", errors="replace"), case, loops)
+        visuals = [flag for flag in VISUAL_FLAGS if flag in meta.get("command", ())]
+        if row.get("scene_probe") or meta.get("visuals", []) != visuals:
+            raise ValueError(f"Diagnostic run or unverified visual configuration in {folder / name}")
+        row["visuals"] = visuals
         if any(row[k] != meta[k] for k in SETTINGS):
             raise ValueError(f"Report does not match {folder / name}")
         groups.setdefault(case, []).append(row)
@@ -37,6 +41,7 @@ def read(folder: Path, cases):
 
 def signature(case, row):
     settings = {k: row[k] for k in SETTINGS}
+    settings["visuals"] = row["visuals"]
     if case == "maps":
         # Switches use real wall time. The number of old-map frames can differ.
         settings["hops"] = [(h["map"], h["visit"]) for h in row["hops"]]

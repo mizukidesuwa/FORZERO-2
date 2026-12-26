@@ -1,7 +1,8 @@
 import { campusEdges } from '../../../data/campus-survey.js';
+import { whutAvenues } from './whut-avenues.js';
 import { mapVenuesFor } from '../../../data/map-venues.js';
-import { emitCampusArcade } from '../../assets/index.js';
-import { campusFootprint,courseFrame,lotPoint,namedSign,offsetVertex,plate,scenery,transitSites,treeSites } from '../../geometry.js';
+import { emitCampusArcade, emitWhutZhiyuanGrounds } from '../../assets/index.js';
+import { addLampSite, campusFootprint,courseFrame,foliage,lotPoint,namedSign,offsetVertex,pavement,plate,scenery,transitSites,treeSites } from '../../geometry.js';
 
 const rules=campusEdges.whut;
 const protectedSites=['whutGate','station','ball','stadium','track','courts','pool','pegasus'];
@@ -21,6 +22,7 @@ export function openAxis(survey,x,z) {
 
 export function whutGrounds(layout,{clear,indexSolid,put}) {
   const {survey,lines}=layout;
+  whutAvenues(layout,{clear,put});
   let racks=0;
   const ok=(x,z,r)=>clear(x,z,r)&&!layout.plaza(x,z)&&!openAxis(survey,x,z)&&
     !layout.elevation(x,z)&&!survey.courts.some(c=>Math.abs(c.x-x)<c.rx+1&&Math.abs(c.z-z)<c.rz+1&&c.form==='ring');
@@ -48,19 +50,24 @@ export function whutGrounds(layout,{clear,indexSolid,put}) {
     const face=lot.form==='mall'||lot.form==='nanhu'?1:j%2?1:-1;
     const count=Math.min(6,Math.floor(w/rules.cycleBay));
     for(let k=0;k<count;k++){
-      const [a,,b]=lotPoint(rect,(k-.5*(count-1))*rules.cycleBay,0,face*(depth*.5+6.8));
       if(k===Math.floor(count/2))continue;
+      // Leave both edges of the canteen's 11.4 m entrance carpet clear.
+      const u=lot.name==='智苑食堂'&&k===2?-9.6:(k-.5*(count-1))*rules.cycleBay;
+      const [a,,b]=lotPoint(rect,u,0,face*(depth*.5+6.8));
       park(a,b,yaw+(face>0?0:Math.PI),j+k);
     }
     const civic=['shops','dining','hall','office'].includes(lot.form);
     const [a,,b]=lotPoint(rect,0,0,face*(depth*.5+7.8));
+    // Placement reservation only. Do not fill the vacated bay with a locker.
+    if(lot.name==='智苑食堂')reserve(a,b,11.4,6,yaw);
     if(ok(a,b,2.7)&&clearOfVenues(a,b,4.8)) {
       const mode=civic?'locker':j%2?'notice':'seat';
       prop(mode,a,b,yaw+(face>0?0:Math.PI),0);
       if(mallArea(a,b)&&mode==='locker')put(a,b,4.71,.7,yaw,2.2);
       else reserve(a,b,5,1.6,yaw);
     }
-    if(civic||lot.form==='dorm'&&j%3===0) {
+    // Office entrances already have a nameplate on the canopy.
+    if((civic&&lot.form!=='office')||(lot.form==='dorm'&&j%3===0)) {
       const [u,,v]=lotPoint(rect,0,0,depth*.5+1.82);
       if(ok(u,v,1.24)){
         scenery.box([u,3.9,v],[7.2,1.46,.22],accent,yaw);
@@ -129,6 +136,7 @@ export function whutGrounds(layout,{clear,indexSolid,put}) {
       else reserve(a,b,2,7,0);
     }
   }
+  emitWhutZhiyuanGrounds(layout,{clear,indexSolid,put},{pavement,scenery,foliage,transitSites,addLampSite});
 }
 
 // Towers share three prototypes in a separate, longer viewing range.

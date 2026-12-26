@@ -164,7 +164,7 @@
 
 2026-12-24，沿用 Beta 7 构建 9 做隔离试包。原交付目录与版本号不变。
 
-- **驾驶**　原始 `content/references.zip` 和 `drive-v8.json` 不变。实际 10 条、4,970 步，纠正早先记录的 11 条。所有输入和未变字段仍取自 v8。[碰撞预期](../baselines/hk-dam-r5/drive-collision.json) 只列两条从首差起逐步变化的字段。用 17 位有效数字记录，比较阈值仍为 `1e-11`。独立检查 `sprint-pro` 第 624 步沿 0.37615 弧度的护栏切向滑动，`wall-trail` 第 19～23 步沿原方向穿过空角，第 24 步在岩面停下。禁止从当前程序自动重写参考。
+- **驾驶**　原始 `content/references.zip` 和 `drive-v8.json` 不变。实际 10 条、4,970 步，纠正早先记录的 11 条。所有输入和未变字段仍取自 v8。当时的碰撞预期只列两条从首差起逐步变化的字段，现已合入[骑行物理测试](../docs/VERIFY.md#骑行物理)。用 17 位有效数字记录，比较阈值仍为 `1e-11`。独立检查 `sprint-pro` 第 624 步沿 0.37615 弧度的护栏切向滑动，`wall-trail` 第 19～23 步沿原方向穿过空角，第 24 步在岩面停下。禁止从当前程序自动重写参考。
 - **树间通行**　`ctest --test-dir build -R '^(drive|roadside)$' --output-on-failure` 覆盖两种车。武理 (726.663152, -725.599076)、栖霭湖 (395.7914, 562.686382)、伦敦 (292.487782, 91.887782) 穿缝通过。伦敦和栖霭湖增加正撞、侧掠、后轮接触和转向脱困。栖霭湖以带高度的圆形实体为准。临时对照在同一世界与滑动逻辑下切换单切片零宽和双切片，筛出 264 条中心线安全的候选通道。唯一通过性差异为伦敦摩托沿 (292.837782, 92.237782) 航向 2.35619449 穿过后迎面遇到第三棵树 (290.8, 94.5)，横移 0.495 米可通过，保留实体判定。
 - **岩石与净空**　顺德塔角 (71, 67) 和山角 (282, 298) 向东各骑 5 米，内侧仍阻挡。大潭从 (-63, 126.8) 向东骑过 (-61.85, 126.80)，地面 6.028 米，石底约 7.867 米，净空约 1.839 米。两车在下一块实体前 x≈-61.59 停下。保留侧台与 `max_grass_uphill_grade=1.0`。额外客户端路线使用隔离起点，大潭只替换测试参数起点，其余用改首个出生点的世界副本和原始 scene.fzmesh，正式烘焙包另跑八图。运动日志与画面在 `build/close-rides2`、`build/close-gaps`。
 - **快照**　`node tools/export-maps.mjs --check-map`、`python -X utf8 scripts/bake_content.py --check`、`node tools/route-workshop/export.mjs --check`、`python -X utf8 scripts/audit_collision.py`、`node --test tools/roadside/puddles.test.mjs` 通过。整批比较 `python -X utf8 scripts/prepare_content.py --pack build/close-content` 的新目录，更新八图 ZIP 和索引。共 12 个文件变化，含八图场景、顺德/大潭/武理世界和武理道具。公共包和参考包未动，`python -X utf8 scripts/prepare_content.py --check` 126 项通过。

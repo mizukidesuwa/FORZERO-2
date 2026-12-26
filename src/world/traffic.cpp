@@ -1,8 +1,12 @@
 #include "world/traffic.hpp"
+#include "world/map_traffic.hpp"
+#include "world/traffic_flow.hpp"
+#include "world/traffic_sites.hpp"
 #include "core/json.hpp"
 
 #include <array>
-#include <ctime>
+#include <fstream>
+#include <sstream>
 #include <random>
 #include <stdexcept>
 
@@ -10,7 +14,42 @@ namespace forzero {
 
 static double wrap(double d, double period) { return std::fmod(std::fmod(d, period) + period, period); }
 
+int TrafficCalendar::band(double minute) {
+    constexpr std::array starts{390,540,690,810,1020,1200};
+    return world_events::band(minute,starts);
+}
+
+void TrafficSystem::sync_events(double time,double minute) {
+    if (!calendar_ || !std::isfinite(time) || !std::isfinite(minute)) return;
+    minute=wrap(minute,1440);
+    auto& changes=calendar_->changes;
+    while (!changes.empty() && changes.back().seconds>time) changes.pop_back();
+    if (changes.empty() || TrafficCalendar::band(changes.back().minute)!=TrafficCalendar::band(minute)) {
+        if (!changes.empty() && changes.back().seconds==time) changes.pop_back();
+        // Even a six-minute day needs almost 59 hours to fill this buffer.
+        // Do not synthesize a departure time for a lost part of a long clip.
+        if (changes.size()>=4096) {
+            changes.erase(changes.begin(),changes.begin()+512);
+            calendar_->truncated=true;
+        }
+        changes.push_back({time,minute,0});
+    }
+    // The site filter has already eliminated all permanent spatial conflicts.
+    for (auto& event:calendar_->sites) event.lease=event.sample(time);
+}
+
 double traffic_distance(const TrafficActor& a, double time) {
+    if (a.work_site>=0) {
+        // Drawing, impact retirement and both light-body solvers enter here.
+        // Historical samples never mutate the live lease.
+        return a.calendar->sites[a.work_site].sample(time).occupied(time) ? a.at : INFINITY;
+    }
+    if (a.departure_band>=0) {
+        const auto& table=*a.schedule;
+        const auto trip=world_events::active({table.period,table.duration()},-a.start,time);
+        if (!trip || a.calendar->at(trip->begin)!=a.departure_band) return INFINITY;
+    }
+    if (a.motion) time = a.motion->local(time);
     return a.schedule ? a.schedule->distance(a.start + a.direction * time)
                       : wrap(a.start + a.direction * a.speed * time, a.path->length + a.reentry);
 }
@@ -20,27 +59,59 @@ static double ease(double t) {
     return t * t * (3 - 2 * t);
 }
 
+// A queue may stop inside the first few metres of a link. Invert the
+// piecewise-linear clock so grace still expires while the vehicle waits.
+static double entry_age(const TrafficActor& a, double time, double distance_in) {
+    if (!a.motion) return distance_in / a.speed;
+    const auto& m = *a.motion;
+    double local = m.local(time), elapsed = distance_in / a.speed;
+    if (a.schedule) {
+        const auto& s = *a.schedule;
+        double t = wrap(a.start + a.direction*local,s.period);
+        elapsed = a.direction > 0 ? t : s.duration()-t;
+    }
+    if (elapsed >= 6) return 5.5; // max rate 109%
+    double entry = (local-elapsed)*TrafficMotion::hz*100;
+    auto it = std::lower_bound(m.changes.begin(),m.changes.end(),entry,
+                               [](const auto& k,double at) {return k.phase < at;});
+    if (it == m.changes.begin()) return time-entry/(m.cruise*TrafficMotion::hz);
+    const auto& k = *--it;
+    return time-(k.tick+(entry-k.phase)/std::max(1,k.rate))/TrafficMotion::hz;
+}
+
 // Mirrors world/traffic.js locateTraffic and campus-events.js eventMotion.
-std::optional<TrafficPose> traffic_position(const TrafficActor& a, double time) {
+std::optional<TrafficPose> traffic_route_pose(const TrafficActor& a, double time, const Vec3* nearby) {
     const auto& path = *a.path;
     double d = traffic_distance(a, time);
     if (d >= path.length) return {};
+    if (nearby && !path.bounds.empty()) {
+        const auto& b = path.bounds[std::size_t(d / TrafficPath::block)];
+        double margin = 10 + std::abs(a.offset) + std::abs(a.shift);
+        if (nearby->x < b.left - margin || nearby->x > b.right + margin ||
+            nearby->z < b.top - margin || nearby->z > b.bottom + margin) return {};
+    }
     Vec3 p = path.along(d), f = path.forward(d, a.loop);
     double offset = a.offset, slope = 0, opacity = 1;
     bool signal = false, entering = false;
-    if (a.role == TrafficActor::Cone) {
+    if (a.motion && a.motion->turning_signal) {
+        auto aim = path.forward(d+a.direction*std::min(15.,2.5*a.speed));
+        signal = f.x*aim.x+f.z*aim.z < .84 && std::sin(time*kTau*1.35)>0;
+    } else if (a.role == TrafficActor::Cone) {
         double age = wrap(time + a.start, a.schedule->period);
         opacity = ease(std::min(age, a.schedule->duration() - age) / 1.2);
         entering = age + 1e-9 < a.advance;
     } else if (a.role != TrafficActor::None) {
-        double gap = a.at - d;
+        double gap = (a.at - d) * a.direction;
         auto lateral = [&](double g) {
+            if (a.role == TrafficActor::Depart)
+                return a.offset + a.shift * ease(-g / 10) * ease((g+55)/28);
             return mix(a.offset, a.offset + a.shift, ease((42 - g) / 22) * ease((g + 25) / 22));
         };
         offset = lateral(gap);
-        if (a.role == TrafficActor::Pilot || a.role == TrafficActor::Pass)
+        if (a.role == TrafficActor::Pilot || a.role == TrafficActor::Pass || a.role == TrafficActor::Depart)
             slope = lateral(gap - .5) - lateral(gap + .5);
-        signal = a.role != TrafficActor::Through && gap < a.speed * a.advance && gap > -25 &&
+        signal = a.signal >= 0 && a.role != TrafficActor::Through && gap < a.speed * a.advance &&
+                 gap > (a.role==TrafficActor::Depart ? -12 : -25) &&
                  std::sin(time * kTau * 1.35) > 0;
     }
     p = {p.x - f.z * offset, .042, p.z + f.x * offset};
@@ -53,13 +124,90 @@ std::optional<TrafficPose> traffic_position(const TrafficActor& a, double time) 
         double in = a.direction > 0 ? d : path.length - d;
         double out = a.direction > 0 ? path.length - d : d;
         if (a.grace && a.speed > 0) {
-            age = std::min(age, in / a.speed);
+            age = std::min(age, entry_age(a,time,in));
             opacity = std::min(opacity, out / a.fade);
         } else
             opacity = std::min(opacity, std::min(in, out) / a.fade);
     }
     int mesh = signal ? a.signal : a.pedal >= 0 && int(d / 2) % 2 ? a.pedal : a.model;
-    return TrafficPose{p, f, clamp(std::min(opacity, age / 1.65), 0, 1), entering || age < 5.5, signal, mesh};
+    return TrafficPose{p, f, clamp(std::min(opacity, age / 1.65), 0, 1), entering || age < 5.5, signal, mesh, {}};
+}
+
+const TrafficResponses::Sample* TrafficResponses::at(int id, double time) const {
+    if (id<0 || std::size_t(id)>=affected.size() || !affected[id] || samples.empty()) return nullptr;
+    const int tick=int(std::lround(time*hz));
+    if (tick>samples.back().tick || tick<samples.front().tick) return nullptr;
+    auto end=samples.end();
+    if (tick<samples.back().tick)
+        end=std::upper_bound(samples.begin(),end,tick,[](int t,const Sample& s){return t<s.tick;});
+    while (end!=samples.begin() && (--end)->tick==tick)
+        if (end->id==id) return &*end;
+    return nullptr;
+}
+
+void TrafficResponses::record(double time, const TrafficContact& s) {
+    if (s.replaying) return;
+    const int tick=int(std::lround(time*hz));
+    // A copy of a rider may be stepped twice at the same time. On takeover
+    // the new branch replaces the discarded future, even with no live body.
+    while (!samples.empty() && samples.back().tick>=tick) samples.pop_back();
+    if (samples.size()+s.active>capacity) {
+        samples.erase(samples.begin(),samples.begin()+capacity/5);
+        truncated=true;
+    }
+    for (int i=0;i<s.active;++i) {
+        const auto& b=s.bodies[i];
+        affected[b.id]=true;
+        samples.push_back({tick,b.id,b.offset.x,b.offset.z,b.yaw,b.velocity.x,b.velocity.z});
+    }
+}
+
+std::optional<TrafficPose> traffic_position(const TrafficActor& a, double time, const Vec3* nearby) {
+    if (a.role==TrafficActor::Cone && a.responses) {
+        if (auto sample=a.responses->object_at(a,time)) {
+            if (sample->hidden) return {};
+            auto p=traffic_route_pose(a,time);
+            if (p) {
+                p->point=sample->origin;
+                p->forward=sample->orientation.x;
+                p->orientation=sample->orientation;
+            }
+            return p;
+        }
+    }
+    auto sample=a.responses ? a.responses->at(a.index,time) : nullptr;
+    auto pose=traffic_route_pose(a,time,sample ? nullptr : nearby);
+    if (pose && sample) {
+        pose->point.x+=sample->x;
+        pose->point.z+=sample->z;
+        const double c=std::cos(sample->yaw), s=std::sin(sample->yaw);
+        auto& f=pose->forward;
+        f={c*f.x-s*f.z, f.y, s*f.x+c*f.z};
+    }
+    return pose;
+}
+
+void TrafficSystem::enable_contacts() {
+    if (actors_.empty()) return;
+    responses_=std::make_shared<TrafficResponses>(actors_.size());
+    for (std::size_t i=0;i<actors_.size();++i) {
+        actors_[i].responses=responses_;
+        actors_[i].index=int(i);
+        if (actors_[i].barrier) responses_->works.push_back({int(i),{},
+            actors_[i].ballast_first ? WorkType::Ballast : WorkType::Panel});
+        if (actors_[i].role==TrafficActor::Cone) responses_->objects.push_back({int(i),{}});
+    }
+}
+
+void TrafficSystem::fork_contacts() {
+    if (!responses_) return;
+    auto saved=responses_;
+    enable_contacts();
+    *responses_=*saved;
+    if (calendar_) {
+        calendar_=std::make_shared<TrafficCalendar>(*calendar_);
+        for (auto& a:actors_) if (a.calendar) a.calendar=calendar_;
+    }
 }
 
 namespace {
@@ -102,8 +250,14 @@ Actor body(const JsonValue& j) {
 struct Source {
     Actor actor;
     int counts[3]{};
-    bool one_way = false, formation = false, park = false;
+    bool one_way = false, formation = false, park = false, individual_speed = false;
     double lane = 0, gap = 0, sight = 0, sight_dot = 0;
+    void road_density(int available) {
+        counts[0]=park ? 3 : 4;
+        counts[1]=park ? 5 : 7;
+        counts[2]=available;
+        gap=park ? 27 : 20;
+    }
 };
 
 bool start_clear(const Actor& a, Vec3 spawn, double countdown, double heading, double sight, double dot) {
@@ -135,7 +289,8 @@ void road_group(Fleet& fleet, const std::vector<Source>& group, Stream& rnd, int
             if (v.actor.direction == direction && (v.actor.kind != "bus" || buses < 1)) pool.push_back(&v.actor);
         if (pool.empty()) continue;
         Actor a = *pool[std::size_t(rnd() * pool.size())];
-        a.speed = direction == 1 ? plus : minus;
+        double pace = direction == 1 ? plus : minus;
+        a.speed = src.individual_speed ? a.speed*(pace/speed) : pace;
         for (int j = 0; j < 30; j++) {
             a.start = wrap(pair && !j ? fleet.back().start + direction * (src.park ? 29 : 22) : rnd() * cycle, cycle);
             if (std::any_of(fleet.begin() + begin, fleet.end(), [&](const Actor& b) {
@@ -198,18 +353,20 @@ std::size_t dwell_index(const Schedule& schedule) {
     return rows.size();
 }
 
-bool safe_site(const TrafficPath& path, double at, bool works, std::vector<Vec3>& reserved) {
+bool safe_site(const TrafficPath& path, double at, bool works, std::vector<world_events::Lease>& reserved) {
     if (path.width < 4.5 || path.width - 1.12 < (works ? 3.6 : 3.2) ||
         std::min(at, path.length - at) < 38 + (works ? 21 : 12))
         return false;
     auto p = path.along(at), f = path.forward(at);
-    for (auto q : reserved)
-        if (std::hypot(p.x - q.x, p.z - q.z) < 145) return false;
+    // A site locks its full approach area for the entire plan, independent
+    // of individual service windows. Preserve the original 145 m spacing.
+    auto claim=world_events::evaluate(true,{1,1},0,0,{{p.x,p.z},72.5},{},reserved);
+    if (claim.phase!=world_events::Phase::Started) return false;
     for (double d = at - 42; d <= at + 25; d += 3.5) {
         auto g = path.forward(d);
         if (g.x * f.x + g.z * f.z < .99) return false;
     }
-    reserved.push_back(p);
+    reserved.push_back(claim.lease);
     return true;
 }
 
@@ -235,20 +392,24 @@ double priority_wait(const Fleet& major, Vec3 junction, double time) {
 struct District {
     std::vector<std::shared_ptr<const TrafficPath>> paths;
     JsonValue rules;
+    TrafficSites live, history;
+    bool authored=false;
 
-    void populate(Fleet& major, int tier, int tide, const std::string& seed) const {
+    void populate(Fleet& major, int tier, int tide, const std::string& seed, int race_version = 0,
+                  const std::shared_ptr<TrafficCalendar>& calendar={}) const {
         if (rules.is_null()) return;
+        const auto& sites = race_version==2 || race_version==3 ? history : live;
         Fleet events;
-        std::vector<Vec3> reserved;
+        std::vector<world_events::Lease> reserved;
         double cycle = tier == 0 ? 130 : tier == 1 ? 86 : 63;
-        auto driver = [&](const char* kind, const JsonValue& road, Actor::Role role, double speed, double start,
+        auto driver = [&](const char* kind, int path_id, Actor::Role role, double speed, double start,
                           double lane, double at, double shift, double advance) -> Actor& {
             const auto& models = rules.at("bodies").as_array();
             auto it = std::find_if(models.begin(), models.end(),
                                    [&](const auto& b) { return b.at("kind").as_string() == kind; });
             if (it == models.end()) throw std::runtime_error("Missing traffic event vehicle");
             Actor& a = events.emplace_back(body(*it));
-            a.path = paths.at(road.at("path").as_int());
+            a.path = paths.at(path_id);
             a.speed = speed;
             a.start = start;
             a.offset = lane;
@@ -273,7 +434,10 @@ struct District {
                 works = choice.as_string() == "works";
                 if ((roll -= works ? 3 : 5) <= 0) break;
             }
-            double fraction = site.at("fraction").as_number() + (rnd() - .5) * .08;
+            double fraction = site.at("fraction").as_number();
+            if (!authored) fraction += (rnd() - .5) * .08;
+            // A travelling race must not encounter cones materialising on the road.
+            if (race_version && works) continue;
             double at = path.length * fraction;
             if (!safe_site(path, at, works, reserved)) continue;
             bool service = works || (path.width < 5.5 && rnd() < .6);
@@ -283,15 +447,26 @@ struct District {
             auto index = dwell_index(*pilot);
             if (index == pilot->rows.size()) continue;
             auto stop = pilot->rows[index - 1];
+            if (authored) {
+                // Keep the timetable's stop time but do not round an authored
+                // location to the nearest 3.5 m knot.
+                stop.distance=pilot->rows[index-1].distance=pilot->rows[index].distance=at;
+            }
             double period = std::max(cycle, pilot->duration() + cooldown), phase = rnd() * period;
-            driver(service ? "service" : "shuttle", site, Actor::Pilot, 6, stop.time - phase,
+            driver(service ? "service" : "shuttle", site.at("path").as_int(), Actor::Pilot, 6, stop.time - phase,
                    std::max(2.55, lane - 3.2), stop.distance, std::min(3.2, lane - 2.55), advance)
                 .schedule = pilot;
             if (works) {
                 for (int i = 0; i < 4; i++) {
                     double d = stop.distance - (i + 1) * 3.8;
-                    auto& cone = driver("service", site, Actor::Cone, 0, -phase, lane - (3 - i) * .28, d, 0, advance);
+                    auto& cone = driver("service", site.at("path").as_int(), Actor::Cone, 0, -phase, lane - (3 - i) * .28, d, 0, advance);
                     cone.kind = "cone";
+                    if (calendar) {
+                        cone.calendar=calendar;
+                        cone.work_site=int(calendar->sites.size());
+                    }
+                    cone.barrier = i==3;
+                    cone.ballast_first = authored && site.at("ballast").as_bool();
                     cone.model = cone.lod = rules.at("cone").as_int();
                     cone.half_l = cone.half_w = .27;
                     cone.height = .9;
@@ -302,21 +477,25 @@ struct District {
                 auto slow = timetable(path, 4.75, 0, 0), fast = timetable(path, 8.4, 0, 0);
                 period = std::max({period, slow->duration() + cooldown, fast->duration() + cooldown});
                 slow->period = fast->period = period;
-                driver("shared", site, Actor::Pass, 4.75, at / 4.75 - phase - 3, lane, stop.distance,
+                driver("shared", site.at("path").as_int(), Actor::Pass, 4.75, at / 4.75 - phase - 3, lane, stop.distance,
                        std::max(-3.2, 2.55 - lane), advance)
                     .schedule = slow;
-                driver("ebike", site, Actor::Through, 8.4, at / 8.4 - phase - 1.5, 1.18, stop.distance, 0, advance)
+                driver("ebike", site.at("path").as_int(), Actor::Through, 8.4, at / 8.4 - phase - 1.5, 1.18, stop.distance, 0, advance)
                     .schedule = fast;
             }
             pilot->period = period;
+            if (calendar) {
+                const auto center=path.along(stop.distance);
+                calendar->sites.push_back({{{center.x,center.z},works?18.:8.},{period,dwell},phase});
+            }
         }
-        auto wave = [&](const JsonValue& group, bool trip) {
+        auto wave = [&](const JsonValue& group, bool trip,int band=-1) {
             auto& choices = group.as_array();
             Stream rnd(seed + choices.at(0).at("via").as_string());
             auto& road = choices.at(std::size_t(rnd() * choices.size()));
             auto& path = *paths.at(road.at("path").as_int());
             double turn = road.at("turn").as_number(), lane = std::min(2.55, path.width - 1.12);
-            double speed = road.at("via").as_string().find("lingE") != std::string::npos ? 3.1 : 5.6;
+            double speed = std::find(sites.slow.begin(),sites.slow.end(),road.at("path").as_int())!=sites.slow.end() ? 3.1 : 5.6;
             double phase = rnd() * cycle, gap = tier == 2 ? 1.85 : 2.3;
             auto table = timetable(path, speed, (turn - 9) / path.length, 2.2);
             auto index = dwell_index(*table);
@@ -329,8 +508,12 @@ struct District {
                 for (int i = 0; i < (trip ? 2 : 1) + tier; i++) {
                     double start = phase - i * (gap + 2.2) + g * period / groups;
                     auto& a =
-                        driver(i % 2 ? "ebike" : "shared", road, Actor::Yield, speed, start, lane, turn - 9, 0, 5.5);
+                        driver(i % 2 ? "ebike" : "shared", road.at("path").as_int(), Actor::Yield, speed, start, lane, turn - 9, 0, 5.5);
                     a.schedule = table;
+                    if (band>=0) {
+                        a.departure_band=band;
+                        a.calendar=calendar;
+                    }
                     if (index == table->rows.size() || cross == table->rows.end()) continue;
                     a.at = table->rows[index].distance;
                     double arrival = wrap(cross->time - start, period);
@@ -342,8 +525,83 @@ struct District {
                 }
             }
         };
-        wave(rules.at("trips").as_array().at(tide), true);
+        if (auto trips=rules.find("trips"); trips && !trips->as_array().empty()) {
+            if (calendar) {
+                const auto& groups=trips->as_array();
+                if (groups.size()!=7) throw std::runtime_error("Invalid commute timetable");
+                for (int i=0;i<7;++i) wave(groups[i],true,i);
+            } else wave(trips->as_array().at(tide),true);
+        }
         for (auto& gate : rules.at("gates").as_array()) wave(gate, false);
+        // The first site retains its R2/R3 streams and draw order. Each
+        // additional site has independent clocks, unrelated to the rider.
+        for (std::size_t n=0;race_version && n<sites.stations.size();++n) {
+            const auto& site=sites.stations[n];
+            const std::string suffix=n ? ":"+std::to_string(n) : "";
+            Stream rnd(seed+":station"+suffix);
+            const double service_roll=rnd(), crossing=rnd();
+            const auto& path=*paths.at(site.out);
+            if (service_roll<.66) {
+                const double at=site.at;
+                // For the early service a later departure means a longer
+                // layover. Shifting the arrival would place the parked rider
+                // ahead of the shuttle, blocking its approach to the stop.
+                const bool early=service_roll<.32;
+                auto table=timetable(path,6,at/path.length,5+rnd()*5+(early ? site.phase : 0));
+                auto i=dwell_index(*table);
+                const auto stop=table->rows.at(i-1);
+                const double arrival=early ? rnd()*1.3-1.5 :
+                                     site.phase+(service_roll<.48 ? rnd()*1.8 : 25+rnd()*42);
+                // Preserve the kerb inset on wider roads, including the
+                // parked bike's approach to the overtaking gap.
+                const double extra=path.width-4.3;
+                driver("shuttle",site.out,Actor::Pilot,6,stop.time-arrival,
+                       1.46+extra,stop.distance,1.68,7).schedule=table;
+                if (early) {
+                    auto bike=timetable(path,5.25,(at-15)/path.length,9+site.phase);
+                    auto departure=bike->rows.at(dwell_index(*bike));
+                    driver("ebike",site.out,Actor::Depart,5.25,departure.time-(site.phase+.3+rnd()*2.8),
+                           2.96+extra,departure.distance,-2.16,4).schedule=bike;
+                }
+            }
+            if (crossing<.74) {
+                const auto& cross=*paths.at(site.cross);
+                const int sign=crossing<.4 ? -1 : 1;
+                const double speed=4.9+rnd()*1.7;
+                auto table=timetable(cross,speed,(site.through-sign*10)/cross.length,1.6+rnd()*2);
+                auto i=dwell_index(*table);
+                double depart=site.phase+7+rnd()*14;
+                auto& bike=driver("ebike",site.cross,Actor::Yield,speed,
+                                  table->rows.at(sign<0 ? i-1 : i).time-sign*depart,sign*2.,
+                                  table->rows.at(i).distance,0,4);
+                bike.direction=sign;
+                bike.schedule=table;
+            }
+            if (race_version<3) continue;
+            const auto& back=*paths.at(site.back);
+            const double stop=site.reverse;
+            Stream service(seed+":inbound"+suffix);
+            // Independent of the outbound wave and of the rider's
+            // position. Late services can also meet a slower rider.
+            double arrival=site.phase-2+service()*(tier==0 ? 53 : tier==1 ? 30 : 21);
+            const bool shuttle=service()<.36;
+            double speed=shuttle ? 5.8 : 5.2+service()*2.4;
+            double lane=shuttle ? 1.65+service()*.55 : 1.21+service()*1.2;
+            auto inbound_trip=[&](const char* kind,double pace,double offset,double due) {
+                auto table=timetable(back,pace,0,0);
+                auto it=std::lower_bound(table->rows.begin(),table->rows.end(),stop,
+                    [](auto r,double d){return r.distance<d;});
+                const auto prev=it-1;
+                double phase=mix(prev->time,it->time,(stop-prev->distance)/(it->distance-prev->distance));
+                driver(kind,site.back,Actor::Through,pace,phase-due,offset,stop,0,0).schedule=table;
+            };
+            inbound_trip(shuttle ? "shuttle" : "ebike",speed,lane,arrival);
+            if (service()<(tier==2 ? .52 : .2)) {
+                double gap=2.4+service()*3.6;
+                double pace=6.2+service()*1.6;
+                inbound_trip("ebike",pace,lane,arrival+gap);
+            }
+        }
         if (rules.bool_or("leftHand", false))
             for (auto& a : events) {
                 a.offset = -a.offset;
@@ -356,16 +614,72 @@ struct District {
 
 struct TrafficSystem::Scene {
     std::string id;
+    std::uint32_t revision, combined;
+    bool extended=false;
     District district;
     std::vector<Source> lines;
     std::vector<std::vector<Source>> groups;
 };
 
+static void index_path(TrafficPath& path) {
+    for (double d = 0; d <= path.length; d += TrafficPath::block) {
+        auto p = path.along(d), q = path.along(d + TrafficPath::block);
+        path.bounds.push_back({std::min(p.x,q.x), std::max(p.x,q.x), std::min(p.z,q.z), std::max(p.z,q.z)});
+    }
+    for (auto& row : path.rows) {
+        auto& b = path.bounds[std::min(path.bounds.size()-1, std::size_t(row.distance / TrafficPath::block))];
+        b.left = std::min(b.left,row.point.x);
+        b.right = std::max(b.right,row.point.x);
+        b.top = std::min(b.top,row.point.z);
+        b.bottom = std::max(b.bottom,row.point.z);
+    }
+}
+
+TrafficSystem TrafficSystem::from_map(const MapTraffic& data) {
+    TrafficSystem system;
+    auto scene=std::make_shared<Scene>();
+    scene->id=data.identity;
+    scene->revision=2166136261u;
+    for (unsigned char c:data.identity) scene->revision=(scene->revision^c)*16777619u;
+    auto& district=scene->district;
+    district.rules=data.events;
+    district.authored=true;
+    for (const auto& vehicles:data.groups) {
+        if (vehicles.empty() || !vehicles.front().path) throw std::runtime_error("交通路线缺少车型或路径");
+        auto path=std::make_shared<TrafficPath>(*vehicles.front().path);
+        index_path(*path);
+        district.paths.push_back(path);
+        auto& group=scene->groups.emplace_back();
+        for (const auto& vehicle:vehicles) {
+            auto& src=group.emplace_back();
+            src.individual_speed=true;
+            src.actor=vehicle;
+            src.actor.path=path;
+            src.road_density(int(vehicles.size()));
+        }
+    }
+    std::vector<world_events::Lease> reserved;
+    if (!district.rules.is_null())
+        for (const auto& site:district.rules.at("sites").as_array()) {
+            const auto& path=*district.paths.at(site.at("path").as_int());
+            if (!safe_site(path,path.length*site.at("fraction").as_number(),true,reserved))
+                throw std::runtime_error("施工点不满足道路宽度、端距、直线或间距要求");
+        }
+    system.scene_=std::move(scene);
+    return system;
+}
+
 void TrafficSystem::load(const std::string& directory, const std::string& map_id) {
-    auto json = parse_json_file(directory + '/' + map_id + ".json");
+    std::ifstream file(directory + '/' + map_id + ".json", std::ios::binary);
+    std::ostringstream bytes;
+    bytes << file.rdbuf();
+    const auto data = std::move(bytes).str();
+    auto json = parse_json(data);
     if (json.at("id").as_string() != map_id) throw std::runtime_error("Traffic map mismatch");
     auto scene = std::make_shared<Scene>();
     scene->id = map_id;
+    scene->revision = 2166136261u;
+    for (unsigned char c : data) scene->revision = (scene->revision ^ c) * 16777619u;
     auto& district = scene->district;
     for (auto& value : json.at("paths").as_array()) {
         auto path = std::make_shared<TrafficPath>();
@@ -377,9 +691,25 @@ void TrafficSystem::load(const std::string& directory, const std::string& map_id
         for (std::size_t i = 0; i < rows.size(); i += 4)
             path->rows.push_back(
                 {rows[i].as_number(), {rows[i + 1].as_number(), rows[i + 2].as_number(), rows[i + 3].as_number()}});
+        index_path(*path);
         district.paths.push_back(path);
     }
     if (auto events = json.find("events")) district.rules = *events;
+    district.history=TrafficSites::historical(scene->revision);
+    std::ifstream sites(directory+"/stations/"+map_id+".json",std::ios::binary);
+    if (sites) {
+        std::ostringstream raw;
+        raw<<sites.rdbuf();
+        const auto extension=std::move(raw).str();
+        district.live=TrafficSites::read(parse_json(extension),scene->revision,district.rules,district.paths);
+        scene->extended=true;
+        scene->combined=scene->revision;
+        for (unsigned char c:extension) scene->combined=(scene->combined^c)*16777619u;
+    } else {
+        // Original installations retain the exact R3 behaviour. No new
+        // services are inferred on maps without station authoring.
+        district.live=district.history;
+    }
     for (auto& j : json.at("templates").as_array()) {
         Source src;
         auto& a = src.actor;
@@ -407,10 +737,7 @@ void TrafficSystem::load(const std::string& directory, const std::string& map_id
             scene->lines.push_back(src);
         } else {
             src.park = j.bool_or("park", false);
-            src.counts[0] = src.park ? 3 : 4;
-            src.counts[1] = src.park ? 5 : 7;
-            src.counts[2] = int(json.at("templates").as_array().size());
-            src.gap = src.park ? 27 : 20;
+            src.road_density(int(json.at("templates").as_array().size()));
             if (auto f = j.find("formation")) {
                 src.formation = true;
                 src.counts[0] = f->at("sparse").as_int();
@@ -430,29 +757,106 @@ void TrafficSystem::load(const std::string& directory, const std::string& map_id
     }
     pitch_ = json.bool_or("pitch", false);
     scene_ = scene;
+    calendar_.reset();
+    responses_.reset();
+    flow_.reset();
     actors_.clear();
     ++generation_;
 }
 
+void TrafficSystem::reset_race(int density, Vec3 spawn, double heading, const std::string& course,
+                               const std::string& suffix, std::uint32_t nonce) {
+    form_race(density, spawn, heading, Stream(course + ":" + suffix + ":" + std::to_string(nonce)).state,
+              scene_ && scene_->extended ? 4 : 3);
+}
+
+void TrafficSystem::form_race(int density, Vec3 spawn, double heading, std::uint32_t key, int version) {
+    reset("off", spawn, true);
+    if (!scene_ || density < 1 || density > 3 || (scene_->groups.empty() && scene_->lines.empty())) return;
+    if (version>=4 && !scene_->extended) return;
+    if (scene_->district.authored && version!=3) return;
+    density_ = density;
+    flow_ = std::make_shared<RaceFlow>();
+    flow_->spawn = spawn;
+    flow_->heading = heading;
+    flow_->seed = key;
+    flow_->revision = version>=4 ? scene_->combined : scene_->revision;
+    flow_->version = version;
+    const int tier = density - 1;
+    const std::string seed = "race:2:" + scene_->id + ":" + std::to_string(key);
+    Stream rnd(seed);
+    for (auto& group : scene_->groups) road_group(actors_,group,rnd,tier,true,spawn,3,heading);
+    for (auto& line : scene_->lines) commute(actors_,line,rnd,tier,true,spawn,3,heading);
+    // Choose a trip family once. Never consult the wall clock on a retry or seek.
+    scene_->district.populate(actors_,tier,int(rnd()*7),seed,version);
+    Stream habit(seed + ":habits");
+    Fleet selected;
+    selected.reserve(actors_.size());
+    struct Footprint { Vec3 center; double radius; };
+    std::vector<Footprint> occupied;
+    occupied.reserve(actors_.size());
+    for (auto& a : actors_) {
+        a.motion = std::make_shared<TrafficMotion>();
+        a.motion->cruise = 87 + int(habit()*23);
+        a.motion->headway = .95 + habit()*.85;
+        if (version>=3 && a.role==Actor::Depart) {
+            // More cautious riders also leave a wider margin beside the
+            // parked shuttle. Stay on the original side of the centreline.
+            const double extra=std::max(0.,a.motion->headway-1.4)*1.7;
+            a.shift+=std::copysign(std::min(extra,std::max(0.,std::abs(a.offset+a.shift)-.15)),a.shift);
+        }
+        if (version>=3 && (a.role==Actor::None || a.role==Actor::Through) &&
+            a.kind=="shuttle" && !scene_->district.rules.is_null()) {
+            // The centre of a scheduled shuttle's lane was only 35% of
+            // the half-road. On wide links leave more space at the centre
+            // for a turning rider, while retaining the outside cycle lane.
+            if (a.role==Actor::None && a.schedule && a.path->width>=4 && a.offset!=0) {
+                double room=.42*a.path->width-std::abs(a.offset);
+                a.offset+=std::copysign(clamp(room,0.,.3),a.offset);
+            }
+            for (const auto& b:scene_->district.rules.at("bodies").as_array()) {
+                if (b.at("model").as_int()!=a.model) continue;
+                a.signal=b.at("signal").as_int();
+                a.motion->turning_signal=a.signal>=0;
+                break;
+            }
+        }
+        if (!a.loop && (a.fade || a.reentry || a.schedule)) {
+            a.fade = std::max(a.fade,18.);
+            a.collision_opacity = std::max(.7,a.collision_opacity);
+            a.grace = true;
+        }
+        if (!start_clear(a,spawn,3,heading,0,0)) continue;
+        auto p = traffic_position(a,-3);
+        if (p) {
+            if (std::any_of(occupied.begin(),occupied.end(),[&](const auto& b) {
+                double dx=p->point.x-b.center.x, dz=p->point.z-b.center.z;
+                double clearance=a.half_l+b.radius+1.;
+                return dx*dx+dz*dz < clearance*clearance;
+            })) continue;
+            occupied.push_back({p->point,a.half_l});
+        }
+        selected.push_back(std::move(a));
+    }
+    actors_ = std::move(selected);
+    enable_contacts();
+    flow_->nearby.reserve(actors_.size());
+}
+
 void TrafficSystem::reset(const std::string& mode, Vec3 spawn, bool racing, double heading,
                           const std::string& course_id, double countdown, std::optional<std::uint32_t> nonce,
-                          int tide, const std::string& suffix, double free_clock) {
+                          int tide, const std::string& suffix, double free_clock,std::optional<double> day_minute) {
+    calendar_.reset();
+    responses_.reset();
+    flow_.reset();
     actors_.clear();
     ++generation_;
     density_=0;
     if (!scene_ || mode == "off") return;
     int tier = mode == "rush" ? 2 : mode == "standard" ? 1 : 0;
     if (tide < 0 || mode == "auto") {
-        std::time_t now = std::time(nullptr);
-        std::tm local{};
-#ifdef _WIN32
-        localtime_s(&local, &now);
-#else
-        localtime_r(&now, &local);
-#endif
-        const int minute = 60 * local.tm_hour + local.tm_min;
-        constexpr std::array starts{390, 540, 690, 810, 1020, 1200};
-        if (tide < 0) tide = int(std::upper_bound(starts.begin(), starts.end(), minute) - starts.begin());
+        const double minute=day_minute && std::isfinite(*day_minute) ? wrap(*day_minute,1440) : 720.;
+        if (tide < 0) tide=TrafficCalendar::band(minute);
         if (mode == "auto")
             tier = minute < 390 || minute >= 1320 ? 0
                    : (minute >= 450 && minute < 540) || (minute >= 690 && minute < 780) ||
@@ -482,7 +886,10 @@ void TrafficSystem::reset(const std::string& mode, Vec3 spawn, bool racing, doub
             }
         }
     }
-    scene_->district.populate(actors_, tier, tide, seed);
+    if (day_minute && std::isfinite(*day_minute) && density_) calendar_=std::make_shared<TrafficCalendar>();
+    scene_->district.populate(actors_,tier,tide,seed,0,calendar_);
+    if (calendar_) sync_events(free_clock,*day_minute);
+    enable_contacts();
     for (auto& a : actors_) {
         auto p = traffic_position(a, free_clock);
         if (p && std::hypot(p->point.x - spawn.x, p->point.z - spawn.z) < 31) a.reveal = free_clock;

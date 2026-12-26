@@ -1,10 +1,10 @@
 #include "race/phone.hpp"
+#include "core/atomic_file.hpp"
 #include "race/story_day.hpp"
 #include "world/bus_ride.hpp"
 
 #include <array>
 #include <filesystem>
-#include <fstream>
 #include <iomanip>
 #include <random>
 #include <sstream>
@@ -107,16 +107,17 @@ string Phone::hint() const {
     }
     return s;
 }
-string Phone::alert() const {
+string Phone::alert(bool include_messages) const {
     auto& d=state_->day();
-    if (active() && d.elapsed-d.last_alert<7) {
+    if (!active()) return {};
+    if (d.roll() && d.elapsed>=27 && d.elapsed<45)
+        return d.cal.previous.empty()?d.cal.notice:"临时换地点，去"+string(d.cal.lesson.name);
+    if (include_messages && d.elapsed-d.last_alert<7) {
         for (auto it=d.timeline.entries().rbegin();it!=d.timeline.entries().rend();++it) if (!it->read) {
             auto msg=describe(d,*it);
             return msg.title+"　"+message_preview(msg,*it);
         }
     }
-    if (active() && d.roll() && d.elapsed>=27 && d.elapsed<45)
-        return d.cal.previous.empty()?d.cal.notice:"临时换地点，去"+string(d.cal.lesson.name);
     return {};
 }
 bool Phone::step(double dt,Vec3 pos,double heading,double speed,double travel,bool bus,double road_speed) {
@@ -530,14 +531,10 @@ bool Phone::save(const string& path) const {
             {"personal",state_->days[0].json()},{"preview",state_->days[1].json()}});
         auto folder=fs::path(path).parent_path();
         if (!folder.empty()) fs::create_directories(folder);
-        string temp=path+".tmp";
-        std::ofstream file(temp,std::ios::binary|std::ios::trunc);
-        if (!file) return false;
-        file<<to_json_string(root)<<'\n';
-        file.close();
-        if (!file) return false;
-        fs::rename(temp,path);
-        return true;
+        AtomicFile file(path);
+        if (!file.stream()) return false;
+        file.stream()<<to_json_string(root)<<'\n';
+        return file.commit();
     } catch (const std::exception&) { return false; }
 }
 bool Phone::load(const string& path) {

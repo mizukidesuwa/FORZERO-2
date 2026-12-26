@@ -1,4 +1,5 @@
 #pragma once
+#include "world/map_limits.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -12,7 +13,10 @@ namespace forzero {
 class ProfileArchive {
 public:
     explicit ProfileArchive(std::filesystem::path root);
-    static constexpr std::uint64_t max_bytes=512ull*1024*1024;
+    static constexpr std::uint64_t profile_bytes=512ull*1024*1024;
+    // Leave room for the ZIP directory and compression overhead at the limit.
+    static constexpr std::uint64_t max_bytes=profile_bytes+map_limits::library_bytes
+        +map_limits::index_bytes+(8ull<<20);
     std::filesystem::path active() const;
     std::string current_label() const;
     std::string next_label() const;

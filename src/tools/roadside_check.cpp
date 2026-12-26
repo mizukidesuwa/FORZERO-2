@@ -6,6 +6,7 @@
 #include "sim/bike_build.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -25,11 +26,11 @@ struct ExpectedMap {
 constexpr ExpectedMap maps[] = {
     {"shunde", "2.6.6", 10, 18, 9, 58, 0},
     {"shunde2", "2.6.6fork-b7", 10, 11, 8, 1660, 0},
-    {"gdut", "gdut-1", 12, 13, 12, 7031, 0},
-    {"zzu", "zzu-1", 14, 13, 12, 9246, 0},
-    {"whut", "whut-1", 12, 97, 76, 17086, 4213},
-    {"yuehai", "yuehai-p6", 23, 148, 131, 15866, 0},
-    {"bloomsbury", "bloomsbury-p6", 12, 1006, 42, 732, 0},
+    {"gdut", "gdut-1", 12, 49, 30, 7031, 0},
+    {"zzu", "zzu-1", 14, 34, 23, 9239, 0},
+    {"whut", "whut-1", 12, 102, 79, 16797, 4213},
+    {"yuehai", "yuehai-p6", 23, 148, 131, 15660, 0},
+    {"bloomsbury", "bloomsbury-p6", 12, 1030, 54, 732, 0},
     {"tai-tam-tuk", "5", 8, 0, 0, 336, 0},
 };
 
@@ -222,14 +223,15 @@ void check_oblique_tree_slide(MapWorldQuery& world, double tx, double tz) {
     }
 }
 
-void check_pass(MapWorldQuery& world, double x, double z, double distance, double heading=0) {
+void check_pass(MapWorldQuery& world, double x, double z, double distance, double heading=0,
+                double speed=2, double bike_offset=0, double trail_offset=0) {
     const double dx=std::cos(heading), dz=std::sin(heading);
     const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
     for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
         auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),params,world);
         relocate_rider(r,{x,world.ride_elevation(x,z)+params.course.spawn.y,z},heading,params);
         auto progress=[&] { return (r.position.x-x)*dx+(r.position.z-z)*dz; };
-        r.speed=2;
+        r.speed=speed;
         for (int i=0;i<240 && progress()<distance;++i) {
             DriveInput in{};
             in.tick=i;
@@ -239,7 +241,8 @@ void check_pass(MapWorldQuery& world, double x, double z, double distance, doubl
             move_cyclist(r,in,params.clock.physics_step,false,i*params.clock.physics_step,in.t_ms,
                          params.weather_for("day"),RideMode::Standard,true,world,params);
         }
-        require(progress()>=distance && std::abs((r.position.z-z)*dx-(r.position.x-x)*dz)<.01 && r.speed>0 && !r.hazard,
+        const double expected=vehicle==VehicleId::Bike ? bike_offset : trail_offset;
+        require(progress()>=distance && std::abs((r.position.z-z)*dx-(r.position.x-x)*dz-expected)<.01 && r.speed>0 && !r.hazard,
                 "clear passage blocked or rider diverted");
     }
 }
@@ -268,7 +271,15 @@ void check_tai_tam_tuk_rocks_and_dam(MapWorldQuery& world) {
         0.0, -1.0, -0.9, 0.9, false, false, nullptr);
     require(rn.has_value() && std::abs(std::hypot(rn->x, rn->z) - 1.0) < 1e-6,
             "missing unit analytical normal on rock PolyLot");
-    check_pass(world,-63,126.8,1.15);
+    // The quarry passage crosses a 124.6% bank. Check its entire original
+    // centreline independently of the downhill drift at low speed.
+    for (int i=0; i<=115; ++i) {
+        const double x=-63+i*.01;
+        require(world.safe_to_ride(x,126.8,false,true) && world.safe_to_ride(x,126.8,true,true),
+                "quarry passage centreline blocked");
+    }
+    check_pass(world,-63,126.8,1.15,0,15);
+    check_pass(world,-63,126.8,1.15,0,2,.30435,.17291);
     require(world.safe_to_ride(-61.85,126.8,true,false),"blocked below quarry overhang");
     require(!world.safe_to_ride(-61.5,126.8,true,true),"adjacent solid block missing");
     // Batch 6 Definite Bug 1: buried quarry-block#130 at (-35.0, 131.75) (terrain_y > top).
@@ -312,6 +323,18 @@ void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
     } else if (world.campus()=="tai-tam-tuk") {
         check_tai_tam_tuk_rocks_and_dam(world);
     } else if (world.campus()=="yuehai") {
+        // A pair of rail centres and both carriageways at the same station.
+        require(!world.safe_to_ride(738.7281,-48.0371,true,true) &&
+                !world.safe_to_ride(537.5591,50.3212,true,true),"Baishi rail missing");
+        require(world.safe_to_ride(737.2773,-53.8591,true,true) &&
+                world.safe_to_ride(740.1789,-42.2151,true,true),"Baishi lane obstructed");
+        // Ground-level samples across the median fall under two flyovers.
+        // The same XZ positions must be open on the raised deck.
+        for (const auto& [x,z,ground,deck] : std::initializer_list<std::array<double,4>>{
+                {269.243285,281.873716,2.245,10.257},{496.031690,81.948034,1.906,13.799}}) {
+            require(world.is_camera_blocked(x,z,.38,ground),"missing median under flyover");
+            require(!world.is_camera_blocked(x,z,.38,deck),"median obstructs flyover");
+        }
         // The clump beside the lake has a clear centre and offset stalks.
         require(!world.is_tree_blocked(-36,128,0),"solid centre in a bamboo clump");
         require(world.is_tree_blocked(-35.65,128,0) && !world.is_tree_blocked(-35.6,128,0),
@@ -330,6 +353,7 @@ void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
         check_tree_ride(world,-162.78419317373496,607.3762551720321,.15);
         require(world.safe_to_ride(-162.418693,607.741755,false,true),"false corner hit on lakeside tree");
     } else if (world.campus()=="bloomsbury") {
+        require(!world.safe_to_ride(-229.72,-146.82,true,true),"missing UCLH ambulance");
         // Offset from the midpoint to miss the third trunk just beyond the pair.
         check_tree_gap(world,292.4877816,91.88778161,2.35619449);
         check_tree_ride(world,176.2252251553975,835.7992729817884,.31);

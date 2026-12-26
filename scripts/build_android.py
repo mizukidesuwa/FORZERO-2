@@ -11,13 +11,16 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
+import xml.etree.ElementTree as ET
 
 from bake_content import build_host
 from prepare_content import prepare as restore_content
 from runtime_content import ROOT, checked, content, digest
+from third_party_licenses import common_binary_license_files, common_generated_licenses
 from mobile_tools import ANDROID,SDL,TOOLS,obtain,run,unpack
 
 ABI = "arm64-v8a"
+SOAK_PACKAGE = "org.forzero.ride.soakcheck"
 PACKAGES = (
     (ANDROID, "android-ndk-r30-windows.zip", "b830098aaf18b67a42eb831c404e15e5f2990a474f054ac145b0bc957ac6d729"),
     (ANDROID, "platform-36_r02.zip", "37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e"),
@@ -44,15 +47,47 @@ def native(build: Path, ndk: Path, sdl: Path, jobs: int):
     run("cmake", "--build", build, "--target", "forzero_app", "--parallel", jobs)
 
 
-def pack(build: Path, ndk: Path, sdl: Path, platform: Path, bt: Path, out: Path, tmp: Path):
+def soak_manifest(source: Path, output: Path, smoke: bool):
+    android="http://schemas.android.com/apk/res/android"
+    ET.register_namespace("android",android)
+    def attribute(name): return "{"+android+"}"+name
+    tree=ET.parse(source)
+    root=tree.getroot()
+    root.set("package",SOAK_PACKAGE)
+    for permission in root.findall("uses-permission"):
+        if permission.get(attribute("name"))=="android.permission.INTERNET":
+            root.remove(permission)
+    application=root.find("application")
+    for provider in application.findall("provider"):
+        if provider.get(attribute("name"))=="org.forzero.ride.ChallengeProvider":
+            provider.set(attribute("authorities"),SOAK_PACKAGE+".challenge")
+    application.set(attribute("debuggable"),"true")
+    application.set(attribute("label"),"FORZERO 2 QA 61s" if smoke else "FORZERO 2 QA")
+    activity=application.find("activity")
+    activity.set(attribute("name"),"org.forzero.ride."+("SoakSmokeActivity" if smoke else "SoakActivity"))
+    tree.write(output,encoding="utf-8",xml_declaration=True)
+
+
+def pack(build: Path, ndk: Path, sdl: Path, platform: Path, bt: Path, out: Path, tmp: Path,
+         tools: Path = TOOLS, *, soakcheck=False, soak_smoke=False):
+    if soak_smoke and not soakcheck:
+        raise ValueError("Smoke mode is only available for the isolated QA package")
+    if soakcheck and ABI!=("x86_64" if soak_smoke else "arm64-v8a"):
+        raise ValueError("Wrong target ABI for the isolated QA package")
     src = ROOT / "platform/android"
     classes = tmp / "classes"
     classes.mkdir()
     api = checked(platform / "android.jar")
     sdl_java = checked(sdl / "classes.jar")
-    java = [src/"RideActivity.java", src/"ContentInstall.java"]
+    java = [src/"RideActivity.java", src/"ContentInstall.java", src/"ChallengeProvider.java"]
     manifest = src/"AndroidManifest.xml"
-    if ABI == "x86_64":
+    if soakcheck:
+        java.append(src/"SoakActivity.java")
+        if soak_smoke:
+            java.append(src/"SoakSmokeActivity.java")
+        manifest=tmp/"AndroidManifest.xml"
+        soak_manifest(src/"AndroidManifest.xml",manifest,soak_smoke)
+    elif ABI == "x86_64":
         java.append(src/"EmulatorActivity.java")
         debug = manifest.read_text(encoding="utf-8").replace(
             "<application ", '<application android:debuggable="true" ').replace(".RideActivity", ".EmulatorActivity")
@@ -67,20 +102,26 @@ def pack(build: Path, ndk: Path, sdl: Path, platform: Path, bt: Path, out: Path,
     run(bt/"aapt2.exe", "link", "-o", apk, "-I", api, "--manifest", manifest, "--version-code", BUILD, "--version-name", VERSION, tmp/"resources.zip")
     llvm = ndk / "toolchains/llvm/prebuilt/windows-x86_64/bin"
     run(llvm/"llvm-strip.exe", "--strip-unneeded", "-o", tmp/"libmain.so", build/"libmain.so")
-    build_host("forzero_scenes", "forzero_paints")
+    if not soakcheck:
+        build_host("forzero_scenes", "forzero_transfers", "forzero_paints")
     files = content(build)
-    if ABI == "x86_64":
+    if soakcheck and "assets/maps/tai-tam-tuk/scene.fztr" not in files:
+        raise RuntimeError("Soak package requires the paired Tai Tam transfer cache")
+    if ABI == "x86_64" and not soakcheck:
         for name in ("tools/playback/friend.ghost.json","tools/playback/workshop.ghost.json"):
             files[name]=checked(ROOT/name)
+    binary_licenses = common_binary_license_files(ROOT)
+    generated_licenses = common_generated_licenses(ROOT)
     with ZipFile(apk, "a", compression=ZIP_DEFLATED, compresslevel=5) as z:
         z.write(tmp/"classes.dex", "classes.dex")
         z.write(tmp/"libmain.so", f"lib/{ABI}/libmain.so", compress_type=ZIP_STORED)
         z.write(checked(sdl/f"prefab/modules/SDL3-shared/libs/android.{ABI}/libSDL3.so"),
                 f"lib/{ABI}/libSDL3.so", compress_type=ZIP_STORED)
-        z.write(checked(ROOT/"third_party/miniz/LICENSE"),"assets/licenses/miniz.txt")
-        z.write(checked(ROOT/"third_party/quickjs/LICENSE"),"assets/licenses/quickjs.txt")
-        z.write(checked(TOOLS/"SDL3-devel-3-zip/LICENSE.txt"), "assets/licenses/SDL3.txt")
-        z.writestr("assets/licenses/stb.txt", (ROOT/"third_party/stb/stb_truetype.h").read_text().split("ALTERNATIVE A - ")[-1].split("ALTERNATIVE B - ")[0])
+        for name, path in binary_licenses.items():
+            z.write(path, "assets/licenses/"+name)
+        z.write(checked(tools/"SDL3-devel-3-zip/LICENSE.txt"), "assets/licenses/SDL3.txt")
+        for name, data in generated_licenses.items():
+            z.writestr("assets/licenses/"+name, data)
         manifest = []
         for name, path in files.items():
             z.write(path, "assets/content/"+name)
@@ -102,7 +143,8 @@ def pack(build: Path, ndk: Path, sdl: Path, platform: Path, bt: Path, out: Path,
         "--v4-signing-enabled", "false", "--out", signed, aligned)
     run(*signer, "verify", "--verbose", signed)
     package = subprocess.check_output([bt/"aapt2.exe","dump","badging",signed]).decode("utf-8").splitlines()[0]
-    if f"versionCode='{BUILD}'" not in package or f"versionName='{VERSION}'" not in package:
+    expected_package=SOAK_PACKAGE if soakcheck else "org.forzero.ride"
+    if f"name='{expected_package}'" not in package or f"versionCode='{BUILD}'" not in package or f"versionName='{VERSION}'" not in package:
         raise RuntimeError("Wrong Android version: "+package)
     print(package)
     run(bt/"zipalign.exe", "-c", "-P", 16, 4, signed)
@@ -117,6 +159,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--prepare",action="store_true",help="Download and unpack the pinned Windows toolchain locally")
     parser.add_argument("--emulator", action="store_true",help="Build a separate x86_64 test APK")
+    parser.add_argument("--tools-dir", type=Path, default=None, help="Override read-only mobile-tools directory")
     parser.add_argument("-j",type=int,default=10)
     args=parser.parse_args()
     restore_content(runtime_only=True)
@@ -124,13 +167,14 @@ if __name__=="__main__":
         prepare()
     if args.emulator:
         ABI="x86_64"
+    tools = args.tools_dir.resolve() if args.tools_dir else TOOLS
     build=ROOT/("build-emulator" if args.emulator else "build-android")
-    ndk=TOOLS/"android-ndk-r30-windows-zip/android-ndk-r30"
-    sdl=TOOLS/"sdl-android"
+    ndk=tools/"android-ndk-r30-windows-zip/android-ndk-r30"
+    sdl=tools/"sdl-android"
     native(build,ndk,sdl,args.j)
     with TemporaryDirectory(prefix="package-",dir=build) as tmp:
-        pack(build,ndk,sdl,TOOLS/"platform-36_r02-zip/android-36",TOOLS/"build-tools_r36_windows-zip/android-16",
-             (build/EMULATOR if args.emulator else ROOT/"build/delivery"/APK_NAME),Path(tmp))
+        pack(build,ndk,sdl,tools/"platform-36_r02-zip/android-36",tools/"build-tools_r36_windows-zip/android-16",
+             (build/EMULATOR if args.emulator else ROOT/"build/delivery"/APK_NAME),Path(tmp),tools=tools)
     if args.emulator:
         from release_retention import record_emulator
         try:

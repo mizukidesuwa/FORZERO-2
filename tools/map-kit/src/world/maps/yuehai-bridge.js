@@ -185,7 +185,15 @@ function crossing({ from, via = [], to, width, clearance, piers, riseEnd=.25 }, 
       }
     }
     for (const { lot: { x, z, yaw, w, depth }, base, cap, beam } of supports) {
-      scenery.box([x, (base + cap) / 2, z], [w, cap - base, depth], concrete, yaw);
+      // Keep the plinth inside the measured footprint and the warning
+      // bands on the shaft. The slip-road hammerheads have their own form.
+      if (!ramp && cap-base>2) {
+        const foot=base+.61;
+        scenery.box([x,(base+foot)/2,z],[w,foot-base,depth],'#727f80',yaw);
+        scenery.box([x,(foot+cap)/2,z],[w-.045,cap-foot,depth-.045],concrete,yaw);
+        for(let i=0;i<4;i++)
+          scenery.box([x,foot+.075+.15*i,z],[w,.15,depth],i%2?'#ffca51':'#38454c',yaw);
+      } else scenery.box([x, (base + cap) / 2, z], [w, cap - base, depth], concrete, yaw);
       scenery.box(beam, [1.04, .36, width - .3], soffit, yaw);
     }
   }

@@ -16,6 +16,7 @@ namespace fs = std::filesystem;
 using Frame = PlaybackFrame;
 constexpr double window_ms=8000, sample_hz=15, minimum_ms=1000;
 constexpr size_t max_frames=RunRecord::max_samples;
+constexpr size_t header_limit=524288, traffic_limit=350000, file_limit=16*1024*1024;
 constexpr const char* chase_slots[]{"chase:1","chase:2","chase:3","district:1","district:2"};
 constexpr const char* chase_files[]{"chase1","chase2","chase3","district1","district2"};
 constexpr int chase_rounds=FriendsRoom::kChaseRounds;
@@ -214,7 +215,11 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
     }
     const double ms=delivery ? event.elapsed_ms() : trial.elapsed_ms();
     if (finished && terminal_ && kind==recording_ && ms==last_ms_) return;
-    if (kind!=recording_ || ms<last_ms_ || terminal_) {
+    // A retry can restart at exactly the same time before a countdown sample
+    // reaches this recorder. Its traffic history belongs to the new attempt.
+    const bool restarted=kind==Kind::Timed && traffic && attempt_.traffic &&
+                         traffic->generation()!=attempt_.traffic->generation();
+    if (kind!=recording_ || ms<last_ms_ || terminal_ || restarted) {
         init(attempt_);
         recording_=kind;
         missing_={};
@@ -317,6 +322,10 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
     } else if (trial.last_record()) {
         attempt_.main.splits=trial.last_record()->splits_ms;
         timed_=std::move(attempt_);
+        // Long races can exceed the rolling reaction log. Keep the rider
+        // track but never substitute a fresh formation for lost history.
+        if (timed_.traffic && timed_.traffic->dynamic() && timed_.traffic->race_record().empty())
+            timed_.traffic.reset();
         save(timed_,"timed");
     }
 }
@@ -374,7 +383,8 @@ JourneyPage Playback::menu() const {
         } else {
             details+=rec.vehicle==VehicleId::Trail?"  摩托车":"  自行车";
             if (!rec.peers.empty()) details+="  "+std::to_string(rec.peers.size())+" 名对手";
-            else if (!rec.reference.frames.empty()) details+="  可与原最佳对比";
+            else if (!rec.reference.frames.empty())
+                details+=rec.traffic && rec.traffic->dynamic() ? "  原最佳仅供走线参考" : "  可与原最佳对比";
             page.rows.push_back({std::string(name)+"  "+rec.title,details,id});
         }
     };
@@ -425,7 +435,7 @@ bool Playback::open(const std::string& id) {
     focus_=0;
     map_=false;
     roadside_=current_==&clip_;
-    refresh();
+    refresh(true);
     return true;
 }
 
@@ -442,13 +452,14 @@ void Playback::seek(double fraction) {
     if (!active() || !std::isfinite(fraction)) return;
     ms_=clamp(fraction,0.,1.)*duration_ms();
     playing_=false;
-    refresh();
+    refresh(true);
 }
 
 void Playback::command(PlaybackCommand action) {
     if (!active()) return;
     using C=PlaybackCommand;
     const auto& splits=current_->main.splits;
+    const auto before=ms_;
     switch(action) {
     case C::Exit: stop(); return;
     case C::Toggle:
@@ -472,7 +483,7 @@ void Playback::command(PlaybackCommand action) {
     case C::Map: map_=!map_; break;
     case C::Camera: roadside_=!roadside_; map_=false; break;
     }
-    refresh();
+    refresh(ms_!=before);
 }
 
 const PlaybackTrack& Playback::comparison() const {
@@ -483,7 +494,7 @@ const std::string& Playback::peer_name() const {
     return current_->peers.empty()?current_->peer:current_->peers.at(focus_?focus_-1:0).name;
 }
 
-void Playback::refresh() {
+void Playback::refresh(bool discontinuity) {
     const auto& a=current_->main;
     const auto& b=comparison();
     const auto local=a.at(ms_);
@@ -508,13 +519,19 @@ void Playback::refresh() {
     for(const auto& p:current_->peers)
         if(&p!=selected_peer() && p.track.covers(ms_))
             append(as_ghost(p.track.at(ms_),p.vehicle),p.name,p.paint,p.skin,p.seat);
+    int shot=-1;
     if (roadside_) {
         const int shots=std::max(1,int(std::round(duration_ms()/3800)));
         const double length=duration_ms()/shots;
-        const int index=std::min(shots-1,int(ms_/length));
-        side_=index%2 ? -1 : 1;
-        pose(anchor_,rider_.vehicle,(switched() ? b : a).at((index+.55)*length));
+        shot=std::min(shots-1,int(ms_/length));
+        side_=shot%2 ? -1 : 1;
+        pose(anchor_,rider_.vehicle,(switched() ? b : a).at((shot+.55)*length));
     }
+    // A selected peer may drop out and reappear without a button press.
+    const auto shown=switched() ? focus_ : 0;
+    if (discontinuity || shown!=shown_focus_ || shot!=shown_shot_) ++view_generation_;
+    shown_focus_=shown;
+    shown_shot_=shot;
 }
 
 std::optional<double> Playback::gap_ms() const {
@@ -599,6 +616,29 @@ PlaybackTrack read_track(std::istream& in,int version) {
     require(track.splits.empty() || valid_split_times(track.splits,track.duration()));
     return track;
 }
+
+// Archives are inspected without loading any assets. Only after checking
+// the bound map can a local or imported recording opt in to traffic.
+void restore_traffic(PlaybackFile& file,const std::string& campus,const std::string& revision) {
+    auto local=installed_map(campus,revision);
+    if (!file.map_hash.empty() || (local && local->schema==3))
+        require(local && file.campus==campus && file.record.revision==revision && file.map_hash==local->hash);
+    if (file.traffic_plan.empty() || file.campus!=campus || file.record.revision!=revision) return;
+    try {
+        if (!fs::is_regular_file("assets/traffic/vehicles.fzms")) return;
+        auto traffic=std::make_shared<TrafficSystem>();
+        if (local) {
+            if (!local->desc.traffic) return;
+            *traffic=*local->desc.traffic;
+        } else {
+            if (!fs::is_regular_file("assets/traffic/"+campus+".json")) return;
+            traffic->load("assets/traffic",campus);
+        }
+        if (traffic->restore_race(file.traffic_plan)) file.record.traffic=std::move(traffic);
+    } catch (const std::exception&) {
+        // An incompatible traffic pack must not invalidate the rider track.
+    }
+}
 } // namespace
 
 #include "playback_legacy.inl"
@@ -610,13 +650,11 @@ void Playback::save(const PlaybackRecord& rec,const char* type) {
         fs::create_directories(path.parent_path());
         auto temp=path;
         temp+=".tmp";
-        std::ofstream out(temp,std::ios::binary|std::ios::trunc);
-        out.imbue(std::locale::classic());
         J parts=J::make_array();
         for (int i=0;i<5;++i) {
             parts.arr_val.push_back(J::make_string(rec.parts.slot(i)));
         }
-        const auto header=J::make_object({
+        auto header=J::make_object({
             {"version",J::make_number(3)},{"campus",J::make_string(campus_)},{"kind",J::make_string(type)},
             {"opponents",J::make_number(rec.peers.size())},
             {"revision",J::make_string(rec.revision)},{"title",J::make_string(rec.title)},
@@ -631,19 +669,38 @@ void Playback::save(const PlaybackRecord& rec,const char* type) {
             {"weather",J::make_number(int(rec.weather))},{"peer",J::make_string(rec.peer)},
             {"tuning",write_tuning(rec.tuning)},{"look",write_style(rec.look,rec.vehicle)},{"parts",parts},{"skin",J::make_string(rec.skin ? rec.skin->json:"")}
         });
-        out<<to_json_string(header)<<'\n'<<std::setprecision(17);
-        write_track(out,rec.main);
-        write_track(out,rec.reference);
-        for(const auto& p:rec.peers) {
-            out<<to_json_string(J::make_object({
-                {"name",J::make_string(p.name)},{"paint",J::make_string(p.paint)},
-                {"vehicle",J::make_string(vehicle_id_name(p.vehicle))},{"seat",J::make_number(p.seat)},
-                {"skin",J::make_string(p.skin?p.skin->json:"")}
-            }))<<'\n';
-            write_track(out,p.track);
+        if (auto local=installed_map(campus_,revision_))
+            header.set("mapHash",J::make_string(local->hash));
+        const auto base=to_json_string(header);
+        require(base.size()<=header_limit);
+        std::string extended;
+        if (rec.traffic && std::string_view(type)=="timed") {
+            auto plan=rec.traffic->race_record();
+            if (!plan.empty() && plan.size()<=traffic_limit) {
+                header.set("trafficPlan",J::make_string(std::move(plan)));
+                extended=to_json_string(header);
+            }
         }
-        out.close();
-        require(bool(out));
+        auto write=[&](const std::string& line) {
+            std::ofstream out(temp,std::ios::binary|std::ios::trunc);
+            out.imbue(std::locale::classic());
+            out<<line<<'\n'<<std::setprecision(17);
+            write_track(out,rec.main);
+            write_track(out,rec.reference);
+            for(const auto& p:rec.peers) {
+                out<<to_json_string(J::make_object({
+                    {"name",J::make_string(p.name)},{"paint",J::make_string(p.paint)},
+                    {"vehicle",J::make_string(vehicle_id_name(p.vehicle))},{"seat",J::make_number(p.seat)},
+                    {"skin",J::make_string(p.skin?p.skin->json:"")}
+                }))<<'\n';
+                write_track(out,p.track);
+            }
+            out.close();
+            require(bool(out));
+            return fs::file_size(temp)<file_limit;
+        };
+        // Retry without the optional field only for exceptionally long rides.
+        if (extended.empty() || extended.size()>header_limit || !write(extended)) require(write(base));
         fs::rename(temp,path);
     } catch (const std::exception&) {
         warning_="无法写入回放文件，本次骑行仍可查看。";
@@ -663,9 +720,9 @@ fs::path Playback::share_path(const std::string& kind) const {
 }
 
 PlaybackFile read_playback(const fs::path& path) {
-    require(fs::file_size(path)<16*1024*1024);
+    require(fs::file_size(path)<file_limit);
     std::ifstream in(path,std::ios::binary);
-    const auto header=read_line(in,524288);
+    const auto header=read_line(in,header_limit);
     const auto version=header.at("version").as_number();
     const auto& campus=header.at("campus").as_string();
     const auto& type=header.at("kind").as_string();
@@ -718,7 +775,7 @@ PlaybackFile read_playback(const fs::path& path) {
         const auto count=header.at("opponents").as_number();
         require(count>=0 && count<=3 && count==std::floor(count) && (count>0)==!rec.peer.empty());
         for(int i=0;i<count;++i) {
-            const auto data=read_line(in,524288);
+            const auto data=read_line(in,header_limit);
             auto& p=rec.peers.emplace_back();
             p.name=data.at("name").as_string();
             p.paint=data.at("paint").as_string();
@@ -737,7 +794,17 @@ PlaybackFile read_playback(const fs::path& path) {
     if (rec.peer.empty() && !rec.reference.frames.empty())
         require(rec.reference.splits.size()==rec.main.splits.size() && rec.reference.frames.front().ms==0);
     rec.finish=std::string_view(type)=="timed" ? "已完赛":std::string_view(type)=="delivery" ? "已送达":"本轮结束";
-    return {campus,type,std::move(rec)};
+    PlaybackFile result{campus,type,std::move(rec),{},{}};
+    if (auto hash=header.find("mapHash")) {
+        result.map_hash=hash->as_string();
+        require(version==3 && result.map_hash.size()==64 &&
+                result.map_hash.find_first_not_of("0123456789abcdef")==std::string::npos);
+    }
+    if (version==3 && type=="timed") {
+        if (auto plan=header.find("trafficPlan"); plan && plan->is_string() && plan->as_string().size()<=traffic_limit)
+            result.traffic_plan=plan->as_string();
+    }
+    return result;
 }
 
 void Playback::load(PlaybackRecord& result,const char* type) {
@@ -746,6 +813,7 @@ void Playback::load(PlaybackRecord& result,const char* type) {
         if (!fs::exists(path)) return;
         auto file=read_playback(path);
         require(file.campus==campus_ && file.kind==type);
+        restore_traffic(file,campus_,revision_);
         result=std::move(file.record);
     } catch (const std::exception&) {
         warning_="有一份回放无法读取，已保留原文件。";

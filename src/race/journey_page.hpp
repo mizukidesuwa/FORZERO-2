@@ -27,8 +27,10 @@ struct HandsetContent {
 struct JourneyPage {
     std::string title, subtitle = {}, body = {};
     std::vector<JourneyRow> rows = {};
-    enum Format { Default, Dialogue, Message, Home } format=Default;
+    enum Format { Default, Dialogue, Message, Home, Lobby, Budget, Directory } format=Default;
     HandsetContent phone{};
+    std::size_t members=std::string::npos;
+    int rules=-1;
 };
 // Phone lists support continuous drag and wheel scrolling. Bounds use the
 // normalized input viewport while offset/stride use the logical HUD canvas.

@@ -107,9 +107,11 @@ struct RideBindings {
     void decorate(HudState& h) const {
         if(h.menu.section==SettingsPage::Bindings) {
             using A=UiAction;
-            h.input.binding_rows.push_back({A::Device,"输入设备",pad?"手柄  ›":"键盘  ›"});
+            h.input.binding_pad=pad;
+            h.input.binding_rows.push_back({A::Device,"切换设备",pad?"手柄":"键盘"});
             int i=0;
             for(auto& e:pad?gamepad:keyboard) {
+                if(i==waiting) h.input.waiting_for=e.title;
                 h.input.binding_rows.push_back({A::Bind,e.title,i==waiting?"请按新键":name(e.key,pad)});
                 ++i;
             }

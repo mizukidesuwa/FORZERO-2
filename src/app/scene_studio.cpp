@@ -104,10 +104,8 @@ void SceneStudio::refresh_view(MapWorldQuery& world,double aspect) {
     frame.up={a[1],a[5],a[9]};
     frame.back={a[2],a[6],a[10]};
     const double fov=std::clamp(.96/aspect,.78,1.45);
-    frame.tan_half_fov_y=std::tan(fov*.5);
-    frame.tan_half_fov_x=aspect*frame.tan_half_fov_y;
     frame.near_z=.2;
-    frame.vp=mat4_multiply(mat4_perspective_zo(fov,aspect,frame.near_z,frame.far_z),frame.view);
+    frame.set_projection(fov,aspect);
     frame.initialized=true;
     marker=selection()?project_point(*selection(),world):std::nullopt;
 }

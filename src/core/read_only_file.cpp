@@ -62,6 +62,13 @@ bool ReadOnlyFile::open(const std::filesystem::path& path) {
     if(mapped_) return true;
 
     // Some asset providers do not support mapping.
+    return open_buffered(path);
+}
+
+bool ReadOnlyFile::open_buffered(const std::filesystem::path& path) {
+    mapped_.reset();
+    buffer_.clear();
+    constexpr auto limit=std::numeric_limits<std::size_t>::max();
     std::ifstream input(path,std::ios::binary|std::ios::ate);
     if(!input) return false;
     const std::streamoff length_bytes=input.tellg();

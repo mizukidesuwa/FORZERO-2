@@ -133,6 +133,15 @@ Mat4 mat4_perspective_zo(double fov_rad, double aspect, double near_z, double fa
     return out;
 }
 
+void CameraFrame::set_projection(double fov, double aspect) {
+    tan_half_fov_y = std::tan(fov * 0.5);
+    tan_half_fov_x = tan_half_fov_y * aspect;
+    // Swap clip distances during projection, before multiplication by the
+    // view. Subtracting a rounded forward depth from 1 loses the window /
+    // wall separation we need at long range. Both planes stay finite.
+    vp = mat4_multiply(mat4_perspective_zo(fov, aspect, far_z, near_z), view);
+}
+
 Mat4 mat4_look_at(const Vec3& eye, const Vec3& target, const Vec3& up) {
     const Vec3 back = v_norm(v_sub(eye, target));
     Vec3 use_up = v_norm(up);
@@ -235,11 +244,9 @@ const CameraFrame& RideCamera::roadside(const Rider& anchor, const Rider& rider,
     state_={};
     state_.eye=clear_ray(subject,tripod,.4);
     state_.target=v_add(subject,{.18*std::cos(rider.heading),0,.18*std::sin(rider.heading)});
-    state_.tan_half_fov_y=std::tan(fov*.5);
-    state_.tan_half_fov_x=aspect*state_.tan_half_fov_y;
     state_.near_z=.08;
     state_.view=view_at(state_.eye,state_.target,state_.right,state_.up,state_.back);
-    state_.vp=mat4_multiply(mat4_perspective_zo(fov,aspect,state_.near_z,state_.far_z),state_.view);
+    state_.set_projection(fov, aspect);
     state_.initialized=true;
     return state_;
 }
@@ -255,6 +262,12 @@ const CameraFrame& RideCamera::update(
     const Vec3 f = {std::cos(rider.heading), 0.0, std::sin(rider.heading)};
     const Vec3 s = {-f.z, 0.0, f.x};
     const Vec3 p = rider.position;
+    // A spin through 180 degrees crosses atan2's wrap. Follow lateral slip
+    // relative to the nearest rolling direction so the camera stays continuous.
+    const double camera_slip = std::copysign(std::min(std::abs(rider.slide_angle),
+        kPi - std::abs(rider.slide_angle)), rider.slide_angle);
+    const double pitch = rider.has_terrain_contact ? rider.terrain_contact.pitch : 0.0;
+    const double incline = ramp_range(std::abs(pitch), 0.40, 0.73);
 
     auto blocked = [&](double x, double z, double y) {
         return query.is_camera_blocked(x, z, 0.3, y);
@@ -276,8 +289,7 @@ const CameraFrame& RideCamera::update(
 
     if (view == CameraView::First) {
         const double eye_h = (rider.vehicle == VehicleId::Trail) ? 1.82 : 1.78;
-        const double pitch = rider.has_terrain_contact ? rider.terrain_contact.pitch : 0.0;
-        const double max_slope = 13.0 * kPi / 180.0;
+        const double max_slope = mix(13.0, 52.0, incline) * kPi / 180.0;
         const double slope = clamp(pitch * 0.82, -max_slope, max_slope);
         const double response = (dt > 0.0) ? (1.0 - std::exp(-10.0 * dt)) : 1.0;
         const double gaze = mix(state_.initialized ? state_.gaze : slope, slope, response);
@@ -288,21 +300,18 @@ const CameraFrame& RideCamera::update(
         const double lift = mix(state_.initialized ? state_.lift : 0.0, posture, response);
         const Vec3 origin = v_add(p, {0.0, eye_h + lift, 0.0});
         const Vec3 eye = avoid_obstacle(origin, v_add(origin, v_scale(f, 0.18)), obstacle);
-        const double drift = clamp(rider.slide_angle * 0.35, -0.23, 0.23);
+        const double drift = clamp(camera_slip * 0.35, -0.23, 0.23);
         const double travel = mix(state_.initialized ? state_.travel : drift, drift, response);
         const double aim_hdg = rider.heading + lead + travel;
         Vec3 target = v_add(eye, v_scale({std::cos(aim_hdg), 0.0, std::sin(aim_hdg)}, 14.0));
         target.y += std::tan(gaze - 6.0 * kPi / 180.0) * 14.0;
         const double fov = portrait ? 1.15 : 1.02;
-        const double tan_y = std::tan(fov * 0.5);
         state_.eye = eye;
         state_.target = target;
-        state_.tan_half_fov_x = tan_y * aspect;
-        state_.tan_half_fov_y = tan_y;
         state_.near_z = 0.20;
         state_.far_z = 4200.0;
         state_.view = view_at(eye, target, state_.right, state_.up, state_.back);
-        state_.vp = mat4_multiply(mat4_perspective_zo(fov, aspect, state_.near_z, state_.far_z), state_.view);
+        state_.set_projection(fov, aspect);
         state_.initialized = true;
         state_.postcard = false;
         state_.gaze = gaze;
@@ -325,15 +334,12 @@ const CameraFrame& RideCamera::update(
         const Vec3 focus = v_add(p, {0.0, 1.02, 0.0});
         eye = avoid_obstacle(focus, eye, side_obstacle);
         const double fov = portrait ? 0.88 : 0.81;
-        const double tan_y = std::tan(fov * 0.5);
         state_.eye = eye;
         state_.target = target;
-        state_.tan_half_fov_x = tan_y * aspect;
-        state_.tan_half_fov_y = tan_y;
         state_.near_z = 0.56;
         state_.far_z = 4200.0;
         state_.view = view_at(eye, target, state_.right, state_.up, state_.back);
-        state_.vp = mat4_multiply(mat4_perspective_zo(fov, aspect, state_.near_z, state_.far_z), state_.view);
+        state_.set_projection(fov, aspect);
         state_.initialized = true;
         state_.postcard = false;
         return state_;
@@ -360,14 +366,23 @@ const CameraFrame& RideCamera::update(
         eye = v_add(p, v_add(v_scale(f, -distance), v_add(v_scale(s, shoulder), {0.0, height, 0.0})));
         target = v_add(p, v_add(v_scale(f, look_ahead + std::max(0.0, rider.speed) * 0.087), {0.0, look_height, 0.0}));
 
-        if (rider.slide_angle != 0.0) {
-            const double follow = clamp(rider.slide_angle * 0.52, -0.32, 0.32);
+        if (camera_slip != 0.0) {
+            const double follow = clamp(camera_slip * 0.52, -0.32, 0.32);
             eye = v_add(eye, v_scale(s, -distance * std::sin(follow)));
             target = v_add(target, v_scale(s, look_ahead * std::sin(follow)));
         }
     }
 
     target.y += query.ride_elevation(target.x, target.z) - query.ride_elevation(p.x, p.z);
+    if (view == CameraView::Third && !use_postcard && !passenger && incline > 0.0) {
+        // A look-ahead point high on a bank can move the rider completely
+        // outside the view. Close the boom and aim near the rider instead.
+        const double behind = pitch > 0.0 ? 4.5 : 3.4;
+        const double height = 2.7 + std::max(0.0, -std::tan(pitch)) * behind;
+        eye = v_lerp(eye, v_add(p, v_add(v_scale(f, -behind), {0, height, 0})), incline);
+        const Vec3 focus = pitch > 0.0 ? v_add(v_scale(f, -0.55), {0, 0.70, 0}) : Vec3{0, 1.35, 0};
+        target = v_lerp(target, v_add(p, focus), incline);
+    }
 
     Vec3 origin = v_add(p, v_add(v_scale(f, -0.57), {0.0, 2.7, 0.0}));
     if (blocked(origin.x, origin.z, origin.y)) origin = {p.x, p.y + 2.15, p.z};
@@ -384,22 +399,21 @@ const CameraFrame& RideCamera::update(
     if (state_.initialized && dt > 0.0) {
         const double smooth = 1.0 - std::exp(-dt * (state_.postcard == use_postcard ? 7.85 : 4.9));
         eye = place_eye(v_lerp(state_.eye, eye, smooth));
-        target = v_lerp(state_.target, target, smooth);
+        const double track = view == CameraView::Third && !use_postcard && !passenger
+            ? mix(smooth, 1.0, incline) : smooth;
+        target = v_lerp(state_.target, target, track);
     }
     if (eye.x == target.x && eye.z == target.z) {
         target = v_add(target, v_scale(f, view == CameraView::Second ? -1.0 : 1.0));
     }
 
     const double fov = use_postcard ? (portrait ? 0.88 : 0.81) : (portrait ? 1.01 : 0.96);
-    const double tan_y = std::tan(fov * 0.5);
     state_.eye = eye;
     state_.target = target;
-    state_.tan_half_fov_x = tan_y * aspect;
-    state_.tan_half_fov_y = tan_y;
     state_.near_z = 0.56;
     state_.far_z = 4200.0;
     state_.view = view_at(eye, target, state_.right, state_.up, state_.back);
-    state_.vp = mat4_multiply(mat4_perspective_zo(fov, aspect, state_.near_z, state_.far_z), state_.view);
+    state_.set_projection(fov, aspect);
     state_.initialized = true;
     state_.postcard = use_postcard;
     return state_;

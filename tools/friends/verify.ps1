@@ -7,10 +7,13 @@ param(
     [switch]$District,
     [switch]$SameMap,
     [switch]$SharedMap,
+    [switch]$LargeMap,
+    [switch]$Speed,
     [switch]$IsolatedBinary,
     [string]$CaseDirectory
 )
 $ErrorActionPreference = 'Stop'
+if ($LargeMap) { $SharedMap = $true }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $binary = Join-Path $root $BuildDirectory
 $exe = Join-Path $binary 'FORZERO 2.exe'
@@ -29,7 +32,17 @@ if ($Custom) {
 if ($SharedMap) {
     if ($Chase -or $Custom -or $District -or $SameMap) { throw 'Use -SharedMap on its own.' }
     Set-Content -LiteralPath "$out/scenario.txt" -Value 'map' -Encoding ascii
-    Copy-Item -LiteralPath "$root/tools/map-kit/scripts/fixtures/cycle-crossing-ugc.json" -Destination "$out/room-map.json"
+    if ($LargeMap) {
+        node "$root/tools/map-kit/scripts/verify-capacity.mjs" --room-fixture "$out/room-map.json"
+        if ($LASTEXITCODE -ne 0) { throw 'Large room map generation failed.' }
+    } else {
+        Copy-Item -LiteralPath "$root/tools/map-kit/scripts/fixtures/cycle-crossing-ugc.json" -Destination "$out/room-map.json"
+    }
+}
+if ($Speed) {
+    if ($Chase -or $District) { throw 'Speed is only available for racing.' }
+    $scenario = if ($SharedMap) { 'speed-map' } else { 'speed' }
+    Set-Content -LiteralPath "$out/scenario.txt" -Value $scenario -Encoding ascii
 }
 if (!$SameMap) { Set-Content -LiteralPath "$out/cross-map.txt" -Value 'whut' -Encoding ascii }
 Write-Host "Captures and logs in $out"

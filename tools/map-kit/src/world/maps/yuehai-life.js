@@ -3,7 +3,7 @@ import { ROAD_Y } from '../../core/math.js';
 import { yuehaiTraffic, yuehaiVenues } from '../../data/yuehai-life.js';
 import { emitParkBench } from '../assets/index.js';
 import { buildCommute } from '../commute.js';
-import { commuters, joinTrack, namedSign, plate, scenery } from '../geometry.js';
+import { commuters, courseFrame, joinTrack, namedSign, offsetVertex, plate, scenery, travelTable } from '../geometry.js';
 import { shuttlePlatforms, surveyPath } from './yuehai-shuttle.js';
 import { elevation } from './yuehai-terrain.js';
 export { yuehaiShuttle } from './yuehai-shuttle.js';
@@ -12,10 +12,21 @@ export { yuehaiShuttle } from './yuehai-shuttle.js';
 
 /** @param {Layout} layout */
 export function buildYuehaiTraffic(layout) {
-  const paths=yuehaiTraffic.map(({ways})=>{
+  const paths=yuehaiTraffic.map(({ways,lane,exitLane})=>{
     const segments=ways.map(id=>surveyPath(layout,id));
     if(segments.length===1) return segments[0];
-    return joinTrack(segments.map(path=>({path,start:0,end:path.length})),[]);
+    /** @type {number[]} */
+    const starts=[];
+    const route=joinTrack(segments.map(path=>({path,start:0,end:path.length})),starts);
+    if(exitLane===undefined) return route;
+    // Blend at the last junction before the first lane dash, then rebuild
+    // the distance table so speed and replay positions use the same line.
+    const end=route.rows[starts[starts.length-1]].distance;
+    return travelTable(route.rows.map(({p,distance})=>{
+      if(distance<=end-16) return p;
+      const t=Math.min(1,(distance-end+16)/16);
+      return offsetVertex(courseFrame(route,distance),(exitLane-lane)*t*t*(3-2*t),p[1]);
+    }),route.width);
   });
   const lines=yuehaiTraffic.map(({kind,counts,lane,oneWay},via)=>({kind,counts,lane,oneWay,via}));
   commuters.push(...buildCommute('yuehai',{getReplayPaths:()=>paths},lines));

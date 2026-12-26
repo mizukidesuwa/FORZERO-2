@@ -10,6 +10,8 @@ import { elevation, onPlaza, submerged } from './yuehai-terrain.js';
 import { emitTree } from './yuehai-trees.js';
 import { emitLixiang } from './yuehai-park.js';
 import { emitBusinessDistrict } from './yuehai-offices.js';
+import { atBaishiCrossing, emitBaishiCorners, emitBaishiCrossing, emitBaishiMedian,
+  emitXuefuWalks, treeWell } from './yuehai-baishi.js';
 
 /** @typedef {import('./yuehai-layout.js').Layout} Layout */
 /** @typedef {Layout['lines'][number]} Line */
@@ -77,6 +79,7 @@ export function citySites(layout,reserved=[]) {
     if(kind) emitTree({x,z,h,kind,seed,detail:kind==='lychee'},layout.paved);
     else canopy(x,z,h,seed);
     treeSites.push({x,z,r:kind==='palm'?2.2:.5*h,color:kind==='palm'?1:0});
+    return true;
   }
   return {claim,tree};
 }
@@ -105,6 +108,8 @@ function paint(layout,line,d,end,l,r,color) {
  * @param {Layout} layout @param {Line} line */
 function markings(layout,line) {
   const {id,half,path}=line;
+  emitBaishiCorners(line);
+  emitBaishiCrossing(line);
   const twoWay=twoWayRoads.has(id), viaduct=viaductWays.has(id), major=half>=4.6;
   if((half<4&&!twoWay)||expressLinks.has(id)) return;
   const lanes=twoWay?2:half>=5.6?3:2;
@@ -118,12 +123,12 @@ function markings(layout,line) {
     &&clear(path.length-14,1);
   const limit=path.length-(zebra?19:4);
   for(let d=6;d+3.6<limit;d+=10.8) {
-    if(!clear(d+1.8,2.1)) continue;
+    if(!clear(d+1.8,2.1)||atBaishiCrossing(id,d,d+3.6)) continue;
     for(let i=1;i<lanes;i++) paint(layout,line,d,d+3.6,w*i-half-.076,w*i-half+.076,twoWay?yellow:white);
   }
   if(major) for(let d=1;d<limit-1;d+=8) {
     const end=Math.min(d+8,limit);
-    if(!clear((d+end)/2,.35)) continue;
+    if(!clear((d+end)/2,.35)||atBaishiCrossing(id,d,end)) continue;
     for(const side of [-1,1]) {
       const u=(half-.48)*side;
       const [x,,z]=offsetVertex(courseFrame(path,(d+end)/2),u,0);
@@ -302,7 +307,9 @@ function boulevards(layout,sites) {
       const frame=courseFrame(path,d);
       const [x,,z]=offsetVertex(frame,side*(half+3.6+rand()*.7),0);
       if(x>=-565&&x<=175&&z>=-55&&z<=420) continue;
-      sites.tree(x,z,10.1+rand()*3,rand()<.055?'camphor':undefined);
+      if(sites.tree(x,z,10.1+rand()*3,rand()<.055?'camphor':undefined) &&
+        ((id===1466225963&&d>550&&d<650)||(id===328900405&&d>65&&d<130)||
+        (id===28240194&&d>180&&d<265))) treeWell(x,z,-Math.atan2(frame.f[2],frame.f[0]));
     }
   }
 }
@@ -402,6 +409,8 @@ function parkingBays() {
  * @param {Layout} layout @param {Site[]} [reserved] */
 export function emitCity(layout,reserved=[]) {
   const sites=citySites(layout,reserved);
+  emitBaishiMedian();
+  emitXuefuWalks();
   supports(layout);
   parkingBays();
   shelters(layout,sites);

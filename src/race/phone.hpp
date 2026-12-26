@@ -43,7 +43,7 @@ public:
     std::optional<Vec3> target() const;
     std::optional<Vec3> preview() const;
     std::string hint() const;
-    std::string alert() const;
+    std::string alert(bool include_messages=true) const;
     Vec3 position() const;
     double heading() const;
     void track_bus(const BusRide& bus);

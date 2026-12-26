@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "../src/render/scene_depth.h"
 
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
@@ -13,7 +15,7 @@ layout(set = 3, binding = 0) uniform BlurUBO {
 float linearize(float d) {
     float n = uParams.x;
     float f = uParams.y;
-    return (n * f) / max(f - d * (f - n), 1e-4);
+    return sceneDistance(d, n, f);
 }
 
 void main() {
@@ -23,7 +25,7 @@ void main() {
     ivec2 basePx = clamp(ivec2(gl_FragCoord.xy) * stride, ivec2(0), maxPx);
 
     float dC = texelFetch(uDepth, basePx, 0).r;
-    if (dC >= 0.9999) {
+    if (dC <= 0.0001) {
         outColor = vec4(1.0);
         return;
     }

@@ -24,6 +24,13 @@ export function compileScene(pack,bike,options=undefined) {
   const data=packageWorld(pack,scene,mapColliderMargin,spawns,[]);
   const world=encodeWorld({...data,name:pack.name,rotation:pack.rotation},true);
   if(!bike) return {world,scene};
+  // Preserve the binary64 road samples used for ground-cover rasterization.
+  // Write visual-only layers directly in the scene file's float precision.
+  const domain=scene.provider.groundCover;
+  const {vertices,indices}=scene.authoring.roadCapacity;
+  road.beginUpload(vertices,indices,!domain);
+  terrain.beginUpload(0,0,true);
+  scenery.beginUpload(0,true);
   withRandom(30986,()=>scene.provider.buildScene());
   foliage.expand?.();
   const leaves=sculptFoliageShape(foliage,true,true);
@@ -34,7 +41,6 @@ export function compileScene(pack,bike,options=undefined) {
   ];
   const entries=layers.filter(([, ,shape])=>shape.indices.length)
     .map(([name,materialId,shape])=>({name,materialId,shape}));
-  const domain=scene.provider.groundCover;
   const cover=domain ? {originX:domain.x,originZ:domain.z,size:domain.size,
     pixels:groundCoverPixels(domain,treeSites.map(t=>({...t,r:t.r??1.2})),readShapeGeometry(road))} : null;
   const mesh=encodeMesh({mapId:pack.id,mapRevision:pack.mapRevision,bounds:pack.bounds,

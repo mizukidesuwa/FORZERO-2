@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "../src/render/scene_depth.h"
 
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
@@ -28,7 +30,7 @@ vec3 sunShafts() {
     if(cosine<.22) return vec3(0.);
     float d=textureLod(uDepth,vUv,0.).r;
     float n=uTexel.z,f=uTexel.w;
-    float distanceToSurface=n*f/max(.0001,f-d*(f-n));
+    float distanceToSurface=sceneDistance(d,n,f);
     const float range=48.;
     float extent=min(distanceToSurface,range);
     vec3 start=(uLightVP*vec4(uEye.xyz,1.)).xyz;

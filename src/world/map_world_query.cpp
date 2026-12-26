@@ -1,5 +1,7 @@
 #include "world/map_world_query.hpp"
+#include "world/map_limits.hpp"
 
+#include "core/binary_reader.hpp"
 #include "core/crc32.hpp"
 #include "core/json.hpp"
 
@@ -23,12 +25,6 @@ bool is_cancelled(const std::atomic<bool>* flag) {
     return flag && flag->load(std::memory_order_relaxed);
 }
 
-std::string read_fixed_cstr(const char* src, std::size_t max_len) {
-    std::size_t n = 0;
-    while (n < max_len && src[n] != '\0') ++n;
-    return std::string(src, n);
-}
-
 std::string surface_name_from_code(std::uint8_t code) {
     switch (code) {
         case 0: return "paved";
@@ -38,43 +34,6 @@ std::string surface_name_from_code(std::uint8_t code) {
         default: return "paved";
     }
 }
-
-class BinReader {
-public:
-    explicit BinReader(const std::vector<char>& bytes) : data_(bytes.data()), size_(bytes.size()) {}
-
-    std::uint32_t count(std::size_t record_bytes) {
-        const auto n=read<std::uint32_t>();
-        if (n>(size_-pos_)/record_bytes) throw std::runtime_error("FZWQ invalid record count");
-        return n;
-    }
-
-    void skip(std::size_t n) {
-        if (n > size_ - pos_) throw std::runtime_error("FZWQ unexpected end of file");
-        pos_ += n;
-    }
-
-    template <typename T>
-    T read() {
-        if (sizeof(T) > size_ - pos_) throw std::runtime_error("FZWQ unexpected end of file");
-        T v{};
-        std::memcpy(&v, data_ + pos_, sizeof(T));
-        pos_ += sizeof(T);
-        return v;
-    }
-
-    std::string read_cstr(std::size_t fixed_len) {
-        if (fixed_len > size_ - pos_) throw std::runtime_error("FZWQ unexpected end of file");
-        std::string s = read_fixed_cstr(data_ + pos_, fixed_len);
-        pos_ += fixed_len;
-        return s;
-    }
-
-private:
-    const char* data_;
-    std::size_t size_;
-    std::size_t pos_ = 0;
-};
 
 } // namespace
 
@@ -175,6 +134,19 @@ const MapSpawnPoint* MapWorldQuery::find_spawn(const std::string& id) const {
     return nullptr;
 }
 
+std::string MapWorldQuery::published_revision(const std::string& path,const std::string& id) {
+    std::ifstream input(path,std::ios::binary);
+    std::uint8_t bytes[12+32+32];
+    if(!input.read(reinterpret_cast<char*>(bytes),sizeof(bytes)) || std::memcmp(bytes,"FZWQ",4)) return {};
+    BinaryReader r(bytes, "FZWQ unexpected end of file");
+    r.skip(4);
+    const auto version=r.read<std::uint32_t>();
+    if(version<1 || version>3) return {};
+    r.skip(4);
+    if(r.read_cstr(32)!=id) return {};
+    return r.read_cstr(32);
+}
+
 MapWorldQuery::MapWorldQuery(
     const std::string& world_path,
     FlyoverClearance clearance,
@@ -240,6 +212,13 @@ std::optional<MapSpawnPoint> MapWorldQuery::preview_recovery(Vec3 from) {
     }
     if (!std::isfinite(distance)) return {};
     return best;
+}
+
+std::vector<MapWorldQuery::RoadLine> MapWorldQuery::road_overview() const {
+    std::vector<RoadLine> out;
+    out.reserve(road_segments_.size());
+    for (const auto& s:road_segments_) out.push_back({s.x,s.z,s.x+s.dx,s.z+s.dz});
+    return out;
 }
 
 std::vector<MapWorldQuery::RoadLine> MapWorldQuery::nearby_roads(double x, double z, double radius) const {
@@ -530,12 +509,12 @@ void MapWorldQuery::load_fzwq_binary(
     if (version != 1u && version != 2u && version != 3u && version != 4u) {
         throw std::runtime_error("Unsupported FZWQ version: " + std::to_string(version));
     }
-    std::vector<char> scratch;
+    std::vector<std::uint8_t> scratch;
     auto table=[&](std::size_t len) {
         if (len>remaining) throw std::runtime_error("FZWQ truncated table: "+path);
         scratch.resize(len);
         fetch(scratch.data(),len);
-        return BinReader(scratch);
+        return BinaryReader(scratch, "FZWQ unexpected end of file");
     };
     // Author previews have wide identities, map labels and rotation (FZWQ v4).
     preview_ = version == 4;
@@ -573,7 +552,7 @@ void MapWorldQuery::load_fzwq_binary(
 
     // 1. Spawns
     const std::uint32_t spawn_count = r.read<std::uint32_t>();
-    if (preview_ && (!spawn_count || spawn_count>33)) throw std::runtime_error("Invalid preview spawns");
+    if (preview_ && (!spawn_count || spawn_count>1+map_limits::reset_points)) throw std::runtime_error("Invalid preview spawns");
     const std::size_t spawn_bytes=32+(preview_ ? 388 : 64)+3*sizeof(double);
     if (remaining<4 || spawn_count>(remaining-4)/spawn_bytes)
         throw std::runtime_error("FZWQ invalid spawn count: "+path);
@@ -606,14 +585,20 @@ void MapWorldQuery::load_fzwq_binary(
     below_boundary_ = min_h - kRoadY;
     if (is_cancelled(cancel_flag)) throw std::runtime_error("World load cancelled");
 
+    auto read_count = [&](std::size_t record_bytes) {
+        const auto n = r.read<std::uint32_t>();
+        if (n > r.remaining() / record_bytes) throw std::runtime_error("FZWQ invalid record count");
+        return n;
+    };
+
     // 3. Roads
-    const std::uint32_t road_count = r.count(16);
+    const std::uint32_t road_count = read_count(16);
     for (std::uint32_t i = 0; i < road_count; ++i) {
         const std::uint8_t mode = r.read<std::uint8_t>();
         const std::uint8_t surface_code = r.read<std::uint8_t>();
         const auto cliff_margin = r.read<std::uint16_t>() * .01;
         const double half_width = r.read<double>();
-        const std::uint32_t pt_count = r.count(16);
+        const std::uint32_t pt_count = read_count(16);
         std::vector<std::pair<double, double>> nodes;
         nodes.reserve(pt_count);
         for (std::uint32_t p = 0; p < pt_count; ++p) {
@@ -668,7 +653,7 @@ void MapWorldQuery::load_fzwq_binary(
     }
 
     auto read_rings = [&](std::vector<PolyRing>& out) {
-        const std::uint32_t cnt = r.count(36);
+        const std::uint32_t cnt = read_count(36);
         out.reserve(cnt);
         for (std::uint32_t i = 0; i < cnt; ++i) {
             PolyRing pr;
@@ -676,7 +661,7 @@ void MapWorldQuery::load_fzwq_binary(
             pr.x1 = r.read<double>();
             pr.z0 = r.read<double>();
             pr.z1 = r.read<double>();
-            const std::uint32_t pc = r.count(16);
+            const std::uint32_t pc = read_count(16);
             pr.pts.reserve(pc);
             for (std::uint32_t p = 0; p < pc; ++p) {
                 const double px = r.read<double>();
@@ -688,7 +673,7 @@ void MapWorldQuery::load_fzwq_binary(
     };
 
     // 4. Water boxes (HK)
-    const std::uint32_t wb_count = r.count(40);
+    const std::uint32_t wb_count = read_count(40);
     water_.reserve(wb_count);
     for (std::uint32_t i = 0; i < wb_count; ++i) {
         const double x0 = r.read<double>(), x1 = r.read<double>();
@@ -705,7 +690,7 @@ void MapWorldQuery::load_fzwq_binary(
     read_rings(grass_polys_);
 
     // 7. Paved triangles (Yuehai plazas)
-    const std::uint32_t pt_tri_count = r.count(48);
+    const std::uint32_t pt_tri_count = read_count(48);
     paved_tris_.reserve(pt_tri_count);
     for (std::uint32_t i = 0; i < pt_tri_count; ++i) {
         PavedTri tri;
@@ -716,7 +701,7 @@ void MapWorldQuery::load_fzwq_binary(
     }
 
     // 8. Cliff boxes (HK)
-    const std::uint32_t cl_count = r.count(40);
+    const std::uint32_t cl_count = read_count(40);
     cliffs_.reserve(cl_count);
     for (std::uint32_t i = 0; i < cl_count; ++i) {
         const double x0 = r.read<double>(), x1 = r.read<double>();
@@ -726,7 +711,7 @@ void MapWorldQuery::load_fzwq_binary(
     }
 
     // 9. HK Bridges
-    const std::uint32_t br_count = r.count(72);
+    const std::uint32_t br_count = read_count(72);
     bridges_.reserve(br_count);
     for (std::uint32_t i = 0; i < br_count; ++i) {
         Bridge br;
@@ -745,7 +730,7 @@ void MapWorldQuery::load_fzwq_binary(
     }
 
     // 10. Flyover deck segments (Yuehai)
-    const std::uint32_t dk_count = r.count(136);
+    const std::uint32_t dk_count = read_count(136);
     deck_segs_.reserve(dk_count);
     for (std::uint32_t i = 0; i < dk_count; ++i) {
         FlyoverDeckSeg seg;
@@ -767,7 +752,7 @@ void MapWorldQuery::load_fzwq_binary(
     if (is_cancelled(cancel_flag)) throw std::runtime_error("World load cancelled");
 
     // 11. Rectangular footprints
-    const std::uint32_t fp_count = r.count(80);
+    const std::uint32_t fp_count = read_count(80);
     footprints_.reserve(fp_count);
     for (std::uint32_t i = 0; i < fp_count; ++i) {
         Footprint fp;
@@ -789,7 +774,7 @@ void MapWorldQuery::load_fzwq_binary(
     static_footprint_count_ = footprints_.size();
 
     // 12. Polygon building lots (Bloomsbury/Yuehai)
-    const std::uint32_t lot_count = r.count(52);
+    const std::uint32_t lot_count = read_count(52);
     poly_lots_.reserve(lot_count);
     for (std::uint32_t i = 0; i < lot_count; ++i) {
         if ((i & 511u) == 0u && is_cancelled(cancel_flag)) {
@@ -802,10 +787,10 @@ void MapWorldQuery::load_fzwq_binary(
         lot.depth = r.read<double>();
         lot.low = r.read<double>();
         lot.roof = r.read<double>();
-        const std::uint32_t rc = r.count(4);
+        const std::uint32_t rc = read_count(4);
         lot.rings.reserve(rc);
         for (std::uint32_t k = 0; k < rc; ++k) {
-            const std::uint32_t pc = r.count(16);
+            const std::uint32_t pc = read_count(16);
             std::vector<Point2D> ring;
             ring.reserve(pc);
             for (std::uint32_t p = 0; p < pc; ++p) {
@@ -819,7 +804,7 @@ void MapWorldQuery::load_fzwq_binary(
     }
 
     // 13. Tree trunks
-    const std::uint32_t tr_count = r.count(24);
+    const std::uint32_t tr_count = read_count(24);
     trees_.reserve(tr_count);
     for (std::uint32_t i = 0; i < tr_count; ++i) {
         TreeTrunk tr;
@@ -834,7 +819,7 @@ void MapWorldQuery::load_fzwq_binary(
     }
 
     // 14. Puddles
-    const std::uint32_t pd_count = r.count(24);
+    const std::uint32_t pd_count = read_count(24);
     puddles_.reserve(pd_count);
     for (std::uint32_t i = 0; i < pd_count; ++i) {
         const double px = r.read<double>();
@@ -845,7 +830,7 @@ void MapWorldQuery::load_fzwq_binary(
 
     // 15. Optional underpass tunnels (FZWQ v2)
     if (version >= 2u) {
-        const std::uint32_t tn_count = r.count(80);
+        const std::uint32_t tn_count = read_count(80);
         tunnels_.reserve(tn_count);
         for (std::uint32_t i = 0; i < tn_count; ++i) {
             UnderpassTunnel t;
@@ -877,7 +862,7 @@ void MapWorldQuery::load_fzwq_binary(
 
     // 16. Optional leaning/tapered tree frustum profiles (FZWQ v3)
     if (version >= 3u) {
-        const std::uint32_t tp_count = r.count(16);
+        const std::uint32_t tp_count = read_count(16);
         if (tp_count != trees_.size()) {
             throw std::runtime_error("FZWQ tree profile count mismatch: " + path);
         }
@@ -968,6 +953,15 @@ double MapWorldQuery::ride_elevation(double x, double z) {
     return in_bounds(x, z) ? ride_elevation_inside(x, z) : below_boundary_;
 }
 
+double MapWorldQuery::road_elevation(double x, double z, Vec3 forward) {
+    // Traffic follows the ground network. At an underpass its crossing
+    // lane stays at street level, while vehicles along the bore descend.
+    if (!tunnels_.empty()) {
+        if (const auto deck = course_deck_at(x, z, forward)) return *deck - kCityAsphalt;
+    }
+    return ride_elevation(x, z);
+}
+
 std::optional<double> MapWorldQuery::terrain_mesh_height(double x, double z) {
     if (!in_bounds(x, z)) return std::nullopt;
     return ride_elevation_inside(x, z);
@@ -1040,10 +1034,10 @@ std::optional<double> MapWorldQuery::flyover_at(double x, double z) {
     return std::nullopt;
 }
 
-bool MapWorldQuery::is_paved(double x, double z, double extra) const {
+bool MapWorldQuery::on_road(double x, double z, double extra,bool all_surfaces) const {
     for (std::size_t idx : road_grid_.at(street_cell(x,z))) {
         const auto& seg = road_segments_[idx];
-        if (seg.surface != "paved") continue;
+        if (!all_surfaces && seg.surface != "paved") continue;
         const double dx = x - seg.x;
         const double dz = z - seg.z;
         const double t = clamp((dx * seg.dx + dz * seg.dz) * seg.ratio, 0.0, 1.0);

@@ -1,16 +1,42 @@
 #pragma once
+#include "core/read_only_file.hpp"
 #include "world/map_library.hpp"
 #include "app/route_editor.hpp"
 #include "race/official_courses.hpp"
+#include "race/exploration.hpp"
 #include "race/player_profile.hpp"
 #include "race/route_store.hpp"
 #include <filesystem>
+#include <map>
 #include <optional>
 
 namespace forzero {
 
 struct RacePrep {
+    WorkshopCache workshops;
+    Exploration exploration;
     std::optional<RouteEditor> editor;
+    // Only keep junction ids between map visits, never a second road
+    // network. The same campus with a new revision has a different graph.
+    using DraftKey=std::pair<std::string,std::string>;
+    DraftKey draft_key;
+    std::map<DraftKey,std::vector<std::string>> parked_drafts;
+    std::vector<std::string> opened_copy;
+    bool has_draft() const {
+        return (editor && !editor->waypoints.empty()) || parked_drafts.contains(draft_key);
+    }
+    bool dirty_draft() const {
+        return editor && !editor->waypoints.empty() && editor->waypoints!=opened_copy;
+    }
+    bool would_replace(const CustomRoute& route) const {
+        if(dirty_draft()) return editor->waypoints!=route.waypoints;
+        const auto i=parked_drafts.find(draft_key);
+        return i!=parked_drafts.end() && i->second!=route.waypoints;
+    }
+    void take_drafts(RacePrep& old) {
+        parked_drafts=std::move(old.parked_drafts);
+        if(old.dirty_draft()) parked_drafts[old.draft_key]=std::move(old.editor->waypoints);
+    }
     bool editing = false, from_routes = false, deleting = false, renaming = false;
     int split_page = 0;
     std::string input, selected_id;
@@ -128,10 +154,13 @@ struct RacePrep {
         append_courses(entries, world, RouteStore(trial.save_root()), budget, weather,
                        trial.active_vehicle(), trial.traffic_density());
     }
-    void set_map(MapWorldQuery &world) {
+    void set_map(MapWorldQuery &world, WorkshopCache previous = {}) {
         *this = {};
+        draft_key={world.campus(),world.map_revision()};
+        workshops=std::move(previous);
         if(auto map=installed_map(world.campus(),world.map_revision())) {
             courses=map->courses;
+            exploration.prepare(world,nullptr,courses);
             return;
         }
         network_file = std::filesystem::path("assets/maps") / world.campus() / "workshop.json";
@@ -142,6 +171,17 @@ struct RacePrep {
         if (std::filesystem::is_regular_file(designed)) {
             auto extra=load_designed_courses(world,designed.string());
             courses.insert(courses.begin(),std::make_move_iterator(extra.begin()),std::make_move_iterator(extra.end()));
+        }
+        if (!available) exploration.prepare(world,nullptr,courses);
+        else try {
+            ReadOnlyFile input;
+            if (!input.open(network_file)) throw std::runtime_error("Missing workshop data");
+            const std::string_view source(reinterpret_cast<const char*>(input.data()),input.size());
+            if (const auto network=workshops.load(source))
+                exploration.prepare(world,network.get(),courses);
+            else exploration.disable(segments::Status::Unsupported);
+        } catch (const std::exception&) {
+            exploration.disable(segments::Status::Invalid);
         }
     }
     void load_editor(const MapWorldQuery &world, Vec3 position) {
@@ -159,6 +199,12 @@ struct RacePrep {
         if (source) {
             if (source->waypoints.empty() || !editor->restore(source->waypoints))
                 throw std::runtime_error("Missing junction on saved route");
+            opened_copy=source->waypoints;
+            parked_drafts.erase(draft_key);
+            editor->command(RouteEditor::Fit, w, h);
+        } else if(auto i=parked_drafts.find(draft_key); i!=parked_drafts.end()) {
+            if(!editor->restore(i->second)) throw std::runtime_error("Draft junction not found");
+            parked_drafts.erase(i);
             editor->command(RouteEditor::Fit, w, h);
         }
         editing = true;
@@ -169,6 +215,7 @@ struct RacePrep {
         if (!saved)
             throw std::runtime_error("Cannot create route");
         select(*saved);
+        opened_copy.clear();
         editing = false;
     }
     void save_draft(TimeTrialSession &trial, MapWorldQuery &world, const std::vector<RouteLibraryEntry> &library) {

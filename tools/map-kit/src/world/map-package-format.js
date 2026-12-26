@@ -1,6 +1,19 @@
 // @ts-check
 import { isRetiredMapId } from '../data/maps.js';
-import { legacyMapPackageVersion, legacyMapAssetCatalogVersion, mapAssetCatalogVersion, mapAssetDefinitions, mapAuthoringLimits as limits, mapPackageFormat, mapPackageVersion, mapTerrainAppearance } from '../data/map-authoring.js';
+import {
+  legacyMapPackageVersion,
+  legacyMapAssetCatalogVersion,
+  mapAssetCatalogVersion,
+  mapAssetDefinitions,
+  mapAuthoringLimits as limits,
+  mapPackageFormat,
+  mapPackageVersion,
+  mapTerrainAppearance,
+  mapTrafficBarrierTypes,
+  mapTrafficDirections,
+  mapTrafficVehicleKinds,
+  trafficMapPackageVersion,
+} from '../data/map-authoring.js';
 
 /** @typedef {import('../data/maps.cjs').MapBounds} Bounds */
 /** @typedef {[number, number]} Point */
@@ -16,10 +29,16 @@ import { legacyMapPackageVersion, legacyMapAssetCatalogVersion, mapAssetCatalogV
 /** @typedef {{ point: Point, heading: number }} MapSpawn */
 /** @typedef {Bounds & { level: number }} MapWater */
 /** @typedef {import('../data/courier-sites.js').CourierSite} CourierSite */
+/** @typedef {'forward' | 'reverse' | 'both'} TrafficDirection */
+/** @typedef {'bike' | 'shared' | 'ebike' | 'shuttle' | 'car' | 'service' | 'cab' | 'bus'} TrafficVehicleKind */
+/** @typedef {'panel' | 'ballast'} TrafficBarrierType */
+/** @typedef {{ id: string, road: string, direction: TrafficDirection, vehicleKinds: TrafficVehicleKind[] }} MapTrafficRoute */
+/** @typedef {{ id: string, route: string, fraction: number, initialBarrierType: TrafficBarrierType }} MapTrafficWork */
+/** @typedef {{ leftHand: boolean, routes: MapTrafficRoute[], works: MapTrafficWork[] }} MapTraffic */
 /**
  * @typedef {object} MapPackage
  * @property {typeof mapPackageFormat} format
- * @property {typeof legacyMapPackageVersion | typeof mapPackageVersion} schemaVersion
+ * @property {typeof legacyMapPackageVersion | typeof mapPackageVersion | typeof trafficMapPackageVersion} schemaVersion
  * @property {AssetVersion} assetVersion
  * @property {string} id
  * @property {string} mapRevision
@@ -36,6 +55,7 @@ import { legacyMapPackageVersion, legacyMapAssetCatalogVersion, mapAssetCatalogV
  * @property {CourierSite[]} [courierSites]
  * @property {MapWater[]} [water]
  * @property {Bounds[]} [cliffs]
+ * @property {MapTraffic} [traffic]
  */
 
 export class MapPackageError extends Error {
@@ -344,12 +364,127 @@ function versionTwoFields(data, bounds, courses) {
   return { courierSites, water, cliffs };
 }
 
-/** @param {unknown} input @returns {MapPackage} */
-export function validateMapPackage(input) {
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * Diff raw parsed JSON against the canonical validated package and asset definitions
+ * without maintaining a separate hardcoded top-level/nested key whitelist.
+ * @typedef {{ path: string, key: string, parent: Record<string, unknown>, expected: string[] }} UnsupportedFieldDetail
+ * @param {unknown} raw
+ * @param {MapPackage} [normalized]
+ * @returns {UnsupportedFieldDetail[]}
+ */
+export function findUnsupportedMapFieldDetails(raw, normalized = validateMapPackage(raw, { allowUnknownFields: true })) {
+  /** @type {UnsupportedFieldDetail[]} */
+  const details = [];
+  /** @param {unknown} src @param {unknown} norm @param {string} path */
+  const visit = (src, norm, path) => {
+    if (Array.isArray(src) && Array.isArray(norm)) {
+      const count = Math.min(src.length, norm.length);
+      for (let i = 0; i < count; i++) visit(src[i], norm[i], `${path}[${i}]`);
+      return;
+    }
+    if (!isPlainObject(src) || !isPlainObject(norm)) return;
+    const isCourse = /^courses\[\d+\]$/.test(path);
+    const isAsset = /^assets\[\d+\]$/.test(path);
+    const assetId = isAsset && typeof norm.id === 'string' && Object.hasOwn(mapAssetDefinitions, norm.id)
+      ? /** @type {keyof typeof mapAssetDefinitions} */ (norm.id)
+      : null;
+    const assetParams = assetId ? mapAssetDefinitions[assetId].parameters : null;
+    const expected = assetParams
+      ? Object.keys(assetParams)
+      : [...Object.keys(norm), ...(isCourse && !Object.hasOwn(norm, 'flyover') ? ['flyover'] : [])];
+    for (const key of Object.keys(src)) {
+      if (Object.hasOwn(norm, key)) continue;
+      if (isCourse && key === 'flyover' && typeof src[key] === 'boolean') continue;
+      if (assetParams && (key === 'id' || key === 'collides' || Object.hasOwn(assetParams, key))) continue;
+      details.push({ path: path ? `${path}.${key}` : key, key, parent: src, expected });
+    }
+    for (const key of Object.keys(src)) {
+      if (Object.hasOwn(norm, key)) visit(src[key], norm[key], path ? `${path}.${key}` : key);
+    }
+  };
+  visit(raw, normalized, '');
+  return details;
+}
+
+/** @param {unknown} raw @param {MapPackage} [normalized] */
+export function findUnsupportedMapFields(raw, normalized = validateMapPackage(raw, { allowUnknownFields: true })) {
+  return findUnsupportedMapFieldDetails(raw, normalized).map(item => item.path);
+}
+
+/** @param {string[]} paths */
+export function formatUnsupportedFieldsMessage(paths) {
+  const summary = paths.length > 8
+    ? paths.slice(0, 8).join('、') + ` 等共 ${paths.length} 项`
+    : paths.join('、');
+  return `包含未接通或不支持的字段（为保护原稿，编辑器不会静默丢弃并导出）：${summary}`;
+}
+
+/** @param {unknown} value @param {ReadonlySet<string>} roadIds @returns {MapTraffic} */
+function versionThreeTraffic(value, roadIds) {
+  const source = object(value, 'traffic');
+  if (typeof source.leftHand !== 'boolean') return fail('traffic.leftHand', 'expected a boolean');
+  const directionSet = new Set(mapTrafficDirections);
+  const kindSet = new Set(mapTrafficVehicleKinds);
+  const barrierSet = new Set(mapTrafficBarrierTypes);
+  /** @type {MapTrafficRoute[]} */
+  const routes = array(source.routes, 'traffic.routes', 0, limits.trafficRoutes).map((item, i) => {
+    const path = 'traffic.routes[' + i + ']';
+    const r = object(item, path);
+    const id = identifier(r.id, path + '.id');
+    const roadId = identifier(r.road, path + '.road');
+    if (!roadIds.has(roadId)) return fail(path + '.road', 'unknown road ' + roadId);
+    const direction = r.direction;
+    if (typeof direction !== 'string' || !directionSet.has(/** @type {TrafficDirection} */ (direction))) {
+      return fail(path + '.direction', 'expected forward, reverse or both');
+    }
+    const rawKinds = array(r.vehicleKinds, path + '.vehicleKinds', 1, limits.trafficVehicleKinds);
+    /** @type {TrafficVehicleKind[]} */
+    const vehicleKinds = [];
+    const seenKinds = new Set();
+    for (let j = 0; j < rawKinds.length; j++) {
+      const kind = rawKinds[j];
+      if (typeof kind !== 'string' || !kindSet.has(/** @type {TrafficVehicleKind} */ (kind))) {
+        return fail(path + '.vehicleKinds[' + j + ']', 'unsupported vehicle kind ' + String(kind).slice(0, limits.id));
+      }
+      if (seenKinds.has(kind)) return fail(path + '.vehicleKinds[' + j + ']', 'duplicate vehicle kind ' + kind);
+      seenKinds.add(kind);
+      vehicleKinds.push(/** @type {TrafficVehicleKind} */ (kind));
+    }
+    return { id, road: roadId, direction: /** @type {TrafficDirection} */ (direction), vehicleKinds };
+  });
+  if (new Set(routes.map(r => r.id)).size !== routes.length) return fail('traffic.routes', 'duplicate route ID');
+  if (new Set(routes.map(r => r.road)).size !== routes.length) return fail('traffic.routes', 'duplicate road binding');
+  const routeById = new Map(routes.map(r => [r.id, r]));
+  /** @type {MapTrafficWork[]} */
+  const works = array(source.works, 'traffic.works', 0, limits.trafficWorks).map((item, i) => {
+    const path = 'traffic.works[' + i + ']';
+    const w = object(item, path);
+    const id = identifier(w.id, path + '.id');
+    const routeId = identifier(w.route, path + '.route');
+    const route = routeById.get(routeId);
+    if (!route) return fail(path + '.route', 'unknown traffic route ' + routeId);
+    if (route.direction !== 'both') return fail(path + '.route', 'work site requires a two-way (both) traffic route');
+    const fraction = number(w.fraction, path + '.fraction', 0, 1);
+    if (fraction <= 0 || fraction >= 1) return fail(path + '.fraction', 'expected a number strictly between 0 and 1');
+    const initialBarrierType = w.initialBarrierType;
+    if (typeof initialBarrierType !== 'string' || !barrierSet.has(/** @type {TrafficBarrierType} */ (initialBarrierType))) {
+      return fail(path + '.initialBarrierType', 'expected panel or ballast');
+    }
+    return { id, route: routeId, fraction, initialBarrierType: /** @type {TrafficBarrierType} */ (initialBarrierType) };
+  });
+  if (new Set(works.map(w => w.id)).size !== works.length) return fail('traffic.works', 'duplicate work site ID');
+  return { leftHand: source.leftHand, routes, works };
+}
+
+/** @param {unknown} input @param {{ allowUnknownFields?: boolean }} [options] @returns {MapPackage} */
+export function validateMapPackage(input, { allowUnknownFields = false } = {}) {
   const data = object(input, 'map');
   const schemaVersion = data.schemaVersion;
-  if (data.format !== mapPackageFormat || (schemaVersion !== legacyMapPackageVersion && schemaVersion !== mapPackageVersion)) {
-    return fail('schemaVersion', 'requires ' + mapPackageFormat + ' version ' + legacyMapPackageVersion + ' or ' + mapPackageVersion);
+  if (data.format !== mapPackageFormat || (schemaVersion !== legacyMapPackageVersion && schemaVersion !== mapPackageVersion && schemaVersion !== trafficMapPackageVersion)) {
+    return fail('schemaVersion', 'requires ' + mapPackageFormat + ' version ' + legacyMapPackageVersion + ', ' + mapPackageVersion + ' or ' + trafficMapPackageVersion);
   }
   if (schemaVersion === legacyMapPackageVersion && ['courierSites', 'water', 'cliffs'].some(key => Object.hasOwn(data, key))) {
     return fail('schemaVersion', 'courier sites and hazards require version ' + mapPackageVersion);
@@ -380,25 +515,56 @@ export function validateMapPackage(input) {
   const color = label(ground.color ?? mapTerrainAppearance.ground, 'terrain.color', 7);
   if (!/^#[0-9a-f]{6}$/i.test(color)) return fail('terrain.color', 'expected #RRGGBB');
   const roads = array(data.roads, 'roads', 1, limits.roads).map((value, index) => road(value, index, bounds));
+  if (roads.reduce((sum, road) => sum + road.points.length, 0) > limits.totalRoadNodes) {
+    return fail('roads', 'total road nodes exceed ' + limits.totalRoadNodes);
+  }
   const roadIds = new Set(roads.map(road => road.id));
   if (roadIds.size !== roads.length) return fail('roads', 'duplicate road ID');
   const courses = array(data.courses, 'courses', 1, limits.courses).map((value, index) => course(value, index, roadIds));
+  if (courses.reduce((sum, item) => sum + item.sections.length, 0) > limits.totalSections) {
+    return fail('courses', 'total sections exceed ' + limits.totalSections);
+  }
+  if (courses.reduce((sum, item) => sum + item.gates.length, 0) > limits.totalGates) {
+    return fail('courses', 'total gates exceed ' + limits.totalGates);
+  }
   if (new Set(courses.map(course => course.id)).size !== courses.length) return fail('courses', 'duplicate course ID');
   const start = spawn(data.spawn, 'spawn', bounds);
   const resetPoints = array(data.resetPoints ?? [], 'resetPoints', 0, limits.resetPoints).map((value, i) => spawn(value, 'resetPoints[' + i + ']', bounds));
   const assets = array(data.assets ?? [], 'assets', 0, limits.assets).map((value, i) => asset(value, i, bounds, assetVersion));
-  return { format: mapPackageFormat, schemaVersion, assetVersion,
-    id, mapRevision, name, station, bounds, rotation, terrain: { columns, rows, heights, color }, spawn: start, resetPoints, roads, courses, assets,
-    ...(schemaVersion === mapPackageVersion && versionTwoFields(data, bounds, courses)) };
+  const hasTraffic = schemaVersion === trafficMapPackageVersion && Object.hasOwn(data, 'traffic') && data.traffic !== undefined;
+  /** @type {MapPackage} */
+  const result = {
+    format: mapPackageFormat, schemaVersion, assetVersion,
+    id, mapRevision, name, station, bounds, rotation, terrain: { columns, rows, heights, color },
+    spawn: start, resetPoints, roads, courses, assets,
+    ...(schemaVersion >= mapPackageVersion && versionTwoFields(data, bounds, courses)),
+    ...(hasTraffic && { traffic: versionThreeTraffic(data.traffic, roadIds) }),
+  };
+  if (!allowUnknownFields) {
+    const details = findUnsupportedMapFieldDetails(data, result);
+    if (details.length === 1 && details[0].path === 'traffic' && schemaVersion < trafficMapPackageVersion) {
+      return fail('schemaVersion', 'traffic requires version ' + trafficMapPackageVersion);
+    }
+    if (details.length) {
+      const paths = details.map(item => item.path);
+      const error = /** @type {MapPackageError & { unsupportedFields?: string[], unsupportedDetails?: UnsupportedFieldDetail[] }} */ (
+        new MapPackageError(paths[0], formatUnsupportedFieldsMessage(paths))
+      );
+      error.unsupportedFields = paths;
+      error.unsupportedDetails = details;
+      throw error;
+    }
+  }
+  return result;
 }
 
-/** @param {string} text @returns {MapPackage} */
-export function parseMapPackage(text) {
+/** @param {string} text @param {{ allowUnknownFields?: boolean }} [options] @returns {MapPackage} */
+export function parseMapPackage(text, options) {
   if (typeof text !== 'string' || text.length > limits.bytes || new TextEncoder().encode(text).length > limits.bytes) {
     return fail('map', 'file exceeds ' + limits.bytes + ' bytes');
   }
   let input;
   try { input = JSON.parse(text); }
   catch { return fail('map', 'invalid JSON'); }
-  return validateMapPackage(input);
+  return validateMapPackage(input, options);
 }

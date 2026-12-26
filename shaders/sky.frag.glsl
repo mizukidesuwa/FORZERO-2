@@ -1,4 +1,8 @@
 #version 450
+#ifdef EXTRA_LIGHTING
+#extension GL_GOOGLE_include_directive : require
+#include "../src/render/cloud_deck.h"
+#endif
 
 layout(location = 0) in vec2 vRay;
 layout(location = 0) out vec4 outColor;
@@ -17,6 +21,10 @@ layout(set = 3, binding = 0) uniform SkyUBO {
     vec4 uParams;      // x = tanHalfFovX, y = tanHalfFovY, z = storm, w = timeSec
     vec4 uParams2;     // x = cloudAlpha, y = noon, z = daylight, w = lamp level
     vec4 uCloudDomain; // xy = min, zw = span
+#ifdef EXTRA_LIGHTING
+    vec4 uDeck;
+    vec4 uObserver;
+#endif
 };
 
 // Directional coordinates keep the star positions fixed as the camera
@@ -62,6 +70,9 @@ void main() {
     vec2 p = ray.xz / (above+0.115);
     vec2 drift = vec2(0.83*sin(time*0.014),0.68*sin(time*0.009));
     vec2 uv = (p * vec2(1.61,2.24) + vec2(8.9,3.1) + drift - uCloudDomain.xy)/uCloudDomain.zw;
+#ifdef EXTRA_LIGHTING
+    if (uDeck.x>0.) uv=cloudDeckUv(uObserver.xyz,ray,uDeck);
+#endif
     float d = textureLod(uCloudDensity, uv, 0.0).r;
     float toward = textureLod(uCloudDensity, uv + sunDir.xz * (0.16 / uCloudDomain.zw), 0.0).r;
     vec2 highUv = vec2(.51,.47) + mat2(.042,.018,-.023,.043)*p + .037*drift.yx;
@@ -69,7 +80,12 @@ void main() {
     d += (high-.5)*.12;
     float height = smoothstep(.018,.13,above);
     float threshold = .533+.031*noon-.235*storm;
+#ifdef EXTRA_LIGHTING
+    if (uDeck.x>0.) threshold=uObserver.w;
+    float mask = cloudDeckMask(d,threshold) * height;
+#else
     float mask = smoothstep(threshold,threshold+.127,d) * height;
+#endif
     float silver = clamp(.44 + 5.6*(d-toward),0.0,1.0);
     float wisp = smoothstep(.54,.8,high)*.24*height;
     float lit = smoothstep(.08,.92,silver);

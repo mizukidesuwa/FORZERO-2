@@ -9,6 +9,7 @@ struct CourseCheck : RideUiCheck {
     int step = 0, selected = 0, count = 1;
     std::string id;
     bool designed = false;
+    int approach = 0;
     void advance(const RideNavigation& nav, const RacePrep& prep, const std::vector<RouteLibraryEntry>& entries,
                  int cursor, bool open, const TimeTrialSession& trial, int w, int h, const std::string& dir, double ms) {
         using A = UiAction;
@@ -72,10 +73,23 @@ struct CourseCheck : RideUiCheck {
             break;
         case 8:
             require(trial.phase()==TrialPhase::Countdown && trial.active_route().id==id && trial.active_route().reversed);
+            key(SDL_SCANCODE_V);
             key(SDL_SCANCODE_W,true);
+            shot("03a-rider-view");
             break;
         case 9:
-            if (trial.next_gate()==0) return;
+            if (trial.next_gate()==0) {
+                if(trial.phase()==TrialPhase::Racing) {
+                    if(approach==0 && trial.elapsed_ms()>=840) {
+                        ++approach;
+                        shot("03b-at-speed");
+                    } else if(approach==1 && trial.elapsed_ms()>=1380) {
+                        ++approach;
+                        shot("03c-at-line");
+                    }
+                }
+                return;
+            }
             require(trial.next_gate()==1 && trial.phase()==TrialPhase::Racing);
             shot("04-first-gate");
             break;

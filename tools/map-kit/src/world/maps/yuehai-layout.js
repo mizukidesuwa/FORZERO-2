@@ -67,7 +67,11 @@ export function makeLayout() {
   function paved(x,z,extra=0) {
     return streets.get(streetCell(x,z))?.some(s=>streetGapSquared(s,x,z)<=(s.path.width+extra)**2) ?? false;
   }
-  const crossings=createCrossings(bridgeSpecs,elevation,(x,z,m)=>paved(x,z,m+1.5)||Boolean(lotAt(x,z,m)));
+  // The map exporter needs this same pre-bridge test. buildingAt also
+  // contains the finished piers, so it would reject each pier as occupied.
+  /** @param {number} x @param {number} z @param {number} m */
+  const pierOccupied=(x,z,m)=>paved(x,z,m+1.5)||Boolean(lotAt(x,z,m));
+  const crossings=createCrossings(bridgeSpecs,elevation,pierOccupied);
   /** @param {number} x @param {number} z @param {number} [margin] @param {number} [y] */
   function buildingAt(x,z,margin=.38,y=elevation(x,z)) {
     const near=margin>3?fixtures:furniture.get(streetCell(x,z));
@@ -113,7 +117,7 @@ export function makeLayout() {
   const plan={roads,nodes,lots,labels:places,venueLabelsFirst:true,lakes,hills:[],stream:[],trails:[],
     /** @param {number} x @param {number} z */
     point:(x,z)=>[x,z]};
-  return {lines,paths,lots,crossings,plan,replay,paved,buildingAt,inBounds,waterHazardAt,safeToRide,
+  return {lines,paths,lots,crossings,pierOccupied,plan,replay,paved,buildingAt,inBounds,waterHazardAt,safeToRide,
     /** @param {number} x @param {number} z @param {typeof paths[number]} own @param {number} padding */
     junctionAt:(x,z,own,padding)=>streets.get(streetCell(x,z))?.some(s=>
       s.path!==own && streetGapSquared(s,x,z)<(s.path.width+padding)**2) ?? false,

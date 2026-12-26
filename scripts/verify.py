@@ -6,6 +6,7 @@ python -X utf8 scripts/verify.py --suite rides maps     # focused rerun
 """
 from __future__ import annotations
 import argparse
+import atexit
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -15,17 +16,19 @@ import sys
 import time
 from capture_retention import rotate, storage_report
 from runtime_content import ROOT, WORKSHOP, checked
+from storage_policy import acquire_lock_handle
 
 BUILD=ROOT/"build"
 SUITES=("core","launch","rides","maps","performance","garage","stories","activities","workshops","friends")
 # CMake can configure a subset on hosts with missing tools or reference data.
 # Fail an acceptance run if an essential contract silently disappeared.
-CONTRACTS={"ui_copy","drive","grades","official_reference","workshop_six_maps","workshop_routes",
-           "workshop_ride","official_ride","official","official_bike","touch_v8","ride_audio",
+CONTRACTS={"atomic_file","binary_reader","engine_standalone","motion_standalone","staged_load","exploration","segments","world_events","view_history_check","lighting_check","transfer_check","baked_transfers","ui_copy","drive","grades","official_reference","workshop_six_maps","workshop_routes",
+           "workshop_ride","official_ride","official","official_bike","touch_v8","ride_audio","music_stream",
            "friends","bike_mechanics","bike_bench","assembly_ride","trail_assembly","garage",
            "archive","profile","playback","map_package","scenery","environment","client_launch",
-           "baked_scenes","baked_paints","font","style","roadside","skin","career","career_runtime",
-           "phone","story","story_standalone","package","venues","rivals","activities","city_map","traffic"}
+           "baked_scenes","baked_paints","font","style","roadside","skin","support_motion","career","career_runtime",
+           "phone","story","story_standalone","package","venues","rivals","activities","city_map","traffic","planar_contact",
+           "light_body","traffic_objects","frame_prepare","breakable","barrier"}
 FLAGS=getattr(subprocess,"CREATE_NO_WINDOW",0)
 
 
@@ -48,6 +51,8 @@ def evidence_dir(group):
 class Report:
     def __init__(self):
         self.folder=evidence_dir("acceptance")
+        self._lock=acquire_lock_handle(self.folder,"verify")
+        atexit.register(self._lock.release)
         self.rows=[]
         self.started=time.monotonic()
         self.index=0
@@ -95,6 +100,7 @@ class Report:
         names=[r["name"] for r in self.rows if r["status"]!="ok"]
         print(len(self.rows)-len(names),"passed,",len(names),"failed",", ".join(names))
         print(self.folder/"summary.json")
+        self._lock.release()
         storage_report()
         return 1 if names else 0
 
@@ -201,6 +207,7 @@ def run(suites,build=False):
         for name in ("phone","arcade","story"): game(name,name,whut,size=portrait)
         game("budget","budget",london)
     if "activities" in suites:
+        game("exploration","explore",london)
         game("events","events",whut)
         game("events-trail","events","--vehicle=trail","--weather=rain",size=(896,414))
         for name in ("team","chase","delivery","pin"):
@@ -212,8 +219,8 @@ def run(suites,build=False):
             saved=workshop_save(report.folder/("workshop-"+campus+".log"),report.folder)
             game("reopen-"+campus,"workshop-reopen="+saved,"--map="+campus)
     if "friends" in suites:
-        for name in ("default","Custom","Chase","District","SharedMap"):
-            extra=[] if name=="default" else ["-"+name]
+        for name in ("default","Custom","Chase","District","SharedMap","Speed","SpeedMap"):
+            extra=[] if name=="default" else ["-Speed","-SharedMap"] if name=="SpeedMap" else ["-"+name]
             label="friends-"+name
             report.run(label,*ps_command("tools/friends/verify.ps1",
                        "-BuildDirectory",BUILD.relative_to(ROOT).as_posix(),

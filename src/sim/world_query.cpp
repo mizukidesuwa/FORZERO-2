@@ -169,6 +169,10 @@ std::optional<double> RecordedQueryOracle::flyover_at(double x, double z) {
     return c.ret.as_number();
 }
 
+bool RecordedQueryOracle::terrain_wind_shelter() const {
+    return campus_ == "shunde" || campus_ == "shunde2";
+}
+
 double RecordedQueryOracle::ride_elevation(double x, double z) {
     const auto& c = consume("rideElevation", {JsonValue::make_number(x), JsonValue::make_number(z)});
     return c.ret.as_number();

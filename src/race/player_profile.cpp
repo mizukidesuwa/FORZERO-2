@@ -1,11 +1,11 @@
 #include "race/player_profile.hpp"
+#include "core/atomic_file.hpp"
 
 #include "core/json.hpp"
 #include "race/tuning_io.hpp"
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <iomanip>
 #include <initializer_list>
 
@@ -54,20 +54,6 @@ std::string clean_loadout_name(std::string_view text) {
 }
 
 namespace {
-
-std::string json_escape(const std::string& s) {
-    std::string out;
-    out.reserve(s.size() + 2);
-    for (char c : s) {
-        if (c == '\\') out += "\\\\";
-        else if (c == '"') out += "\\\"";
-        else if (c == '\n') out += "\\n";
-        else if (c == '\r') out += "\\r";
-        else if (c == '\t') out += "\\t";
-        else out += c;
-    }
-    return out;
-}
 
 JsonValue write_loadout(VehicleId vehicle,const GarageLoadout& item) {
     auto parts=JsonValue::make_array();
@@ -148,6 +134,40 @@ bool unchanged(const JsonValue& data,const JsonValue& expected) {
         expected.arr_val.begin(),expected.arr_val.end(),unchanged);
     return data.str_val==expected.str_val && data.num_val==expected.num_val && data.bool_val==expected.bool_val;
 }
+JsonValue mix_json(const AudioSettings& settings) {
+    auto out=JsonValue::make_object();
+    for(int i=0;i<bus_count;++i)
+        out.set(bus_keys[i],JsonValue::make_number(std::clamp(settings.gains[i],0,100)));
+    for(int i=0;i<scope_count;++i) {
+        auto sounds=JsonValue::make_object();
+        for(int s=0;s<SoundCount;++s) {
+            const auto& v=settings.slots[i][s];
+            if(v==SlotSetting{}) continue;
+            sounds.set(sound_slots[s].file,JsonValue::make_object({
+                {"mode",JsonValue::make_number(int(v.mode))},
+                {"volume",JsonValue::make_number(std::clamp(v.volume,-1,100))}}));
+        }
+        if(!sounds.obj_val.empty()) out.set(scope_keys[i],std::move(sounds));
+    }
+    return out;
+}
+
+void read_mix(const JsonValue& root, AudioSettings& settings) {
+    const auto* mix=root.find("audioMix");
+    if(!mix || !mix->is_object()) return;
+    for(int i=0;i<bus_count;++i)
+        settings.gains[i]=int(std::clamp(mix->number_or(bus_keys[i],settings.gains[i]),0.,100.));
+    for(int i=0;i<scope_count;++i) {
+        const auto* sounds=mix->find(scope_keys[i]);
+        if(!sounds || !sounds->is_object()) continue;
+        for(int s=0;s<SoundCount;++s) {
+            const auto* entry=sounds->find(sound_slots[s].file);
+            if(!entry || !entry->is_object()) continue;
+            settings.slots[i][s]={SlotMode(int(std::clamp(entry->number_or("mode",0),0.,2.))),
+                                  int(std::clamp(entry->number_or("volume",-1),-1.,100.))};
+        }
+    }
+}
 } // namespace
 
 std::string share_loadout(VehicleId vehicle,const GarageLoadout& loadout) {
@@ -196,8 +216,9 @@ bool ProfileFile::save(const PlayerProfile& p) const {
     std::error_code ec;
     const fs::path parent = fs::path(path).parent_path();
     if (!parent.empty()) fs::create_directories(parent, ec);
-    const auto temp=path+".tmp";
-    std::ofstream ofs(temp, std::ios::trunc);
+    if (ec) return false;
+    AtomicFile file(path, std::ios::out);
+    auto& ofs = file.stream();
     if (!ofs) return false;
     ofs << std::fixed << std::setprecision(6);
     ofs << "{\n"
@@ -238,6 +259,8 @@ bool ProfileFile::save(const PlayerProfile& p) const {
         << "  \"trailTuning\": " << to_json_string(write_tuning(p.trail_tuning)) << ",\n"
         << "  \"traffic\": " << p.traffic << ",\n"
         << "  \"trafficHints\": " << (p.traffic_hints ? "true" : "false") << ",\n"
+        << "  \"rideNotices\": " << (p.ride_notices ? "true" : "false") << ",\n"
+        << "  \"lastUiVersion\": \"" << json_escape(p.last_ui_version) << "\",\n"
         << "  \"ghostEnabled\": " << (p.ghost_enabled ? "true" : "false") << ",\n"
         << "  \"touchSize\": " << p.sizes.buttons << ",\n"
         << "  \"stickSize\": " << p.sizes.stick << ",\n"
@@ -247,6 +270,12 @@ bool ProfileFile::save(const PlayerProfile& p) const {
         << "  \"showFps\": " << (p.graphics.show_fps?"true":"false") << ",\n"
         << "  \"developerHud\": " << (p.graphics.developer?"true":"false") << ",\n"
         << "  \"airMotes\": " << (p.graphics.air_motes?"true":"false") << ",\n"
+        << "  \"skyLighting\": " << (p.graphics.sky_lighting?"true":"false") << ",\n"
+        << "  \"surfaceResponse\": " << (p.graphics.surface_response?"true":"false") << ",\n"
+        << "  \"temporal\": " << (p.graphics.temporal?"true":"false") << ",\n"
+        << "  \"motionFilter\": " << (p.graphics.motion_filter?"true":"false") << ",\n"
+        << "  \"placeDressing\": " << (p.graphics.place_dressing?"true":"false") << ",\n"
+        << "  \"transferLighting\": " << (p.graphics.transfer_lighting?"true":"false") << ",\n"
         << "  \"fxaa\": " << (p.graphics.custom.fxaa?"true":"false") << ",\n"
         << "  \"shadowQuality\": " << int(p.graphics.custom.shadows) << ",\n"
         << "  \"reflectionQuality\": " << int(p.graphics.custom.reflections) << ",\n"
@@ -261,6 +290,7 @@ bool ProfileFile::save(const PlayerProfile& p) const {
         << "  \"audioMuted\": " << (p.audio_muted ? "true" : "false") << ",\n"
         << "  \"audioVolume\": " << std::clamp(p.audio_volume, 0.0f, 1.0f) << ",\n"
         << "  \"audioUseCustom\": " << (p.audio_use_custom ? "true" : "false") << ",\n"
+        << "  \"audioMix\": " << to_json_string(mix_json(p.audio_mix)) << ",\n"
         << "  \"teamSize\": " << p.team_size << ",\n"
         << "  \"teamDifficulty\": " << p.team_difficulty << ",\n"
         << "  \"teamWins\": {";
@@ -279,10 +309,7 @@ bool ProfileFile::save(const PlayerProfile& p) const {
             << (++idx < p.map_poses.size() ? "," : "") << "\n";
     }
     ofs << "  }\n}\n";
-    ofs.close();
-    if(!ofs) return false;
-    fs::rename(temp,path,ec);
-    return !ec;
+    return file.commit(&ec);
 }
 
 bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFormat format) {
@@ -367,6 +394,8 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
         }
         p.traffic=int(std::clamp(root.number_or("traffic",1),0.,4.));
         p.traffic_hints=root.bool_or("trafficHints",true);
+        p.ride_notices=root.bool_or("rideNotices",true);
+        p.last_ui_version=root.string_or("lastUiVersion","");
         p.team_size = int(std::clamp(root.number_or("teamSize",3),1.,3.));
         p.team_difficulty = int(std::clamp(root.number_or("teamDifficulty",0),0.,3.));
         if (root.has("teamWins") && root.at("teamWins").is_object())
@@ -377,6 +406,12 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
         p.graphics.show_fps=root.bool_or("showFps",false);
         p.graphics.developer=root.bool_or("developerHud",false);
         p.graphics.air_motes=root.bool_or("airMotes",true);
+        p.graphics.sky_lighting=root.bool_or("skyLighting",false);
+        p.graphics.surface_response=root.bool_or("surfaceResponse",false);
+        p.graphics.temporal=root.bool_or("temporal",false);
+        p.graphics.motion_filter=root.bool_or("motionFilter",false);
+        p.graphics.place_dressing=root.bool_or("placeDressing",false);
+        p.graphics.transfer_lighting=root.bool_or("transferLighting",false);
         auto level=[&](const char* key,int low,int high,int fallback) {
             const double v=root.number_or(key,fallback);
             return v>=low && v<=high && v==std::floor(v)?int(v):fallback;
@@ -399,6 +434,7 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
         p.audio_muted = root.bool_or("audioMuted", false);
         p.audio_volume = std::clamp(static_cast<float>(root.number_or("audioVolume", 1.0)), 0.0f, 1.0f);
         p.audio_use_custom = root.bool_or("audioUseCustom", true);
+        read_mix(root,p.audio_mix);
         if (root.has("mapPoses") && root.at("mapPoses").is_object()) {
             for (const auto& [campus, val] : root.at("mapPoses").as_object()) {
                 if (!val.is_object() || !val.has("pos") || !val.at("pos").is_array()) continue;

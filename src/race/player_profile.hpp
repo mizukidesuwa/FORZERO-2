@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/graphics_settings.hpp"
+#include "core/audio_settings.hpp"
 #include "core/math.hpp"
 #include "core/touch_layout.hpp"
 #include "sim/bike_build.hpp"
@@ -72,6 +73,8 @@ struct PlayerProfile {
     bool ghost_enabled = true;
     int traffic = 1;
     bool traffic_hints = true;
+    bool ride_notices = true;
+    std::string last_ui_version;
     int team_size = 3, team_difficulty = 0;
     std::unordered_map<std::string, int> team_wins;
     std::string ride_bindings;
@@ -81,6 +84,7 @@ struct PlayerProfile {
     bool audio_muted = false;
     float audio_volume = 1.f;
     bool audio_use_custom = true;
+    AudioSettings audio_mix;
     std::unordered_map<std::string, SavedPose> map_poses;
 };
 

@@ -23,10 +23,6 @@ struct RivalDraft {
     Vec3 rear;
 };
 
-struct DraftEffect {
-    double limit = 1, drag = 1, thrust = 0;
-};
-
 DraftEffect step_draft(RivalDraft& state, const GhostPose& rider, std::span<const RivalPose> peers,
                        double dt, bool eligible, int self = -1);
 // One instance per online round. Identities survive pose reordering and dropout.

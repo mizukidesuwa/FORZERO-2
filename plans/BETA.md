@@ -1,3 +1,28 @@
+# FORZERO 2 · 0.1.0-beta.12 · 已本地打包
+
+2026-12-26，构建 15。包含自由探索、保速挑战、好友房结算、档案保护、分时通勤和六项默认关闭的画面选项。详见[更新日志](../CHANGELOG.md)。
+
+- [四包清单](../build/delivery/FORZERO-2-v0.1.0-beta.12-SHA256SUMS.txt)和 Windows 解压版在 `build/delivery`。Windows 版本输出与文件属性均为 Beta 12、构建 15。Android ARM64 版本名和版本码已核对，签名证书与 Beta 11 一致。iOS 仅源码和资源。完整源码归档包含新版本清单和更新日志。
+- 本次按要求只构建和打包，未重跑游戏、模拟器或自动化测试。打包时用 `python -B -X utf8 scripts/deliver.py --check --unpack` 核对内容、生成清单和解压目录。记录见 [打包日志](../build/scratch/beta12-package/deliver.log)。未对外发布。
+- [升版前的 R7 记录](../build/acceptance/directions-20261225/README.md)只对应旧构建。真机和 Xcode 未验。
+- [历史版本](../build/delivery/历史版本)保留原版 Beta 11 和曾沿用相同版本号的 R7 目录。旧版三份存档文件原样保留，另复制到本机新版便携目录，未打入 ZIP。
+
+# FORZERO 2 · 0.1.0-beta.11
+
+2026-12-25，构建 14。合入玩家地图 v3 创作、原生交通与施工、ENV-2D 连锁碰撞及作者工具直启修复。包含 MOTION-01。四包已生成，未对外发布。
+
+- **本地交付**　`python -X utf8 scripts/deliver.py --allow-dirty --unpack` 通过，Windows 82 项、解压包检查、源码独立复建及四包校验通过。Android ARM64 APK 已构建，本轮未跑模拟器或真机。iOS 仅源码，未上机。日志见 `build/beta11-deliver.log`。
+
+- **收尾主程序**　SHA-256 为 `83477cfac94a544b76a729e536b037181a33c872fb1248b9ed1f8bde3443ddc4`。已合入长局帧耗统计修复，35,000 帧窗口标记、全屏虚拟手柄和 CTest 48/48 通过。修复前已验证 Android 模拟器与 Windows 本机通道等 22 项，iOS 仅预检。未重建收尾后的移动包。真人与设备清单见 `build/acceptance/close-desktop-1798180912/真人试玩清单.md`。
+- **统计修复前**　Windows 主程序 SHA-256 为 `7eb581a9b061141c51451a02e309e3a255dd54b0bdb75d8b841cba063d3e5f9d`。独立试玩程序 `6540386b…` 仅链接时间戳和 PE 校验和不同。命令行、设置页和 Windows 文件资源核对通过。试玩与复验说明在 `build/acceptance/beta11-merge-1798178650/`。
+- 主构建 CTest 48/48 与 quick_check 通过。客户端启动、骑行设置、原生图库交通专项、v3 浏览器与离线编辑器通过。Harbor 红白围挡与 Riverworks 黄黑配重板各 600 步，作者工具直启与原生预览、E 记录逐行一致。
+- Gemini A–D 复核后合入武理四项内部模型登记并修正地图级 CLI 错误归属。105 项资产和 21 个场景通过。构建 14 在武理连续运行 1,200 秒，12.58 km、72,002 帧，跳帧计数为零。第 5 至 20 分钟私有内存增加 1.44 MiB。这次关闭了车流。后续复测定位到统计数组扩容，见收尾记录。
+- 此前隔离联调版 `315daab9…` 沿用构建 13 标识，与交付包不同。双客户端同机联机、重连与退房回图在该版验证。E 交叉验收见 `build/acceptance/gpt-e-1798177922082/README.md`。未将此前结果计作 Beta 11 的跨机、移动真机、实体手柄或全屏验证。
+
+# FORZERO 2 · 0.1.0-beta.10
+
+2026-12-24，构建 13。已交付雨天与积水抓地、溜坡及倒滑刹车、专业操控等调整。Windows x64、Android ARM64、iOS 源码、完整源码与校验清单在 `build/delivery/FORZERO-2-v0.1.0-beta.10-*`。四个包的 SHA-256 已对照清单，Windows 包内程序哈希以 `274f3e40` 开头。交付源码包的「未发布」两条内容已在[更新日志](../CHANGELOG.md)归入 Beta 10。核验见 `build/acceptance/gpt-e-1798177922082/delivery.log`。
+
 # FORZERO 2 · 0.1.0-beta.9
 
 2026-12-24，构建 12。从完整开发版源码包隔离构建 Windows、Android ARM64 和 iOS 源码包。四包与校验清单在 `build/delivery/FORZERO-2-v0.1.0-beta.9-*`。包含[更新日志](../CHANGELOG.md)列出的五项改动。构建 11 的精简 APK 及其模拟器包已回收。

@@ -22,6 +22,7 @@ const aliases = [
   [/Lamp|Lantern/,'照明 路灯 灯笼 light'], [/Sign|Chevron|Post|Hatching/,'标牌 导向 路标 标线'],
   [/Vehicle/,'车辆 车流 巴士 汽车 car'], [/WaterBasin/,'水面 湖岸 湖泊'], [/Hill/,'山脊 远山'],
   [/Frontage|Sash|Fanlight|Bay|Gable|Shaded|Teaching|Wall|House|Building|Infill/,'建筑 窗户 楼房 立面 墙面 建模 facade'],
+  [/Whut(Canteen|Service|Dorm)Frontage|WhutZhiyuanGrounds/,'武理 智园 智苑 食堂 服务站 宿舍 智园二舍 沿街 铺装 whut zhiyuan canteen service dorm grounds'],
   [/box/i,'方盒 长方体 倒角'], [/tube|torus/,'直管 圆环 圆柱 梁'], [/ellipsoid/,'球体 椭球'],
   [/quad|triangle|vertex/,'顶点 法线 三角形 四边形 面片'], [/placement|transform|multiply/,'旋转 坐标 矩阵 变换'],
   [/ribbon|courseFrame/,'沿路 路径 带状 曲线'], [/facadeOf|lotPoint/,'立面 地块'],

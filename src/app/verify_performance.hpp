@@ -32,7 +32,8 @@ struct PerformanceCheck : RideUiCheck {
         if(frames.empty()) return;
         std::cout<<"[FIELDS] frame,tick,interval,work,x,z,event,glyphs,font_bytes,font_wait,swap,field,shadow,"
                     "reflection,field_draws,field_tris,main_draws,main_tris,shadow_draws,shadow_tris,sign_draws,"
-                    "sign_tris,gate_bytes,props,indirect_ms,shadow_ms,prop_grown_buffers,gates_reused\n"<<std::fixed<<std::setprecision(5);
+                    "sign_tris,gate_bytes,props,indirect_ms,shadow_ms,prop_grown_buffers,gates_reused,"
+                    "transfer_bytes,history_bytes,history_reused\n"<<std::fixed<<std::setprecision(5);
         for(const auto& f:frames) {
             const auto& s=f.gpu;
             std::cout<<"[FRAME] "<<f.frame<<','<<f.tick<<','<<f.interval<<','<<f.work<<','<<f.x<<','<<f.z
@@ -41,7 +42,8 @@ struct PerformanceCheck : RideUiCheck {
                 <<','<<s.field_draws<<','<<s.field_tris<<','<<s.draw_calls_main<<','<<s.tris_main
                 <<','<<s.draw_calls_shadow<<','<<s.tris_shadow<<','<<s.sign_draws<<','<<s.sign_tris
                 <<','<<s.gate_bytes<<','<<s.prop_instances_drawn<<','<<s.indirect_ms<<','<<s.shadow_ms
-                <<','<<s.prop_grown_buffers<<','<<s.gates_reused<<'\n';
+                <<','<<s.prop_grown_buffers<<','<<s.gates_reused
+                <<','<<s.transfer_bytes<<','<<s.history_bytes<<','<<s.history_reused<<'\n';
         }
     }
     void advance(const RideNavigation& nav,const Journey& j,int w,int h,int frame,const std::string& dir) {
@@ -152,6 +154,8 @@ struct PerformanceCheck : RideUiCheck {
             <<" ready="<<worker<<" assets="<<assets_ms<<" read="<<load.io<<" world="<<load.world<<" decode="<<load.decode
             <<" mesh_crc="<<load.check<<" chunks="<<load.chunks<<" grid="<<load.grid<<" extras="<<load.extras
             <<" upload="<<upload<<" textures="<<gpu.textures_ms<<" finish="<<gpu.finish_ms<<" retire="<<gpu.retire_ms
+            <<" upload_blocks="<<gpu.upload_blocks<<" page_bytes="<<gpu.page_bytes<<" moved_bytes="<<gpu.moved_bytes
+            <<" last_upload="<<gpu.last_upload_ms
             <<" upload_frames="<<gpu.upload_frames<<" upload_active="<<gpu.active_ms
             <<" old_released="<<release<<" profile="<<profile_ms<<" ctrl="<<ctrl<<" first_submit="<<first
             <<" mesh_file="<<load.file<<" world_file="<<load.world_file<<" vertices="<<load.vertices
