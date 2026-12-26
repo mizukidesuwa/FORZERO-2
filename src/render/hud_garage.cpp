@@ -1238,8 +1238,9 @@ void draw_sound(Canvas& c, const HudState& s) {
     }
     c.text(x,strip+67,15,string(sound.name)+"    "+sound.file,white,Face::Bold);
     c.text(x+lw,strip+67,15,!g.audio_active?"输出不可用":s.ride.muted || !g.audio_volume ? "静音中"
-        : setting.mode==SlotMode::Silent || !setting.volume ? "本项静音"
-        : setting.mode==SlotMode::Original || !g.audio_use_custom ? "使用原版"
+        : !mix.gains[int(sound_bus(slot))] ? "分类静音"
+        : g.effective_sound.mode==SlotMode::Silent || !g.effective_sound.volume ? "本项静音"
+        : g.effective_sound.mode==SlotMode::Original || !g.audio_use_custom ? "使用原版"
         : g.sources[slot]==SoundSource::Unreadable ? "副本不可读"
         : g.sources[slot]==SoundSource::Original ? (scope?"沿用全局":"使用原版"):"使用自定义音效",ice,Face::Bold,1);
     if(wide) c.text(x,strip+94,15,"逐车设置优先，未替换的音效沿用全局。",dim);

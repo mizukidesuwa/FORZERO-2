@@ -14,6 +14,11 @@ import java.io.IOException;
 
 /** SDL runs main on a worker, so first-time installation never blocks the UI thread. */
 public class RideActivity extends SDLActivity {
+    public boolean hasOutsideAudio() {
+        android.media.AudioManager audio = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+        return audio != null && (audio.isMusicActive() || audio.getMode() != android.media.AudioManager.MODE_NORMAL);
+    }
+
     public boolean shareChallenge(byte[] json, boolean result) {
         try {
             Intent chooser = ChallengeProvider.chooser(this, json, result);

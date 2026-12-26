@@ -9,6 +9,8 @@ namespace forzero {
 // keep their native controls. Persist SDL IDs keyed by the original action, not by row.
 struct RideBindings {
     static constexpr int kUnbound = -1; // SDL_GAMEPAD_BUTTON_INVALID
+    static constexpr int music_toggle=SDL_SCANCODE_COUNT+1, music_next=music_toggle+1,
+                         music_prev=music_toggle+2, music_mini=music_toggle+3;
     struct Entry {
         const char* title;
         int base;            // Canonical action ID for translate() and persisted keys.
@@ -19,12 +21,16 @@ struct RideBindings {
         {"加速",SDL_SCANCODE_W},{"刹车",SDL_SCANCODE_S},{"向左",SDL_SCANCODE_A},{"向右",SDL_SCANCODE_D},
         {"视角",SDL_SCANCODE_V},{"复位或重试",SDL_SCANCODE_R},{"倒回",SDL_SCANCODE_Z},
         {"区间练习",SDL_SCANCODE_F3},{"仪表",SDL_SCANCODE_H},{"影子",SDL_SCANCODE_O},
-        {"静音",SDL_SCANCODE_U},{"换车",SDL_SCANCODE_F1}};
+        {"静音",SDL_SCANCODE_U},{"换车",SDL_SCANCODE_F1},
+        {"音乐播放或暂停",music_toggle,kUnbound},{"下一首",music_next,kUnbound},
+        {"上一首",music_prev,kUnbound},{"迷你播放器",music_mini,kUnbound}};
     std::vector<Entry> gamepad{
         {"复位或重试",SDL_GAMEPAD_BUTTON_NORTH},{"倒回",SDL_GAMEPAD_BUTTON_LEFT_STICK,SDL_GAMEPAD_BUTTON_WEST},
         {"区间练习",SDL_GAMEPAD_BUTTON_RIGHT_STICK,kUnbound},{"放置检查门",SDL_GAMEPAD_BUTTON_DPAD_UP},
         {"撤销检查门",SDL_GAMEPAD_BUTTON_DPAD_DOWN},{"驾驶模式",SDL_GAMEPAD_BUTTON_DPAD_RIGHT},
-        {"快速切换天气",SDL_GAMEPAD_BUTTON_DPAD_LEFT}};
+        {"快速切换天气",SDL_GAMEPAD_BUTTON_DPAD_LEFT},
+        {"音乐播放或暂停",music_toggle,kUnbound},{"下一首",music_next,kUnbound},
+        {"上一首",music_prev,kUnbound},{"迷你播放器",music_mini,kUnbound}};
     bool pad=false;
     int waiting=-1;
     static bool supported(int key,bool controller) {
@@ -118,9 +124,9 @@ struct RideBindings {
             h.input.binding_rows.push_back({A::ResetBindings,"恢复默认",pad?"手柄":"键盘"});
             h.input.binding_rows.push_back({A::Back,"返回","Esc"});
         }
-        for(const auto& e:keyboard)if(e.base!=e.key || e.fallback!=e.base)
+        for(const auto& e:keyboard)if(e.base<music_toggle && (e.base!=e.key || e.fallback!=e.base))
             h.input.key_names.emplace_back(name(e.base,false),name(e.key,false));
-        for(const auto& e:gamepad)if(e.base!=e.key || e.fallback!=e.base)
+        for(const auto& e:gamepad)if(e.base<music_toggle && (e.base!=e.key || e.fallback!=e.base))
             h.input.key_names.emplace_back(name(e.base,true),name(e.key,true));
     }
 };

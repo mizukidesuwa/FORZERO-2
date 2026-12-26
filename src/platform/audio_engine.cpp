@@ -188,16 +188,21 @@ void AudioEngine::apply_settings(const AudioSettings& next) {
     settings_=next;
 }
 
+SlotSetting AudioEngine::effective_slot(int slot,int scope) const {
+    if(slot<0 || slot>=kSlotCount || scope<0 || scope>=scope_count) return {SlotMode::Silent,0};
+    auto value=settings_.slots[scope][slot];
+    if(scope && value.mode==SlotMode::Auto && (!use_custom_wavs_ || custom_clips_[scope][slot].samples.empty())) {
+        const auto& parent=settings_.slots[0][slot];
+        value.mode=parent.mode;
+        if(value.volume<0) value.volume=parent.volume;
+    }
+    return value;
+}
+
 void AudioEngine::trigger(int slot,int scope,bool preview,std::size_t take,std::size_t delay) {
-    if(slot<0 || slot>=kSlotCount || scope<0 || scope>=scope_count) return;
-    const auto& local=settings_.slots[scope][slot];
-    const auto& global=settings_.slots[0][slot];
-    const bool local_file=scope && use_custom_wavs_ && !custom_clips_[scope][slot].samples.empty();
-    const bool inherit=scope && !local_file && local.mode==SlotMode::Auto;
-    const auto mode=inherit?global.mode:local.mode;
-    const int trim=inherit && local.volume<0 ? global.volume : local.volume;
+    const auto [mode,trim]=effective_slot(slot,scope);
     if(mode==SlotMode::Silent || trim==0) return;
-    const auto& bank=custom_clips_[local_file?scope:0];
+    const auto& bank=custom_clips_[custom_clips_[scope][slot].samples.empty()?0:scope];
     const SoundClip* clip=&default_clips_[slot];
     if(mode==SlotMode::Auto && use_custom_wavs_ && !bank[slot].samples.empty())
         clip=&bank[slot];
@@ -283,10 +288,11 @@ void AudioEngine::push_voice(const SoundClip& clip,int slot,AudioBus bus,float g
     voices_.push_back({&clip,0,delay,slot,bus,gain,riding,priority});
 }
 
-void AudioEngine::preview_sound(int slot,int scope) {
+bool AudioEngine::preview_sound(int slot,int scope) {
     ensure_default_clips();
     voices_.clear();
     trigger(slot,scope,true);
+    return !voices_.empty();
 }
 
 void AudioEngine::play(SoundSlot slot) {

@@ -1,4 +1,5 @@
 #include "platform/music_stream.hpp"
+#include "app/music_player.hpp"
 
 #include <algorithm>
 #include <array>
@@ -71,7 +72,59 @@ int main(int argc,char** argv) {
         stream.read(frames);
         expect(stream.playing() && !stream.failed(),"recovery");
         stream.close();
-        std::cout<<"[PASS] streaming decoder, bounded reads, seeking, pause and recovery\n";
+        // The player owns the selection. A ride or menu change never reopens
+        // a manually started track. External media vetoes automatic playback.
+        const auto library=out/("player-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        using Scene=MusicPlayer::Scene;
+        MusicPlayer player(stream,root,library);
+        player.update(Scene::Ride,.016,true,true);
+        expect(!stream.playing(),"outside media");
+        player.update(Scene::Ride,.016,true,false);
+        stream.read(frames);
+        expect(player.view(20).theme==1 && stream.playing(),"automatic ride");
+        player.command("play-firstlight");
+        player.command("forward");
+        player.update(Scene::Race,.016,true,true);
+        stream.read(frames);
+        expect(player.view(20).theme==0 && stream.position()>10 && stream.playing(),"manual selection survives race");
+        player.command("toggle");
+        const auto paused=stream.position();
+        player.update(Scene::Menu,.016,true,false);
+        stream.read(frames);
+        expect(stream.position()==paused && !stream.playing(),"pause survives menu");
+        player.command("toggle");
+        player.command("more-slipstream");
+        player.command("queue");
+        player.command("next");
+        player.command("liked");
+        player.command("startup");
+        player.command("forward");
+        stream.read(frames);
+        player.save();
+        const auto saved=stream.position();
+        stream.close();
+        MusicPlayer resume(stream,root,library);
+        resume.update(Scene::Menu,.1,false,false);
+        expect(!stream.playing(),"muted startup");
+        resume.update(Scene::Menu,.1,true,false);
+        expect(resume.view(20).liked && resume.view(20).theme==2 && std::abs(stream.position()-saved)<.01,
+               "queue, favorite and resume");
+        resume.command("auto");
+        resume.update(Scene::Menu,.1,true,true);
+        expect(!stream.playing(),"automatic mode honors outside audio");
+        resume.update(Scene::Menu,.1,true,false);
+        stream.read(frames);
+        expect(resume.view(20).theme==0 && stream.playing(),"return to automatic");
+        stream.close();
+        const auto index=library/"library.json";
+        std::ofstream(index)<<"{broken";
+        MusicPlayer broken(stream,root,library);
+        broken.command("liked");
+        broken.save();
+        expect(!broken.can_import() && fs::file_size(index)==7,"protect damaged index");
+        fs::remove(index);
+        fs::remove(library);
+        std::cout<<"[PASS] streaming decoder, seek, recovery, automatic music, manual queue and library protection\n";
         return 0;
     } catch(const std::exception& e) {
         std::cerr<<e.what()<<'\n';

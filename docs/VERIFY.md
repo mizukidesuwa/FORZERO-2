@@ -41,6 +41,21 @@ python -B scripts/verify_race_traffic.py --cases station-right clear-right stati
 python -B scripts/verify_race_traffic.py --cases draw turn turn-late cross-clear left-pass inbound inbound-left wide wide-right wide-brake meet meet-late
 ```
 
+## 音效和音乐
+
+```powershell
+cmake --build build --target forzero_app forzero_audio_check forzero_music_check forzero_profile_check --parallel 6
+ctest --test-dir build -R '^(ride_audio|profile|music_stream)$' --output-on-failure
+node tools/audio-reference/check.mjs
+$env:SDL_AUDIO_DRIVER = 'dummy'
+& '.\build\FORZERO 2.exe' --verify-storage --width=480 --height=900 --simulate-cutout --low-power --present-mode=immediate --save-dir=build/scratch/audio-check/save --capture-dir=build/scratch/audio-check/frames
+Remove-Item Env:SDL_AUDIO_DRIVER
+```
+
+在独立终端运行。手机检查使用随游戏附带的 MP3 做导入夹具，覆盖触控、搜索、歌单、队列、迷你控制、WAV 与档案备份恢复。改为 1280×720 可复核横屏。dummy 验证设备队列和界面，不会从扬声器播放。需要听感时使用[脚本采集](../assets/ride-audio/README.md)，在 `--capture-ride` 基础上可选 `--capture-traffic` 和 `--capture-music=menu`、`--capture-music=ride`、`--capture-music=race` 之一。缺省采集仅音效。输出 `stereo.f32` 为 48 kHz 左右交错浮点，`ride.f32` 是单声道折叠，`sound.csv` 记录相机附近的声场输入。试听导出不额外放大。
+
+外部音频共存需另测。先播放本地播客或音乐，再进游戏，检查自动配乐让行、车声可听、手动播放优先，切后台或全局静音后检查进度与恢复。Android 在打开输出前检查，iOS 使用系统混音类别，Windows 在开始与回到前台时检查。不要把注入标记的单元测试或模拟触控记为真机通过。
+
 ## 骑行物理
 
 ```powershell

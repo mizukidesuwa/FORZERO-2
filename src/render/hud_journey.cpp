@@ -292,6 +292,14 @@ void app_icon(Canvas& c, std::string_view id, float x, float y) {
                    c.point(x+4,y+3,tone),c.point(x-4,y-3,tone));
         }
         c.disc(x,y,2.4f,rgb(0x2d4564));
+    } else if(id=="music") {
+        base(0x3bcaaa,0x125d73);
+        c.stroke(x-6,y-11,x+13,y-16,6,paper);
+        for(int i=0;i<2;++i) {
+            const float left=x-7+i*19,cy=y+12-i*5;
+            c.stroke(left,cy,left,cy-22,4,paper);
+            c.disc(left-4,cy,6,paper);
+        }
     } else if(id=="honors") {
         base(0xffb536,0xd44b36);
         for(int i:{-1,1}) c.stroke(x+10*i,y-21,x+2*i,y-3,8,rgb(0x852e39));
@@ -452,7 +460,7 @@ void home(Canvas& c, const HudState& s, const JourneyView& view, JourneyLayout& 
         if (id == "ride") ride = i;
         if (id == "messages") messages = i;
         if (id == "ride" || id == "venues" || id == "map" || id == "story") dock.push_back(i);
-        else if(id=="explore" || id=="honors" || id=="community" || id=="ride-log") tools.push_back(i);
+        else if(id=="explore" || id=="honors" || id=="community" || id=="ride-log" || id=="music") tools.push_back(i);
         else others.push_back(i);
     }
     const bool night = s.env.clock_minute < 330 || s.env.clock_minute >= 1140;
@@ -1043,6 +1051,160 @@ void app(Canvas& c, const HudState& s, const JourneyView& view, JourneyLayout& l
     }
     handle(c, f, text, Action::PhoneDesktop);
 }
+// Shared by portrait and landscape. The phone stays in the existing safe area.
+void music(Canvas& c,const HudState& s,const JourneyView& v,JourneyLayout& layout) {
+    const auto f=frame(c);
+    const auto [x,y,w,h]=f;
+    const auto& p=v.page;
+    const auto& m=s.music;
+    const float cx=x+w/2,l=x+18,a=w-36,r=l+a;
+    const float u=h/680;
+    const auto accent=rgb(0x89f4d2),dim=rgb(0xa6bdc8),dark=rgb(0x10232e),tint=rgb(0x233944);
+    const Color themes[]={rgb(0x805342),rgb(0x17545e),rgb(0x444270),rgb(0x295057)};
+    const auto theme=themes[std::clamp(m.theme,0,3)];
+    c.gradient(x,y,w,h,theme,dark,35);
+    c.box(x,y+h*.43f,w,h*.57f,dark,32);
+    status(c,s,f,paper);
+    layout.sheets.assign(p.rows.size(),0);
+    layout.pages=1;layout.sheet=0;layout.reveal=false;
+    auto find=[&](std::string_view id){
+        for(int i=0;i<int(p.rows.size());++i) if(p.rows[i].id==id) return i;
+        return -1;
+    };
+    const bool main=find("toggle")>=0;
+    auto active=[&](int i){return v.focus==i && (!s.input.touch_ui || v.key_focus || s.input.controller);};
+    auto target=[&](int i,float left,float mid,float width,float height){
+        if(i<0 || !p.rows[i].enabled) return;
+        if(active(i)) {
+            c.box(left+1,mid-height/2+1,width-2,height-2,paper,13);
+            c.box(left+3,mid-height/2+3,width-6,height-6,tint,11);
+        }
+        c.hit(Action::JourneyPick,i,left,mid-height/2,width,height);
+    };
+    auto button=[&](std::string_view id,float left,float mid,float width,float height,bool selected=false){
+        const int i=find(id);
+        if(i<0) return;
+        const auto& item=p.rows[i];
+        if(selected) c.box(left+2,mid-height/2+3,width-4,height-6,accent,11);
+        target(i,left,mid,width,height);
+        c.text(left+width/2,mid+5,14,item.title,!item.enabled?rgb(0x7e99a7):selected&&!active(i)?dark:paper,
+               Face::Bold,.5f,width-7);
+    };
+    const float head=y+52;
+    c.chevron(l+9,head,-1,paper);
+    c.text(l+26,head+5,14,main?"桌面":"返回",paper,Face::Bold);
+    c.hit(Action::Back,0,x+9,head-19,69,38);
+    c.text(cx,head+6,18,main?"音乐":find("startup")>=0?"音乐设置":"曲目",paper,Face::Bold,.5f);
+    c.text(r-19,head+5,14,"收起",paper,Face::Bold,.5f);
+    c.hit(Action::JourneyClose,0,r-48,head-19,56,38);
+    if(!main) {
+        c.text(l,y+119*u,22,preview(c,p.title,22,a,Face::Bold),paper,Face::Bold);
+        c.text(l,y+146*u,14,preview(c,p.subtitle,14,a),dim);
+        float mid=y+201*u;
+        for(int i=0;i<int(p.rows.size());++i) {
+            const auto& item=p.rows[i];
+            c.box(l,mid-27*u,a,54*u,tint,14);
+            target(i,l,mid,a,56*u);
+            c.text(l+15,mid+6,16,item.title,item.enabled?paper:dim,Face::Bold,0,a*.57f);
+            c.text(r-15,mid+5,15,item.detail,item.enabled?accent:dim,Face::Body,1,a*.37f);
+            mid+=64*u;
+        }
+        for(auto part: {p.body.substr(0,p.body.find('\n')), p.body.find('\n')==string::npos?
+                 string{}:p.body.substr(p.body.find('\n')+1)}) {
+            c.text(l,mid,14,part,dim,Face::Body,0,a);
+            mid+=22;
+        }
+        handle(c,f,paper,Action::PhoneDesktop);
+        return;
+    }
+
+    // A tiny sleeve drawn in the phone's existing vector atlas.
+    const float sleeve=y+111*u+7,side=std::min(68.f,63*u),px=l+side/2;
+    c.gradient(l,sleeve-side/2,side,side,blend_tint(theme,paper,.35f),theme,13);
+    c.disc(px+side*.16f,sleeve-side*.15f,side*.16f,m.theme==0?rgb(0xffdd8a):accent);
+    for(int i=0;i<4;++i) {
+        const float mid=sleeve+side*(.05f+i*.085f);
+        c.stroke(l+6,mid+side*.06f,px,mid-side*.05f,3,blend_tint(paper,theme,i*.2f));
+        c.stroke(px,mid-side*.05f,l+side-6,mid,3,blend_tint(paper,theme,i*.2f));
+    }
+    const float tx=l+side+12,tw=r-tx;
+    c.text(tx,sleeve-13,20,preview(c,m.title,20,tw,Face::Bold),paper,Face::Bold);
+    c.text(tx,sleeve+7,13,preview(c,m.artist,13,tw),dim);
+    c.text(tx,sleeve+26,13,m.status,accent,Face::Bold,0,tw);
+    const float seek=y+185*u;
+    auto time=[](double seconds){return fmt("%d:%02d",int(seconds)/60,int(seconds)%60);};
+    button("rewind",l-4,seek,46,38*u);
+    button("forward",r-42,seek,46,38*u);
+    const float bar=a-94,progress=float(std::clamp(m.position/std::max(1.,m.length),0.,1.));
+    c.box(l+47,seek-8,bar,4,rgb(0xffffff,.26f),2);
+    if(progress>0) c.box(l+47,seek-8,bar*progress,4,accent,2);
+    c.disc(l+47+bar*progress,seek-6,4,paper);
+    c.text(l+47,seek+13,12,time(m.position),dim,Face::Bold);
+    c.text(r-47,seek+13,12,time(m.length),dim,Face::Bold,1);
+    const float controls=y+233*u,cell=a/5;
+    for(int i=0;i<5;++i) {
+        const float xx=l+cell*(i+.5f);
+        constexpr const char* ids[]={"liked","prev","toggle","next","auto"};
+        target(find(ids[i]),xx-cell*.5f,controls,cell,52*u);
+        if(i==0) c.text(xx,controls+5,14,m.liked?"已收藏":"收藏",m.liked?accent:paper,Face::Bold,.5f,cell-5);
+        else if(i==4) c.text(xx,controls+5,14,"自动",m.automatic?accent:paper,Face::Bold,.5f);
+        else {
+            if(i==2) c.disc(xx,controls,21*u,accent);
+            const auto tone=i==2?dark:paper;
+            if(i==2 && m.playing) {
+                for(int d:{-1,1}) c.box(xx+5*d-2.5f,controls-8,5,16,tone,1);
+            } else {
+                const float d=i==1?-1.f:1.f;
+                c.quad(c.point(xx-6*d,controls-9,tone),c.point(xx+7*d,controls,tone),
+                       c.point(xx-6*d,controls+9,tone),c.point(xx-6*d,controls-9,tone));
+                if(i!=2) c.box(xx+8*d-1.5f,controls-9,3,18,tone,1);
+            }
+        }
+    }
+    const float vol=y+280*u;
+    c.box(l,vol-17*u,a-64,34*u,rgb(0xffffff,.10f),13);
+    button("softer",l,vol,44,39*u);
+    button("louder",r-108,vol,44,39*u);
+    c.text(cx-32,vol+5,14,"音乐音量  "+to_string(m.volume)+"%",paper,Face::Bold,.5f,a-154);
+    button("settings",r-58,vol,58,39*u);
+    for(int i=0;i<4;++i) {
+        const auto id="tab-"+to_string(i);
+        const int key=find(id);
+        button(id,l+i*a/4,y+329*u,a/4,42*u,key>=0 && !p.rows[key].detail.empty());
+    }
+    const float search=y+376*u;
+    const int query=find("search"),clear=find("clear");
+    const bool reset=clear>=0 && p.rows[clear].enabled;
+    const float area=a-122;
+    c.box(l,search-18*u,area,36*u,tint,11);
+    target(query,l,search,area-(reset?40:0),40*u);
+    if(query>=0) {
+        const auto& field=p.rows[query];
+        const auto& value=field.detail.empty()?field.title:field.detail;
+        c.text(l+10,search+5,14,preview(c,value,14,area-(reset?56:18)),field.detail.empty()?dim:accent);
+    }
+    if(reset) button("clear",l+area-40,search,40,40*u);
+    button("sort",r-120,search,70,40*u);
+    button("import",r-49,search,49,40*u,true);
+    int n=0;
+    for(int i=0;i<int(p.rows.size());++i) {
+        const auto& row=p.rows[i];
+        if(!row.id.starts_with("play-")) continue;
+        const float mid=y+(436+65*n)*u;
+        target(i,l,mid,a-51,59*u);
+        c.text(l+5,mid-3,16,preview(c,row.title,16,a-68,Face::Bold),paper,Face::Bold);
+        c.text(l+5,mid+17,13,preview(c,row.detail,13,a-68),dim);
+        button("more-"+row.id.substr(5),r-50,mid,50,50*u);
+        c.rect(l,mid+31*u,a,1,tint);
+        ++n;
+    }
+    if(!n) c.text(cx,y+499*u,15,p.body,dim,Face::Body,.5f,a);
+    const float pager=y+623*u;
+    button("earlier",l,pager,77,39*u);
+    button("later",r-77,pager,77,39*u);
+    c.text(cx,pager+5,14,p.subtitle,dim,Face::Bold,.5f);
+    handle(c,f,paper,Action::PhoneDesktop);
+}
 } // namespace handset
 
 // Shared normalized controls for the route chart and the 3D player.
@@ -1279,6 +1441,11 @@ void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
     };
     if(page.format==JourneyPage::Lobby || page.format==JourneyPage::Budget || page.format==JourneyPage::Directory) {
         draw_directory(c,s,view,layout);
+        finish();
+        return;
+    }
+    if(page.format==JourneyPage::Music) {
+        handset::music(c,s,view,layout);
         finish();
         return;
     }

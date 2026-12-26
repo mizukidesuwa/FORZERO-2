@@ -10,6 +10,8 @@
 #include "race/route_store.hpp"
 #include "app/camera_trace.hpp"
 #include "app/audio_scene.hpp"
+#include "app/music_player.hpp"
+#include "platform/external_audio.hpp"
 #include "app/puddle_trace.hpp"
 #include "app/graphics_options.hpp"
 #include "app/verify_environment.hpp"
@@ -203,6 +205,7 @@ int main(int argc, char** argv) {
         CameraTrace trace;
         PuddleTrace puddle_trace;
         bool trace_camera=false, trace_puddles=false, capture_sound=false, capture_hud=false;
+        std::optional<MusicPlayer::Scene> capture_music;
         bool capture_traffic=false;
         BikeLabCheck lab_check;
         PhoneCheck phone_check;
@@ -289,6 +292,9 @@ int main(int argc, char** argv) {
             else if (arg == "--trace-puddles") trace_puddles=true;
             else if (arg == "--capture-ride") capture_sound=trace_camera=true;
             else if (arg == "--capture-traffic") capture_traffic=true;
+            else if (arg == "--capture-music=ride") capture_music=MusicPlayer::Scene::Ride;
+            else if (arg == "--capture-music=menu") capture_music=MusicPlayer::Scene::Menu;
+            else if (arg == "--capture-music=race") capture_music=MusicPlayer::Scene::Race;
             else if (arg == "--capture-hud") capture_hud=true;
             else if (arg == "--perf-frames") perf.trace=true;
             else if (arg.starts_with("--traffic-seed=")) check_seed=std::stoul(arg.substr(15));
@@ -515,6 +521,7 @@ int main(int argc, char** argv) {
         }
 
         SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+        if(capture_music && !capture_sound) throw std::runtime_error("--capture-music requires --capture-ride");
         if(capture_traffic && !capture_sound) throw std::runtime_error("--capture-traffic requires --capture-ride");
         if (trace_camera) {
             if(scripted_inputs.empty()) throw std::runtime_error("--trace-camera requires --script-inputs");
@@ -601,7 +608,13 @@ int main(int argc, char** argv) {
         audio.set_muted(profile.audio_muted);
         audio.set_volume(profile.audio_volume);
         audio.set_use_custom_wavs(profile.audio_use_custom);
-        audio.init(enable_audio && scripted_inputs.empty(),"assets/audio",player_audio);
+        const bool sound_device=enable_audio && scripted_inputs.empty();
+        const bool watch_audio=sound_device && !verify_ride_ui;
+        bool outside_audio=watch_audio && forzero::audio::outside_audio(true);
+        audio.init(sound_device,"assets/audio",player_audio);
+        audio.music().offline(capture_music.has_value());
+        MusicPlayer music(audio.music(),"assets/music",interactive_profile?(fs::path(save_dir)/"music"):fs::path{},
+                          protected_profile);
 
         ControllerCheck controller;
         InputActions actions(verify_controller ? controller.attach() : 0);
@@ -1005,7 +1018,10 @@ int main(int argc, char** argv) {
             exchange=fs::path(save_dir)/"exchange";
             fs::create_directories(exchange);
             if(task==Check::Scenery) fs::copy_file("assets/external/dam-roadblock.glb",exchange/"FORZERO-model.glb");
-            if(task==Check::Storage) write_test_wav_pcm16((exchange/"FORZERO-sound.wav").string(),615.,.1);
+            if(task==Check::Storage) {
+                write_test_wav_pcm16((exchange/"FORZERO-sound.wav").string(),615.,.1);
+                fs::copy_file("assets/music/coastline.mp3",exchange/"FORZERO-music.mp3");
+            }
         }
         const bool map_dialog=task==Check::Library && verification.source().empty();
         if(map_dialog) exchange.clear();
@@ -1262,6 +1278,7 @@ int main(int argc, char** argv) {
             }
             if(journal.due()) save_journal();
             if (lifecycle.pause() && interactive_profile) {
+                music.save();
                 actions.release_all();
                 nav.invalidate();
                 if(!journey.online_race) paused=true;
@@ -1699,8 +1716,9 @@ int main(int argc, char** argv) {
                     if(!audio.active()) show_toast("音频输出不可用，可以管理文件");
                     else if(audio.is_muted() || !audio.volume()) show_toast("请先关闭静音并调高音量");
                     else {
-                        audio.preview_sound(audio_preview_slot,audio_scope);
-                        show_toast(std::string("正在试听") + AudioEngine::preview_slot_label(audio_preview_slot) + "音效");
+                        if(audio.preview_sound(audio_preview_slot,audio_scope))
+                            show_toast(std::string("正在试听") + AudioEngine::preview_slot_label(audio_preview_slot) + "音效");
+                        else show_toast("当前音效或所属分类已静音");
                     }
                 } else if (audio_row == 4) {
                     audio.reload_custom_wavs();
@@ -1949,7 +1967,9 @@ int main(int argc, char** argv) {
                 return Journey::Setup{active_vehicle,active_parts_ref(),budget_class,is_rain,time_trial.traffic_density(),driving_tuning};
             };
             auto journey_screen = [&](Journey::Screen screen) {
+                if(journey.screen==Journey::Music && screen!=Journey::Music) while(music.back()) {}
                 journey.show(screen);
+                if(screen==Journey::Music) music.page(journey.view);
                 journey.refresh(budget_context(),rider);
                 actions.release_all();
                 nav.close();
@@ -2204,6 +2224,22 @@ int main(int argc, char** argv) {
                 toast_text.clear();
                 nav.invalidate();
             };
+            auto music_command=[&](const std::string& id) {
+                if(id=="softer" || id=="louder") {
+                    auto mix=audio.settings();
+                    auto& gain=mix.gains[int(AudioBus::Music)];
+                    gain=std::clamp(gain+(id=="softer"?-5:5),0,100);
+                    audio.apply_settings(mix);
+                    persist_profile();
+                } else if(id=="import" && !files.busy() && music.can_import()) {
+                    auto track=std::make_shared<MusicPlayer::Track>();
+                    files.open(DocumentTransfer::Type::Music,
+                        [track](const fs::path& path){*track=MusicPlayer::inspect(path);},
+                        [&,track](const fs::path& path){music.add(std::move(*track),path,files.selected_stem());},
+                        "已导入音乐，原文件保留");
+                } else music.command(id);
+                if(journey.screen==Journey::Music) {music.page(journey.view);nav.invalidate();}
+            };
             auto activate = [&](A action, int index = 0) {
                 if(action==A::GuideVisit) {
                     if(nav.section!=SettingsPage::Guide && nav.section!=SettingsPage::About) return;
@@ -2290,9 +2326,18 @@ int main(int argc, char** argv) {
                     actions.release_all();
                     toast_text.clear();
                 };
+                if(action==A::JourneyPick && journey.screen==Journey::Music) {
+                    const auto& rows=journey.view.page.rows;
+                    if(index>=0 && index<int(rows.size()) && rows[index].enabled) {
+                        const auto id=rows[index].id;
+                        music_command(id);
+                    }
+                    return;
+                }
                 if(action==A::JourneyPick && journey.screen==Journey::Handset && journey.phone.home() &&
                    index>=0 && index<int(journey.view.page.rows.size())) {
                     const auto& row=journey.view.page.rows[index];
+                    if(row.id=="music") {journey_screen(Journey::Music);return;}
                     if(row.id=="explore") action=A::Explore;
                     else if(row.id=="honors") action=A::Honors;
                     else if(row.id=="community") action=A::Community;
@@ -2525,7 +2570,8 @@ int main(int argc, char** argv) {
                         phone_action(journey.phone.select("notification"));
                     break;
                 case A::PhoneDesktop:
-                    if (journey.screen==Journey::Handset && journey.phone.dialogue()) {
+                    if(journey.screen==Journey::Music) journey_screen(Journey::Handset);
+                    else if (journey.screen==Journey::Handset && journey.phone.dialogue()) {
                         phone_action(journey.phone.back());
                         restore_origin();
                     } else if (journey.screen==Journey::Handset || journey.screen==Journey::Places ||
@@ -2542,7 +2588,10 @@ int main(int argc, char** argv) {
                         nav.invalidate();
                     }
                     break;
-                case A::JourneyTurn: journey.view.turn(index); nav.invalidate(); break;
+                case A::JourneyTurn:
+                    if(journey.screen==Journey::Music) music_command(index<0?"earlier":"later");
+                    else {journey.view.turn(index); nav.invalidate();}
+                    break;
                 case A::JourneyClose:
                     if (journey.screen==Journey::Room) room.back();
                     if (journey.screen==Journey::Challenge) journey.budget.back();
@@ -2567,6 +2616,10 @@ int main(int argc, char** argv) {
                         actions.release_all();
                     } else if (journey.open()) {
                         if (journey.screen==Journey::Handset) phone_action(journey.phone.back());
+                        else if (journey.screen==Journey::Music) {
+                            if(music.back()) {music.page(journey.view);nav.invalidate();}
+                            else journey_screen(Journey::Handset);
+                        }
                         else if (journey.screen==Journey::Room && room.back()) journey_screen(Journey::Room);
                         else if (journey.screen==Journey::Challenge && journey.budget.back()) journey_screen(Journey::Challenge);
                         else if (journey.screen==Journey::Shop) handle_venue_close();
@@ -3183,6 +3236,11 @@ int main(int argc, char** argv) {
                 case A::Bell:
                     if (!paused && !modal()) audio.play(SoundSlot::Bell);
                     break;
+                case A::MusicMini: {
+                    constexpr const char* key[]={"toggle","next","prev","mini"};
+                    if(!modal() && index>=0 && index<4) music_command(key[index]);
+                    break;
+                }
                 case A::Mute:
                     audio.set_muted(!audio.is_muted());
                     persist_profile();
@@ -3625,7 +3683,8 @@ int main(int argc, char** argv) {
                 if(studio.editing()) studio.file_result(*transfer);
                 else if(!transfer->empty()) show_toast(*transfer,3);
                 if(journey.screen==Journey::Workshop && !story.playing()) story.browse(save_dir);
-                if(journey.open()) journey.refresh(budget_context(),rider);
+                if(journey.screen==Journey::Music) music.page(journey.view);
+                else if(journey.open()) journey.refresh(budget_context(),rider);
                 nav.invalidate();
             }
             if (verify_ride_ui && (files.busy() || transfer)) {
@@ -3674,7 +3733,7 @@ int main(int argc, char** argv) {
                         capture_dir,elapsed_ms,had_profile,map_dialog,traffic,free_traffic_time(sim_ticks),rider);
                     break;
                 case Check::Storage:
-                    advance(storage_check,nav,files,profiles,sim_ticks,win_w,win_h,capture_dir,elapsed_ms);
+                    advance(storage_check,nav,files,profiles,journey.view,sim_ticks,win_w,win_h,capture_dir,elapsed_ms);
                     break;
                 case Check::Scenery:
                     advance(scene_check,nav,studio,rider,win_w,win_h,capture_dir,save_dir,sim_ticks,elapsed_ms,prep);
@@ -3761,7 +3820,10 @@ int main(int argc, char** argv) {
                     nav.invalidate();
                     continue;
                 }
+                if(watch_audio && ev.type==SDL_EVENT_WINDOW_FOCUS_GAINED)
+                    outside_audio=forzero::audio::outside_audio(false,outside_audio);
                 if (ev.type == SDL_EVENT_WINDOW_MINIMIZED || ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                    music.save();
                     journey.seeking=false;
                     if (prep.editing) prep.editor->cancel_pointer();
                     if (events.map_open) city_map_event(events.city,ev,win_w,win_h);
@@ -3854,6 +3916,10 @@ int main(int argc, char** argv) {
                 if(!drawer() && !nav.settings && (ev.type==SDL_EVENT_KEY_DOWN || ev.type==SDL_EVENT_KEY_UP)) {
                     const int translated=RideBindings::translate(bindings.keyboard,ev.key.scancode);
                     if(translated<0)continue;
+                    if(translated>=RideBindings::music_toggle) {
+                        if(ev.type==SDL_EVENT_KEY_DOWN && !ev.key.repeat) activate(A::MusicMini,translated-RideBindings::music_toggle);
+                        continue;
+                    }
                     ev.key.scancode=SDL_Scancode(translated);
                 }
                 const bool ride_button=ev.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN && !modal() &&
@@ -3861,6 +3927,10 @@ int main(int argc, char** argv) {
                 if(ride_button) {
                     const int translated=RideBindings::translate(bindings.gamepad,ev.gbutton.button);
                     if(translated<0)continue;
+                    if(translated>=RideBindings::music_toggle) {
+                        activate(A::MusicMini,translated-RideBindings::music_toggle);
+                        continue;
+                    }
                     ev.gbutton.button=Uint8(translated);
                 }
                 if (pb.active() && playback_pointer(journey,nav,ev,win_w,win_h)) continue;
@@ -3893,6 +3963,23 @@ int main(int argc, char** argv) {
                             const auto inset=15.f*hud_scale(viewport.width(),viewport.height())/viewport.width();
                             trim.drag((u-hit.x-inset)/(hit.w-2*inset),press);
                         }
+                    }
+                }
+                if(journey.screen==Journey::Music && music.editing()) {
+                    if(ev.type==SDL_EVENT_TEXT_INPUT && ev.text.text)
+                        music.search(clean_loadout_name(music.query()+ev.text.text));
+                    else if(ev.type==SDL_EVENT_KEY_DOWN) {
+                        const auto code=ev.key.scancode;
+                        if(code==SDL_SCANCODE_BACKSPACE && !music.query().empty()) {
+                            auto q=music.query();
+                            std::size_t at=q.size()-1;
+                            while(at && (q[at]&0xc0)==0x80) --at;
+                            music.search(q.substr(0,at));
+                        } else if(code==SDL_SCANCODE_RETURN || code==SDL_SCANCODE_KP_ENTER ||
+                                  code==SDL_SCANCODE_ESCAPE || code==SDL_SCANCODE_AC_BACK) music.back();
+                    }
+                    if(ev.type==SDL_EVENT_TEXT_INPUT || ev.type==SDL_EVENT_KEY_DOWN) {
+                        music.page(journey.view);nav.invalidate();continue;
                     }
                 }
                 if (journey.open()) {
@@ -4096,7 +4183,7 @@ int main(int argc, char** argv) {
                     const bool desktop=view.page.format==JourneyPage::Home;
                     const bool reply=view.page.phone.app==HandsetContent::Chat &&
                         (sc==SDL_SCANCODE_LEFT || sc==SDL_SCANCODE_RIGHT);
-                    if ((desktop || reply) && nav.move_in_grid(sc,int(view.page.rows.size()),&view)) continue;
+                    if ((desktop || reply || journey.screen==Journey::Music) && nav.move_in_grid(sc,int(view.page.rows.size()),&view)) continue;
                     if (sc==SDL_SCANCODE_UP || sc==SDL_SCANCODE_DOWN)
                         journey.view.move(sc==SDL_SCANCODE_UP?-1:1);
                     if (desktop && (sc==SDL_SCANCODE_LEFT || sc==SDL_SCANCODE_RIGHT)) {
@@ -4605,7 +4692,8 @@ int main(int argc, char** argv) {
             if (!journey.open() && !journey.garage_origin && !route_origin && !events.map_open && !maps_open && !pb.active()) journey_origin.reset();
             if (events.map_open && free_ride() && events.city.ready_to_navigate(SDL_GetTicksNS()))
                 activate(A::CityMapCommand,CityMap::Navigate);
-            const bool typing = prep.renaming || garage_state.naming;
+            const bool typing = prep.renaming || garage_state.naming ||
+                                (journey.screen==Journey::Music && music.editing());
             if (typing != SDL_TextInputActive(window)) {
                 if (typing) SDL_StartTextInput(window);
                 else SDL_StopTextInput(window);
@@ -5105,6 +5193,14 @@ int main(int argc, char** argv) {
                     *world,cam,shown,!pb.active() && profile.traffic_hints && !events.bus.active(),
                     !pb.active() && shuttle ? &shuttle->position : nullptr,events.bus.model?events.bus.half_length:markers.half_length,
                     barrier_base,pending_notice?&traffic_work:nullptr,car_base,hear_world?&listener:nullptr);
+            const bool music_output=capture_music || (audio.active() && (verify_ride_ui ||
+                ((SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0)));
+            const int music_volume=audio.settings().gains[int(AudioBus::Music)];
+            const auto scene=traffic_racing || events.session.running()?MusicPlayer::Scene::Race:
+                (nav.root || garage_open || maps_open || routes_open)?MusicPlayer::Scene::Menu:MusicPlayer::Scene::Ride;
+            music.update(capture_music.value_or(scene),capture_music?1./60:frame_dt,
+                         music_output && !audio.is_muted() && audio.volume()>0 && music_volume>0,outside_audio);
+            if(auto notice=music.notice();!notice.empty()) show_toast(notice,3);
             audio.set_world(hear_world?listener.sound():WorldSound{});
             if(capture_sound) trace.mix(audio,rider,listener.sound());
             else audio.update(pb.active()?shown:rider, pb.active()?pb.playing():
@@ -5212,6 +5308,7 @@ int main(int argc, char** argv) {
                 hs.ride.mode = ride_mode;
                 hs.ride.paused = paused;
                 hs.ride.muted = audio.is_muted();
+                if(journey.screen==Journey::Music || music.mini()) hs.music=music.view(music_volume);
                 hs.ride.loading_map = (map_loader.state() == AsyncLoadState::Loading);
                 if(hs.ride.loading_map) {
                     const auto* target=find_map_desc(catalog,map_loader.target_id());
@@ -5254,6 +5351,7 @@ int main(int argc, char** argv) {
                 hs.garage.sound_prompt=sound_prompt;
                 hs.garage.sound_confirm=sound_confirm;
                 hs.garage.sources=audio.sources(audio_scope);
+                hs.garage.effective_sound=audio.effective_slot(audio_preview_slot,audio_scope);
                 hs.race.routes_open = routes_open;
                 hs.race.my_routes = personal_routes;
                 hs.menu.discard_gates=SDL_GetTicks()<discard_gates_until;
@@ -5661,6 +5759,7 @@ int main(int argc, char** argv) {
             std::cerr << "[ACTIVITY] Activity progress still not saved at exit\n";
         actions.disconnect();
         controller.detach();
+        music.save();
         audio.shutdown();
         map_loader.cancel_and_wait();
         renderer.shutdown();

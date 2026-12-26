@@ -142,6 +142,7 @@ int main(int argc, char** argv) {
             settings.slots[0][Gate].mode=SlotMode::Silent;
             scoped.apply_settings(settings);
             require(hear(0)==0 && hear(1)==.03125f && hear(2)==0,"per-vehicle trim and inheritance");
+            require(!scoped.preview_sound(Gate,2),"preview should report inherited mute");
             settings.slots[1][Gate]={SlotMode::Original,-1};
             scoped.apply_settings(settings);
             scoped.preview_sound(Gate,1);

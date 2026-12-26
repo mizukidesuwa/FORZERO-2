@@ -1,7 +1,12 @@
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #include <SDL3/SDL_dialog.h>
+
+bool FZOutsideAudio(void) {
+    return AVAudioSession.sharedInstance.secondaryAudioShouldBeSilencedHint;
+}
 
 // The document picker imports a sandbox copy. Only this copy reaches the
 // existing size-limited reader. No persistent security-scoped URL is retained.
@@ -27,13 +32,13 @@ static UIViewController *presenter(UIWindow *window) {
     return view;
 }
 
-void FZChooseChallenge(void *nativeWindow, SDL_DialogFileCallback done, void *context) {
+void FZChooseDocument(void *nativeWindow, SDL_DialogFileCallback done, void *context, bool music) {
     UIWindow *window = (__bridge UIWindow *)nativeWindow;
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *parent = presenter(window);
         if (!parent || !parent.view.window) { done(context, NULL, 0); return; }
         UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-            initForOpeningContentTypes:@[UTTypeJSON] asCopy:YES];
+            initForOpeningContentTypes:@[music ? UTTypeMP3 : UTTypeJSON] asCopy:YES];
         FZChallengePicker *handler = [FZChallengePicker new];
         handler.callback = done;
         handler.context = context;

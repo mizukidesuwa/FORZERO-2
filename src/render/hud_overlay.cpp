@@ -20,6 +20,51 @@ std::string format_delta_time(double ms) {
     return hud::fmt("%+.3f s", ms * .001);
 }
 
+// Keep the song strip out of riding controls, navigation and start lights.
+static void music_strip(hud::Canvas& c,const HudState& s,bool prompt) {
+    using namespace hud;
+    const auto& song=s.music;
+    if(!song.mini || s.ride.paused || s.ride.loading_map || s.menu.show_badge ||
+       s.race.phase==TrialPhase::Countdown || s.events.active || s.events.navigation) return;
+    const float width=std::min(314.f,c.w-32);
+    if(width<248) return;
+    const float x=(c.w-width)/2;
+    const TouchDashboard f(c,s);
+    const bool touch=TouchDashboard::shown(s);
+    const bool trial=s.race.phase!=TrialPhase::FreeRide || s.practice.phase!=PracticePhase::Off;
+    if(trial && c.w<940) return;
+    float y=touch?(f.wide && !s.ride.first_ride ? f.pad : f.notice_y):c.w>=980?25:74;
+    if(trial) y=c.h-80;
+    else if(touch && ((!f.wide && s.ride.first_ride) || prompt || !s.ride.toast_text.empty())) y=f.notice_y+52;
+    else if(!touch && prompt && c.w<980) return;
+    if(c.buttons) for(const auto& b:*c.buttons) {
+        if(b.x*c.w<x+width+3 && (b.x+b.w)*c.w>x-3 && b.y*c.h<y+47 && (b.y+b.h)*c.h>y-3) return;
+    }
+    c.box(x,y,width,44,panel,15);
+    c.text(x+13,y+20,14,song.title,white,Face::Bold,0,width-187);
+    const float length=width-187;
+    const float progress=float(std::clamp(song.position/std::max(1.,song.length),0.,1.));
+    c.box(x+14,y+29,length,3,hair,1);
+    if(progress>0) c.box(x+14,y+29,length*progress,3,ice,1);
+    const int action[]={2,0,1,3};
+    for(int i=0;i<4;++i) {
+        const float cx=x+width-147+42*i,cy=y+22;
+        if(i==3) {
+            c.stroke(cx-5,cy-5,cx+5,cy+5,2,white);
+            c.stroke(cx+5,cy-5,cx-5,cy+5,2,white);
+        } else if(i==1 && song.playing) {
+            for(int d:{-1,1}) c.box(cx+4*d-2,cy-7,4,14,ice,1);
+        } else {
+            const float d=i==0?-1.f:1.f;
+            const auto tone=i==1?ice:white;
+            c.quad(c.point(cx-5*d,cy-7,tone),c.point(cx+6*d,cy,tone),
+                   c.point(cx-5*d,cy+7,tone),c.point(cx-5*d,cy-7,tone));
+            if(i!=1) c.box(cx+7*d-1,cy-7,2,14,white,1);
+        }
+        c.hit(Action::MusicMini,action[i],cx-21,y,42,44);
+    }
+}
+
 void build_game_hud_into(const HudState& s, int width, int height,std::vector<HudVertex>& vertices,
                          std::vector<UiButton>* buttons,HudMargins margins,
                          JourneyLayout* out_journey_layout) {
@@ -79,6 +124,7 @@ void build_game_hud_into(const HudState& s, int width, int height,std::vector<Hu
             if (s.events.active || s.events.navigation) draw_event_status(c, s);
             if (s.journey.phone_available) draw_journey_prompt(c, s, bus_stop);
             if (bus_stop) draw_bus_prompt(c, s);
+            music_strip(c,s,prompt);
             if(s.menu.show_badge && !prompt && !s.ride.paused) draw_badge_notice(c,s);
         }
         if (s.ride.paused) {
@@ -108,7 +154,9 @@ void build_game_hud_into(const HudState& s, int width, int height,std::vector<Hu
         const bool drawer_open = s.garage.open || s.menu.maps_open || s.race.routes_open || s.menu.open;
         const bool free_ride = s.race.phase == TrialPhase::FreeRide && s.practice.phase == PracticePhase::Off;
         float y = s.input.touch_ui || c.w < 650 ? c.h - 69 : c.h - 92;
-        if (ride_notice_y > 0) y = ride_notice_y;
+        if (s.journey.view && s.journey.view->page.format==JourneyPage::Music)
+            y=std::max(2.f,(c.h-756)/2-54);
+        else if (ride_notice_y > 0) y = ride_notice_y;
         else if (s.garage.open && s.garage.tab == 0 && !s.ride.loading_map) y = c.h * .20f - 22;
         else if (s.race.routes_open && c.w < 810) y = c.h * .5f - 22;
         else if (drawer_open) y = c.h - 47;
