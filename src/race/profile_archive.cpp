@@ -93,7 +93,7 @@ std::uint64_t limit(string_view name) {
     if(name=="skins/library.json") return 32*MiB;
     if(name=="profile.json" || name=="phone.json" || name=="activities.json" || name==RideJournal::filename ||
        name=="challenges/archive.json") return 16*MiB;
-    if(folder=="scenes" && leaf.ends_with(".fzscene")) return 24*MiB;
+    if(folder=="scenes" && leaf.ends_with(".fzscene")) return Scenery::file_limit;
     if(folder=="playback" && leaf.ends_with(".jsonl")) return 16*MiB;
     if((folder=="audio" || folder=="audio/bike" || folder=="audio/trail") && (leaf=="checkpoint.wav" ||
         std::any_of(sound_slots.begin(),sound_slots.end(),[&](auto slot){return leaf==slot.file;}))) return 16*MiB;

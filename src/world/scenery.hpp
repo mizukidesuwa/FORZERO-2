@@ -39,7 +39,8 @@ struct SceneModel {
 
 struct Scenery {
     static constexpr std::array catalog{"arch","cone","bench","pine","planter","barrier"};
-    static constexpr std::size_t max_items=512;
+    static constexpr std::size_t max_items=4096;
+    static constexpr std::size_t file_limit=48u*1024*1024;
     std::string campus,revision;
     bool enabled=true;
     std::vector<SceneItem> items;

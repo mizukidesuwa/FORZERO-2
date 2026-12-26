@@ -30,6 +30,22 @@ function quarry() {
     spawn:{point:[-236,0],heading:0},courses:[course('sprint','main-road',6)]};
 }
 
+// Exercise distant coordinates in the same import, ride and restart flow as quarry.
+function highland() {
+  const m=quarry(), offset=63000, n=129;
+  m.schemaVersion=3;
+  m.bounds={minX:offset-288,maxX:offset+288,minZ:-offset-288,maxZ:-offset+288};
+  const shift=([x,z])=>[x+offset,z-offset];
+  m.spawn.point=shift(m.spawn.point);
+  for (const r of m.roads) r.points=r.points.map(shift);
+  for (const a of m.assets) { a.x+=offset; a.z-=offset; }
+  m.terrain={...m.terrain,rows:n,columns:n,
+    heights:rows(n*n,i=>600+Math.cos(i%n/12)*Math.sin(Math.floor(i/n)/11)*4)};
+  m.cliffs=rows(33,i=>({minX:offset-256+i*15,maxX:offset-254+i*15,minZ:-offset-280,maxZ:-offset-278}));
+  m.traffic={leftHand:false,routes:[{id:'line',road:'row-1',direction:'forward',vehicleKinds:['bike']}],works:[]};
+  return m;
+}
+
 async function save(path,draft) {
   const text=JSON.stringify(draft);
   const pack=parseMapPackage(text);
@@ -107,7 +123,7 @@ function expectFailures() {
   assert.throws(()=>parse({roads:[road('long',Array(limits.roadNodes+1).fill([0,0]))]}),/points/);
   assert.throws(()=>parse({assets:Array(limits.assets+1).fill({})}),/assets/);
   assert.throws(()=>parse({roads:Array(limits.roads+1).fill({})}),/roads/);
-  assert.throws(()=>parse({roads:rows(5,i=>road('r-'+i,rows(limits.roadNodes,j=>[j%99,0])))}),/total road nodes/);
+  assert.throws(()=>parse({roads:rows(1+Math.floor(limits.totalRoadNodes/limits.roadNodes),i=>road('r-'+i,rows(limits.roadNodes,j=>[j%99,0])))}),/total road nodes/);
   assert.throws(()=>parse({courses:rows(17,i=>course('c-'+i,'main-road',limits.gates))}),/total gates/);
   assert.throws(()=>parse({courses:rows(33,i=>({...course('c-'+i,'main-road'),
     sections:Array(limits.sections).fill({road:'main-road'})}))}),/total sections/);
@@ -121,6 +137,7 @@ function expectFailures() {
 }
 const [flag,path,checker]=process.argv.slice(2);
 if(flag==='--fixture' && path) await save(path,quarry());
+else if(flag==='--highland' && path) await save(path,highland());
 else if(flag==='--room-fixture' && path) {
   // Keep the original bridge and race line clear for the two-client SDL driver.
   const bridge=JSON.parse(await readFile(new URL('./fixtures/cycle-crossing-ugc.json',import.meta.url),'utf8'));
@@ -140,4 +157,4 @@ else if(flag==='--suite' && path) {
       console.log(draft.id,'native compilation and preview validation',Math.round(performance.now()-start),'ms');
     }
   }
-} else throw Error('Usage: node tools/map-kit/scripts/verify-capacity.mjs --fixture FILE | --room-fixture FILE | --suite DIR [NATIVE_CHECKER]');
+} else throw Error('Usage: node tools/map-kit/scripts/verify-capacity.mjs --fixture FILE | --highland FILE | --room-fixture FILE | --suite DIR [NATIVE_CHECKER]');

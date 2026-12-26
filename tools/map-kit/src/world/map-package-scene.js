@@ -108,7 +108,7 @@ export function createMapPackageScene(pack, {decorate} = {}) {
 
   /** @param {number} x @param {number} z */
   const inside = (x, z) => x >= minX && x <= maxX && z >= minZ && z <= maxZ;
-  const belowBoundary = Math.min(...heights) - ROAD_Y;
+  const belowBoundary = heights.reduce((lowest, h) => Math.min(lowest, h), Infinity) - ROAD_Y;
   const lanes = roads.map(spec => ({ ...spec, path: street(spec.points, spec.halfWidth) }));
   if (lanes.reduce((sum, lane) => sum + lane.path.length, 0) > limits.roadMeters) throw new MapPackageError('roads', 'total paved and gravel length exceeds ' + limits.roadMeters + ' m');
   for (const lane of lanes) {

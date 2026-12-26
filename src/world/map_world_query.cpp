@@ -545,7 +545,7 @@ void MapWorldQuery::load_fzwq_binary(
     rows_ = static_cast<int>(r.read<std::uint32_t>());
     flags_ = r.read<std::uint32_t>();
     if (terrain_interp_ > 1u || columns_ <= 0 || rows_ <= 0 ||
-        (preview_ && (terrain_interp_ || columns_<2 || rows_<2 || columns_>97 || rows_>97 ||
+        (preview_ && (terrain_interp_ || columns_<2 || rows_<2 || columns_>map_limits::terrain_grid || rows_>map_limits::terrain_grid ||
                       !(dx_>0 && dz_>0 && min_x_<max_x_ && min_z_<max_z_)))) {
         throw std::runtime_error("FZWQ invalid terrain descriptor: " + path);
     }

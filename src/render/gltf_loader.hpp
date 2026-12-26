@@ -30,7 +30,8 @@ struct ExternalModel {
 };
 
 // Desktop and mobile use the same bounded, embedded-buffer GLB subset.
-inline constexpr std::size_t max_model_bytes=16u*1024*1024;
+inline constexpr std::size_t max_model_bytes=32u*1024*1024;
+inline constexpr std::size_t max_model_geometry=96u*1024*1024;
 ExternalModel parse_glb_model(std::span<const std::uint8_t> bytes,const std::string& path,double uniform_scale=1.);
 ExternalModel load_glb_model(const std::string& path, double uniform_scale = 1.0);
 
