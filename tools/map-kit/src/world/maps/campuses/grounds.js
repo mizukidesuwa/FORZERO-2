@@ -1,4 +1,5 @@
 import { ROAD_Y, UP, WATER_Y, mix, normalize, range, rgb } from '../../../core/math.js';
+import { bridgeTrim } from './campus-crossings.js';
 import { streetMinus } from '../../ground-paving.js';
 import { Shape } from '../../../core/shape.js';
 import { campusGeometry as style, campusTraffic, campusEdges } from '../../../data/campus-survey.js';
@@ -180,7 +181,7 @@ function hills(layout,put) {
 }
 
 function crossings(layout,put) {
-  for(const {kind,path} of layout.lines) {
+  for(const {kind,path,nodes} of layout.lines) {
     if(kind==='bridge') {
       // Use the actual bank intersections. Keep both ramp mouths unobstructed.
       let first=Infinity,last=0;
@@ -196,6 +197,7 @@ function crossings(layout,put) {
         const span=Math.hypot(from[0]-to[0],from[1]-to[1]),yaw=-Math.atan2(a.f[2],a.f[0]);
         scenery.box([(from[0]+to[0])/2,.083,(from[1]+to[1])/2],[span,.16,.52],'#c7bfb2',yaw);
         emitRailFence({from,to},{scenery,footprint:put});
+        if(nodes.includes('lingW') && nodes.includes('lingE')) bridgeTrim(from,to,side);
         if(layout.survey.nodes.lingW) {
           for(const [x,z] of [from,to]) {
             // Cap the existing end post. Keep the approach and the deck clear.

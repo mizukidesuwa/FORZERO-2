@@ -215,6 +215,8 @@ export function createWorldQuery(campus = getActiveCampus(), mapRevision = null,
     nearestSafeRoad: (x, z, /** @type {number|undefined} */ y=undefined) => provider?.nearestSafeRoad?.(x, z, y) ?? null,
     /** @param {number} x @param {number} z */
     flyoverAt: deckAt,
+    /** @param {number} x @param {number} z @param {number} y */
+    deckBlocked: (x, z, y) => provider?.deckBlocked?.(x, z, y, scene) ?? false,
     /** @param {number} x @param {number} z */
     cliffHazardAt: (x, z, y = 0, /** @type {number | null} */ deck = null) => provider?.cliffHazardAt?.(x, z, y, deck) ?? null,
     /** @param {CourseGroundReference | null | undefined} event @param {readonly number[]} p @param {number | null} [rise] @param {readonly number[]} [forward] */

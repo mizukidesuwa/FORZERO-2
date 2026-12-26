@@ -1,7 +1,7 @@
 import { ROAD_Y, UP } from '../../../core/math.js';
 import { campusGeometry as style } from '../../../data/campus-survey.js';
 import { whutTurnarounds } from '../../../data/whut.js';
-import { emitAcademicWing, emitRailFence, emitBarrier } from '../../assets/index.js';
+import { emitAcademicWing, emitRailFence, emitBarrier, emitCycleShelter } from '../../assets/index.js';
 import { localModel } from '../../assets/local-model.js';
 import { addLampSite, courseFrame, masonry, namedSign, pavement, plate, scenery, transitSites } from '../../geometry.js';
 
@@ -106,8 +106,8 @@ function crossing(path,d,bore,west,{clear,put}) {
   const site=street(path,d), {p,box}=model(site);
   const edge=path.width+1.02;
   const span=west?24:32;
-  // Footprints have no lower Y bound. Only register the solid wings outside
-  // the bore, so a railing on the deck can never block the lower lane.
+  // One height-limited footprint per rail. Both wings meet the same deck
+  // surface, and the full lower carriageway remains passable beneath it.
   for(const s of [-1,1]) {
     const at=u=>{const [x,,z]=p(u,0,s*edge);return [x,z];};
     emitRailFence({from:at(-span),to:at(span)},{scenery});
@@ -119,16 +119,8 @@ function crossing(path,d,bore,west,{clear,put}) {
       for(const u of [-1.8,1.8])box([u,1.02,s*(edge+.1)],[.08,.11,.26],steel);
       board({x,z,yaw:site.yaw+(s<0?Math.PI:0)},.94,5.4,'雄楚大道','XIONGCHU AVE');
     }
-    for(const dir of [-1,1]) {
-      const [x,z]=at(dir*span);
-      const [a,b]=at(0);
-      const offset=bore.offset(a,b), slope=(bore.offset(x,z)-offset)/span;
-      const limit=Math.sign(slope)*(bore.width+1.7);
-      const run=Math.max(0,(limit-offset)/slope);
-      if(run>=span)continue;
-      const [u,v]=at(dir*(span+run)/2);
-      put(u,v,span-run,.24,site.yaw,1.2);
-    }
+    const [cx,cz]=at(0);
+    put(cx,cz,2*span,.24,site.yaw,1.2,0);
     // Tall paired outreach lamps identify the surface road above the cut.
     const spacing=west?19:10;
     for(const u of [-spacing,spacing]) {
@@ -169,13 +161,48 @@ function fits({p},w,depth,{clear},layout) {
   return true;
 }
 
-function frontage(site,bays,floors,ctx,layout) {
+// Use a single outward face for panes, mullions and shop shutters. Only the
+// parts with a visible return (cornice, canopy, stair core) need closed boxes.
+function shopGlass(site,span,count,kind) {
+  const {p,direction}=model(site),n=direction(0,0,1);
+  function pane(u,y,w,h,v,color) {
+    const l=u-w/2,r=u+w/2,t=y+h;
+    masonry.quad(p(l,y,v),p(r,y,v),p(r,t,v),p(l,t,v),color,n);
+  }
+  const pitch=span/count;
+  for(let i=0;i<count;i++) {
+    const u=(i-(count-1)/2)*pitch,w=pitch-.42;
+    const dark=kind==='rear'?'#505c60':'#294449';
+    pane(u,.1,w,2.94,.05,dark);
+    if(kind==='rear'&&i%3===0) {
+      pane(u,.14,w-.22,2.66,.08,'#7a8784');
+      for(let k=1;k<=4;k++)pane(u,k*.56,w-.25,.068,.11,'#536363');
+      continue;
+    }
+    const door=(kind==='side'||i%2?1:-1)*(w-1.82)/2;
+    const tint=kind==='rear'?'#658083':i%3?'#55767d':'#967157';
+    pane(u-Math.sign(door)*.87,.56,w-2.08,1.89,.08,tint);
+    pane(u+door,.12,1.49,2.33,.08,'#41646c');
+    pane(u+door,.12,.068,2.33,.11,'#cccebd');
+    pane(u+door,.89,.19,.46,.13,'#d6ae72');
+    pane(u,2.56,w-.22,.32,.08,'#729196');
+    pane(u,2.46,w,.083,.11,'#b6b4a3');
+    pane(u,3.06,w+.18,.48,.08,kind==='side'?'#385d61':'#53676c');
+  }
+}
+
+function offset(site,u,v,turn=0) {
+  const [x,,z]=model(site).p(u,0,v);
+  return {x,z,yaw:site.yaw+turn};
+}
+
+function frontage(site,bays,floors,ctx,layout,sign) {
   const {box,p}=model(site);
   const w=bays*6.6,depth=12;
   if(!fits({p},w,depth+2,ctx,layout))return;
   const wall=['#c4b39c','#bf927c','#c2c6bd'][floors%3];
-  const top=emitAcademicWing({...site,w,depth,base:4.2,floors,wall,trim:'#e5ddc8',bay:3.3,storey:3.2,residence:true},
-    {masonry,footprint:ctx.put});
+  const top=emitAcademicWing({...site,w,depth,base:4.2,floors,wall,trim:'#e5ddc8',bay:3.3,storey:3.2,
+    residence:floors!==2,shade:floors===4?.39:0},{masonry,footprint:ctx.put});
   ctx.put(site.x,site.z,w,depth,site.yaw,top);
   const deck=(u,v)=>p(u,ROAD_Y-.008,depth/2+v);
   for(const [a,b,color] of [[0,3.3,'#bcbaa9'],[3.3,3.58,'#d8cfb7']]) {
@@ -184,15 +211,27 @@ function frontage(site,bays,floors,ctx,layout) {
   box([0,2.1,0],[w,4.2,depth],'#a9a697');
   box([0,3.96,6.2],[w+.22,.35,.76],'#ded8c9');
   box([w*.21,top+.9,-1.1],[w*.3,1.65,5.7],'#a7a393');
+  shopGlass(offset(site,0,6),w,bays,'street');
+  shopGlass(offset(site,0,-6,Math.PI),w,bays,'rear');
+  for(const s of [-1,1]) {
+    shopGlass(offset(site,s*w/2,0,s*Math.PI/2),depth,2,'side');
+    box([s*(w/2+.32),3.77,0],[.91,.22,depth+.28],'#dbd4c2');
+  }
+  const bands=['#1b726e','#994935','#3c5265','#ab763f'];
   for(let j=0;j<bays;j++) {
     const u=(j-(bays-1)/2)*6.6;
-    const band=['#1c7474','#aa503b','#475d74','#a87541'][(floors+j)%4];
-    box([u,1.58,6.06],[6,2.94,.14],'#32474c');
-    box([u-.94,1.72,6.16],[3.72,2.05,.08],'#648489');
-    box([u+1.99,1.39,6.16],[1.6,2.72,.08],'#476568');
-    box([u+1.98,1.39,6.22],[.09,2.72,.06],cream);
-    box([u,3.37,6.58],[6.31,.55,1.32],band);
-    box([u,3.08,7.18],[6.31,.085,.12],cream);
+    const band=bands[(floors+Math.floor(j/2))%4];
+    box([u,3.42,6.78],[6.51,.66,1.58],band);
+    box([u,3.1,7.56],[6.51,.074,.08],cream);
+    if(floors>2&&j%3===1) {
+      // Pair of recessed window bays with a shared projecting sill.
+      for(let k=1;k<floors;k++)box([u,4.17+3.2*k,6.35],[6.32,.24,.86],'#e0d3bf');
+      for(const s of [-1,1])box([u+s*3.24,(top+4.2)/2,6.24],[.23,top-4.25,.62],'#e1d9c8');
+    }
+  }
+  if(sign) {
+    const u=(1-(bays-1)/2)*6.6;
+    board(offset(site,u,7.69),3.68,5.64,...sign);
   }
 }
 
@@ -216,6 +255,133 @@ function boundary(path,from,to,side,ctx,layout) {
   }
 }
 
+// A few separate volumes close the open view beyond each paved turnaround.
+// Distant buildings use one procedural window plane per elevation.
+function backStreet(site,w,depth,floors,ctx,layout) {
+  const frame=model(site);
+  if(!fits(frame,w,depth,ctx,layout))return;
+  const wall=['#b1b7b5','#c9b5a2','#d1c5af'][floors%3];
+  const top=emitAcademicWing({...site,w,depth,floors,wall,trim:'#e4ddce',bay:3.6,storey:3.22,
+    residence:floors%2===0},{masonry,footprint:ctx.put});
+  const core=w*(floors%2?.23:-.23);
+  frame.box([core,top/2+.96,depth/2],[w*.14,top+1.92,.51],'#958577');
+  frame.box([core,top+.92,depth/2-2.3],[w*.14,1.94,4.78],'#958577');
+  frame.box([core,3.15,depth/2+.8],[w*.18,.24,1.94],'#d9d2bc');
+  frame.box([core,1.41,depth/2+.27],[3.21,2.82,.1],'#345358');
+}
+
+function endStreets(ctx,layout) {
+  const west=whutTurnarounds.find(s=>s.end==='xWest');
+  const market=whutTurnarounds.find(s=>s.end==='market');
+  const flank=(site,u,v,angle)=>offset(site,u,v,(v>0?Math.PI:0)+angle);
+  frontage(offset(west,38,-3,-Math.PI/2),7,4,ctx,layout,['图文快印','PRINT    /    COPY','#156960']);
+  frontage(flank(west,9,34,-.15),5,2,ctx,layout,['书店','BOOKS    /    STATIONERY','#864b32']);
+  backStreet(flank(west,64,45,-.24),41,15,7,ctx,layout);
+  backStreet(flank(west,85,-48,.16),39,17,12,ctx,layout);
+  backStreet(offset(west,106,28,-1.38),38,14,14,ctx,layout);
+
+  // Preserve the original tower and give its west gable a recessed lobby,
+  // a wide canopy and slender vertical stair glazing facing the street.
+  const tower=transitSites.find(t=>t.mode==='tower'&&Math.hypot(t.x-market.x,t.z-market.z)<45);
+  if(tower) {
+    const door=offset(tower,-18.5,0,-Math.PI/2),{box}=model(door);
+    box([0,1.55,.08],[18.94,3.1,.18],'#9f8874');
+    shopGlass(offset(door,0,.17),18.8,3,'side');
+    box([0,3.32,1.29],[19.4,.5,2.71],'#754431');
+    box([0,3.61,1.39],[19.48,.13,2.72],'#e6d8b9');
+    box([0,3.03,2.55],[19.39,.08,.21],'#d3b175');
+    for(const s of [-1,1])box([s*1.72,10.05,.12],[.29,13,.45],'#ede5d4');
+    box([0,10.05,.1],[3.21,13,.19],'#567478');
+    for(let j=2;j<=5;j++)box([0,3.12*j,.24],[3.3,.25,.24],'#cebd9f');
+    board(offset(door,5.9,2.79),3.6,5.16,'社区服务','COMMUNITY','#38565b');
+  }
+  frontage(flank(market,2,-27,.14),5,3,ctx,layout,['生鲜市集','FRESH MARKET','#365d47']);
+  frontage(flank(market,-24,32,.03),6,2,ctx,layout,['早点铺','BREAKFAST','#93472b']);
+  backStreet(flank(market,26,28,-.08),34,14,5,ctx,layout);
+  backStreet(flank(market,64,38,-.12),31,14,9,ctx,layout);
+  backStreet(flank(market,53,-43,.1),47,17,7,ctx,layout);
+  backStreet(flank(market,-44,-55,-.1),44,14,10,ctx,layout);
+  // Short entrance landings from the outside of the turn to the shop wall.
+  for(const [site,u,width] of [[west,31.9,14],[market,21.7,9]]) {
+    const {p}=model(site);
+    const at=(d,v)=>p(d,ROAD_Y-.016,v);
+    for(const s of [-1,1]) {
+      const a=site.radius-1;
+      pavement.quad(at(a,0),at(a,s*width),at(u,s*width),at(u,0),'#c6b9a3',UP);
+    }
+  }
+}
+
+// Keep the footways below the road skin. The shallow planted runs sit well
+// outside the open ramps, with breaks at the cross paths and both gates.
+function campusEdges(bore,layout,ctx) {
+  const [x,z]=bore.plan(0,0),site={x,z,yaw:bore.yaw};
+  const {p}=model(site);
+  for(const s of [-1,1]) {
+    const walk=(d,v)=>p(d,ROAD_Y-.012,v*s);
+    for(const [l,r,c] of [[5.22,7.63,'#bfbaa8'],[7.63,7.93,'#ebd9b7']]){
+      pavement.quad(walk(12,l),walk(12,r),walk(95,r),walk(95,l),c,UP);
+    }
+    for(const [d,w] of [[24,15],[48,21],[77,18]]) {
+      const verge=offset(site,d,s*8.68),frame=model(verge);
+      if(!fits(frame,w,1.23,ctx,layout))continue;
+      const {box}=frame;
+      box([0,.21,0],[w,.42,1.19],'#a89780');
+      box([0,.46,0],[w+.14,.09,1.32],'#e6d7bb');
+      box([0,.7,0],[w-.18,.44,1.08],'#5c7845');
+      for(const k of [-1,0,1])box([w*k*.32,.97,0],[w*.30,.18,.9],k?'#718e4f':'#8d9d57');
+      ctx.put(verge.x,verge.z,w,1.2,verge.yaw,1.06);
+    }
+  }
+  // Match the existing gate wings, keeping the full opening and guard kiosk.
+  for(const gate of layout.survey.lots.filter(l=>l.name==='雄楚门'||l.name==='鉴湖大门')) {
+    const {p,box}=model(gate);
+    const pad=(u,v)=>p(u,ROAD_Y-.014,v);
+    const south=gate.name==='雄楚门';
+    const bank=offset(gate,south?38:-32,south?22:-5,south?0:Math.PI);
+    if(fits(model(bank),7,3,ctx,layout)) {
+      emitCycleShelter({...bank,collides:true},{scenery,footprint:ctx.put});
+      const frame=model(bank);
+      const landing=(u,v)=>frame.p(u,ROAD_Y-.018,v);
+      pavement.quad(landing(-5,-2),landing(-5,4),landing(5,4),landing(5,-2),'#adab9b',UP);
+    }
+    if(south) {
+      // Short, open-sided gallery along the outer edge of the courtyard.
+      // Only the rear notice case and two columns occupy the ground.
+      const gallery=offset(gate,38,11);
+      if(fits(model(gallery),18,4,ctx,layout)) {
+        const {box,solid}=localModel({...gallery,collides:true},{scenery,footprint:ctx.put});
+        box([0,3.22,0],[18.6,.29,4.41],'#e2d9c3');
+        box([0,3.38,0],[18.76,.15,4.56],'#2d736d');
+        box([0,3.03,0],[18.28,.14,4.1],'#91654b');
+        for(const s of [-1,1]) {
+          box([8*s,1.51,0],[.47,3.02,1.44],'#b56749');
+          solid(s*8,0,.47,1.44,3.06);
+        }
+        box([0,1.51,-1.44],[11.9,3.02,.38],'#b59a7b');
+        solid(0,-1.44,11.9,.38,3.02);
+        for(const u of [-3.8,0,3.8]) {
+          box([u,1.64,-1.22],[3.56,1.94,.16],steel);
+          box([u,1.64,-1.11],[3.29,1.67,.09],u?'#d0c09c':'#477375');
+          for(const x of [-1,0,1])box([u+x,1.64,-1.04],[.79,1.15,.06],x===0?'#e3b168':cream);
+        }
+        pavement.quad(pad(28,8),pad(28,27),pad(48,27),pad(48,8),'#bcb49e',UP);
+      }
+    }
+    for(const s of [-1,1]) {
+      for(const [l,r,c] of [[9,24,'#c6b9a3'],[24,25,'#9b8372'],[25,27,'#d9cdb6']]) {
+        pavement.quad(pad(s*l,-6),pad(s*l,7),pad(s*r,7),pad(s*r,-6),c,UP);
+      }
+      // Dark bronze window returns and cut-stone courses on the existing
+      // security booths. They share the original solid volumes.
+      box([s*12,1.01,-3.2],[3.85,2.02,3.55],'#b69679');
+      for(const h of [1.96,2.95])box([s*12,h,-3.2],[3.95,.12,3.69],steel);
+      for(const u of [-1.87,0,1.87])box([s*12+u,2.47,-3.2],[.11,.95,3.66],steel);
+      box([s*18,3.11,0],[16.3,.15,1.99],'#b19d84');
+    }
+  }
+}
+
 function streetBlocks(path,ctx,layout) {
   // Illustrative shop houses and stepped residential blocks, not surveyed
   // tenant addresses. The civic side keeps views into the two campuses.
@@ -227,10 +393,6 @@ function streetBlocks(path,ctx,layout) {
     const site=street(path,d), [x,,z]=model(site).p(0,0,v);
     frontage({x,z,yaw:site.yaw+(v>0?Math.PI:0)},bays,floors,ctx,layout);
   }
-  const west=whutTurnarounds.find(s=>s.end==='xWest');
-  const {p}=model(west);
-  const [x,,z]=p(38,0,-3);
-  frontage({x,z,yaw:west.yaw-Math.PI/2},7,4,ctx,layout);
   for(const [d,v,index] of [[-85,0,1],[-45,58,0],[60,71,2],[120,-83,1],[203,69,0],
     [307,-76,2],[381,-86,0],[501,-78,1],[631,81,2],[787,77,1],[851,79,0]]) {
     const site=street(path,Math.max(0,d)),[x,,z]=model(site).p(Math.min(0,d),0,v);
@@ -238,6 +400,18 @@ function streetBlocks(path,ctx,layout) {
     if(!fits(model({x,z,yaw}),37,19,ctx,layout))continue;
     transitSites.push({mode:'tower',index,x,z,yaw,accent:'#13747e'});
     ctx.put(x,z,37,19,yaw,3.12*(11+index*6));
+    // The two blocks opposite Jianhu present their long faces to the avenue.
+    // Anchor their entrance screens to the instanced facades, without adding
+    // structures inside the forecourt or duplicating any upper storeys.
+    if(d>750) {
+      const lobby=offset({x,z,yaw},index?6:-6,-9.5,Math.PI);
+      const {box}=model(lobby);
+      box([0,1.51,.13],[12.8,3.02,.28],'#736657');
+      shopGlass(offset(lobby,0,.28),12.4,2,'side');
+      box([0,3.48,1.68],[13.2,.39,3.62],index?'#965641':'#386b6d');
+      box([0,3.73,1.72],[13.52,.13,3.77],'#eee2c8');
+      for(const s of [-1,1])box([s*6.32,4.59,.19],[.32,9.18,.52],'#a0917c');
+    }
   }
   for(const [from,to,s] of [[270,366,1],[388,426,1],[568,632,1],[672,710,-1],
     [741,818,-1],[841,905,-1],[977,1030,-1]])boundary(path,from,to,s,ctx,layout);
@@ -254,6 +428,8 @@ export function whutAvenues(layout,ctx) {
   crossing(avenue.path,Math.hypot(x-a,z-b),nanhu,false,ctx);
   crossing(gongda.path,gongda.path.rows[gongda.nodes.indexOf('hong')].distance,west,true,ctx);
   streetBlocks(avenue.path,ctx,layout);
+  endStreets(ctx,layout);
+  campusEdges(nanhu,layout,ctx);
   const [old,hong]=['oldGate','hong'].map(id=>gongda.path.rows[gongda.nodes.indexOf(id)].distance);
   boundary(gongda.path,hong+32,old-14,1,ctx,layout);
 }

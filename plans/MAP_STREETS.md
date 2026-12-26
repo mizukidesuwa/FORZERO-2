@@ -1,26 +1,29 @@
 # 五图街面与通学路线
 
-2026-12-26 开发版。本轮修改官方地图源、导出清单、资源快照、白石路车流及相应回归检查。入口仍为 `build/FORZERO 2.exe`。未改 Beta 12 发行包，未发布，未改存档格式。
+2026-12-26 阶段 5 开发版。Windows 从工程根目录启动 `build/FORZERO 2.exe`。未修改 Beta 12 发行包、存档或回放格式。
 
-## 已接入
+## 实骑位置
 
-| 地图 | 本轮改动 | 保留与边界 |
+| 地图 | 建议骑行顺序和变化 | 边界 |
 |---|---|---|
-| 深大粤海 | 白石路 232 段有碰撞的栏杆，低路缘、过街、右转和学府路人行道。修正两座桥共 7 根桥墩在原生导出时被自身排除的问题。双向直行车流按中间车道校正。 | 车速配置、车流数量和既有路口不变。反光片是配色模拟。 |
-| 武汉理工 | 雄楚大道西端、建安街东端补回转区。南湖及西院两处原有下穿补地面护栏、去向牌、首排楼与校界。智苑食堂前车架让出入口。 | 在既有道路边界内表现外街。跨下层车道的中段栏杆无独立碰撞，防止封住下层。外街楼房按游戏尺度估算。 |
-| 伦敦 | UCLH 裙楼、塔楼、主入口、急诊、救护车。Gower Street 主门双向牌、围栏和过街，Euston、Russell Square 方向导视与沿线四家化名店铺。 | 优先通学转角及主要出入口。未逐栋还原全部临街立面，不加未核实的公交站或施工围挡。旧地图源仍用于回归。 |
-| 郑州大学 | 15 处低草坡、映月潭及眉湖分段岸线、凌波桥端头、荷园商业街、广场边缘。 | 原校道和厚山越野路面高程不变。坡肩是景观估算。 |
-| 广东工业大学 | 东区重点宿舍门廊、楼号及短铺装，广工通道两端分向，图书馆入口、团结湖、工学馆侧门、第二饭堂标识。 | 保留桥面及下层路线、门前柱廊和树列。饭堂招牌有树冠遮挡，通道灯带仅为外观。 |
+| 深大粤海 | 白石路桥下看第一轮 232 段隔离。沿南海大道和校外主路检查本轮新增 276 段护栏、低路缘和过街。 | 护栏与桥墩有碰撞，普通路缘可跨越。路口和两幅路重叠处留空。保留首轮双向车流车道修正。 |
+| 武汉理工 | 雄楚门外、雄楚大道西端和建安街东端补街坊与店面。两处原有下穿补齐上层四道护栏，修正经过上层时镜头突然俯仰。 | 保留校外边界和原下穿位置。未扩展整个城区，街坊按游戏尺度估算。 |
+| 伦敦 | Euston 出站看向 Gordon Street，经过 Drayton House、Bartlett 展橱到 Gower Street 门房。另一线由 Russell Square 沿 Bernard Street 到书店和 Malet Place。保留 UCLH 塔楼、急诊、救护车和 Lesgo、S&M、Laodl，补 Waterpebbles 转角书店。 | 集中在上课途中可见的街面。未逐栋复原店内及远景。旧地图源仍用于回归。 |
+| 郑州大学 | 钟楼四池、凌波桥石柱和菱形桥栏、天健大道与泊月路过街、路牌和树池。 | 池沿有碰撞，四向可过，不触发落湖。保留厚山和校道高程。 |
+| 广东工业大学 | 第二饭堂两侧铺装接到门前。双向导视、低石牌和树池帮助定位。知行大道至团结湖增设约 54 米铺装和树荫坐凳。 | 两侧同油门 2.5 秒末速度由 7.15 提至 10.77 米每秒。保留树干与根部。斜着驶出铺装仍会接触草地。 |
 
-地图包总计 80,623,830 → 81,712,541 字节，约 +1.35%。未改顺峰山、shunde2 和大潭三包。五图 official.json、workshop.json、rivals.fzrv、rejoin.fzsp 均与改前逐字节相同。交通共享包与参考包仅调整粤海文件。广工和郑大只简化部分树冠侧枝，保留树干和碰撞，沿用原美术预算。
+本阶段五图包 81,712,541 → 83,430,901 字节，增加 2.10%。专项初始共 80,623,830 字节。顺峰山、shunde2 和香港大潭三包未变。本阶段共享包、参考包及五图的 official.json、workshop.json、rivals.fzrv、rejoin.fzsp、props.fzpr 未变。包内容以 content/index.json 为准。
 
-## 复查
+## 规则与兼容
 
-- `python -B -X utf8 scripts/prepare_content.py --check` 检查包内文件哈希。
-- `python -B -X utf8 scripts/map_production.py --checks` 隔离复建 97/97，含登记地图、旧回放、动态校园、harbor 样例、美术预算、碰撞及读回。详见 `build/map-production/20261226-024623-509771`。白石路只切换护栏碰撞时，194,400 个样点仅 7 个地面点由通变阻，位于两处上跨附近。已单独检查桥面通行。
-- `cmake --build build --target forzero_roadside_check --parallel 4` 后运行 `ctest --test-dir build -R "^(world_events|transfer_check|scenery|map_package|baked_scenes|baked_transfers|rivals|grades|activities|city_map|traffic|traffic_objects|barrier|official|exploration|official_ride|official_reference|roadside|workshop_routes|workshop_ride|workshop_six_maps|venues|playback|profile)$" --output-on-failure`，24/24 通过。计数按导出表更新，增加了护栏、两侧车道、上下层和 UCLH 救护车断言。
-- Windows 开发客户端固定起点，1280 × 720，清晰，100% 渲染，无车流，AMD 610M 和 RTX 5070 Ti Laptop 各三轮。前 120 帧不计，随后 240 帧。610M 的白石路、智园路平均帧耗中位数分别从 9.71、8.55 ms 变为 10.24、9.36 ms。仅代表该机单一视角，部分测量有并行复建。广工、郑大的性能样本与画面对照使用精简树冠后的版本。
-- `--verify-traffic-race --traffic-density=2 --traffic-seed=345` 检查 13 条路线的开局、进近和重试，不代表全部完赛。原生测试菜单有时未打开或选错，需要重试。元和路线自行车 45 秒行驶 517 米，距第二门仍有 4.16 米，换用 `--vehicle=trail` 在相同窗口过门。白石路按中线追上前车发生一次追尾。同种子加 --traffic-lift，185 至 240 米降速，42 秒内零撞击。两轮行驶距离不同。
-- 未验真机、手柄或完整触控流程。下轮优先人工复骑白石路跟车、武理校门外连续性，以及被树冠遮挡的广工第二饭堂。
+- 运动层 RoadQuery 新增默认返回 false 的 deck_blocked(x,z,surface_y)。世界提供方用已有高度范围判断当前上层的障碍，只有轮胎使用上层承载面时才检查。下层仍按原地面规则处理。旧数据、无上层障碍的查询提供方和玩家路线无需迁移，FZWQ 布局未改。地图工具和原生查询同步，运动模块无地图名特例。
+- 普通第三人称用接触层与坡度选择前视高度，避免镜头误瞄下方车道。状态留在 RideCamera，第一人称和侧视路径不变。上层直行、斜向撞栏及下层直行按横竖屏每两步投影检测头部和车轮。
+- 可运行 `python -B -X utf8 scripts/prepare_content.py --check`、`python -B -X utf8 scripts/map_production.py --checks` 与 `python -B -X utf8 scripts/quick_check.py`。复建目录 `build/map-production/20261226-033845-809270`。98/98 逐字节一致，含旧回放、动态校园、harbor、预算、读回与碰撞检查。五图 511,490 个原有道路探针及对应回放摘要与阶段 4 相同。
+- `cmake --build build --target forzero_app forzero_motion_check forzero_roadside_check forzero_playback_check --parallel 5`。关键复验用 `ctest --test-dir build -R "^(motion_standalone|roadside|playback|official_ride|workshop_ride|workshop_six_maps|map_package|traffic|touch_v8)$" --output-on-failure`。实际共跑 44 项，全部通过。含独立内核、未启用查询、八图和玩家样例。
 
-另有一项仓库检查待 UI 专题处理。运行 `python -B -X utf8 scripts/quick_check.py` 时，ui_copy 在 `src/render/hud_guide.cpp` 的 `%d / %d` 触发分隔符检查。该文件在并行开发中，本轮未改。
+## 终版验证
+
+1. 晴天无动态车流，原生 120 Hz，自行车与越野摩托分别跑 38 条固定路线的 120 个方向及圈数变体。专项开始与阶段 5 每侧均跑重试，240 对全程计时、分段和回放相同。赛门记录共 3,044 个，累计约 493.23 公里，按一侧去重计算。
+2. Windows 清晰 1280 × 720，100% 渲染，即时呈现。固定起点，忽略前 120 帧，随后采样 240 帧，三轮平均帧耗取中位数。阶段 4 → 5 的 Radeon 610M 结果为深大南海大道 6.20 → 6.27、武理下穿入口 6.56 → 6.64、伦敦 Gordon Street 9.09 → 8.93、郑大路口 6.60 → 6.88、广工湖边 6.69 → 6.78 毫秒。RTX 5070 Ti Laptop 终版约 0.55 至 0.65 毫秒。单点短测，部分有其他进程，不能外推整图。
+3. 用独立存档目录运行 `--verify-traffic-race --map=yuehai --traffic-course=baishi --traffic-density=2 --traffic-seed=345 --traffic-measure --capture-ticks=120,720,1440,2160,3000,3960,5040`。按中线第 39 秒追尾一次。加 `--traffic-lift` 在 185 至 240 米降速，42 秒无碰撞，行驶 424.64 米，原组 465.54 米。其余 whut/avenue、bloomsbury/quad、zzu/heyuan、gdut/dorm-express 四段开局、进近和重试无撞击。这组没有测动态车流全程。
+4. Windows 与 Android 14 x86_64 模拟器各测五图和三个分层场景。上层直行从 `--map=whut --script-start=-54.60271184,-87.32521022,0.7853981634 --camera=third` 起步，标准模式直行给油 300 步。安卓修正镜头前后 1,200 个样本除相机外逐项一致。按每两步的近似车手范围投影检查，出框样本归零。真机、实际触控、手柄和 iOS 未跑。

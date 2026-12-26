@@ -20,7 +20,7 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
-struct Road final : RoadQuery {
+struct Road : RoadQuery {
     int queries = 0;
     bool alternate = false;
 
@@ -40,6 +40,16 @@ struct Road final : RoadQuery {
     bool water_hazard_at(double, double, std::optional<double>) override { return false; }
     bool cliff_hazard_at(double, double, double, std::optional<double>) override { return false; }
     bool safe_to_ride(double, double, bool, bool) override { return true; }
+};
+// Two flat levels with one short rail across the upper level. No map,
+// renderer, vehicle tuning, or material database is required here.
+struct Crossing final : Road {
+    std::optional<double> flyover_at(double, double) override { return kCityAsphalt; }
+    double ride_elevation(double, double) override { return -4; }
+    std::optional<double> terrain_mesh_height(double, double) override { return -4; }
+    bool deck_blocked(double x, double, double surface_y) const override {
+        return surface_y == 0 && x >= 1 && x <= 1.3;
+    }
 };
 } // namespace
 
@@ -87,6 +97,19 @@ int main() try {
     if (!coast.has_terrain_contact || !coast.terrain_contact.grounded_support ||
         !(coast.position.x > 1.9 && coast.position.x < 2.1) || coast.position.z != 0 ||
         !std::isfinite(coast.grip_load)) throw std::runtime_error("coast integration");
+
+    Crossing crossing;
+    for (bool upper : {true, false}) {
+        RiderMotion test;
+        test.bike = coast.bike;
+        test.speed = 4;
+        test.position.y = (upper ? 0.0 : -4.0) + kCityAsphalt;
+        for (int i = 0; i < 60; ++i)
+            integrate_rider(test, {}, dt, false, i * dt, i * dt * 1000, {}, RideMode::Standard, true, crossing, params);
+        if (upper ? !(test.position.x > .95 && test.position.x < 1 && test.speed == 0)
+                  : !(test.position.x > 1.9 && test.position.y < -3.5))
+            throw std::runtime_error("height-limited rail on crossing");
+    }
 
     rider.wheel_materials = {"road"};
     rider.has_wheel_materials = true;

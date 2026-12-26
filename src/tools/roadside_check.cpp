@@ -1,3 +1,4 @@
+#include "render/camera.hpp"
 #include "render/map_extras.hpp"
 #include "render/mesh_pack.hpp"
 #include "render/tire_effects.hpp"
@@ -26,11 +27,11 @@ struct ExpectedMap {
 constexpr ExpectedMap maps[] = {
     {"shunde", "2.6.6", 10, 18, 9, 58, 0},
     {"shunde2", "2.6.6fork-b7", 10, 11, 8, 1660, 0},
-    {"gdut", "gdut-1", 12, 49, 30, 7031, 0},
-    {"zzu", "zzu-1", 14, 34, 23, 9239, 0},
-    {"whut", "whut-1", 12, 102, 79, 16797, 4213},
+    {"gdut", "gdut-1", 12, 53, 34, 7031, 0},
+    {"zzu", "zzu-1", 14, 46, 27, 9239, 0},
+    {"whut", "whut-1", 12, 107, 84, 16797, 4213},
     {"yuehai", "yuehai-p6", 23, 148, 131, 15660, 0},
-    {"bloomsbury", "bloomsbury-p6", 12, 1030, 54, 732, 0},
+    {"bloomsbury", "bloomsbury-p6", 12, 1041, 66, 732, 0},
     {"tai-tam-tuk", "5", 8, 0, 0, 336, 0},
 };
 
@@ -188,6 +189,80 @@ void check_tree_ride(MapWorldQuery& world, double x, double z, double radius, bo
     }
 }
 
+// The upper and lower runs approach the SAME XZ coordinates. On the
+// skewed west crossing the bore direction differs from the rail normal.
+void check_level_rails(MapWorldQuery& world) {
+    const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto& weather = params.weather_for("day");
+    // Reproduce the transverse crossing, the oblique rail contact and the
+    // lower lane. A correct eye height alone does not guarantee framing.
+    for (const auto& [x,z,heading,below] : std::initializer_list<std::array<double,4>>{
+             {-54.60271184,-87.32521022,kPi/4,0}, {-52.481349,-88.032317,0,0},
+             {-46.824537,-82.375463,-kPi/4,1}}) {
+        auto rider = make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), params, world);
+        relocate_rider(rider,{x,world.ride_elevation(x,z)+params.course.spawn.y,z},heading,params);
+        std::array<RideCamera,2> cameras{};
+        bool crossed = false;
+        for (int tick=1; tick<=300; ++tick) {
+            DriveInput input{};
+            input.tick=tick;
+            input.t_ms=tick*params.clock.step_ms;
+            input.gas=input.has_steering=true;
+            input.gas_pressure=1;
+            move_cyclist(rider,input,params.clock.physics_step,false,tick*params.clock.physics_step,
+                         input.t_ms,weather,RideMode::Standard,true,world,params);
+            crossed = crossed || rider.terrain_contact.over_deck;
+            if (tick%2) continue;
+            for (int i=0; i<2; ++i) {
+                const auto& frame = cameras[i].update_third_person(rider,world,i ? .5625 : 16./9.,2*params.clock.physics_step);
+                for (const double h : {0.,1.75}) {
+                    const auto dot = [&](Vec3 axis) {
+                        return (rider.position.x-frame.eye.x)*axis.x + (rider.position.y+h-frame.eye.y)*axis.y
+                             + (rider.position.z-frame.eye.z)*axis.z;
+                    };
+                    const double depth = -dot(frame.back);
+                    require(depth>frame.near_z && std::abs(dot(frame.up))<.9*depth*frame.tan_half_fov_y
+                            && std::abs(dot(frame.right))<.9*depth*frame.tan_half_fov_x, "rider left view at crossing");
+                }
+            }
+        }
+        require(crossed == (below == 0) && rider.travel > 10, "camera test missed crossing layer");
+    }
+    const double c = std::sqrt(.5);
+    for (const auto& [x,z,nx,nz,tx,tz] : std::initializer_list<std::array<double,6>>{
+             {-41.167683,-88.032317,c,-c,c,-c}, {-56.752317,-72.447683,-c,c,-c,c},
+             {552.1,-480.715,-1,0,-.8,.6}, {568.54,-493.045,1,0,.8,-.6}}) {
+        const double y = world.ride_elevation(x,z);
+        require(y < -5 && world.flyover_at(x,z) && world.deck_blocked(x,z,0), "missing rail over bore");
+        require(!world.deck_blocked(x,z,y) && world.safe_to_ride(x,z,true,true), "bore obstructed by rail");
+        require(!world.deck_blocked(x-nx,z-nz,0), "rail projects into upper lane");
+        const auto normal = world.obstacle_normal({x-nx,0,z-nz},{x,0,z},nx,nz,0,0,true,false);
+        require(normal && normal->x*nx + normal->z*nz < -.99, "deck contact normal");
+        for (const auto vehicle : {VehicleId::Bike,VehicleId::Trail}) {
+            for (const bool upper : {false,true}) {
+                const double dx = upper ? nx : tx, dz = upper ? nz : tz;
+                auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), params, world);
+                relocate_rider(rider, {x-3*dx,(upper ? 0.0 : y)+params.course.spawn.y,z-3*dz},
+                               std::atan2(dz,dx), params);
+                rider.speed = 6;
+                for (int tick=0; tick<128; ++tick) {
+                    DriveInput input{};
+                    input.tick=tick;
+                    input.t_ms=tick*params.clock.step_ms;
+                    input.gas=input.has_steering=true;
+                    input.gas_pressure=1;
+                    move_cyclist(rider,input,params.clock.physics_step,false,tick*params.clock.physics_step,
+                                 input.t_ms,weather,RideMode::Standard,true,world,params);
+                }
+                const double along=(rider.position.x-x)*dx+(rider.position.z-z)*dz;
+                if (upper) require(along > -.75 && along < -.35 && rider.speed == 0 && rider.position.y > -.3,
+                                   "rider failed to stop at upper rail");
+                else require(along > 2 && rider.position.y < -4.5, "rider blocked below upper rail");
+            }
+        }
+    }
+}
+
 void check_oblique_tree_slide(MapWorldQuery& world, double tx, double tz) {
     const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
     const auto& weather = params.weather_for("day");
@@ -315,6 +390,7 @@ void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
         if(world.campus()!="shunde2") require(!world.safe_to_ride(site.x,site.z,true,true),"trunk is rideable");
     }
     if (world.campus() == "whut") {
+        check_level_rails(world);
         check_spray(world);
         require(!world.is_tree_blocked(879.2565,-285.631,0),"tree on athletics track");
         check_tree_gap(world,726.663152,-725.599076,1.464566);
@@ -328,6 +404,16 @@ void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
                 !world.safe_to_ride(537.5591,50.3212,true,true),"Baishi rail missing");
         require(world.safe_to_ride(737.2773,-53.8591,true,true) &&
                 world.safe_to_ride(740.1789,-42.2151,true,true),"Baishi lane obstructed");
+        // Every sample spans an actual rail, two carriageways and an open crossing.
+        for (const auto& [x,z,ax,az,bx,bz,cx,cz] : std::initializer_list<std::array<double,8>>{
+                {1003.87191,-1.06229,994.99769,-.94667,1012.74512,-1.25414,1002.86777,-59.99634},
+                {1010.71283,417.32314,1001.37456,417.47137,1020.05106,417.17330,1008.67720,292.34892},
+                {1015.67626,712.4312,1005.3794,712.57322,1025.97249,712.24274,1013.29975,567.71288},
+                {-96.52283,825.96482,-104.59466,822.6783,-88.6086,829.53211,-75.06072,778.38164}}) {
+            require(!world.safe_to_ride(x,z,true,true),"missing avenue rail");
+            require(world.safe_to_ride(ax,az,true,true) && world.safe_to_ride(bx,bz,true,true) &&
+                    world.safe_to_ride(cx,cz,true,true),"lane or pedestrian crossing obstructed");
+        }
         // Ground-level samples across the median fall under two flyovers.
         // The same XZ positions must be open on the raised deck.
         for (const auto& [x,z,ground,deck] : std::initializer_list<std::array<double,4>>{
@@ -352,6 +438,40 @@ void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
         check_tree_gap(world,395.7914,562.686382,2.717624);
         check_tree_ride(world,-162.78419317373496,607.3762551720321,.15);
         require(world.safe_to_ride(-162.418693,607.741755,false,true),"false corner hit on lakeside tree");
+    } else if (world.campus()=="gdut") {
+        for (const double z : {-444.8,-453.2}) {
+            for (double x=-562.8; x<=-548.5; x+=.25) {
+                require(world.safe_to_ride(x,z,true,false) && world.surface_kind_at(x,z,true,false)=="paved",
+                        "dining approach must stay paved and open");
+            }
+        }
+        require(!world.safe_to_ride(-556.03,-457.15,true,true), "dining stone marker missing");
+        require(!world.safe_to_ride(-561.56,-449.31,true,true), "dining tree missing");
+        for (double x=320; x<=373; x+=.25) {
+            for (const double z : {172.2,173.2,174.2})
+                require(world.safe_to_ride(x,z,true,false) && world.surface_kind_at(x,z,true,false)=="paved",
+                        "lakeside walk disconnected");
+        }
+    } else if (world.campus()=="zzu") {
+        constexpr double x=129.6, z=9.45;
+        for (int a : {-1,1}) {
+            for (int b : {-1,1}) {
+                const double u=x+11.8*a, v=z+11.8*b;
+                require(!world.safe_to_ride(u,v,true,true) && !world.water_hazard_at(u,v,{}),
+                        "ornamental pool must have a rim without a deep-water hazard");
+            }
+            for (double d=6.25; d<=21; d+=.25)
+                require(world.safe_to_ride(x+a*d,z,true,false) && world.safe_to_ride(x,z+a*d,true,false),
+                        "tower approach blocked");
+        }
+        for (int i=0; i<=128; ++i) {
+            const double u=-176.85+67.5*i/128, v=90.45+10.8*i/128;
+            for (double offset : {-3.6,0.,3.6})
+                require(world.safe_to_ride(u-.15799*offset,v+.98744*offset,true,false),
+                        "Lingbo bridge carriageway narrowed");
+        }
+        require(!world.safe_to_ride(131.50,489.65,true,true) && world.safe_to_ride(118.8,477.9,true,false),
+                "engineering sign or intersection misplaced");
     } else if (world.campus()=="bloomsbury") {
         require(!world.safe_to_ride(-229.72,-146.82,true,true),"missing UCLH ambulance");
         // Offset from the midpoint to miss the third trunk just beyond the pair.

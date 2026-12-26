@@ -58,6 +58,7 @@ public:
     bool water_hazard_at(double x, double z, std::optional<double> occupied_deck) override;
     bool cliff_hazard_at(double x, double z, double from_y, std::optional<double> occupied_deck) override;
     bool safe_to_ride(double x, double z, bool exploring, bool check_walls) override;
+    bool deck_blocked(double x, double z, double surface_y) const override;
     bool rain_puddle_at(double x, double z, bool rain) override;
     bool is_camera_blocked(double x, double z, double margin, double y) const override;
     bool is_tree_blocked(double x, double z, double margin) const override;

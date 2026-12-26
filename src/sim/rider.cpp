@@ -599,6 +599,7 @@ Vec3 integrate_rider(
             return "cliff";
         }
         if (needs_deck && !support.deck.has_value()) return "blocked";
+        if (support.use_deck && query.deck_blocked(px, pz, support.height)) return "blocked";
         if (needs_deck && support.use_deck) return "clear";
         if (!follows_deck && support.clearance > params.flyover_clearance.access_height &&
             support.clearance < params.flyover_clearance.obstruction_height) {

@@ -31,7 +31,8 @@ function court(pave,{x,z,rx,rz,form}) {
 }
 
 export function squares(layout,pave) {
-  for (const item of layout.survey.courts) court(pave,item);
+  // The hall walk is tiled around a tree island by diningCourt.
+  for (const item of layout.survey.courts) if(item.form!=='hallWalk') court(pave,item);
   const {survey}=layout;
   if(!survey.nodes.boW)return;
   for(const [u,v,w,d,angle] of campusEdges.whut.walks){
@@ -62,8 +63,9 @@ export function plantAvenues(layout,solids,layoutBounds) {
   const index=new Map();
   function indexSolid(f) { indexFootprint(index,f,f,4); }
   for(const f of solids) indexSolid(f);
-  function put(x,z,w,d,yaw,top) {
+  function put(x,z,w,d,yaw,top,low) {
     const entry=campusFootprint(x,z,w,d,yaw,top);
+    if(low!==undefined) entry.low=low;
     solids.push(entry);
     indexSolid(entry);
   }
@@ -160,6 +162,8 @@ export function plantAvenues(layout,solids,layoutBounds) {
     const {path}=line;
     const featured=wuhan ? campusEdges.whut.boulevards.includes(line.name) : south ? ['知行大道','工学一号馆前场','工学馆东路','环校南路','挑战路'].includes(line.name)
       : ['天健大道','厚德大道','湖滨路','培英路','毓秀路','核心教学区'].includes(line.name);
+    const pruned=south ? ['知行大道','西区北门路'].includes(line.name)
+      : survey.nodes.towerE && ['天健大道','泊月路','湖滨路','培英路'].includes(line.name);
     const pitch=wuhan?(featured||path.rows[0].p[2]<-360?site.planePitch:style.treePitch):style.treePitch*(featured ? .73:line.kind==='path'?1.5:1.13);
     finishSolidModels();
     const count=Math.floor(path.length/pitch);
@@ -188,7 +192,8 @@ export function plantAvenues(layout,solids,layoutBounds) {
           const habitat=line.name.includes('湖')?'bank':'grove';
           // Interleave low-detail crowns along long boulevards, keeping every trunk.
           const roadside=featured ? i%style.groveDetailInterval!==2 : i%8===0;
-          emitMountainTree({x,y:0,z,height:size*4.18,roadside,habitat,compactBranches:true},{scenery,foliage});
+          const canopyClearance=pruned?3.57:0;
+          emitMountainTree({x,y:0,z,height:size*4.18,roadside,habitat,compactBranches:true,canopyClearance},{scenery,foliage});
           treeSites.push({x,z,r:size*1.93,color:i%3});
         }
         indexSolid(campusFootprint(x,z,.5,.5));

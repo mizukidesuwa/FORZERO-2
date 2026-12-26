@@ -196,6 +196,7 @@ src/world/commute.js
 src/world/environment.js
 src/world/ground-paving.js
 src/world/map-packages.js
+src/world/maps/bloomsbury-approaches.js
 src/world/maps/bloomsbury-campus.js
 src/world/maps/bloomsbury-engineering.js
 src/world/maps/bloomsbury-facades.js
@@ -229,6 +230,7 @@ src/world/maps/campus-plan/gdut.svg
 src/world/maps/campus-plan/zzu.svg
 src/world/maps/campuses/avenues.js
 src/world/maps/campuses/campus-approaches.js
+src/world/maps/campuses/campus-crossings.js
 src/world/maps/campuses/checkpoints.js
 src/world/maps/campuses/entrances.js
 src/world/maps/campuses/grounds.js

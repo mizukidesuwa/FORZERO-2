@@ -521,6 +521,7 @@ export function moveCyclist(rider, input, dt, exploring = false, wind = null, tr
       return 'cliff';
     }
     if (needsDeck && support.deck === null) return 'blocked';
+    if (support.useDeck && query.deckBlocked?.(px, pz, support.height)) return 'blocked';
     if (needsDeck && support.useDeck) return 'clear';
     if (!followsDeck && support.clearance > flyoverClearance.accessHeight &&
       support.clearance < flyoverClearance.obstructionHeight) return 'blocked';

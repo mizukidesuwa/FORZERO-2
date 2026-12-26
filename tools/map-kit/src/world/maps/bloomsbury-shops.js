@@ -1,7 +1,7 @@
 // @ts-check
 import { signSource } from '../../core/sign-source.js';
 import { frontageMaterial as finish } from '../../data/map-assets.js';
-import { emitFrontageCourse } from '../assets/index.js';
+import { emitCantedBay, emitFrontageCourse, emitSteppedGable } from '../assets/index.js';
 import { masonry, plate } from '../geometry.js';
 
 /** @typedef {import('./bloomsbury-facades.js').Wall} Wall */
@@ -25,6 +25,13 @@ const books=shop('Waterpebbles','#173c40','#fff2d4','#d3a064');
 const market=shop('Laodl','#184885','#ffdf67','#f38845');
 const food=shop('S&M','#18342c','#fff9e9','#a4cc97');
 const express=shop('Lesgo','#e8e2d6','#953838','#405985');
+// Bernard Street: describe the food, not the operator. OSM nodes 4960301222,
+// 4842270130, 4960301223 and 874823425. The convenience store at the east
+// end of the north parade (60661040) uses the existing London identity.
+const wraps=shop('BURRITOS','#aa5134','#f7e8ca','#ecae65');
+const pizza=shop('PIZZA','#91382b','#fff3d5','#ffca87');
+const sushi=shop('SUSHI','#315349','#fff9dc','#bed57d');
+const cafe=shop('COFFEE','#693332','#f8eed9','#cda47e');
 
 // Select surveyed street walls explicitly, even on mixed-use university blocks.
 // FSA entries 1267287 (145 Tottenham Court Rd) and 1942061 (15–17)
@@ -33,12 +40,14 @@ const express=shop('Lesgo','#e8e2d6','#953838','#405985');
 // https://www.marksandspencer.com/stores/tottenham-court-road-5617
 const premises=new Map([
   [90261098,books],[750589882,market],[135119002,food],[108251964,express],
+  [804410340,wraps],[804410341,pizza],[804410342,sushi],
 ]);
 
 /** @param {number} id @param {Wall} face */
-export function tenant(id,{width,x,z}) {
+export function tenant(id,{width,x,z,normal}) {
   const business=premises.get(id);
-  if(business===books && (width>48 || Math.abs(x-44.55)<.1))return books;
+  if(business===books && (width>48 || Math.abs(x-44.55)<.1 || Math.abs(x-88.75)<.1))return books;
+  if((business===wraps || business===pizza || business===sushi) && normal[2]<-.85 && width>5)return business;
   if(business===market && width>59 && x<-300)return market;
   if(business===food && width>54)return food;
   if(business===express && (z<39 || x<-725 && width>18))return express;
@@ -101,11 +110,95 @@ export function storefront(face,floor,top,brand) {
     if(i>0)masonry.box(point(left,(floor+head)/2,.096),[.14,head-floor,.22],paint,yaw);
   }
   const signAt=length>30?(door+.5)*pitch:length/2;
-  plate(title,point(signAt,head+.472,.086),5.72,.79,yaw);
-  if(length>30)plate(title,point(5.4,head+.472,.086),5.72,.79,yaw);
+  /** @param {number} u */
+  function nameboard(u){
+    const w=Math.min(length-.14,5.72);
+    if(brand===books)masonry.box(point(u,head+.472,.247),[w+.087,.82,.123],paint,yaw);
+    plate(title,point(u,head+.472,brand===books?.331:.086),w,.79,yaw);
+  }
+  nameboard(signAt);
+  if(length>30)nameboard(5.4);
   if(brand===books && width>20) {
     // Project over the pavement, keeping the Gower Street corner readable.
     masonry.box(point(width-.88,head+.24,.96),[.108,.52,1.94],paint,yaw);
     for(const s of [-1,1])plate(title,point(width-.88+s*.077,head+.24,.97),1.89,.4,yaw+s*Math.PI/2);
+  }
+  if(brand===pizza || brand===sushi || brand===wraps || brand===cafe){
+    // Short folded awnings over the shop glass. No supports on the walk.
+    const drop=.29, reach=1.04;
+    const normal=[face.normal[0]*.27,.963,face.normal[2]*.27];
+    for(let i=0;i<13;i++){
+      const left=.09+(length-.18)*i/13,right=.09+(length-.18)*(i+1)/13;
+      const color=i%2?paint:accent;
+      masonry.quad(point(left,head,.18),point(left,head-drop,reach),
+        point(right,head-drop,reach),point(right,head,.18),color,normal);
+      panel(head-drop-.095,head-drop,color,left,right,reach);
+    }
+  }
+}
+
+/** @param {Wall} face @param {number} floor @param {number} top */
+export function bernardParade(face,floor,top) {
+  const {point,panel,width}=face;
+  panel(floor,top,'#a29381');
+  /** @type {Array<[number,number,typeof cafe]>} */
+  const units=[[8.7,22.7,cafe],[28.2,width-.35,express]];
+  for(const [a,b,brand] of units){
+    storefront({...face,width:b-a,
+      point:(u,y,v=0)=>point(u+a,y,v),
+      panel:(y,h,color,left=0,right=b-a,v=0)=>panel(y,h,color,a+left,a+right,v),
+    },floor,top,brand);
+  }
+  for(const [left,right] of [[0,8.7],[22.7,28.2]])emitFrontageCourse({face,left,right,base:floor,top,
+    bays:Math.round((right-left)/2),floors:1,family:finish.steel,color:'#99775d',offset:.052},{masonry});
+}
+
+// Eight bays, three-bay returns, oriels and tiled octagonal corner roofs.
+// https://historicengland.org.uk/listing/the-list/list-entry/1379009
+/** @param {Wall} face @param {number} low @param {number} roof */
+export function bookElevation(face,low,roof) {
+  const {point,panel,width,yaw}=face;
+  const brick='#9f4937',sandstone='#e3bc89',clay='#ba674a';
+  const front=width>40, bays=front?8:3, pitch=width/bays, first=3.84;
+  const sill=roof-3.85;
+  panel(low,.14,'#554c42');
+  storefront(face,.14,first,books);
+  emitFrontageCourse({face,left:0,right:width,base:first,top:sill,bays:bays*3,
+    floors:2,family:finish.roundHead,color:brick,offset:0},{masonry});
+  panel(sill,roof,brick);
+  for(const y of [first,(first+sill)/2,sill]){
+    masonry.box(point(width/2,y,.09),[width,.21,.34],sandstone,yaw);
+    masonry.box(point(width/2,y+.21,.055),[width,.19,.22],clay,yaw);
+  }
+  for(let i=0;i<bays;i++){
+    const mid=pitch*(i+.5), [x,,z]=point(mid,0,.095);
+    if(front && i>0 && i<bays-1)for(const y of [first+.19,(first+sill)/2+.19]){
+      const h=(sill-first)/2-.16;
+      emitCantedBay({x,y,z,yaw,width:pitch*.43,height:h,projection:.63,frame:sandstone,
+        glass:'#3b4e57',apron:clay},{masonry});
+      for(const s of [-1,1])masonry.box(point(mid+s*.29,y+.53*h,.78),[.063,h*.72,.09],sandstone,yaw);
+    }
+    emitSteppedGable({x,y:roof-.08,z,yaw,width:pitch*.93,height:3.23,wall:brick,trim:clay},{masonry});
+    emitFrontageCourse({face,left:mid-.33*pitch,right:mid+.33*pitch,base:sill+.24,top:roof-.29,
+      bays:3,floors:1,family:finish.roundHead,color:clay,offset:.065},{masonry});
+    masonry.tube(point(mid,roof+3.07,.03),point(mid,roof+3.68,.03),.17,.065,sandstone,6,true);
+    if(i===0)continue;
+    const u=i*pitch;
+    masonry.box(point(u,first/2,.124),[.23,first,.26],sandstone,yaw);
+    masonry.box(point(u,(first+roof)/2,.17),[.26,roof-first,.38],clay,yaw);
+    for(const y of [first+.15,sill,roof-.35])masonry.box(point(u,y,.22),[.45,.38,.48],sandstone,yaw);
+    if(front && i%2){
+      masonry.box(point(u,roof+1.42,-4),[1.2,2.86,.87],brick,yaw);
+      masonry.box(point(u,roof+2.84,-4),[1.38,.18,1.03],sandstone,yaw);
+    }
+  }
+  if(front)for(const [x,z] of [[40.68,175.53],[84.75,146.61]]){
+    const tube=(/** @type {number} */ y,/** @type {number} */ h,/** @type {number} */ r,
+      /** @type {number} */ end,/** @type {string} */ color)=>masonry.tube([x,y,z],[x,h,z],r,end,color,8,true);
+    tube(.03,first,1.3,1.3,books.paint);
+    tube(first,roof+.8,1.45,1.45,clay);
+    for(const y of [first,first+.31,(first+sill)/2,sill,roof+.64])tube(y,y+.18,1.55,1.55,sandstone);
+    tube(roof+.82,roof+4.88,1.7,.13,'#5a544e');
+    tube(roof+4.87,roof+5.51,.13,.05,sandstone);
   }
 }

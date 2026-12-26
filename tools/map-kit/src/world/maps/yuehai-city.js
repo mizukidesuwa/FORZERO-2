@@ -10,7 +10,7 @@ import { elevation, onPlaza, submerged } from './yuehai-terrain.js';
 import { emitTree } from './yuehai-trees.js';
 import { emitLixiang } from './yuehai-park.js';
 import { emitBusinessDistrict } from './yuehai-offices.js';
-import { atBaishiCrossing, emitBaishiCorners, emitBaishiCrossing, emitBaishiMedian,
+import { atArterialCrossing, emitArterialMargins, emitBaishiCorners, emitArterialCrossing, emitMedians,
   emitXuefuWalks, treeWell } from './yuehai-baishi.js';
 
 /** @typedef {import('./yuehai-layout.js').Layout} Layout */
@@ -109,7 +109,8 @@ function paint(layout,line,d,end,l,r,color) {
 function markings(layout,line) {
   const {id,half,path}=line;
   emitBaishiCorners(line);
-  emitBaishiCrossing(line);
+  emitArterialMargins(line);
+  emitArterialCrossing(line);
   const twoWay=twoWayRoads.has(id), viaduct=viaductWays.has(id), major=half>=4.6;
   if((half<4&&!twoWay)||expressLinks.has(id)) return;
   const lanes=twoWay?2:half>=5.6?3:2;
@@ -119,16 +120,19 @@ function markings(layout,line) {
     const [x,,z]=courseFrame(path,d).p;
     return viaduct||!layout.junctionAt(x,z,path,extra);
   }
-  const zebra=!viaduct&&!twoWay&&path.length>145&&(half<5.6||arterialCrosswalks.has(id))&&!clear(path.length-2,2)
-    &&clear(path.length-14,1);
+  // Both incoming carriageways at the staggered east-side crossroads,
+  // including the short block between two successive junctions.
+  const approach=id===26922965||id===1463318599||
+    (path.length>145&&(half<5.6||arterialCrosswalks.has(id)));
+  const zebra=!viaduct&&!twoWay&&approach&&!clear(path.length-2,2)&&clear(path.length-14,1);
   const limit=path.length-(zebra?19:4);
   for(let d=6;d+3.6<limit;d+=10.8) {
-    if(!clear(d+1.8,2.1)||atBaishiCrossing(id,d,d+3.6)) continue;
+    if(!clear(d+1.8,2.1)||atArterialCrossing(id,d,d+3.6)) continue;
     for(let i=1;i<lanes;i++) paint(layout,line,d,d+3.6,w*i-half-.076,w*i-half+.076,twoWay?yellow:white);
   }
   if(major) for(let d=1;d<limit-1;d+=8) {
     const end=Math.min(d+8,limit);
-    if(!clear((d+end)/2,.35)||atBaishiCrossing(id,d,end)) continue;
+    if(!clear((d+end)/2,.35)||atArterialCrossing(id,d,end)) continue;
     for(const side of [-1,1]) {
       const u=(half-.48)*side;
       const [x,,z]=offsetVertex(courseFrame(path,(d+end)/2),u,0);
@@ -159,7 +163,7 @@ function markings(layout,line) {
     road.triangle(vertex(point,u-.63),vertex(point,u+.63),vertex(courseFrame(path,d+2.97),u),white);
   }
   for(let d=48;d<limit-(zebra?36:10);d+=134) {
-    if(!clear(d,2.1)) continue;
+    if(!clear(d,2.1)||atArterialCrossing(id,d-3,d+3)) continue;
     if(viaduct) for(const u of [-w,0,w]) arrow(d,u);
     else arrow(d,lanes===3?0:-w/2);
   }
@@ -409,7 +413,7 @@ function parkingBays() {
  * @param {Layout} layout @param {Site[]} [reserved] */
 export function emitCity(layout,reserved=[]) {
   const sites=citySites(layout,reserved);
-  emitBaishiMedian();
+  emitMedians();
   emitXuefuWalks();
   supports(layout);
   parkingBays();

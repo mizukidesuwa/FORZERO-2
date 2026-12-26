@@ -51,7 +51,7 @@ function roundel(f,u,y,v,r=.72) {
 
 /** Closed glass frontage, with hardware and a lit soffit above the pavement.
  * @param {Frame} f @param {string} id @param {number} width */
-function entrance({box,p,yaw},id,width,projection=1.25,trim=metal) {
+function entrance({box,p,yaw},id,width,projection=1.25,trim=metal,raise=0) {
   const count=2*Math.max(1,Math.round(width/2.5)), pitch=(width-.24)/count;
   box([0,1.45,.063],[width,3.48,.16],dark);
   for(let i=0;i<count;i++){
@@ -63,13 +63,18 @@ function entrance({box,p,yaw},id,width,projection=1.25,trim=metal) {
     box([u+(i%2?-1:1)*(pitch/2-.15),1.13,.254],[.047,.61,.069],white);
   }
   for(const side of [-1,1])box([side*(width/2-.07),1.49,.12],[.21,3.56,.32],trim);
-  box([0,3.29,projection*.5],[width+.45,.26,projection+.08],dark);
-  box([0,3.53,projection],[width+.42,.62,.14],blue);
-  box([0,3.88,projection*.49],[width+.55,.11,projection+.29],trim);
+  if(raise>0){
+    box([0,3.15+raise/2,.068],[width,raise,.14],metal);
+    for(let i=0;i<count;i++)
+      box([(i-(count-1)/2)*pitch,3.15+raise/2,.158],[pitch-.078,raise-.1,.086],glass);
+  }
+  box([0,3.29+raise,projection*.5],[width+.45,.26,projection+.08],dark);
+  box([0,3.53+raise,projection],[width+.42,.62,.14],blue);
+  box([0,3.88+raise,projection*.49],[width+.55,.11,projection+.29],trim);
   const sign=titles.get(id);
-  if(sign)plate(sign,p(0,3.53,projection+.089),Math.min(width+.3,6.25),.57,yaw);
-  box([0,3.138,projection*.51],[width*.78,.05,.21],'#ffebbe');
-  addLampSite(p(0,3.05,projection*.51));
+  if(sign)plate(sign,p(0,3.53+raise,projection+.089),Math.min(width+.3,6.25),.57,yaw);
+  box([0,3.138+raise,projection*.51],[width*.78,.05,.21],'#ffebbe');
+  addLampSite(p(0,3.05+raise,projection*.51));
 }
 
 // Heights below describe the street-facing eaves. The train shed and
@@ -448,10 +453,9 @@ function euston(){
   for(const y of [3.6,6.52,9.61,12.57])f.box([0,y,.27],[75.48,.19,.31],metal);
   f.box([0,13.89,-.12],[76.2,1.81,1.56],'#d7d6cb');
   f.box([0,4.07,1.16],[75.89,.49,2.6],slate);
-  const threshold=frame(-29.89,-412.96,.579);
-  entrance(threshold,'euston',12.15,5.2);
-  threshold.box([0,2.79,4.78],[4.76,.77,.13],dark);
-  plate(namedSign('EUSTON ROAD','UCL    /    GORDON STREET',dark,white),threshold.p(0,2.79,4.69),4.69,.74,.579+Math.PI);
+  // The third-person camera starts under this span at 3.21 m above the
+  // threshold. Keep the soffit above the view and the signage on the plaza.
+  entrance(frame(-29.89,-412.96,.579),'euston',12.15,5.2,metal,1.66);
   for(const u of [-4.05,4.05])shopGlass(frame(-29,-411.6,.579),u,4.26);
   entrance(frame(-3.1,-428.4,.579),'euston',6.84,2.6);
   roundel(f,10.32,5.41,.66,1.09);

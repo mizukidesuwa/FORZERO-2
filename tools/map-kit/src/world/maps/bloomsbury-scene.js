@@ -108,26 +108,53 @@ function campusApproaches() {
       road.quad(point(a,l,lift),point(a,r,lift),point(b,r,lift),point(b,l,lift),color);
     };
   }
-  // Pelican crossings at OSM nodes 9736083294 and 7050696570.
-  for(const [x,z] of [[-138.6,-75.2],[-115,-39.9]]){
-    const mark=surface(x,z,-.982);
+  // Signal crossings: Gower Street 9736083294 and 7050696570,
+  // paired Euston Road crossings 1573841943 and 2962597585, plus
+  // Bernard Street and the two approaches to Russell Square.
+  for(const [x,z,yaw,half] of [
+    [-138.6,-75.2,-.982,4.97],[-115,-39.9,-.982,4.3],
+    [-23.16,-277.36,.48,5],[-30.14,-260.4,.49,5],
+    [510.68,124.12,.668,3.28],[489.91,139.39,.595,4.3],[508.65,142.01,-.907,6.51],
+  ]){
+    const mark=surface(x,z,yaw), dots=Math.floor((half-.27)/.49);
     for(const side of [-1,1]){
-      for(let j=-8;j<=8;j++)mark(side*1.54,j*.49,.18,.15,'#f5f2dc',.026);
-      mark(0,side*4.92,3.13,1.09,'#bc8366',.024);
-      for(let j=-6;j<=6;j++)mark(j*.23,side*4.92,.06,.91,'#d8a686',.03);
+      for(let j=-dots;j<=dots;j++)mark(side*1.54,j*.49,.18,.15,'#f5f2dc',.026);
+      mark(0,side*(half+.62),3.13,1.09,'#bc8366',.024);
+      for(let j=-6;j<=6;j++)mark(j*.23,side*(half+.62),.06,.91,'#d8a686',.03);
     }
   }
+  // Concourse apron and two flush drainage strips. Terrain sampling keeps
+  // panels on the gentle fall towards Euston Grove.
+  const apron=surface(-25.61,-406.5,.579);
+  for(let i=-8;i<14;i++)for(let j=0;j<8;j++){
+    const u=i*1.81,v=.97+j*1.93;
+    apron(u,v,1.775,1.896,(i+j)%2?'#b6aea2':'#bfb8ab',.005);
+    if(j===0 || j===7)apron(u,v,1.792,.113,'#6a716f',.014);
+  }
+  const terrace=surface(-16.6,-371.85,-2.556);
+  for(let j=0;j<9;j++)for(let i=-4;i<=4;i++){
+    const u=1.42*i, v=.694+j*1.382;
+    terrace(u,v,1.414,1.376,(i+j)%2?'#afa99c':'#bbb6a8',.011);
+    if(i===-4 || i===4)terrace(u,v,.135,1.37,'#7f8580',.015);
+  }
   const walk=[[-26.4,-407.2],[-16.8,-404.2],[-11.3,-378.8],[-.5,-364.1],[1.3,-360.9],
-    [5.1,-355.6],[7.1,-353.5],[11.8,-349],[17.8,-343],[19.9,-339.1]];
+    [5.1,-355.6],[7.1,-353.5],[11.8,-349],[17.8,-343],[19.9,-339.1],[22.9,-333.1],
+    [23.2,-329.3],[19.6,-325.7],[-29,-296.6],[-33.6,-293.3],[-37.7,-290.4],[-39.6,-284.8],[-40.4,-278.8]];
   for(let i=1;i<walk.length;i++){
     const [x,z]=walk[i-1], dx=walk[i][0]-x,dz=walk[i][1]-z;
     const length=Math.hypot(dx,dz), n=Math.ceil(length/1.85), step=length/n;
     const tile=surface(x,z,-Math.atan2(dz,dx));
     for(let k=0;k<n;k++) {
       const u=(k+.5)*step;
-      tile(u,0,step-.035,2.36,k%2?'#b8b2a5':'#c6beb0',.009+(i%2)*.004);
-      for(const side of [-1,1])tile(u,side*1.1,step-.04,.116,'#7c8583',.021+(i%2)*.004);
+      tile(u,0,step-.035,2.36,k%2?'#ccbda3':'#d3c6ab',.018+(i%2)*.004);
+      for(const side of [-1,1])tile(u,side*1.1,step-.04,.116,'#7c8583',.029+(i%2)*.004);
     }
+  }
+  // Paired stone channels frame the pedestrian section of Malet Place.
+  const lane=surface(72.7,117.8,2.158);
+  for(let i=0;i<48;i++)for(const side of [-1,1]){
+    lane(i*2,side*2.83,1.97,.31,'#918e86',.012);
+    lane(i*2,side*2.58,1.98,.075,'#dbd1bf',.012);
   }
 }
 

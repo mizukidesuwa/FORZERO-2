@@ -6,7 +6,7 @@ import { gateSites, parkingRows, poolSite } from '../../data/yuehai-campus.js';
 import { emitAzaleaBed, emitCampusEntrance, faceNormal, localModel } from '../assets/index.js';
 import { addLampSite, campusFootprint, foliage, masonry, plate, scenery } from '../geometry.js';
 import { elevation } from './yuehai-terrain.js';
-import { baishiFixtures } from './yuehai-baishi.js';
+import { medianFixtures } from './yuehai-baishi.js';
 
 /** @typedef {ReturnType<typeof campusFootprint>} Fixture */
 /** @typedef {{x:number,z:number,r:number}} Site */
@@ -161,7 +161,7 @@ function portal([name,x,z,yaw,left,right],fixtures,draw) {
 /** The same gate setbacks are used when rendering and by headless simulation. */
 export function campusFixtures() {
   /** @type {Fixture[]} */
-  const fixtures=baishiFixtures();
+  const fixtures=medianFixtures();
   for(const gate of gateSites) portal(gate,fixtures,false);
   for(const [x,z,r,h] of [[-159.8,-102,4.12,6.3],[373.3,-453.5,2.8,7.75],[299,404,3.1,6.05]])
     fixtures.push(campusFootprint(x,z,2*r,2*r,0,elevation(x,z)+h));

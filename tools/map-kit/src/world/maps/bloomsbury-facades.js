@@ -7,7 +7,8 @@ import { emitCantedBay, emitFanlight, emitFrontageCourse, faceNormal, localModel
 import { facadeOf, finishSolidModels, indexStreets, inOutline, masonry, plate, streetCell } from '../geometry.js';
 import { elevation } from './bloomsbury-terrain.js';
 import { buildHospital } from './bloomsbury-hospital.js';
-import { storefront, tenant } from './bloomsbury-shops.js';
+import { bernardParade, bookElevation, storefront, tenant } from './bloomsbury-shops.js';
+import { drawApproach } from './bloomsbury-approaches.js';
 
 /** @typedef {import('../../data/bloomsbury.js').Block} Block
  * @typedef {{x:number,z:number,low:number,roof:number,block:Block}} Lot
@@ -315,10 +316,13 @@ function facade(face,lot,style,seed,main,centre) {
   const floors=clamp(Math.round(block.levels || height/3.56),1,80);
   const bays=clamp(Math.round(width/style.bay),1,finish.familyStride-1);
   if(width<1.68 || height<2.6) { panel(low,roof,paint); return; }
+  if(drawApproach(face,lot))return;
   const detailed=centre && main;
   const campusFront=centre && /^(Gower Street|Gordon Street|Gordon Square|Chenies Mews|University Street|Gower Place|Torrington Place|Malet Place)$/.test(street);
   const brand=tenant(block.id,face);
-  if(floors<2 || height<6 || (!brand && !main && (face.score>(centre?11:6) || width<5))) {
+  if(block.id===90261098 && brand) {bookElevation(face,low,roof);return;}
+  const northParade=block.id===-11105020 && face.normal[2]>.9 && width>46;
+  if(floors<2 || height<6 || (!brand && !northParade && !main && (face.score>(centre?11:6) || width<5))) {
     emitFrontageCourse({face,left:0,right:width,base:low,top:roof,bays,floors,
       family:style.upper,color:paint,offset:0},{masonry});
     return;
@@ -336,7 +340,8 @@ function facade(face,lot,style,seed,main,centre) {
   const mews=/Mews$/.test(street) && terrace && width>=5.2 && width<=10;
   const plinth=ground+.17;
   panel(low,plinth,retail?'#424d47':'#756e64');
-  if(brand) storefront(face,plinth,first,brand);
+  if(northParade) bernardParade(face,plinth,first);
+  else if(brand) storefront(face,plinth,first,brand);
   else if(retail) shopFront(face,plinth,first,seed);
   else {
     const pitch=width/bays;
