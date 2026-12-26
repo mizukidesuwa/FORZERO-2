@@ -3,6 +3,7 @@
 #include "core/touch_layout.hpp"
 #include "core/audio_settings.hpp"
 #include "race/journey_page.hpp"
+#include "race/music_view.hpp"
 #include "race/practice_session.hpp"
 #include "race/time_trial.hpp"
 #include "render/graphics.hpp"
@@ -88,7 +89,7 @@ enum class UiAction {
     Leave,
     Quit,
     Camera,
-    Mute, Sounds, SoundSlotPick, SoundDecision, SoundPanel,
+    Mute, Sounds, SoundSlotPick, SoundDecision, SoundPanel, MusicMini,
     Environment, Weather, QuickRain, Hour, Minute, DayLength, WindSpeed, WindDirection, Gusts,
     Timeline, TimePreset,
     Mode,
@@ -341,6 +342,7 @@ struct HudGarage {
     bool sound_only = false, sound_confirm = false, audio_active = false;
     SoundPrompt sound_prompt = SoundPrompt::None;
     std::array<SoundSource,SoundCount> sources{};
+    SlotSetting effective_sound{};
 };
 
 struct HudRace {
@@ -472,6 +474,7 @@ struct HudState {
     HudPractice practice;
     HudEvents events;
     HudJourney journey;
+    MusicView music;
 
     std::string shortcut(const std::string& original, std::string_view fallback = {}) const {
         return input.shortcut(original, fallback);

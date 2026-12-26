@@ -92,7 +92,7 @@ struct JourneyIntent {
 };
 
 struct Journey {
-    enum Screen { Closed, Handset, Places, Shop, Challenge, Workshop, Skins, Room, PlaybackMenu };
+    enum Screen { Closed, Handset, Places, Shop, Challenge, Workshop, Skins, Room, PlaybackMenu, Music };
     using Setup = JourneySetup;
 
     struct PickInput {

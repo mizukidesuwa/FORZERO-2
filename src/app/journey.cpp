@@ -44,6 +44,7 @@ void Journey::refresh(const BudgetContext& ctx, const Rider& rider) {
             p.rows.push_back({"成就", "查看荣誉与收藏", "honors"});
             p.rows.push_back({"友人对战", "实时联机与预算挑战", "community"});
             p.rows.push_back({"骑行记录", "本次与累计里程", "ride-log"});
+            p.rows.push_back({"音乐", "原声与本地音乐", "music"});
         }
         break;
     case Room:
@@ -95,7 +96,7 @@ void Journey::refresh(const BudgetContext& ctx, const Rider& rider) {
 void Journey::decorate(HudState& s, const MapWorldQuery& world, const Rider& r, const RideEvents& e) {
     if (open()) {
         s.journey.view = &view;
-        s.journey.handset = screen == Handset || screen == Places ||
+        s.journey.handset = screen == Handset || screen == Places || screen == Music ||
             (screen == Workshop && view.page.phone.app != HandsetContent::None);
         if (s.journey.handset && phone.active()) {
             const int minutes = int(phone.minute()) % 1440;

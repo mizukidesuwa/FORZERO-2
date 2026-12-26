@@ -57,7 +57,8 @@ public:
     int custom_wav_count(int scope=0) const;
     bool has_custom_wav(int slot) const;
     static const char* preview_slot_label(int slot);
-    void preview_sound(int slot, int scope=0);
+    bool preview_sound(int slot, int scope=0);
+    SlotSetting effective_slot(int slot,int scope) const;
 
     void play_countdown(bool is_go);
     void play_gate();

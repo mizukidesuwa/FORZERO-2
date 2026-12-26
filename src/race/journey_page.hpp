@@ -27,7 +27,7 @@ struct HandsetContent {
 struct JourneyPage {
     std::string title, subtitle = {}, body = {};
     std::vector<JourneyRow> rows = {};
-    enum Format { Default, Dialogue, Message, Home, Lobby, Budget, Directory } format=Default;
+    enum Format { Default, Dialogue, Message, Home, Lobby, Budget, Directory, Music } format=Default;
     HandsetContent phone{};
     std::size_t members=std::string::npos;
     int rules=-1;

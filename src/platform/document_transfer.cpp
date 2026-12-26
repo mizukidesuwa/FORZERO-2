@@ -12,7 +12,7 @@
 #ifdef SDL_PLATFORM_ANDROID
 #include <jni.h>
 #elif defined(SDL_PLATFORM_IOS)
-extern "C" void FZChooseChallenge(void*, SDL_DialogFileCallback, void*);
+extern "C" void FZChooseDocument(void*, SDL_DialogFileCallback, void*, bool);
 extern "C" bool FZShareChallenge(void*, const char*, size_t, const char*);
 #endif
 
@@ -41,7 +41,8 @@ constexpr Format formats[]={
     // The exported HTML embeds the draft with '<' escaped as a JSON Unicode escape.
     {{"FORZERO Map Editor","html"},"map-editor",4*MiB+6*map_limits::source_bytes},
     {{"FORZERO Challenge","json"},"BudgetChallenge",MiB},
-    {{"FORZERO Result","json"},"ChallengeResult",MiB}
+    {{"FORZERO Result","json"},"ChallengeResult",MiB},
+    {{"MP3","mp3"},"music",64*MiB}
 };
 void require(bool ok,const char* why) {
     if(!ok) throw std::runtime_error(why);
@@ -132,6 +133,10 @@ void DocumentTransfer::finish() {
     apply_={};
 }
 
+string DocumentTransfer::selected_stem() const {
+    if(!request_ || !request_->selected || request_->target.starts_with("content://")) return {};
+    return path_utf8(path_from_utf8(request_->target).stem());
+}
 string DocumentTransfer::input_name(Type type) {
     const auto& fmt=formats[int(type)];
     return "FORZERO-"+string(fmt.name)+"."+fmt.filter.pattern;
@@ -181,9 +186,9 @@ void DocumentTransfer::start(Type type,bool save,Operation job,Operation apply,s
         return;
     }
 #ifdef SDL_PLATFORM_IOS
-    if(!save && type==Type::Challenge) {
+    if(!save && (type==Type::Challenge || type==Type::Music)) {
         auto window=SDL_GetPointerProperty(SDL_GetWindowProperties(window_),SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER,nullptr);
-        FZChooseChallenge(window,Request::choose,new std::weak_ptr<Request>(request_));
+        FZChooseDocument(window,Request::choose,new std::weak_ptr<Request>(request_),type==Type::Music);
         return;
     }
     if(const char* dir=SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS)) {
@@ -226,6 +231,7 @@ std::optional<string> DocumentTransfer::poll() {
         SDL_Log("File transfer: %s",e.what());
         if(req->type==Type::Story && std::string_view(e.what()).starts_with("请先安装地图")) req->notice=e.what();
         else if(req->type==Type::Map && !req->saving) req->notice=string("地图导入失败  ")+e.what();
+        else if(req->type==Type::Music) req->notice="请检查 MP3 是否可播放，限 64 MiB、1 小时";
         else req->notice=req->saving?"导出失败，请选择新文件并检查存储空间":"导入失败，请检查文件类型和内容";
     }
     request_.reset();

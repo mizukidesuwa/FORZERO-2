@@ -446,7 +446,7 @@ if(SDL3_FOUND AND BUILD_TESTING)
     add_executable(forzero_audio_check src/tools/audio_check.cpp)
     target_link_libraries(forzero_audio_check PRIVATE forzero_audio)
     add_test(NAME ride_audio COMMAND forzero_audio_check "${CMAKE_BINARY_DIR}/audio-check")
-    add_executable(forzero_music_check src/tools/music_check.cpp)
+    add_executable(forzero_music_check src/tools/music_check.cpp src/app/music_player.cpp)
     target_link_libraries(forzero_music_check PRIVATE forzero_audio)
     add_test(NAME music_stream COMMAND forzero_music_check "${CMAKE_CURRENT_SOURCE_DIR}/assets/music" "${CMAKE_BINARY_DIR}/music-check")
     add_executable(forzero_touch_check src/tools/touch_check.cpp src/platform/input_actions.cpp)
@@ -586,6 +586,8 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
         src/app/scene_studio.cpp
         src/app/work_collection.cpp
         src/app/journey.cpp
+        src/app/music_player.cpp
+        src/platform/external_audio.cpp
         src/app/app_main.cpp
     )
     if(ANDROID)
@@ -630,7 +632,7 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
                 target_link_options(forzero_app PRIVATE /ENTRY:mainCRTStartup)
             endif()
         endif()
-        target_link_libraries(forzero_app PRIVATE psapi dxgi)
+        target_link_libraries(forzero_app PRIVATE psapi dxgi ole32)
     endif()
     if(MSVC)
         target_compile_options(forzero_app PRIVATE /W4 /permissive-)

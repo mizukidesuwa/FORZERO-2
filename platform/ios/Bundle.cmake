@@ -2,7 +2,7 @@
 enable_language(OBJC)
 set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/Challenge.m" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 target_sources(forzero_app PRIVATE "${CMAKE_CURRENT_LIST_DIR}/Challenge.m")
-target_link_libraries(forzero_app PRIVATE "-framework UIKit" "-framework UniformTypeIdentifiers")
+target_link_libraries(forzero_app PRIVATE "-framework UIKit" "-framework UniformTypeIdentifiers" "-framework AVFoundation")
 if(NOT EXISTS "${FORZERO_IOS_CONTENT}/index.txt")
     message(FATAL_ERROR "Generate the bundle content on a host with scripts/ios_kit.py")
 endif()
