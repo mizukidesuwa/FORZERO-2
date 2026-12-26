@@ -589,32 +589,35 @@ void check_record_path_lengths() {
     std::cout<<"[PASS] RouteStore Windows absolute, relative, Unicode and MAX_PATH record I/O\n";
 }
 #endif
+
+void check_route_storage_and_gates() {
+    check_route_store_crud();
+#ifdef _WIN32
+    check_record_path_lengths();
+#endif
+    const GateDraw original{{},true,false,false};
+    const auto edit=[&](auto change){
+        auto current=original;
+        if (current!=original) throw std::runtime_error("Stationary gate not reusable");
+        change(current);
+        if (current==original) throw std::runtime_error("Stale timing gate mesh");
+    };
+    edit([](auto& g){g.terminal=false;});
+    edit([](auto& g){g.active=true;});
+    edit([](auto& g){g.workshop=true;});
+    edit([](auto& g){g.finish=true;});
+    edit([](auto& g){g.gate.pos.x+=.001;});
+    edit([](auto& g){g.gate.forward.z+=.01;});
+    edit([](auto& g){g.gate.side.y+=.01;});
+    edit([](auto& g){g.gate.half_width+=1;});
+    edit([](auto& g){g.gate.rise+=1;});
+    edit([](auto& g){g.gate.left_dy+=.1;});
+    edit([](auto& g){g.gate.right_dy+=.1;});
+}
 } // namespace
 
 int main(int argc, char** argv) {
     try {
-        check_route_store_crud();
-#ifdef _WIN32
-        check_record_path_lengths();
-#endif
-        const GateDraw original{{},true,false,false};
-        const auto edit=[&](auto change){
-            auto current=original;
-            if (current!=original) throw std::runtime_error("Stationary gate not reusable");
-            change(current);
-            if (current==original) throw std::runtime_error("Stale timing gate mesh");
-        };
-        edit([](auto& g){g.terminal=false;});
-        edit([](auto& g){g.active=true;});
-        edit([](auto& g){g.workshop=true;});
-        edit([](auto& g){g.finish=true;});
-        edit([](auto& g){g.gate.pos.x+=.001;});
-        edit([](auto& g){g.gate.forward.z+=.01;});
-        edit([](auto& g){g.gate.side.y+=.01;});
-        edit([](auto& g){g.gate.half_width+=1;});
-        edit([](auto& g){g.gate.rise+=1;});
-        edit([](auto& g){g.gate.left_dy+=.1;});
-        edit([](auto& g){g.gate.right_dy+=.1;});
         const bool demo = argc == 3 && std::string(argv[2]) == "--demo";
         if (argc != 2 && !demo) throw std::runtime_error("Usage: forzero_workshop_check <snapshot.json|--all> [--demo]");
         if (std::string(argv[1]) == "--all") {
@@ -622,6 +625,7 @@ int main(int argc, char** argv) {
             for (const std::string campus : {"shunde2", "gdut", "zzu", "whut", "yuehai", "bloomsbury"})
                 check_network("build/route-workshop/" + campus + ".json", demo, campus);
         } else {
+            check_route_storage_and_gates();
             check_network(argv[1], demo);
         }
         return 0;

@@ -366,11 +366,14 @@ void activity_reply() {
 } // namespace
 
 int main(int argc,char** argv) try {
-    independent_story();
-    legacy_journal();
-    std::cout<<"Standalone story queue, conditions, replies, expiry, validation and journal isolation passed\n";
-    if (argc==2 && std::string_view(argv[1])=="--standalone") return 0;
-    if (fs::exists("tools/story/letters.json")) playable_sample();
+    if (argc==2 && std::string_view(argv[1])=="--standalone") {
+        independent_story();
+        legacy_journal();
+        std::cout<<"Standalone story queue, conditions, replies, expiry, validation and journal isolation passed\n";
+        return 0;
+    }
+    if (argc!=1) throw std::runtime_error("Usage: forzero_story_check [--standalone]");
+    playable_sample();
     activity_reply();
     journey();
     alternatives();

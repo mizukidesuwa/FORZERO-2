@@ -44,6 +44,13 @@ class QuickCheckTests(unittest.TestCase):
         self.assertIn("sdl_file::load_png", "\n".join(errors))
         self.assertIn("sdl_file::load_wav", "\n".join(errors))
 
+    def test_configured_build_must_register_ui_copy(self):
+        build = self.root / "build"
+        self.write("build/CTestTestfile.cmake", "")
+        self.assertTrue(qc.check_ctest_ui_copy(build))
+        self.write("build/CTestTestfile.cmake", 'add_test(ui_copy "cmake" "-E" "true")\n')
+        self.assertEqual(qc.check_ctest_ui_copy(build), [])
+
     def test_layer_boundaries_clean_and_violations(self):
         self.write("src/core/math.hpp", '#pragma once\n#include <cmath>\n#include "core/crc32.hpp"\n')
         self.write("src/career/runtime.hpp", '#pragma once\n#include <string>\n#include "career/itinerary.hpp"\n')

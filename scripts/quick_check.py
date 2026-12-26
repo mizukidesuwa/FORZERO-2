@@ -699,15 +699,14 @@ def check_contracts_sync() -> list[str]:
     return errors
 
 
-def check_ctest_ui_copy() -> list[str]:
-    build_dir = ROOT / "build"
+def check_ctest_ui_copy(build_dir: Path = ROOT / "build") -> list[str]:
     if not (build_dir / "CTestTestfile.cmake").is_file():
-        return []
+        return check_ui_copy()
     ctest = shutil.which("ctest")
     if not ctest:
         return ["ctest not found on PATH"]
     proc = subprocess.run(
-        [ctest, "--test-dir", str(build_dir), "-R", "^ui_copy$", "--output-on-failure"],
+        [ctest, "--test-dir", str(build_dir), "-R", "^ui_copy$", "--no-tests=error", "--output-on-failure"],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -721,11 +720,11 @@ def check_ctest_ui_copy() -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ctest", action="store_true", help="Also run ctest -R ^ui_copy$ if build/ is configured")
+    parser.add_argument("--ctest", action="store_true", help="Run ui_copy via CTest if build/ is configured")
     args = parser.parse_args()
 
     checks = [
-        ("ui_copy", check_ui_copy),
+        ("ui_copy", check_ctest_ui_copy if args.ctest else check_ui_copy),
         ("py_compile", check_python_syntax),
         ("docs", check_docs),
         ("doc_commands", check_doc_commands),
@@ -736,8 +735,6 @@ def main() -> int:
         ("no_runtime_shell_exec", check_no_runtime_shell_exec),
         ("no_plans_runtime_dep", check_no_plans_runtime_dep),
     ]
-    if args.ctest:
-        checks.append(("ctest:ui_copy", check_ctest_ui_copy))
 
     failures: list[str] = []
     for name, fn in checks:

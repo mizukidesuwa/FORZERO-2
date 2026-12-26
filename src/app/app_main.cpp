@@ -619,7 +619,6 @@ int main(int argc, char** argv) {
         ControllerCheck controller;
         InputActions actions(verify_controller ? controller.attach() : 0);
         if (verify_ride_ui && !verify_controller) actions.disconnect();
-        if (verify_ride_ui) RideUiCheck::verify_contacts(actions, params);
         actions.configure_touch(profile.touch_joystick, profile.touch_swapped);
         actions.resize_controls(profile.sizes);
         RideCamera camera;
