@@ -1,6 +1,7 @@
 #include "platform/audio_engine.hpp"
 #include "platform/ride_audio_targets.hpp"
 #include "platform/ride_tones.hpp"
+#include "platform/sdl_file.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -33,12 +34,10 @@ void AudioEngine::ensure_default_clips() {
 bool AudioEngine::load_wav_file(const fs::path& path, SoundClip& out) {
     std::error_code ec;
     if(!fs::is_regular_file(fs::symlink_status(path,ec)) || fs::file_size(path,ec)>16*1024*1024) return false;
-    const auto location=fs::absolute(path,ec).u8string();
-    if(ec) return false;
     SDL_AudioSpec src_spec{};
     Uint8* wav_buf = nullptr;
     Uint32 wav_len = 0;
-    if (!SDL_LoadWAV(reinterpret_cast<const char*>(location.c_str()), &src_spec, &wav_buf, &wav_len))
+    if (!sdl_file::load_wav(path, &src_spec, &wav_buf, &wav_len))
         return false;
     const auto frame_bytes=SDL_AUDIO_FRAMESIZE(src_spec);
     if(src_spec.channels<1 || src_spec.channels>8 || src_spec.freq<4000 || src_spec.freq>384000 ||

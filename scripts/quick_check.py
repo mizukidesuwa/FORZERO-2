@@ -254,16 +254,28 @@ def check_file_io_boundaries(root: Path = ROOT) -> list[str]:
     """Catch direct file APIs that bypass the runtime's checked writers and loaders."""
     errors: list[str] = []
     streams = re.compile(r"\b(?:basic_|w)?o?fstream\b")
-    for path in sorted((root / "src" / "race").rglob("*")):
+    loaders = re.compile(r"\bSDL_Load(PNG|WAV)\b")
+    for path in sorted((root / "src").rglob("*")):
         if path.suffix not in CPP_SUFFIXES or not path.is_file():
             continue
         rel = path.relative_to(root).as_posix()
-        code = _strip_cpp_comments(path.read_text(encoding="utf-8"))
+        if rel.startswith("src/tools/") or rel == "src/platform/sdl_file.hpp":
+            continue
+        source = path.read_text(encoding="utf-8")
+        saves = rel.startswith("src/race/")
+        if not saves and "SDL_Load" not in source:
+            continue
+        code = _strip_cpp_comments(source)
         for lineno, line in enumerate(code.splitlines(), 1):
             if INCLUDE_RE.match(line):
                 continue
             line = re.sub(r'"(?:\\.|[^"\\])*"', '', line)
-            if match := streams.search(line):
+            if match := loaders.search(line):
+                errors.append(
+                    f"{rel}:{lineno}: use sdl_file::load_{match[1].lower()} (platform/sdl_file.hpp) "
+                    f"instead of {match[0]} so SDL receives an absolute UTF-8 path on Android."
+                )
+            if saves and (match := streams.search(line)):
                 errors.append(
                     f"{rel}:{lineno}: use AtomicFile (core/atomic_file.hpp) and check commit() "
                     f"instead of {match[0]} for saves; use std::ifstream for reads."

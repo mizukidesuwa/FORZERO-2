@@ -1,6 +1,7 @@
 #include "platform/audio_engine.hpp"
 #include "platform/ride_audio_targets.hpp"
 #include "platform/ride_tones.hpp"
+#include "platform/sdl_file.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -93,8 +94,10 @@ int main(int argc, char** argv) {
         require(peak(render(audio, rider, 480, false)) == .25f, "Custom override");
         {
             const auto bank=dir/("custom-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-            auto wave=dir/"source.wav";
+            const auto wave=fs::proximate(dir)/u8"音效 source.wav";
             write_wav(wave,Samples(960,.125f));
+            const auto resolved=path_from_utf8(sdl_file::absolute_utf8(wave));
+            require(resolved.is_absolute() && fs::equivalent(resolved,wave),"SDL path lost the local WAV");
             AudioEngine::install_wav(SoundSlot::Gate,wave,bank);
             AudioEngine user;
             user.init(false,dir.string(),bank);

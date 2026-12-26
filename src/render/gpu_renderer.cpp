@@ -1,7 +1,7 @@
 #include "render/gpu_renderer.hpp"
 #include "engine/lighting.hpp"
 #include "core/json.hpp"
-#include "core/path_utf8.hpp"
+#include "platform/sdl_file.hpp"
 #include "render/mesh_upload.hpp"
 #include "race/venues.hpp"
 #include "race/arcade.hpp"
@@ -743,10 +743,7 @@ bool GpuRenderer::prepare_ui_views() {
     try {
         if(!views_decode_.valid()) {
             views_decode_=std::async(std::launch::async,[] {
-                // SDL resolves relative Android paths against internal storage.
-                // Use the content directory selected by ClientPaths on every platform.
-                const auto path=path_utf8(std::filesystem::absolute("assets/ui/views.png"));
-                UiSurface png(SDL_LoadPNG(path.c_str()),SDL_DestroySurface);
+                UiSurface png(sdl_file::load_png("assets/ui/views.png"),SDL_DestroySurface);
                 if(!png) throw std::runtime_error(std::string("Cannot load UI views: ")+SDL_GetError());
                 if(png->w!=2048 || png->h!=1152) throw std::runtime_error("Invalid UI view dimensions");
                 if(png->format==SDL_PIXELFORMAT_RGBA32) return png;

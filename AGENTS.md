@@ -34,3 +34,4 @@
 | 规则 | 执行机制 |
 |---|---|
 | `src/race` 的存档写入用 `AtomicFile` 并检查提交结果，失败保留原件 | `quick_check.py` 的 `file_io_boundaries` 拦截可写文件流，CTest 的 `atomic_file` 和 `playback` 验证写入失败与重试 |
+| SDL 读取本地 PNG 和 WAV 时使用客户端目录下的绝对 UTF-8 路径 | `platform/sdl_file.hpp` 统一转换，`file_io_boundaries` 拦截直接调用，`ride_audio` 核对中文路径与导入结果 |

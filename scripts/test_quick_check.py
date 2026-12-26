@@ -32,6 +32,18 @@ class QuickCheckTests(unittest.TestCase):
         self.assertTrue(all("AtomicFile" in error for error in errors))
         self.assertIn("src/race/playback.cpp:2:", "\n".join(errors))
 
+    def test_sdl_local_loaders(self):
+        self.write("src/platform/sdl_file.hpp", 'return SDL_LoadPNG(file.c_str());\n')
+        self.write("src/platform/doc.cpp", 'SDL_IOFromFile(uri.c_str(),"rb");\n')
+        self.write("src/render/view.cpp", 'sdl_file::load_png("assets/ui/views.png");\n')
+        self.assertEqual(qc.check_file_io_boundaries(self.root), [])
+        self.write("src/render/view.cpp", 'UiSurface png(SDL_LoadPNG("assets/ui/views.png"),SDL_DestroySurface);\n')
+        self.write("src/platform/audio.cpp", 'if (!SDL_LoadWAV(path.c_str(), &src_spec, &wav_buf, &wav_len)) {\n')
+        errors = qc.check_file_io_boundaries(self.root)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn("sdl_file::load_png", "\n".join(errors))
+        self.assertIn("sdl_file::load_wav", "\n".join(errors))
+
     def test_layer_boundaries_clean_and_violations(self):
         self.write("src/core/math.hpp", '#pragma once\n#include <cmath>\n#include "core/crc32.hpp"\n')
         self.write("src/career/runtime.hpp", '#pragma once\n#include <string>\n#include "career/itinerary.hpp"\n')
