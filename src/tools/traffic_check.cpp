@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <chrono>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 
 using namespace forzero;
@@ -211,11 +212,20 @@ static void verify_response_record(TrafficSystem& traffic, MapWorldQuery& world,
 
 static void verify_positions(TrafficSystem& traffic, const std::string& ref, const std::string& map) {
     const auto data = parse_json_file(ref + "/" + map + ".json");
+    // tools/traffic/export.mjs samples three densities, seven commute bands
+    // and two races. An empty road still needs all the reference cases.
+    std::set<std::pair<std::string,int>> seen;
     for (const auto& test : data.as_array()) {
         int tide = test.at("tide").as_int();
         const auto& spawn = test.at("spawn").as_array();
         auto mode = test.at("mode").as_string();
         std::string label = map + " " + mode + " tide=" + std::to_string(tide);
+        require((mode=="sparse" || mode=="standard" || mode=="rush") && tide>=-2 && tide<=6 &&
+                seen.emplace(mode,tide).second, label+" invalid or duplicate reference");
+        const auto& times = test.at("times").as_array();
+        require(spawn.size()==3 && times.size()>=7, label+" incomplete spawn or time samples");
+        for (size_t j=1;j<times.size();++j)
+            require(times[j-1].as_number()<times[j].as_number(), label+" unordered sample times");
         Vec3 start = tide < 0 ? Vec3{spawn[0].as_number(), 0, spawn[2].as_number()} : Vec3{1e6, 0, 1e6};
         traffic.reset(mode, start, tide < 0, 0, test.string_or("course", "course"), 3, 1234, tide,
                       tide == -2 ? "reverse:3:day:none" : "forward:1:day:none");
@@ -223,30 +233,38 @@ static void verify_positions(TrafficSystem& traffic, const std::string& ref, con
         compare(traffic.actors().size(), actors.size(), label + " actor count");
         for (std::size_t i = 0; i < actors.size(); i++) {
             auto& a = traffic.actors()[i];
-            auto& times = test.at("times").as_array();
+            const auto& samples = actors[i].as_array();
+            require(samples.size()==times.size(),label+" incomplete actor samples");
             for (std::size_t j = 0; j < times.size(); j++) {
                 auto p = traffic_position(a, times[j].as_number());
-                auto& expected = actors[i].as_array()[j];
+                const auto& expected = samples[j];
                 auto where = label + " actor=" + std::to_string(i) + " " + a.kind +
                              " time=" + std::to_string(times[j].as_number());
                 require(bool(p) != expected.is_null(), where + " visibility");
                 if (!p) continue;
                 double actual[] = {p->point.x, p->point.z,          p->forward.x,   p->forward.z,
                                    p->opacity, double(p->entering), double(p->mesh)};
-                for (int k = 0; k < 7; k++)
+                require(expected.as_array().size()==std::size(actual),where+" incomplete position");
+                for (std::size_t k = 0; k < std::size(actual); k++)
                     compare(actual[k], expected.as_array()[k].as_number(), where + " field=" + std::to_string(k));
             }
         }
     }
+    require(seen.size()==3*9, map+" incomplete traffic reference in "+ref);
 }
 
 static void verify_impacts(const std::string& ref) {
     auto cases = parse_json_file(ref + "/impacts.json");
+    std::set<std::string> bike,trail;
     for (auto& test : cases.as_array()) {
         Rider r;
-        r.vehicle = test.at("vehicle").as_string() == "trail" ? VehicleId::Trail : VehicleId::Bike;
+        const auto& vehicle=test.at("vehicle").as_string();
+        require(vehicle=="bike" || vehicle=="trail", "unknown impact vehicle "+vehicle);
+        r.vehicle = vehicle == "trail" ? VehicleId::Trail : VehicleId::Bike;
         r.speed = 5;
         auto kind = test.at("kind").as_string();
+        require((vehicle=="trail" ? trail : bike).insert(kind).second, "duplicate impact "+vehicle+" "+kind);
+        require(test.at("step").as_array().size()==3, "incomplete impact step "+kind);
         require(traffic_impact(r, kind, -7, 4, -1, 0, true), "approaching " + kind);
         double x = 0, z = 0;
         advance_traffic_impact(r, x, z, 1. / 120, true);
@@ -257,6 +275,7 @@ static void verify_impacts(const std::string& ref) {
         compare(x, test.at("step").as_array()[0].as_number(), kind + " dx");
         compare(z, test.at("step").as_array()[2].as_number(), kind + " dz");
     }
+    require(bike.size()>=9 && bike==trail,"incomplete bike/trail impact reference in "+ref+"/impacts.json");
 }
 
 static void verify_calendar(TrafficSystem& traffic,const std::string& id,const std::string& directory) {

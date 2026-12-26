@@ -15,6 +15,7 @@
 #include <iostream>
 #include <limits>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -371,6 +372,19 @@ QueryAuditStats audit_map_queries(MapWorldQuery& world, const CourseParams& cour
 
 void verify_trail_parity(const std::string& ref_path, const SimParams& params, MapWorldQuery& world) {
     const JsonValue ref = parse_json_file(ref_path);
+    if (ref.string_or("schema", "") != "forzero-trail-parity-v1")
+        throw std::runtime_error("Expected forzero-trail-parity-v1 from tools/verify-trail-parity.mjs");
+    const auto& builds = ref.at("builds").as_array();
+    const auto& traces = ref.at("traces").as_array();
+    // Keep the v1 exporter coverage even if the input was truncated or duplicated.
+    if (builds.size() < 6 || traces.size() < 2)
+        throw std::runtime_error("Incomplete trail reference: expected at least 6 builds and 2 traces");
+    const auto& course = ref.at("course");
+    if (course.at("id").as_string() != params.course.id ||
+        course.at("campus").as_string() != params.course.campus ||
+        course.at("mapRevision").as_string() != params.course.map_revision)
+        throw std::runtime_error("Trail reference does not match the baseline course or map revision");
+    std::set<std::string> build_names, trace_names;
     const auto parse_parts = [](const JsonValue& jp) {
         BikeParts p;
         p.slot(0) = jp.at("tyres").as_string();
@@ -383,9 +397,10 @@ void verify_trail_parity(const std::string& ref_path, const SimParams& params, M
 
     // 1. Check 6 trail builds (< 1e-12)
     double max_build_err = 0.0;
-    const auto& builds = ref.at("builds").as_array();
     for (const auto& b : builds) {
         const std::string name = b.at("name").as_string();
+        if (name.empty() || !build_names.insert(name).second)
+            throw std::runtime_error("Missing or duplicate trail build name: " + name);
         const BikeParts parts = parse_parts(b.at("parts"));
         const BikeTuning actual = build_vehicle_tuning(VehicleId::Trail, parts);
         const auto& exp = b.at("expected");
@@ -447,14 +462,17 @@ void verify_trail_parity(const std::string& ref_path, const SimParams& params, M
               << std::scientific << std::setprecision(3) << max_build_err << "\n";
 
     // 2. Replay JS reference traces
-    const auto& traces = ref.at("traces").as_array();
     for (const auto& tr : traces) {
         const std::string tname = tr.at("name").as_string();
+        if (tname.empty() || !trace_names.insert(tname).second)
+            throw std::runtime_error("Missing or duplicate trail trace name: " + tname);
+        const auto& steps = tr.at("steps").as_array();
+        if (steps.size() < 600 || tr.at("ticks").as_number() != static_cast<double>(steps.size()))
+            throw std::runtime_error("Trail trace [" + tname + "] needs at least 600 steps matching ticks");
         const BikeParts parts = parse_parts(tr.at("parts"));
         const BikeTuning tuning = build_vehicle_tuning(VehicleId::Trail, parts);
         const RideMode rmode = parse_ride_mode(tr.at("rideMode").as_string());
         const WeatherParams weather = params.weather_for(tr.at("weather").as_string());
-        const auto& steps = tr.at("steps").as_array();
 
         Rider rider = make_vehicle_rider(VehicleId::Trail, tuning, params, world);
         double max_pos = 0.0, max_spd = 0.0, max_hdg = 0.0, max_lean = 0.0;
@@ -463,6 +481,8 @@ void verify_trail_parity(const std::string& ref_path, const SimParams& params, M
 
         for (std::size_t i = 0; i < steps.size(); ++i) {
             const auto& st = steps[i];
+            if (st.at("tick").as_number() != static_cast<double>(i) || st.at("position").as_array().size() != 3)
+                throw std::runtime_error("Invalid trail sample [" + tname + "] at tick " + std::to_string(i));
             const auto& ji = st.at("input");
             DriveInput in;
             in.tick = static_cast<int>(i);
@@ -562,6 +582,7 @@ int main(int argc, char** argv) {
                 mode = arg.substr(7);
             } else if (arg.rfind("--verify-trail=", 0) == 0) {
                 verify_trail_path = arg.substr(15);
+                if (verify_trail_path.empty()) throw std::runtime_error("--verify-trail requires a reference file");
             } else if (arg == "--verify-queries") {
                 verify_queries = true;
             } else if (arg == "--self-test") {
@@ -773,7 +794,7 @@ int main(int argc, char** argv) {
                 if (!threw) throw std::runtime_error(std::string("JSON parser failed to reject invalid number: ") + bad);
             }
 
-            // DriveInput default pressure (?? 1.0) + relocate_rider + flyover courseGround checks
+            std::cout << "[OK] C++ self-test passed: divergence (ticks 512/1700), RFC 8259 JSON\n";
             if (native_world.has_value()) {
                 Rider probe = make_cyclist(params, *native_world);
                 DriveInput gas_only;
@@ -822,15 +843,14 @@ int main(int argc, char** argv) {
                 if (!native_world->safe_to_ride(obs_x, obs_z, false, true)) {
                     throw std::runtime_error("MapWorldQuery::clear_dynamic_obstacles failed to restore clear road");
                 }
+                std::cout << "[OK] Native self-test passed: default pressures, relocate_rider, flyover courseGround, and dynamic obstacles\n";
+            } else {
+                std::cout << "[SKIP] Native self-test: no native world loaded in oracle mode\n";
             }
-            std::cout << "[OK] C++ self-test passed: divergence (ticks 512/1700), RFC 8259 JSON, default pressures, relocate_rider, flyover courseGround, and dynamic obstacles\n";
         }
 
         if (!verify_trail_path.empty()) {
             verify_trail_parity(verify_trail_path, params, *native_world);
-            if (!verify_queries && !self_test && emit_dir.empty() && mode == "both") {
-                return 0;
-            }
         }
 
         return 0;
