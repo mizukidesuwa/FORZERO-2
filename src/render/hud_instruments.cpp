@@ -357,12 +357,14 @@ void touch_timer(Canvas& c, const HudState& s) {
     auto info = step;
     if (s.events.team) info = fmt("第 %d 名  ", s.events.team_rank) + step;
     if (s.journey.online_race && !s.race.gate_total) info = s.journey.room_status;
-    const bool delta = s.race.last_split_delta_ms && s.menu.detail == 0;
+    const bool challenge=!s.race.speed_status.empty();
+    const bool delta = !challenge && s.race.last_split_delta_ms && s.menu.detail == 0;
     if (s.events.burst > 0) info = fmt("加速 %.1f 秒", s.events.burst);
     else if (s.events.wake > 0) info = s.events.wake >= 1 ? "侧切加速" : fmt("尾流 %.0f%%", s.events.wake * 100);
     const float infoEnd = right - next_w - (target.empty() ? 0 : 8 * u);
     const float infoWidth = std::max(0.f, infoEnd - left - width - 6 * u);
-    c.text(infoEnd, y + (delta ? 16 : 28) * u, (delta ? 13 : 15) * u, info, white, Face::Bold, 1, infoWidth);
+    c.text(infoEnd, y + (delta || challenge ? 16 : 28) * u, (delta || challenge ? 13 : 15) * u, info, white, Face::Bold, 1, infoWidth);
+    if(challenge) c.text(infoEnd,y+32*u,13*u,s.race.speed_status,s.race.speed_failed?warning:ice,Face::Bold,1,infoWidth);
     if (delta)
         c.text(infoEnd, y + 31 * u, 14 * u, format_delta_time(*s.race.last_split_delta_ms),
                *s.race.last_split_delta_ms > 0 ? warning : ice, Face::Bold, 1, infoWidth);
@@ -374,14 +376,35 @@ void touch_timer(Canvas& c, const HudState& s) {
     }
 }
 
-void section_button(Canvas& c, Action a, int index, float x, float y, float w, const string& label, bool primary) {
+void section_button(Canvas& c, Action a, int index, float x, float y, float w, const string& label, bool primary,
+                    std::string_view shortcut = {}) {
     c.gradient(x, y, w, 46, primary ? blend_tint(accent, white, .13f) : Color{.17f, .224f, .255f, 1},
                primary ? accent : Color{.105f, .154f, .194f, 1}, 9);
     c.stroke(x + 9, y + .5f, x + w - 9, y + .5f, 1, hair);
-    c.text(x + w / 2, y + 29, 16, label, primary ? key_ink : white, Face::Bold, .5f, w - 12);
+    const float extra=shortcut.empty()?0.f:std::max(25.f,c.measure(shortcut,13,Face::Bold)+14)+6;
+    const bool show=extra>0 && w>=extra+12+c.measure(label,14,Face::Bold);
+    const float room=w-(show?extra:0);
+    c.text(x + room / 2, y + 29, 16, label, primary ? key_ink : white, Face::Bold, .5f, room - 12);
+    if(show) keycap(c,x+w-6,y+23,shortcut);
     c.hit(a, index, x, y, w, 46);
 }
 } // namespace
+
+// Render the same pedal and steering controls inside a non-interactive
+// preview. Only the lower strip of the screen contains the touch controls.
+void draw_touch_sample(Canvas& c,const HudState& s,float x,float y,float w,float h) {
+    Canvas sample(390,620,nullptr,c.verts);
+    const auto first=c.verts.size();
+    const TouchLayout layout(sample.w,sample.h,s.input.touch_swapped,s.input.touch_joystick,s.input.sizes);
+    const float top=std::min(layout.skill.y,s.input.touch_joystick?layout.stick.y:layout.gas.y);
+    const float scale=std::min(w/sample.w,h/(sample.h-top));
+    touch_controls(sample,s,s.ride.vehicle==VehicleId::Trail);
+    for(auto i=first;i<c.verts.size();++i) {
+        auto& v=c.verts[i];
+        v.x=(2*x+w+v.x*sample.w*scale)/c.w-1;
+        v.y=1-(2*(y+h)-(v.y+1)*sample.h*scale)/c.h;
+    }
+}
 
 void draw_performance_hud(Canvas& c, const HudState& s) {
     const bool dev = s.menu.graphics.developer;
@@ -402,7 +425,8 @@ void draw_performance_hud(Canvas& c, const HudState& s) {
             return;
         }
         y = f.wide ? f.pad + f.map_size + f.gap : f.notice_y;
-        if (!f.wide && (s.ride.first_ride || !s.ride.toast_text.empty() || !s.journey.story_hint.empty() ||
+        if(!f.wide && s.menu.show_badge) y+=64;
+        else if (!f.wide && (s.ride.first_ride || !s.ride.toast_text.empty() || !s.journey.story_hint.empty() ||
                         !s.journey.venue_prompt.empty() || s.events.navigation || s.events.active))
             y += 50;
     } else if (ride.top) {
@@ -585,9 +609,10 @@ void draw_section_editor(Canvas& c, const HudState& s) {
             c.hit(Action::SectionNudge, d * (k + 1), u, y + 107, 36, 46);
         }
     }
-    section_button(c, Action::SectionPlay, 0, x + 16, y + 171, half, e.playing ? "暂停预览" : "预览路段", false);
-    section_button(c, Action::SectionStart, 0, x + 28 + half, y + 171, half,
-                   s.input.touch_ui || s.input.controller ? "开始练习" : "开始练习   Enter", true);
+    section_button(c, Action::SectionPlay, 0, x + 16, y + 171, half, e.playing ? "暂停预览" : "预览路段", false,
+                   s.input.touch_ui?"":s.input.controller?"X":"Space");
+    section_button(c, Action::SectionStart, 0, x + 28 + half, y + 171, half, "开始练习", true,
+                   s.input.touch_ui?"":s.input.controller?"A":"Enter");
 }
 
 void draw_section_result(Canvas& c, const HudState& s) {
@@ -625,9 +650,8 @@ void draw_section_result(Canvas& c, const HudState& s) {
            fmt("入弯 %.1f km/h    ", r.entry_speed_kmh) + (s.practice.testing_kit ? "试骑配装未装上" : "仅作练习，不计入正式成绩"),
            ice, Face::Body, .5f, w - 32);
     float half = (w - 52) * .5f;
-    section_button(c, Action::Retry, 0, x + 20, y + 342, w - 40,
-                   s.input.touch_ui || s.input.controller ? "再练一次" : "再练一次    " + s.shortcut("R"),
-                   s.practice.result_focus == 0);
+    section_button(c, Action::Retry, 0, x + 20, y + 342, w - 40, "再练一次", s.practice.result_focus == 0,
+                   s.input.touch_ui || s.input.controller ? "" : s.shortcut("R"));
     section_button(c, Action::Section, 0, x + 20, y + 399, half, "调整区间", s.practice.result_focus == 1);
     section_button(c, Action::Garage, 0, mid + 6, y + 399, half, s.practice.testing_kit ? "返回车库" : "改车再试",
                    s.practice.result_focus == 2);
@@ -652,9 +676,18 @@ void draw_race_info(Canvas& c, const HudState& s) {
     if (!practice && s.race.phase == TrialPhase::Workshop) {
         dial_panel(c, x, y, w, 74);
         c.text(mid, y + 29, 18, fmt("已放置 %d 道检查门", s.race.workshop_gate_count), ice, Face::Bold, .5f);
-        c.text(mid, y + 56, 14,
-               s.input.touch_ui ? "打开菜单放置、撤销或保存检查门" : "C 放置    Shift+C 撤销    Enter 保存并挑战",
-               white, Face::Body, .5f, w - 24);
+        if(s.input.touch_ui) c.text(mid,y+56,14,"打开菜单放置、撤销或保存检查门",white,Face::Body,.5f,w-24);
+        else {
+            const bool pad=s.input.controller;
+            const string key[]={pad?s.shortcut("方向键上"):"C",pad?s.shortcut("方向键下"):"Shift+C",pad?"A":"Enter"};
+            const char* name[]={"放置","撤销",w>=362?"保存并挑战":"开赛"};
+            const float cell=(w-14)/3;
+            for(int i=0;i<3;++i) {
+                const float end=x+7+cell*(i+1),label=std::clamp(14+c.measure(key[i],13,Face::Bold),25.f,80.f);
+                keycap(c,end-4,y+51,key[i],ice);
+                c.text(end-cell+3,y+56,14,name[i],white,Face::Body,0,cell-label-12);
+            }
+        }
         return;
     }
     const auto& stats = s.practice.stats;
@@ -668,16 +701,15 @@ void draw_race_info(Canvas& c, const HudState& s) {
     dial_panel(c, x, y, card, 96);
     if (buttons) {
         const float pos = x + w - action_w;
-        section_button(c, Action::Retry, 0, pos, y, action_w,
-                       s.input.touch_ui || s.input.controller ? "重新开始" : "重新开始  " + s.shortcut("R"), false);
+        section_button(c, Action::Retry, 0, pos, y, action_w, "重新开始", false,
+                       s.input.touch_ui ? "" : s.input.controller ? s.shortcut("上面键") : s.shortcut("R"));
         section_button(c, Action::Leave, 0, pos, y + 50, action_w, "结束练习", false);
     }
     if (finish) {
         const float pos = x + w - action_w;
         section_button(c, s.journey.online_race ? Action::Friends : Action::Retry, 0, pos, y + 25, action_w,
-                       s.journey.online_race ? "查看好友房间"
-                                             : s.input.touch_ui || s.input.controller ? "立即重试" : "立即重试  " + s.shortcut("R"),
-                       true);
+                       s.journey.online_race ? "查看好友房间" : "立即重试", true,
+                       s.journey.online_race || s.input.touch_ui ? "" : s.input.controller ? "A" : s.shortcut("R"));
     }
 
     const int gate = s.race.gate_index - s.race.first_timed_gate + 1;
@@ -744,6 +776,7 @@ void draw_race_info(Canvas& c, const HudState& s) {
             else c.text(right - 1, y + 58, 27, dist, white, Face::Sport, 1, std::min(110.f, span * .33f));
         }
     }
+    if(!s.race.speed_status.empty() && !practice) note=s.race.speed_status;
     const bool rail = note.empty() && s.race.gate_total > 0 && !practice && !s.journey.online_race && !finish;
     const float note_w = rail ? span * .47f : target.empty() ? span : std::min(span * .49f, c.measure(note, 14, Face::Body));
     // Passed gates are mint, the current gate orange. Long custom routes use a continuous scale.
@@ -802,12 +835,21 @@ void draw_launch_hint(Canvas& c, const HudState& s) {
         const auto w = unit(h);
         c.box(left, top + 11, w, 26, i == 0 ? accent : Color{.18f, .22f, .29f, 1}, 5);
         c.text(left + w / 2, top + 29, 14, key(h), i == 0 ? ink : white, Face::Bold, .5f);
-        c.text(left + w + 8, top + 30, 15, h.what, white, Face::Body);
+        c.text(left + w + 8, top + 30, 15,
+               s.ride.vehicle==VehicleId::Trail && std::string_view(h.key)=="Shift"?"增压":h.what, white, Face::Body);
         left += w + 40 + gap;
     }
 }
 
 void draw_ride_guide(Canvas& c, const HudState& s) {
+    // A reassigned shoulder takes its bound action before the manual shifter.
+    const auto assigned=[&](std::string_view key) {
+        return std::any_of(s.input.key_names.begin(),s.input.key_names.end(),
+                           [&](const auto& mapping){return mapping.second==key;});
+    };
+    const bool left=assigned("左肩键"),right=assigned("右肩键");
+    const char* shift=left ? (right?"肩键均已改绑":"左已改绑  右肩键")
+                           : (right?"左肩键  右已改绑":"左肩键  右肩键");
     struct Control { const char* action; const char* keyboard; const char* pad; const char* pad_default = ""; };
     const Control rows[] = {
         {"加速", "W", "右扳机 RT"}, {"刹车", "S", "左扳机 LT"}, {"转向", "A D", "左摇杆"},
@@ -815,21 +857,21 @@ void draw_ride_guide(Canvas& c, const HudState& s) {
         {"菜单", "Esc", "Start"}, {"确认", "Enter", "下方键"}, {"返回", "Esc", "右侧键"},
         {"查看大地图", "M", "菜单 → 地图"}, {"切换地图", "地图内 T", "地图内 View"},
         {"车库", "Tab", "菜单 → 车库"}, {"组装与切页", "X  数字键", "左侧键"},
-        {"手动换挡", "逗号  句号", "左肩键  右肩键"}, {"赛事中心", "L", "Back"}, {"复位或重试", "R", "上面键"},
+        {"减挡与加挡", "逗号  句号", shift}, {"赛事中心", "L", "View"}, {"复位或重试", "R", "上面键"},
         {"倒回", "Z", "按左摇杆", "左面键"}, {"区间练习", "F3", "按右摇杆", "未绑定"}
     };
     const float w = std::min(c.w - 24, 576.f), h = std::min(c.h - 24, 724.f);
     const float x = (c.w - w) / 2, y = (c.h - h) / 2, pad = w < 430 ? 18.f : 28.f;
     c.rect(0, 0, c.w, c.h, {.01f, .02f, .05f, .42f});
     c.box(x, y, w, h, ink, 14);
-    c.text(x + pad, y + 43, 24, "操作指南", white, Face::Bold);
+    c.text(x + pad, y + 43, 24, "按键速查", white, Face::Bold);
     c.box(x + w - pad - 84, y + 12, 84, 42, blue);
     c.text(x + w - pad - 42, y + 39, 16, "返回", white, Face::Bold, .5f);
     c.hit(Action::Back, 0, x + w - pad - 84, y + 12, 84, 42);
     const float column = (w - 2 * pad) / 3;
     c.text(x + pad, y + 85, 15, "骑行动作", dim, Face::Body);
     c.text(x + pad + column, y + 85, 15, "键盘", ice, Face::Bold);
-    c.text(x + pad + 2 * column, y + 85, 15, s.input.controller ? "手柄已连接" : "手柄", ice, Face::Bold);
+    c.text(x + pad + 2 * column, y + 85, 15, "手柄", ice, Face::Bold);
     const float pitch = (h - 210) / float(std::size(rows));
     float top = y + 98;
     for (const auto& row : rows) {

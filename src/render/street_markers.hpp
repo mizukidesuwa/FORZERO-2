@@ -31,14 +31,14 @@ struct StreetMarkers {
     void append(std::vector<TrafficDraw>& draws, MapWorldQuery& world, Vec3 player,
                 std::optional<Vec3> goal, bool exploring, double time) const {
         if (goal && beacon)
-            draws.push_back({*beacon,mat4_placement(*goal,0,time*1.5),1,1});
+            draws.push_back({*beacon,mat4_placement(*goal,0,time*1.5),1});
         auto it=venues.find(world.campus());
         if (!exploring || it==venues.end()) return;
         for (const auto& place:it->second) {
             if (std::hypot(place.x-player.x,place.z-player.z)>range ||
                 (goal && std::hypot(place.x-goal->x,place.z-goal->z)<4)) continue;
             Vec3 p{place.x,world.ride_elevation(place.x,place.z),place.z};
-            draws.push_back({place.model,mat4_placement(p,0,time*1.15),1,1});
+            draws.push_back({place.model,mat4_placement(p,0,time*1.15),1});
         }
     }
 };

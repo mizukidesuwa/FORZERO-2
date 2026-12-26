@@ -7,12 +7,27 @@ import { mapDefinition } from './maps.js';
 /** @typedef {[number,'path'|'street'|'city',number,number[][]]} SurveyLine */
 /** @typedef {[string,number,number]} Label */
 
+// Short connections between the Baishi pavement and the surveyed
+// parallel paths (764380662, 1302660162) near Xuefu. End edges follow
+// the existing triangles, leaving both paths flush across each join.
+export const xuefuWalks=[
+  [[-43.3755,674.0691],[-50.3177,670.8491],[-51.6861,673.8521],[-44.764,677.0627]],
+  [[-60.4161,710.8096],[-67.1116,707.7041],[-68.48,710.7071],[-61.8046,713.8033]],
+  [[-14.4047,684.7568],[-8.1158,687.6418],[-6.6633,684.6775],[-13.0261,681.7585]],
+];
+const walk={points:input.walk.points.slice(),faces:input.walk.faces.slice()};
+for(const apron of xuefuWalks) {
+  const i=walk.points.length;
+  walk.points.push(...apron);
+  walk.faces.push(i,i+1,i+2,i,i+2,i+3);
+}
+
 // Local east/south metres. OSM way ids are provenance keys, not game route ids.
 // The four negative ids are provisional links between the two paths and ramps.
 export const survey = {
   origin:input.origin, metresPerDegree:input.metresPerDegree, copyright:input.copyright,
   bounds:input.bounds, lakes:input.lakes, islands:input.islands, blocks:input.blocks, heights:input.heights,
-  get pavement(){return input.pavement;}, get walk(){return input.walk;},
+  get pavement(){return input.pavement;}, walk,
   get water(){return input.water;}, get fields(){return input.fields;},
   lines: /** @type {SurveyLine[]} */ (input.lines),
 };

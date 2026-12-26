@@ -6,20 +6,14 @@ import { mkdtemp, unlink, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { inflateRawSync } from 'node:zlib';
-import { setTimeout as delay } from 'node:timers/promises';
 import { makeMapAuthorKit } from './build-map-author-kit.mjs';
 import { openTestBrowser } from './browser-runner.mjs';
+import { exportEditorMap, openEditorPage } from './editor-test-harness.mjs';
+import { readDeterministicZipEntries } from './zip-test-reader.mjs';
 import { parseMapPackage } from '../src/world/map-package-format.js';
 
 const { archive } = await makeMapAuthorKit();
-const files = new Map();
-for (let at=0;archive.readUInt32LE(at)===0x04034b50;) {
-  const end = at+30+archive.readUInt16LE(at+26), size = archive.readUInt32LE(at+18);
-  const name = archive.toString('utf8',at+30,end);
-  files.set(name,inflateRawSync(archive.subarray(end,end+size)));
-  at=end+size;
-}
+const files = readDeterministicZipEntries(archive);
 const scratch = await mkdtemp(join(tmpdir(),'forzero-editor-'));
 const editorPath = join(scratch,'map-editor.html');
 const modelPath = join(scratch,'sculpture.html');
@@ -29,29 +23,17 @@ let browser;
 try {
   browser = await openTestBrowser({launchArgs:['--window-size=1360,880']});
   const { rpc } = browser;
-  async function page(url, isolate = false) {
-    const context = isolate ? await rpc('Target.createBrowserContext',{disposeOnDetach:true}) : {};
-    const { targetId } = await rpc('Target.createTarget',{url:'about:blank',...context});
-    const { sessionId } = await rpc('Target.attachToTarget',{targetId,flatten:true});
-    await rpc('Page.enable',{},sessionId);
-    await rpc('Page.navigate',{url},sessionId);
-    const evaluate = async expression => {
-      const response = await rpc('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},sessionId);
-      if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description ?? response.exceptionDetails.text);
-      return response.result.value;
-    };
-    const wait = async (expression,label) => {
-      const until=Date.now()+45_000;
-      while (!(await evaluate(expression))) {
-        if (Date.now()>until) throw new Error(label+': '+await evaluate("document.getElementById('onlineStatus')?.textContent ?? document.getElementById('validation')?.textContent ?? ''"));
-        await delay(120);
-      }
-    };
-    return {sessionId,evaluate,wait};
-  }
+  const page = (url, isolate = false) => openEditorPage(rpc, url, {
+    isolate,
+    timeoutMs: 45_000,
+    pollMs: 120,
+    formatTimeoutError: async (label, evaluate) => `${label}: ${await evaluate("document.getElementById('onlineStatus')?.textContent ?? document.getElementById('validation')?.textContent ?? ''")}`,
+  });
 
   const editor = await page(pathToFileURL(editorPath).href);
   await editor.wait("document.getElementById('validation')?.textContent.includes('校验通过')",'Offline map editor startup');
+  assert.match(await editor.evaluate("document.getElementById('validation').textContent"),
+    /0\.16 km · 2 节点 · 0 物件 · 2 门/);
   await editor.evaluate(`(() => {
     const files = new DataTransfer(), select = document.getElementById('catalog-file');
     files.items.add(new File([${JSON.stringify(files.get('ASSETS.json').toString())}],'ASSETS.json'));
@@ -127,14 +109,7 @@ try {
   await verifyPreview(sculpture,'emitLeapingCarp',924,0);
   console.log('Verified offline pavilion and standalone carp geometry, four rendered views, rotation and six footings.');
 
-  const exportScene = (tab=editor) => tab.evaluate(`(async () => {
-    const create=URL.createObjectURL, click=HTMLAnchorElement.prototype.click;
-    let download;
-    URL.createObjectURL=blob=>{download=blob;return create.call(URL,blob);};
-    HTMLAnchorElement.prototype.click=()=>{};
-    try { document.getElementById('export-map').click(); return JSON.parse(await download.text()); }
-    finally { URL.createObjectURL=create; HTMLAnchorElement.prototype.click=click; }
-  })()`);
+  const exportScene = (tab=editor) => exportEditorMap(tab, { allowNull: false });
   if (process.argv[2]) {
     const copy=await page(pathToFileURL(process.argv[2]).href,true);
     await copy.wait("document.getElementById('validation')?.textContent.includes('校验通过')",'Installed map editor');

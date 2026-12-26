@@ -3,6 +3,7 @@
 #include "core/json.hpp"
 #include "core/math.hpp"
 #include "sim/params.hpp"
+#include "sim/road_query.hpp"
 
 #include <cstddef>
 #include <optional>
@@ -11,7 +12,7 @@
 
 namespace forzero {
 
-class WorldQuery {
+class WorldQuery : public RoadQuery {
 public:
     virtual ~WorldQuery() = default;
 
@@ -20,55 +21,6 @@ public:
 
     virtual Vec3 course_ground(const CourseParams& course, const Vec3& spawn) = 0;
     virtual std::string course_surface_kind(const CourseParams& course, const Vec3& pos) = 0;
-    virtual std::optional<double> flyover_at(double x, double z) = 0;
-    virtual double ride_elevation(double x, double z) = 0;
-    virtual std::string surface_kind_at(double x, double z, bool exploring, bool on_deck) = 0;
-    virtual std::optional<std::string> detail_at(double x, double z, const std::string& kind, bool deck) = 0;
-    virtual double rider_grade(const Vec3& pos, double heading) = 0;
-    // Positive when the ground rises to the rider's right.
-    virtual double cross_grade(const Vec3& pos, double heading) {
-        return rider_grade(pos, heading + kTau * 0.25);
-    }
-    virtual std::optional<double> terrain_mesh_height(double x, double z) = 0;
-    virtual bool in_bounds(double x, double z) = 0;
-    virtual bool water_hazard_at(double x, double z, std::optional<double> occupied_deck) = 0;
-    virtual bool cliff_hazard_at(double x, double z, double from_y, std::optional<double> occupied_deck) = 0;
-    virtual bool safe_to_ride(double x, double z, bool exploring, bool check_walls) = 0;
-    virtual bool rain_puddle_at(double x, double z, bool rain) {
-        (void)x; (void)z; (void)rain;
-        return false;
-    }
-    virtual bool is_camera_blocked(double x, double z, double margin, double y) const {
-        (void)x; (void)z; (void)margin; (void)y;
-        return false;
-    }
-    virtual bool is_tree_blocked(double x, double z, double margin) const {
-        (void)x; (void)z; (void)margin;
-        return false;
-    }
-    // Height-sliced vehicle envelope for tilted/tapered tree trunk collision.
-    struct TrunkEnvelope {
-        double wheel_y = 0.35;
-        double wheel_half_w = 0.0;
-        double body_y = 1.05;
-        double body_rear = 0.0;
-        double body_front = 0.0;
-        double body_half_w = 0.0;
-        bool two_slice = false;
-    };
-    // Ground projection from the rear to the front edge of the tyres.
-    virtual bool hits_trunk(const Vec3&, const Vec3&, double, double, double, double,
-                            const TrunkEnvelope* = nullptr) const {
-        return false;
-    }
-    // Exact outward unit normal (pointing from obstacle toward approaching rider `from`)
-    // when the step from `from` to `to` collides with an indexed PolyLot, Footprint, or
-    // TreeTrunk. Returns std::nullopt when no analytical obstacle normal applies.
-    virtual std::optional<Vec2> obstacle_normal(
-        const Vec3&, const Vec3&, double, double, double, double, bool, bool,
-        const TrunkEnvelope* = nullptr) const {
-        return std::nullopt;
-    }
 };
 
 struct PuddleSite {
@@ -100,6 +52,7 @@ public:
     std::string course_surface_kind(const CourseParams& course, const Vec3& pos) override;
     std::optional<double> flyover_at(double x, double z) override;
     double ride_elevation(double x, double z) override;
+    bool terrain_wind_shelter() const override;
     std::string surface_kind_at(double x, double z, bool exploring, bool on_deck) override;
     std::optional<std::string> detail_at(double x, double z, const std::string& kind, bool deck) override;
     double rider_grade(const Vec3& pos, double heading) override;

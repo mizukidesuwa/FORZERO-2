@@ -12,6 +12,12 @@ from bake_content import build_host
 from prepare_content import prepare as restore_content
 from release_version import APPLE
 from runtime_content import ROOT, RIDE_AUDIO_SOURCES, checked, content, digest
+from third_party_licenses import (
+    CGLTF_SOURCE_FILES, MP3_SOURCE_FILES,
+    common_binary_license_files,
+    common_generated_licenses,
+    extract_sdl3_license_from_tar,
+)
 from mobile_tools import TOOLS,SDL,obtain,prepare_cross
 
 SDL_SHA="9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3"
@@ -58,12 +64,14 @@ def transform(build: Path, cross: Path):
 def package(build: Path, cross: Path, sdl: Path):
     if digest(sdl)!=SDL_SHA:
         raise ValueError("Expected the official SDL3-3.4.18.tar.gz release")
-    build_host("forzero_shaders", "forzero_scenes", "forzero_paints", build=build)
+    build_host("forzero_shaders", "forzero_scenes", "forzero_transfers", "forzero_paints", build=build)
     transform(build,cross)
     plistlib.loads((ROOT/"platform/ios/Info.plist.in").read_bytes())
     files=content(build,metal=True)
-    files["licenses/miniz.txt"]=checked(ROOT/"third_party/miniz/LICENSE")
-    files["licenses/quickjs.txt"]=checked(ROOT/"third_party/quickjs/LICENSE")
+    for name, path in common_binary_license_files(ROOT).items():
+        files["licenses/"+name]=path
+    generated_content = {f"licenses/{name}": data for name, data in common_generated_licenses(ROOT).items()}
+    generated_content["licenses/SDL3.txt"] = extract_sdl3_license_from_tar(sdl)
     target=ROOT/"build/delivery"/APPLE
     target.parent.mkdir(exist_ok=True,parents=True)
     with ZipFile(target.with_suffix(".tmp"),"w",compression=ZIP_DEFLATED,compresslevel=6) as z:
@@ -71,12 +79,14 @@ def package(build: Path, cross: Path, sdl: Path):
             z.write(checked(ROOT/name),name)
         for file in [ROOT/"version.json",ROOT/"CMakeLists.txt",ROOT/"third_party/stb/stb_truetype.h",ROOT/"scripts/check-ui-copy.cmake"]:
             z.write(checked(file),file.relative_to(ROOT).as_posix())
+        for rel in (*CGLTF_SOURCE_FILES, *MP3_SOURCE_FILES):
+            z.write(checked(ROOT/rel),rel)
         for file in sorted([*(ROOT/"third_party/miniz").iterdir(), *(ROOT/"third_party/quickjs").iterdir()]):
             if file.name=="LICENSE" or file.suffix in {".c",".h",".md"}:
                 z.write(checked(file),file.relative_to(ROOT).as_posix())
         for folder in ("src","platform/ios"):
             for f in (ROOT/folder).rglob("*"):
-                if f.is_file() and not f.is_symlink() and f.suffix in {".cpp",".hpp",".h",".inc",".inl",".in",".cmake",".sh",".md"}:
+                if f.is_file() and not f.is_symlink() and f.suffix in {".cpp",".hpp",".h",".inc",".inl",".in",".cmake",".sh",".md",".m"}:
                     z.write(f,f.relative_to(ROOT).as_posix())
         for icon in ("Contents.json","AppIcon.appiconset/Contents.json","AppIcon.appiconset/Ride.png"):
             name="platform/ios/Icons.xcassets/"+icon
@@ -84,7 +94,10 @@ def package(build: Path, cross: Path, sdl: Path):
         z.write(sdl,"vendor/SDL3-3.4.18.tar.gz")
         for name,src in files.items():
             z.write(src,"content/"+name)
-        z.writestr("content/index.txt","\n".join(files)+"\n")
+        for name,data in generated_content.items():
+            z.writestr("content/"+name,data)
+        index_entries = [*files.keys(), *generated_content.keys()]
+        z.writestr("content/index.txt","\n".join(index_entries)+"\n")
     with ZipFile(target.with_suffix(".tmp")) as z:
         if bad:=z.testzip():
             raise RuntimeError("Invalid source kit entry "+bad)

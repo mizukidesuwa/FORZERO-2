@@ -16,13 +16,14 @@ namespace forzero {
 // and consumes its file before the scratch directory is removed.
 class DocumentTransfer {
 public:
-    enum class Type { Archive, Story, Scene, Model, Skin, Sound, Playback, Sheet, Text, Map, Editor };
+    enum class Type { Archive, Story, Scene, Model, Skin, Sound, Playback, Sheet, Text, Map, Editor, Challenge, Result };
     using Operation=std::function<void(const std::filesystem::path&)>;
     DocumentTransfer(SDL_Window*,std::filesystem::path scratch,std::filesystem::path test_files={});
     ~DocumentTransfer();
     bool busy() const { return bool(request_); }
     void save(Type type,Operation write,std::string notice);
     void open(Type type,Operation read,Operation apply,std::string notice={});
+    bool share_challenge(const std::string& json,bool result);
     std::optional<std::string> poll();
     void finish();
     static std::string input_name(Type type);

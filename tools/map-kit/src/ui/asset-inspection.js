@@ -4,7 +4,18 @@ import { Shape } from '../core/shape.js';
 import { shapeBounds } from '../render/bounds.js';
 import { initialPlacement, starter } from '../data/asset-examples.js';
 import { mapAssetDefinitions } from '../data/map-authoring.js';
-import { parseMapPackage } from '../world/map-package-format.js';
+import {
+  findUnsupportedMapFieldDetails,
+  findUnsupportedMapFields,
+  formatUnsupportedFieldsMessage,
+  parseMapPackage,
+} from '../world/map-package-format.js';
+
+export {
+  findUnsupportedMapFieldDetails,
+  findUnsupportedMapFields,
+  formatUnsupportedFieldsMessage,
+};
 import { createMapPackageScene } from '../world/map-package-scene.js';
 
 /** @typedef {import('./asset-structure.js').AssetScene} AssetScene */
@@ -53,9 +64,49 @@ export function inspectPlacement(scene,index,spec) {
   return {mesh,solids,report};
 }
 
-/** @param {string} json */
-export function inspectMap(json) {
-  const pack = parseMapPackage(json);
+/** @param {string} json @param {{ allowUnknownFields?: boolean }} [options] */
+export function inspectMap(json, options) {
+  const pack = parseMapPackage(json, options);
   const scene = createMapPackageScene(pack);
   return pack.assets.map((spec,index)=>inspectPlacement(scene,index,spec).report);
+}
+
+/** @param {unknown} text */
+export function stripUtf8Bom(text) {
+  return typeof text === 'string' && text.startsWith('\uFEFF') ? text.slice(1) : text;
+}
+
+/** @param {string} text @returns {import('../world/map-package-format.js').MapPackage} */
+export function parseEditorMapPackage(text) {
+  return parseMapPackage(stripUtf8Bom(text));
+}
+
+/**
+ * Evaluate a raw map candidate text in strict order: format/schema -> unsupported fields -> scene geometry.
+ * @param {string} text
+ * @returns {
+ *   | { status: 'ok', pack: import('../world/map-package-format.js').MapPackage, scene: ReturnType<typeof createMapPackageScene> }
+ *   | { status: 'invalid-format', error: Error }
+ *   | { status: 'unsupported-fields', error: Error & { unsupportedFields: string[] }, unsupportedFields: string[] }
+ *   | { status: 'invalid-scene', pack: import('../world/map-package-format.js').MapPackage, error: Error }
+ * }
+ */
+export function evaluateMapCandidate(text) {
+  const clean = stripUtf8Bom(text);
+  let pack;
+  try {
+    pack = parseMapPackage(clean);
+  } catch (error) {
+    const err = /** @type {Error & { unsupportedFields?: string[] }} */ (error);
+    if (err.unsupportedFields?.length) {
+      return { status: 'unsupported-fields', error: /** @type {Error & { unsupportedFields: string[] }} */ (err), unsupportedFields: err.unsupportedFields };
+    }
+    return { status: 'invalid-format', error: err };
+  }
+  try {
+    const scene = createMapPackageScene(pack);
+    return { status: 'ok', pack, scene };
+  } catch (error) {
+    return { status: 'invalid-scene', pack, error: /** @type {Error} */ (error) };
+  }
 }

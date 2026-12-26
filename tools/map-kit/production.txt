@@ -22,7 +22,10 @@ lab/geometry.js
 lab/preview.js
 lab/verify-geometry.mjs
 lab/verify-hlod.mjs
+scripts/editor-test-harness.test.mjs
 scripts/fixtures/campus-architecture-5.json
+scripts/fixtures/harbor-env-contracted.json
+scripts/fixtures/harbor-env-uncontracted-proposal.json
 scripts/fixtures/harbor-map.mjs
 scripts/fixtures/map-assets-2.1.2.json
 scripts/fixtures/map-registered-regression.json
@@ -36,9 +39,12 @@ scripts/lib/drive-path.js
 scripts/lib/performance-budget.mjs
 scripts/lib/verify-cycle-crossing.mjs
 scripts/verify-dynamic-campus.mjs
+scripts/verify-editor-env-roundtrip.mjs
 scripts/verify-map-assets-perf.mjs
 scripts/verify-map-registration.mjs
 scripts/verify-maps.mjs
+scripts/verify-ugc-traffic-works.mjs
+scripts/zip-test-reader.test.mjs
 src/core/clock.js
 src/core/gameplay-profiles.js
 src/core/ride-services.js
@@ -197,6 +203,8 @@ src/world/maps/bloomsbury-layout.js
 src/world/maps/bloomsbury-line.js
 src/world/maps/bloomsbury-network.js
 src/world/maps/bloomsbury-scene.js
+src/world/maps/bloomsbury-shops.js
+src/world/maps/bloomsbury-hospital.js
 src/world/maps/bloomsbury-stations.js
 src/world/maps/bloomsbury-terrain.js
 src/world/maps/bloomsbury-traffic.js
@@ -220,6 +228,7 @@ src/world/maps/campus-plan/ZZU.md
 src/world/maps/campus-plan/gdut.svg
 src/world/maps/campus-plan/zzu.svg
 src/world/maps/campuses/avenues.js
+src/world/maps/campuses/campus-approaches.js
 src/world/maps/campuses/checkpoints.js
 src/world/maps/campuses/entrances.js
 src/world/maps/campuses/grounds.js
@@ -231,6 +240,7 @@ src/world/maps/campuses/sports.js
 src/world/maps/campuses/traffic-sites.js
 src/world/maps/campuses/upland.js
 src/world/maps/campuses/whut-grounds.js
+src/world/maps/campuses/whut-avenues.js
 src/world/maps/gdut.js
 src/world/maps/shunde.js
 src/world/maps/shunde/courses.js
@@ -270,6 +280,7 @@ src/world/maps/yuehai-city.js
 src/world/maps/yuehai-district.js
 src/world/maps/yuehai-fronts.js
 src/world/maps/yuehai-gates.js
+src/world/maps/yuehai-baishi.js
 src/world/maps/yuehai-grove.js
 src/world/maps/yuehai-lakes.js
 src/world/maps/yuehai-layout.js

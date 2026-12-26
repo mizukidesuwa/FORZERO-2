@@ -6,6 +6,7 @@ namespace forzero {
 
 // Preserve the order of the original six local WAV slots.
 enum SoundSlot { Freehub, Gate, PersonalBest, Go, Countdown, Finish, Bell, Rejoin, Splash, Ping, Catch, Hazard, SoundCount };
+enum class SoundSource { Original, Pack, Player, Unreadable };
 struct SoundInfo {
     const char* name;
     const char* key;
@@ -14,7 +15,7 @@ struct SoundInfo {
 inline constexpr std::array<SoundInfo, SoundCount> sound_slots{{
     {"花鼓", "freehub", "freehub.wav"},
     {"过门", "checkpoint", "gate.wav"},
-    {"最佳成绩", "finish", "pb.wav"},
+    {"最佳成绩", "best", "pb.wav"},
     {"发车", "go", "go.wav"},
     {"倒计时", "countdown", "countdown.wav"},
     {"完赛", "finish", "finish.wav"},

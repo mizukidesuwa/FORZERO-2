@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/staged_load.hpp"
 #include "render/mesh_pack.hpp"
 #include "render/radiance_grid.hpp"
 #include "render/map_extras.hpp"
@@ -8,9 +9,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace forzero {
@@ -23,6 +22,10 @@ struct MapDescriptor {
     bool explicit_mesh = false;
     bool preview = false;
     std::function<void()> ensure_mesh{};
+    std::shared_ptr<const class TrafficSystem> traffic{};
+    std::optional<std::uint32_t> preview_crc{};
+    // Resolve a library index row inside the same worker as the actual trip.
+    std::function<MapDescriptor()> resolve_local{};
 
     bool available() const;
 };
@@ -60,47 +63,22 @@ struct LoadedMapBundle {
 std::unique_ptr<LoadedMapBundle> load_map_bundle(const MapDescriptor& desc, FlyoverClearance clearance,
                                                  const std::atomic<bool>* cancel = nullptr);
 
-enum class AsyncLoadState {
-    Idle,
-    Loading,
-    Ready,
-    Cancelled,
-    Failed,
-};
-
 class MapAsyncLoader {
 public:
-    MapAsyncLoader() = default;
-    ~MapAsyncLoader();
-
-    MapAsyncLoader(const MapAsyncLoader&) = delete;
-    MapAsyncLoader& operator=(const MapAsyncLoader&) = delete;
-
     void start(const MapDescriptor& desc, FlyoverClearance clearance = {},
                std::unique_ptr<MapPreparation> preparation = {});
-    void cancel();
-    void cancel_and_wait();
-
+    void cancel() { load_.cancel(); }
+    void cancel_and_wait() { load_.cancel_and_wait(); }
     AsyncLoadState advance();
-    AsyncLoadState state() const;
-    std::string target_id() const;
-    std::string error() const;
-    std::unique_ptr<LoadedMapBundle> take_ready();
-    // Called by the owner after installing a completed upload. Release only
-    // its CPU inputs here. The client still owns all rendering objects.
+    AsyncLoadState state() const { return load_.state(); }
+    auto diagnostics() const { return load_.diagnostics(); }
+    std::string target_id() const { return diagnostics().target; }
+    std::string error() const { return diagnostics().error; }
+    std::unique_ptr<LoadedMapBundle> take_ready() { return load_.take_ready(); }
     void retire_sources(LoadedMapBundle& bundle);
 
 private:
-    mutable std::mutex mutex_;
-    AsyncLoadState state_ = AsyncLoadState::Idle;
-    std::string target_id_;
-    std::string error_;
-    std::unique_ptr<LoadedMapBundle> ready_;
-    std::shared_ptr<std::atomic<bool>> cancel_token_;
-    std::thread worker_;
-    std::uint64_t generation_ = 0;
-
-    void join_worker();
+    StagedLoad<LoadedMapBundle> load_;
 };
 
 } // namespace forzero

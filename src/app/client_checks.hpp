@@ -8,9 +8,9 @@ namespace forzero {
 
 enum class ClientCheck {
     None, Collision, Street, ThreeMaps, EightMaps, TimeTrial, Practice, Trail, Framing, Ride,
-    Route, TrafficStop, Hazard, Controller, Pin, Courses, Designed, Story, Phone, Arcade, Storage, Library,
+    Route, TrafficStop, TrafficRace, Hazard, Controller, Pin, Courses, Designed, Story, Phone, Handset, Arcade, Storage, Library,
     Scenery, Environment, Assembly, TrailAssembly, BikeLab, TrailLab, Style, Skin, Playback, Host, Guest, Budget,
-    Events, Chase, Team, Bus, Delivery, Workshop, Reopen, PerfRide, PerfMaps,
+    Events, Explore, Chase, Team, Bus, Delivery, Workshop, Reopen, PerfRide, PerfMaps, Light,
 };
 
 // A launch has one driver. Some UI checks need a writable, isolated profile.

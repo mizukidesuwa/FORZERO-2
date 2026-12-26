@@ -14,7 +14,7 @@ bool continuous_ramp(
     double end_x,
     double end_z,
     double end_height,
-    const SimParams& params) {
+    const TerrainSettings& params) {
     const auto& rules = params.terrain_step;
     const double epsilon = params.terrain_contact.rest_height_epsilon;
     const double length = std::hypot(end_x - step.x, end_z - step.z);
@@ -124,9 +124,9 @@ bool crosses_terrain_step(
     return false;
 }
 
-TerrainContact step_terrain_contact(const TerrainContactStepInput& step, const SimParams& params) {
+TerrainContact step_terrain_contact(const TerrainContactStepInput& step, const TerrainSettings& params) {
     const auto& rules = params.terrain_contact;
-    const auto& axles = params.axles_for(step.vehicle);
+    const auto& axles = params.axles;
     const double rear_axle = axles[0];
     const double front_axle = axles[1];
     const double dx = std::cos(step.heading);

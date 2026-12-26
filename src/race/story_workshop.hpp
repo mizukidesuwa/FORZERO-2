@@ -12,6 +12,7 @@ namespace forzero {
 class StoryWorkshop {
 public:
     void browse(const std::string& root);
+    void preview_file(const std::string& name);
     JourneyPage page() const;
     std::string choose(const std::string& id);
     bool back();

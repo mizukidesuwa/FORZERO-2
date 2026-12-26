@@ -1,4 +1,5 @@
 #include "race/playback.hpp"
+#include "engine/view_history.hpp"
 #include "race/route_store.hpp"
 #include "sim/bike_build.hpp"
 #include "render/camera.hpp"
@@ -13,6 +14,15 @@
 using namespace forzero;
 namespace fs=std::filesystem;
 namespace {
+bool same_view(unsigned from,unsigned to) {
+    view_history::Frame a{from,2,960,540,1.,{0,1,0},{0,0,1}};
+    auto b=a;
+    b.view=to;
+    b.eye[0]=.5;
+    b.seconds+=.016;
+    return view_history::reusable(a,b);
+}
+
 void check(bool ok,const std::string& context) {
     if (!ok) throw std::runtime_error(context);
 }
@@ -31,7 +41,8 @@ void check_hud(HudState state,UiAction required) {
         std::vector<UiButton> buttons;
         auto vertices=build_game_hud(state,w,h,&buttons);
         check(!vertices.empty() && std::any_of(buttons.begin(),buttons.end(),
-            [&](const auto& b){return b.action==required;}),"missing control");
+            [&](const auto& b){return b.action==required;}),"missing control "+std::to_string(int(required))+
+            " on page "+std::to_string(int(state.menu.section))+" at "+std::to_string(w)+"x"+std::to_string(h));
         for (const auto& v:vertices) check(std::isfinite(v.x) && std::isfinite(v.y),"non-finite HUD");
         for (const auto& b:buttons) {
             check(b.w>0 && b.h>0 && b.x>=0 && b.y>=0 && b.x+b.w<=1.001 && b.y+b.h<=1.001,"control bounds");
@@ -53,18 +64,28 @@ void check_menu() {
     check_hud(s,UiAction::Activities);
     check_hud(s,UiAction::Story);
     check_hud(s,UiAction::Phone);
+    check_hud(s,UiAction::Explore);
+    check_hud(s,UiAction::Honors);
     s.menu.section=SettingsPage::RideTools;
     check_hud(s,UiAction::Playback);
     check_hud(s,UiAction::Section);
     s.menu.section=SettingsPage::Create;
-    check_hud(s,UiAction::Place);
+    check_hud(s,UiAction::RouteCreation);
     check_hud(s,UiAction::SceneStudio);
+    s.menu.section=SettingsPage::RouteCreation;
+    check_hud(s,UiAction::Place);
+    check_hud(s,UiAction::DrawRoute);
     s.menu.section=SettingsPage::Community;
     check_hud(s,UiAction::Friends);
     s.menu.section=SettingsPage::Root;
     s.menu.options_open=true;
     check_hud(s,UiAction::Bindings);
+    check_hud(s,UiAction::Interface);
+    s.menu.section=SettingsPage::Interface;
     check_hud(s,UiAction::TrafficHints);
+    check_hud(s,UiAction::HonorNotice);
+    check_hud(s,UiAction::RideNotices);
+    s.menu.section=SettingsPage::Root;
     s.journey.online_race=true;
     const auto rows=ride_menu(s);
     check(rows.size()==3 && rows[0].action==UiAction::Resume && rows[1].action==UiAction::Friends &&
@@ -142,6 +163,106 @@ CustomRoute straight(MapWorldQuery& world) {
     route.map_revision=world.map_revision();
     for (double x:{0.,4.,8.}) route.gates.push_back(make_gate_from_pose({x,0,0},0));
     return route;
+}
+
+void traffic_recording(const fs::path& root,const std::string& campus) {
+    MapWorldQuery world("assets/maps/"+campus+"/world.fzwq");
+    TrafficSystem traffic;
+    traffic.load("assets/traffic",world.campus());
+    Playback player;
+    player.bind(root.string(),world);
+    TimeTrialSession trial;
+    trial.set_save_root(root.string());
+    trial.set_traffic_density(2);
+    auto route=straight(world);
+    trial.start_route(route,BudgetClass::Open,"day",{},1);
+    Rider rider;
+    rider.speed=1;
+    ActivitySession event;
+    auto start=[&](const char* paint) {
+        traffic.reset_race(2,{},0,route.id,"forward:1:day:none",74013);
+        trial.step(rider.position,rider,world,1000./120);
+        player.record(1./120,rider,0,0,trial,event,world,paint,{},0,&traffic);
+    };
+    // Both attempts start at t=0 with the same recipe, but a distinct history.
+    start("first");
+    trial.retry(BudgetClass::Open,"day",{},1);
+    start("classic");
+    for (int i=1;i<=961 && trial.phase()!=TrialPhase::Finished;++i) {
+        const auto prev=rider.position;
+        const double t=i/120.;
+        traffic.advance(t,rider,world);
+        rider.position.x=t;
+        trial.step(prev,rider,world,1000./120);
+        player.record(1./120,rider,t,trial.elapsed_ms()*.001,trial,event,world,"classic",{},0,&traffic);
+    }
+    check(trial.phase()==TrialPhase::Finished && !traffic.actors().empty(),"dynamic traffic finish");
+    const auto file=player.share_path("timed");
+    const auto plan=traffic.race_record();
+    check(!plan.empty() && read_playback(file).traffic_plan==plan,"traffic history on disk");
+    auto verify=[&](Playback& p,const char* id) {
+        check(p.open(id) && p.paint_id()=="classic" && p.traffic() && p.traffic()->race_record()==plan,
+              "retry traffic history lost");
+        auto& actors=p.traffic()->actors();
+        check(actors.size()==traffic.actors().size(),"traffic count");
+        for(double fraction:{.95,.1,0.,.51,1.}) {
+            p.seek(fraction);
+            near(p.traffic_time(),8*fraction,"traffic seek");
+            for (size_t i=0;i<actors.size();++i) {
+                auto a=traffic_position(actors[i],p.traffic_time());
+                auto b=traffic_position(traffic.actors()[i],p.traffic_time());
+                check(bool(a)==bool(b),"traffic visibility");
+                if (a && b) {
+                    near(a->point.x,b->point.x,"traffic x");
+                    near(a->point.z,b->point.z,"traffic z");
+                    check(a->signal==b->signal && a->mesh==b->mesh,"traffic indication");
+                }
+            }
+        }
+        p.stop();
+    };
+    verify(player,"timed");
+    player.bind(root.string(),world);
+    verify(player,"timed");
+    Playback guest;
+    guest.bind((root/"guest").string(),world);
+    guest.import_file(file,world);
+    verify(guest,"friend:0");
+    std::ifstream in(file,std::ios::binary);
+    std::string line;
+    std::getline(in,line);
+    auto header=parse_json(line);
+    const std::string tracks((std::istreambuf_iterator<char>(in)),{});
+    const auto edited=root/"invalid-plan.jsonl";
+    // Import historical openings through the same archive path as friends'
+    // recordings. The rider track must still be playable after a mismatch.
+    for (bool r2:{true,false}) {
+        std::string previous=r2 ? "R2 " : "R3 ";
+        const bool gdut=campus=="gdut";
+        previous+=gdut ? "2683063677 1851637900 2 0 0 0 108" :
+            r2 ? "3766992327 2049900846 2 -857.09900000000005 78.324299999999994 0.20176234000000001 75" :
+                 "3766992327 2999839676 2 -857.09900000000005 78.324299999999994 0.20176234000000001 82";
+        for (int n=gdut ? 108 : r2 ? 75 : 82;n;--n) previous+=" 0";
+        header.set("trafficPlan",JsonValue::make_string(previous));
+        std::ofstream(edited,std::ios::binary)<<to_json_string(header)<<'\n'<<tracks;
+        guest.import_file(edited,world);
+        check(guest.open("friend:0") && guest.traffic(),"historical traffic missing");
+        guest.seek(.85);
+        guest.seek(.15);
+        check(guest.traffic()->race_record()==previous,"historical traffic changed after seek");
+        guest.stop();
+    }
+    auto mismatch=plan;
+    mismatch.at(4)=mismatch.at(4)=='1' ? '2' : '1';
+    for (auto plan_data:{std::string("unknown"),std::string(350001,'a'),mismatch}) {
+        header.set("trafficPlan",JsonValue::make_string(std::move(plan_data)));
+        std::ofstream(edited,std::ios::binary)<<to_json_string(header)<<'\n'<<tracks;
+        guest.import_file(edited,world);
+        check(guest.open("friend:0") && !guest.traffic(),"invalid traffic should preserve ride only");
+        near(guest.duration_ms(),8000,"ride duration without traffic");
+        guest.stop();
+    }
+    std::cout<<"[PASS] "<<campus<<" retry, R2/R3/R4 traffic replay, seek, reload, import and malformed traffic isolation\n";
 }
 
 void trail_recording(MapWorldQuery& world,const fs::path& root) {
@@ -261,9 +382,13 @@ void run(MapWorldQuery& world,Playback& p,const std::string& root,double speed,b
         check(p.opponents().size()==3 && p.opponents()[2].vehicle==VehicleId::Trail,"all participants");
         near(p.ghost()->motion.front,.012,"suspension");
         near(p.ghost()->motion.foot,.5,"feet");
+        const auto local_view=p.view_generation();
         p.command(PlaybackCommand::Switch);
+        const auto peer_view=p.view_generation();
+        check(!same_view(local_view,peer_view),"nearby peer must invalidate the old camera");
         near(p.rider().foot_step,.5,"switched feet");
         p.command(PlaybackCommand::Switch);
+        check(!same_view(peer_view,p.view_generation()),"two same-name peers cannot share a view");
         near(p.rider().position.x,1,"same-name stable seat");
         check(p.skin()==skin && p.opponents().size()==3,"other viewpoint");
         p.command(PlaybackCommand::Switch);
@@ -360,6 +485,19 @@ void check_archive(MapWorldQuery& world,Playback& player,const fs::path& dir) {
     check(player.open("friend:0") && player.look()[0]==2 && player.look()[4]==1,"ghost import");
     near(player.duration_ms(),9000.4,"rounded final pose");
     near(player.rider().position.y,std::floor((world.ride_elevation(-40,-194)+.041)*1000+.5)/1000,"ghost elevation");
+    const auto follow=player.view_generation();
+    player.command(PlaybackCommand::Camera);
+    const auto first_shot=player.view_generation();
+    check(!same_view(follow,first_shot),"roadside camera reused follow view");
+    player.update(player.duration_ms()*.0005-.008);
+    check(same_view(first_shot,player.view_generation()),"continuous roadside shot discarded history");
+    const auto side=player.side();
+    player.update(.016);
+    check(side!=player.side() && !same_view(first_shot,player.view_generation()),
+          "nearby roadside cut reused previous shot");
+    const auto second_shot=player.view_generation();
+    player.seek(.502);
+    check(!same_view(second_shot,player.view_generation()),"short timeline jump reused history");
     player.seek(1);
     near(player.rider().position.x,-63,"archive finish");
     player.stop();
@@ -519,6 +657,8 @@ int main() try {
     MapWorldQuery world("assets/maps/bloomsbury/world.fzwq");
     check_personal_best(world,dir/"pb");
     trail_recording(world,dir/"trail");
+    traffic_recording(dir/"traffic","whut");
+    traffic_recording(dir/"traffic-gdut","gdut");
     Playback p;
     p.bind(dir.string(),world);
     check_archive(world,p,dir);

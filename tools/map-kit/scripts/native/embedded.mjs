@@ -2,6 +2,7 @@
 import {parseMapPackage} from '../../src/world/map-package-format.js';
 import {mapContentHashOnHttp} from './map-content-hash.js';
 import {compileScene} from './compile.mjs';
+import {buildTrafficDetails} from '../../src/world/map-package-scene.js';
 
 // Adapter for the subset used by the shared binary writers.
 class Bytes extends Uint8Array {
@@ -38,7 +39,8 @@ globalThis.convertMap=(text,rig,vertices)=>{
     path:c.path.rows.map(({p,distance})=>[p[0],p[2],distance]),
     gates:c.gates.map(({p,f,half,rise,distance,name})=>({x:p[0],z:p[2],fx:f[0],fz:f[2],half,rise,distance,name}))
   }));
+  const traffic=buildTrafficDetails(pack,scene);
   const canonical=JSON.stringify(pack);
   return {hash:mapContentHashOnHttp(Bytes.from(canonical)),world:world.buf.buffer,mesh:mesh?.buf.buffer,
-    details:JSON.stringify({courses,sites:pack.courierSites??[]}),canonical};
+    details:JSON.stringify({courses,sites:pack.courierSites??[],...(traffic && {traffic})}),canonical};
 };

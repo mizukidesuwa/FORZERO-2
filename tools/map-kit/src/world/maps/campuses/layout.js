@@ -139,6 +139,7 @@ export function campusLayout(survey) {
   /** @param {number} x @param {number} z */
   function vergeScale(x,z) {
     if (!slopes) return 1;
+    if(survey.nodes.towerE && survey.courts.some(p=>Math.abs(x-p.x)<p.rx+apron && Math.abs(z-p.z)<p.rz+apron)) return 0;
     if(shores.get(streetCell(x,z))?.some(s=>streetGapSquared(s,x,z)<=apron*apron) ||
       lakes.some(bank=>inLake(x,z,bank)) ||
       survey.lots.some(p=>Math.abs(x-p.x)<p.w/2+apron && Math.abs(z-p.z)<p.depth/2+apron)) return 0;

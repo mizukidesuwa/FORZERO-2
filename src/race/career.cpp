@@ -1,4 +1,5 @@
 #include "race/career.hpp"
+#include "core/atomic_file.hpp"
 #include "race/route_store.hpp"
 #include "race/tuning_io.hpp"
 #include "sim/part_labels.hpp"
@@ -200,13 +201,9 @@ void append_row(J& archive,const std::string& id,const J& row) {
 
 void write_file(const fs::path& path,const J& data) {
     fs::create_directories(path.parent_path());
-    auto temp = path;
-    temp += ".tmp";
-    std::ofstream out(temp,std::ios::binary|std::ios::trunc);
-    out << to_json_string(data) << '\n';
-    out.close();
-    require(!out.fail(),"无法写入文件，请检查存储空间");
-    fs::rename(temp,path);
+    AtomicFile file(path);
+    file.stream() << to_json_string(data) << '\n';
+    require(file.commit(),"无法写入文件，请检查存储空间");
 }
 
 std::string minutes(double ms) {
@@ -225,6 +222,17 @@ std::string summary(const J& entry) {
     require(traffic>=0 && traffic<4 && std::floor(traffic)==traffic,"无法识别车流设置");
     return vehicle_name(parse_vehicle_id(text(c,"vehicle"))) + "  " + to_json_string(c.at("budgetLimit"))
         + " 元  " + (entry.at("rain").as_bool()?"雨天":"晴天") + "  " + traffic_labels.at(static_cast<size_t>(traffic));
+}
+
+std::string course_conditions(const J& entry) {
+    const auto& c=entry.at("challenge");
+    const auto& ref=c.at("routeRef");
+    std::string label=text(ref,"campus");
+    if(const auto* variant=ref.find("variant");variant && variant->is_object()) {
+        label+=variant->string_or("direction","")=="reverse"?"    反向":"    正向";
+        if(const auto* laps=variant->find("laps");laps && laps->is_number()) label+="    "+to_json_string(*laps)+" 圈";
+    }
+    return label+"    单号 "+text(c,"challengeId").substr(0,8);
 }
 
 std::optional<BudgetComparison> leaderboard(JourneyPage& page,const J& entry,const BudgetContext& ctx,const std::string& compare) {
@@ -319,9 +327,53 @@ void BudgetChallenges::persist(J next) {
     selected_id_=archive_.string_or("selectedId","");
 }
 
+std::optional<BudgetDocument> BudgetChallenges::document(std::string_view kind) const {
+    if(read_only_ || archive_.is_null()) return {};
+    try {
+        const auto* entry=find_entry(archive_,selected_id_);
+        if(kind=="export" && entry)
+            return BudgetDocument{entry->at("challenge"),"当前挑战单",
+                text(*entry,"name")+"    "+summary(*entry)+"\n"+course_conditions(*entry),false};
+        const J* result=nullptr;
+        if(kind=="result") {
+            result=archive_.find("lastResult");
+            if(!result) return {};
+            const auto& snapshot=result->at("snapshot");
+            entry=find_entry(archive_,text(snapshot,"challengeId"));
+            if(!entry || text(snapshot,"participantId")!=participant_) return {};
+            validate_result(*entry,*result);
+            const auto& results=entry->at("results").as_array();
+            if(std::none_of(results.begin(),results.end(),[&](const J& r){return same(r,*result);})) return {};
+        } else if(kind=="best" && entry) {
+            for(const auto& r:entry->at("results").as_array()) {
+                try {
+                    if(text(r.at("snapshot"),"participantId")!=participant_) continue;
+                    validate_result(*entry,r);
+                    if(!result || r.at("timeMs").as_number()<result->at("timeMs").as_number()) result=&r;
+                } catch(const std::exception&) { continue; }
+            }
+        }
+        if(!result || !entry) return {};
+        const bool current=text(entry->at("challenge"),"challengeId")==selected_id_;
+        return BudgetDocument{*result,kind=="best"?"本单我的最佳":"所有挑战中我的最近完赛",
+            text(*entry,"name")+"    "+minutes(result->at("timeMs").as_number())+(current?"    当前单":"    其他挑战单")+
+            "\n"+course_conditions(*entry)+"\n骑手 "+participant_.substr(0,8)+"    "+summary(*entry),true};
+    } catch(const std::exception&) { return {}; }
+}
+
 JourneyPage BudgetChallenges::page(const BudgetContext& ctx) const {
-    JourneyPage p{"预算挑战","与好友在相同条件下比拼配装和用时",notice_};
+    JourneyPage p{"预算挑战","离线自赛，与朋友交换挑战单和成绩",notice_};
     if (read_only_ || archive_.is_null()) return p;
+    if(exchange_) {
+        p.title="核对导出内容";
+        p.subtitle=exchange_->title;
+        if(!p.body.empty()) p.body+="\n";
+        p.body+=exchange_->description+(exchange_->result?"\n包含骑手编号、配装和分段用时。":"\n只包含挑战条件，不附成绩。");
+        p.rows.push_back({"另存文件","新建 JSON 文件，保留已有文件","save-document"});
+        p.rows.push_back({"存入 outbox","在本档案的 challenges 文件夹中保存副本","outbox"});
+        p.rows.push_back({"返回预算挑战","不再导出","back"});
+        return p;
+    }
     if (!p.body.empty()) p.body+="\n";
     const auto* entry=find_entry(archive_,selected_id_);
     if (entry) {
@@ -337,20 +389,28 @@ JourneyPage BudgetChallenges::page(const BudgetContext& ctx) const {
         }
         p.subtitle=text(*entry,"name")+"    "+summary(*entry);
         const int total = build_cost(ctx.vehicle,ctx.parts,BudgetClass::Open,ctx.tuning).total_price;
-        p.body+="当前配装 "+price(total);
+        p.body+=course_conditions(*entry)+"\n当前配装 "+price(total);
         if (v==ctx.vehicle) {
             double left=c.at("budgetLimit").as_number()-total;
             p.body+=(left>=0 ? "    还可用 " : "    超预算 ")+to_json_string(num(std::abs(left)))+" 元";
         }
         if (!reason.empty()) p.body+="    "+reason;
         p.rows.push_back({"开始挑战",reason.empty()?"单独排名，完整完赛后可导出成绩":reason,"begin",reason.empty()});
+        p.body+="\n本单条件固定，可换配件，禁用魔改。";
     } else p.body+="先选好赛道和车型，在车库调整配件，再创建挑战单。";
+    p.rows.push_back({"进入车库",entry?"调整实车配装，返回后继续这张挑战单":"选择车型与配装，返回后创建新单","garage"});
+    p.rows.push_back({"选择路线",ctx.selected ? ctx.selected->name : "在赛事中心选好方向与圈数","route"});
     p.rows.push_back({"调整预算",price(limit_)+"    创建新挑战时生效","limit"});
     const bool can_issue=ctx.selected && !ctx.selected->route_code.empty();
-    p.rows.push_back({"创建挑战单",can_issue?ctx.selected->name+"    "+vehicle_name(ctx.vehicle)+"    "+price(limit_):"请先选择赛道","issue",can_issue});
-    p.rows.push_back({"导入挑战或成绩","把收到的 JSON 文件放入 challenges 下的 inbox 文件夹","import"});
-    if (entry) p.rows.push_back({"导出挑战单","文件写入 challenges 下的 outbox 文件夹","export"});
-    if (archive_.has("lastResult")) p.rows.push_back({"导出最近成绩","文件写入 challenges 下的 outbox 文件夹","result"});
+    p.rows.push_back({"创建挑战单",can_issue?vehicle_name(ctx.vehicle)+"    "+price(limit_)+
+        (ctx.selected->reversed?"    反向":"    正向")+"    "+std::to_string(ctx.selected->laps)+" 圈"+
+        (ctx.rain?"    雨天":"    晴天")+"    "+traffic_labels.at(ctx.traffic):"请另选带路线码的赛道","issue",can_issue});
+    p.rows.push_back({"选择挑战或成绩文件","导入一份 JSON 文件，先导入挑战单再导入成绩","open-document"});
+    p.rows.push_back({"从 inbox 导入","读取本档案 challenges 文件夹下的 inbox","import"});
+    for(auto kind:{"export","best","result"}) {
+        if(auto d=document(kind)) p.rows.push_back({"导出"+d->title,d->description.substr(0,d->description.find('\n')),
+                                                     std::string("review:")+kind});
+    }
     if (entry) leaderboard(p,*entry,ctx,compare_id_);
     for (const auto& saved : archive_.at("entries").as_array()) {
         const auto id=text(saved.at("challenge"),"challengeId");
@@ -371,12 +431,17 @@ std::optional<CustomRoute> resolve_career_route(const std::string& code,MapWorld
     return std::move(result->route);
 }
 
-std::optional<BudgetLaunch> BudgetChallenges::select(const std::string& id,const BudgetContext& ctx) {
+std::optional<BudgetLaunch> BudgetChallenges::select(const std::string& id,const BudgetContext& ctx,
+                                                     const fs::path& selected_file) {
     if (read_only_ || archive_.is_null()) return {};
     notice_.clear();
     compare_id_.clear();
     try {
-        if (id=="limit") limit_=limit_==400?700:400;
+        if (id=="back") back();
+        else if (id.starts_with("review:")) {
+            exchange_=document(id.substr(7));
+            require(bool(exchange_),"找不到可导出的有效记录");
+        } else if (id=="limit") limit_=limit_==400?700:400;
         else if (id.starts_with("compare:")) compare_id_=id;
         else if (id.starts_with("pick:")) {
             require(find_entry(archive_,id.substr(5)),"找不到挑战单");
@@ -415,11 +480,15 @@ std::optional<BudgetLaunch> BudgetChallenges::select(const std::string& id,const
                 merge(std::move(c),true);
             } else {
                 std::vector<J> files;
-                for (const auto& file : fs::directory_iterator(directory_/"inbox")) {
-                    if (!file.is_regular_file() || file.path().extension()!=".json") continue;
-                    require(file.file_size()<=1024*1024,"挑战文件过大");
-                    files.push_back(parse_json_file(file.path().string()));
-                }
+                auto read=[&](const fs::path& path) {
+                    require(fs::is_regular_file(fs::symlink_status(path)) && fs::file_size(path)<=1024*1024,"挑战文件不可读或超过 1 MB");
+                    std::ifstream input(path,std::ios::binary);
+                    require(bool(input),"无法读取所选文件");
+                    files.push_back(parse_json(std::string(std::istreambuf_iterator<char>(input),{})));
+                };
+                if(!selected_file.empty()) read(selected_file);
+                else for (const auto& file : fs::directory_iterator(directory_/"inbox"))
+                    if (file.is_regular_file() && file.path().extension()==".json") read(file.path());
                 require(!files.empty(),"请将挑战单或成绩文件放入存档目录中 challenges 下的 inbox 文件夹");
                 int skipped=0;
                 for (const auto& file : files) {
@@ -450,13 +519,14 @@ std::optional<BudgetLaunch> BudgetChallenges::select(const std::string& id,const
             }
             persist(std::move(next));
             notice_+=id=="issue"?"已创建挑战，发车前可以在车库调整配装。":"已核对并合并文件，重复成绩只保留一份。";
-        } else if (id=="result" || id=="export") {
-            const bool result=id=="result";
-            const auto name=result?"FORZERO-ChallengeResult.json":"FORZERO-BudgetChallenge.json";
-            const auto* entry=find_entry(archive_,selected_id_);
-            require(result ? archive_.has("lastResult") : entry!=nullptr,"找不到可导出的记录");
-            write_file(directory_/"outbox"/name,result?archive_.at("lastResult"):entry->at("challenge"));
-            notice_="已导出到 outbox 文件夹  "+std::string(name);
+        } else if (id=="outbox" || id=="result" || id=="export" || id=="best") {
+            const auto source=id=="outbox"?exchange_:document(id);
+            require(bool(source),"找不到可导出的记录");
+            std::string name=source->result?"FORZERO-ChallengeResult":"FORZERO-BudgetChallenge";
+            if(fs::exists(directory_/"outbox"/(name+".json"))) name+="-"+new_id().substr(0,12);
+            write_file(directory_/"outbox"/(name+".json"),source->data);
+            notice_="已导出到 outbox 文件夹  "+name+".json";
+            exchange_.reset();
         } else if (id=="begin") {
             require(!active(),"请先结束当前挑战");
             const auto* entry=find_entry(archive_,selected_id_);

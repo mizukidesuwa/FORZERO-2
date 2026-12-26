@@ -6,20 +6,37 @@ layout(set = 2, binding = 0) uniform sampler2D uTone; // perceptual luma in alph
 
 layout(set = 3, binding = 0) uniform FxaaUBO {
     vec4 uParams; // inverse world size, enabled, upscale amount
+#ifdef MOTION_FILTER
+    vec4 uFilters; // x = history carries depth, y = spatial detail filter
+#endif
 };
 
+#ifdef MOTION_FILTER
+vec4 sampleTone(vec2 uv) {
+    vec4 s=texture(uTone,uv);
+    if(uFilters.x>.5) s.a=dot(s.rgb,vec3(.299,.587,.114));
+    return s;
+}
+#else
+#define sampleTone(uv) texture(uTone,uv)
+#endif
+
 void main() {
-    vec4 center=texture(uTone,vUv);
-    if (uParams.z<.5 && uParams.w==0.) {
+    vec4 center=sampleTone(vUv);
+    if (uParams.z<.5 && uParams.w==0.
+#ifdef MOTION_FILTER
+        && uFilters.y<.5
+#endif
+    ) {
         outColor=vec4(center.rgb,1.);
         return;
     }
 
     vec2 d=uParams.xy;
-    vec4 nw=texture(uTone,vUv-d);
-    vec4 ne=texture(uTone,vUv+vec2(d.x,-d.y));
-    vec4 sw=texture(uTone,vUv+vec2(-d.x,d.y));
-    vec4 se=texture(uTone,vUv+d);
+    vec4 nw=sampleTone(vUv-d);
+    vec4 ne=sampleTone(vUv+vec2(d.x,-d.y));
+    vec4 sw=sampleTone(vUv+vec2(-d.x,d.y));
+    vec4 se=sampleTone(vUv+d);
     float lo=min(center.a,min(min(nw.a,ne.a),min(sw.a,se.a)));
     float hi=max(center.a,max(max(nw.a,ne.a),max(sw.a,se.a)));
     float contrast=hi-lo;
@@ -44,5 +61,14 @@ void main() {
     // Only compensate for the bilinear enlargement of a reduced world.
     // Limit overshoot and leave the full-resolution instrument layer alone.
     value+=clamp(detail*(.10*uParams.w),vec3(-.027),vec3(.027));
+#ifdef MOTION_FILTER
+    if(uFilters.y>.5) {
+        // A one-pixel peak across both diagonals identifies unresolved
+        // spokes, rail edges and isolated crown highlights.
+        vec2 second=abs(vec2(nw.a+se.a,ne.a+sw.a)-2.*center.a);
+        float impulse=smoothstep(.07,.45,min(second.x,second.y));
+        value=mix(value,mean.rgb,.24*impulse);
+    }
+#endif
     outColor=vec4(value,1.);
 }

@@ -38,6 +38,7 @@ export {
 } from './mountain-scenery.js';
 export { emitEastTeachingFour, emitBoxueHall, emitNanhuLibrary, emitJianhuHall, emitPegasusSquare, emitBaigangMall, emitCampusStation, emitMafangshanGate } from './whut-landmarks.js';
 export { emitCampusStreetLife } from './whut-street.js';
+export { emitWhutCanteenFrontage, emitWhutServiceFrontage, emitWhutDormFrontage, emitWhutZhiyuanGrounds } from './whut-zhiyuan.js';
 export { emitUnderpass } from './underpass.js';
 export { emitCampusEntrance } from './campus-entrances.js';
 export { emitDilaCorner,emitDilaLights } from './whut-arcade.js';

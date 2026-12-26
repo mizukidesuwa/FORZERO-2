@@ -1,4 +1,5 @@
 #include "race/activities.hpp"
+#include "core/atomic_file.hpp"
 #include "world/map_library.hpp"
 #include "race/rivals.hpp"
 
@@ -27,6 +28,14 @@ int counter(const Json& root, const char* key) {
     return int(n);
 }
 void increment(int& n) { if (n < std::numeric_limits<int>::max()) ++n; }
+// The existing activity schema preserves arbitrary map and record IDs.
+// Reserve a non-map namespace so older profiles work without migration.
+bool valid_exploration_key(const std::string& key,bool record) {
+    if (!key.starts_with("@explore:")) return true;
+    if (record) return key.starts_with("@explore:1:speed:") && key.size()>17;
+    return (key.starts_with("@explore:1:roads:") && key.size()>17) ||
+           key=="@explore:1:solo" || key=="@explore:1:friends";
+}
 } // namespace
 
 bool ActivityProgress::load(const std::string& path) {
@@ -41,10 +50,11 @@ bool ActivityProgress::load(const std::string& path) {
         if (result.wins > result.attempts || result.best_streak > result.total_deliveries) return false;
         for (const auto& [key, val] : root.at("bestByKey").as_object()) {
             const double time = val.as_number();
-            if (!std::isfinite(time) || time <= 0 || key.empty()) return false;
+            if (!std::isfinite(time) || time <= 0 || key.empty() || !valid_exploration_key(key,true)) return false;
             result.best_ms[key] = time;
         }
         for (const auto& [map, list] : root.at("discovered").as_object()) {
+            if (!valid_exploration_key(map,false)) return false;
             auto& found = result.discovered[map];
             for (const auto& id : list.as_array()) {
                 auto value = id.as_string();
@@ -82,12 +92,27 @@ bool ActivityProgress::save(const std::string& path) const {
     const auto dir = std::filesystem::path(path).parent_path();
     if (!dir.empty()) std::filesystem::create_directories(dir, ec);
     if (ec) return false;
-    std::ofstream out(path + ".tmp");
-    out << to_json_string(root) << '\n';
-    out.close();
-    if (!out) return false;
-    std::filesystem::rename(path + ".tmp", path, ec);
-    return !ec;
+    AtomicFile file(path, std::ios::out);
+    file.stream() << to_json_string(root) << '\n';
+    return file.commit(&ec);
+}
+
+bool ActivitySaveSession::open(const std::string& path, ActivityProgress& progress) {
+    path_ = path;
+    dirty_ = protected_ = false;
+    if (path_.empty()) return true;
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(path_, ec);
+    protected_ = !!ec || (exists && !progress.load(path_));
+    return !protected_;
+}
+
+bool ActivitySaveSession::flush(const ActivityProgress& progress) {
+    if (protected_) return false;
+    if (!dirty_) return true;
+    if (!progress.save(path_)) return false;
+    dirty_ = false;
+    return true;
 }
 
 double ActivitySession::random() {
@@ -502,6 +527,7 @@ bool TimeTrialSession::recover_hazard(Rider& rider, MapWorldQuery& world, const 
     rider.last_road_surface=rider.surface_kind=world.surface_kind_at(p.x,p.z,true,p.y-world.ride_elevation(p.x,p.z)>.4);
     rider.paved=rider.surface_kind=="paved";
     if (racing) {
+        if (speed_) speed_->interrupt();
         elapsed_ms_+=2000;
         record_sample(elapsed_ms_,rider,world);
         next_sample_ms_=elapsed_ms_+sample_interval_ms_;

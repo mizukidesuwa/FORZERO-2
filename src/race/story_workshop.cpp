@@ -1,11 +1,12 @@
 #include "race/story_workshop.hpp"
+#include "core/atomic_file.hpp"
+#include "core/path_utf8.hpp"
 #include "race/package_reader.hpp"
 #include "world/roadside.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <fstream>
 #include <set>
 
 namespace forzero {
@@ -93,6 +94,16 @@ void StoryWorkshop::browse(const std::string& root) {
         std::sort(works_.begin(),works_.end());
     } catch (...) { notice_="无法打开剧情目录"; }
 }
+void StoryWorkshop::preview_file(const std::string& name) {
+    for (size_t i=0;i<works_.size();++i) {
+        if(path_utf8(works_[i].filename())==name) {
+            choose("file:"+std::to_string(i));
+            return;
+        }
+    }
+    notice_="此作品已更改，请刷新列表";
+}
+
 const J& StoryWorkshop::current() const {
     return item(item(book_,"chapters",val(state_,"chapter")),"nodes",val(state_,"node"));
 }
@@ -196,12 +207,9 @@ void StoryWorkshop::save() {
         journal.set("waiting",std::move(waiting));
         journal.set("facts",std::move(facts));
         fs::create_directories(save_.parent_path());
-        auto tmp=save_; tmp+=".tmp";
-        std::ofstream stream(tmp,std::ios::binary|std::ios::trunc);
-        stream<<to_json_string(journal);
-        stream.close();
-        if (!stream) throw std::runtime_error("Story write failed");
-        fs::rename(tmp,save_);
+        AtomicFile file(save_);
+        file.stream()<<to_json_string(journal);
+        if (!file.commit()) throw std::runtime_error("Story write failed");
     } catch (...) { notice_="进度未能保存，请检查存档目录。"; }
 }
 void StoryWorkshop::pause() {
@@ -252,8 +260,7 @@ JourneyPage StoryWorkshop::page() const {
         p.phone.app=HandsetContent::Workshop;
         if (p.body.empty()) p.body="选择作品进入故事。试演和正式游玩分别保存进度。";
         for (int i=0;i<int(works_.size());++i) {
-            auto file=works_[i].stem().u8string();
-            row(std::string(file.begin(),file.end()),"file:"+std::to_string(i));
+            row(path_utf8(works_[i].stem()),"file:"+std::to_string(i));
         }
         row("骑行社的早晨","starter","内置短篇");
         row("从文件安装剧情","install","JSON");

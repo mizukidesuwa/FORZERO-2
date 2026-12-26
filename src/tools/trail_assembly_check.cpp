@@ -266,6 +266,15 @@ void shifts(Track& track) {
     check(shift(-1) && !shift(1) && rider.gear==0,"shift lock");
     DriveInput gas;
     gas.gas=true;
+    // The height is relative to the unrounded position. Only the heading
+    // has four decimal places. Motion channels are kept at full precision.
+    const double x=-.12361, z=2.34521;
+    const auto frame=make_ghost_sample(83.333333, {
+        {x,track.world.ride_elevation(x,z)+.45678,z},-.12346,2.45678,3.98765,-.31261,
+        moto,{.1234567}},track.world);
+    check(frame.t_ms==83.333 && frame.x==-.124 && frame.y_rel==.457 && frame.z==2.345 &&
+          frame.heading==-.1235 && frame.speed==2.457 && frame.travel==3.988 &&
+          frame.steering==-.313 && frame.motion.lean==.1234567,"ghost recording precision");
     PracticeSession practice;
     std::vector<Rider> samples;
     for(int i=0;i<=480;++i) {
@@ -285,6 +294,13 @@ void shifts(Track& track) {
             equivalent(samples[i-144],rider,i,"manual takeover");
         }
         check(practice.phase()==PracticePhase::Active,"no takeover");
+        const auto ghost=practice.practice_ghost(track.world);
+        const auto& start=samples.back();
+        check(ghost && ghost->vehicle==moto && ghost->motion.pedal==0 &&
+              std::abs(ghost->position.x-start.position.x)<=.000501 &&
+              std::abs(ghost->position.z-start.position.z)<=.000501 &&
+              std::abs(ghost->heading-start.heading)<=.000051 &&
+              std::abs(ghost->travel-start.travel)<=.000501,"section ghost at takeover");
     }
     std::cout<<"[PASS] manual start, lockout, shifts on snapshot and takeover boundaries, retry\n";
 }

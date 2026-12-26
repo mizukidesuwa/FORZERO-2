@@ -14,8 +14,10 @@ namespace forzero {
 class RideUiCheck {
     int frame_ = 0;
     int touch_step_ = 0;
+    bool requested_touch_hud_ = false;
     int audio_step_ = 0;
     int guide_step_ = 0;
+    int visit_step_=0;
     std::string featured_route_;
     int hold_until_tick_ = 0;
     double touch_speed_ = 0;
@@ -24,6 +26,13 @@ class RideUiCheck {
     int race_frame_ = 0;
     bool captured_approach_ = false, crossed_start_ = false;
 protected:
+    // SDL_Event is a union. Initialize the whole payload including the
+    // window id, repeat flag and modifiers before populating its fields.
+    static SDL_Event input_event() {
+        SDL_Event e;
+        SDL_zero(e);
+        return e;
+    }
     static void push(SDL_Event e) {
         // Event fixtures target menu coordinates. Inject the corresponding
         // physical pointer, including notches on the actual test device.
@@ -32,17 +41,19 @@ protected:
             throw std::runtime_error(SDL_GetError());
     }
     static void key(SDL_Scancode sc, bool held = false) {
-        SDL_Event e{};
+        auto e=input_event();
         e.type = SDL_EVENT_KEY_DOWN;
         e.key.scancode = sc;
+        e.key.down=true;
         push(e);
         if (!held) {
             e.type = SDL_EVENT_KEY_UP;
+            e.key.down=false;
             push(e);
         }
     }
     static void stick(Uint32 type, float x, float y, SDL_FingerID id = 32) {
-        SDL_Event e{};
+        auto e=input_event();
         e.type = type;
         e.tfinger.fingerID = id;
         e.tfinger.touchID = 1;
@@ -51,7 +62,7 @@ protected:
         push(e);
     }
     static void pad(SDL_GamepadButton b) {
-        SDL_Event e{};
+        auto e=input_event();
         e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
         e.gbutton.button = b;
         push(e);
@@ -62,7 +73,11 @@ protected:
         for (const auto& b : nav.buttons) {
             if (b.action != a || (index != -1 && b.index != index))
                 continue;
-            SDL_Event e{};
+            const auto target=nav.hit(b.x+b.w/2,b.y+b.h/2);
+            if(target.action!=a || target.index!=b.index)
+                throw std::runtime_error("Blocked UI button "+std::to_string(int(a))+" by "+
+                                         std::to_string(int(target.action)));
+            auto e=input_event();
             if (touch) {
                 e.type = SDL_EVENT_FINGER_DOWN;
                 e.tfinger.fingerID = 42;
@@ -83,10 +98,27 @@ protected:
             }
             return;
         }
-        throw std::runtime_error("Expected UI button not found: action "+std::to_string(int(a))+" index "+std::to_string(index));
+        throw std::runtime_error("Expected UI button not found: action "+std::to_string(int(a))+" index "+std::to_string(index)+
+            " section "+std::to_string(int(nav.section))+" tab "+std::to_string(nav.graphics_tab)+
+            " focus "+std::to_string(nav.section_row)+" buttons "+std::to_string(nav.buttons.size()));
     }
 
 public:
+    // Scripted inputs go through the real SDL event queue with no window
+    // id. The OS can deliver unrelated input to a newly focused test window.
+    // Keep lifecycle events and virtual-controller input on their usual paths.
+    static bool desktop_input(const SDL_Event& e) {
+        switch(e.type) {
+        case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: return e.key.windowID!=0;
+        case SDL_EVENT_TEXT_INPUT: return e.text.windowID!=0;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: return e.button.windowID!=0;
+        case SDL_EVENT_MOUSE_MOTION: return e.motion.windowID!=0;
+        case SDL_EVENT_MOUSE_WHEEL: return e.wheel.windowID!=0;
+        case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_MOTION: case SDL_EVENT_FINGER_CANCELED: return e.tfinger.windowID!=0;
+        default: return false;
+        }
+    }
     static void verify_contacts(InputActions& input, const SimParams& params) {
         input.configure_touch(true, false);
         auto finger = [&](Uint32 type, SDL_FingerID id, int x, int y) {
@@ -124,6 +156,7 @@ public:
     std::string expected_route;
     bool passed = false, captured_practice_motion_ = false;
     int map_step_=0,trim_start_=0,trim_end_=0;
+    double map_started_=0;
     Vec3 origin_{};
     void advance(const RideNavigation& nav, const InputActions& input, const PracticeSession& practice, const SectionEditor& trim,
                  const std::string& displayed_route, bool city, bool maps, bool garage, bool routes,
@@ -140,6 +173,35 @@ public:
             if (!dir.empty())
                 capture = (std::filesystem::path(dir) / (std::string(label) + ".bmp")).string();
         };
+        if(frame_==13 && guide_step_==1 && visit_step_<2+guide_chapters*3) {
+            const int step=visit_step_++;
+            if(!step) {click(nav,UiAction::Shortcuts,true,w,h);save("05a-keys");return;}
+            if(step==1) {
+                check(nav.section==SettingsPage::Shortcuts,"guide key list");
+                key(SDL_SCANCODE_ESCAPE);
+                return;
+            }
+            const int topic=(step-2)/3;
+            if((step-2)%3==0) {
+                check(nav.section==SettingsPage::Guide && nav.settings && nav.section_row==std::max(0,topic-1),
+                      "guide origin lost");
+                if(topic==1) pad(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+                else click(nav,UiAction::GuideTopic,true,w,h,topic);
+                if(topic==3) save("05a-events");
+                if(topic==6) save("05a-create");
+            } else if((step-2)%3==1) {
+                check(nav.section_row==topic,"guide selection");
+                if(topic==1) pad(SDL_GAMEPAD_BUTTON_SOUTH);
+                else click(nav,UiAction::GuideVisit,true,w,h);
+            } else {
+                using Page=SettingsPage;
+                const bool reached[]{nav.section==Page::Controls,maps,city,routes,garage,
+                    nav.section==Page::Community,nav.section==Page::Create,nav.section==Page::RideTools,nav.section==Page::Environment};
+                if(!reached[topic]) throw std::runtime_error("Guide link failed "+std::to_string(topic));
+                key(SDL_SCANCODE_ESCAPE);
+            }
+            return;
+        }
         if(frame_==13 && guide_step_==5) {
             check(camera==CameraView::First && !nav.root,"remapped camera");
             key(SDL_SCANCODE_ESCAPE);++guide_step_;return;
@@ -151,7 +213,11 @@ public:
             click(nav,UiAction::Bindings,true,w,h);++guide_step_;return;
         }
         if(frame_==13 && guide_step_==8) {
-            click(nav,UiAction::ResetBindings,true,w,h);key(SDL_SCANCODE_ESCAPE);++guide_step_;return;
+            click(nav,UiAction::ResetBindings,true,w,h);++guide_step_;return;
+        }
+        if(frame_==13 && guide_step_==9) {
+            check(nav.pending_confirmation==UiAction::ResetBindings,"binding reset confirmation");
+            click(nav,UiAction::ConfirmChoice,true,w,h,1);key(SDL_SCANCODE_ESCAPE);++guide_step_;return;
         }
         switch (frame_++) {
         case 0:
@@ -181,12 +247,20 @@ public:
         case 6:
             check(camera==CameraView::First,"V camera");
             switch(map_step_++) {
-            case 0: check(city && !maps,"M opens local map"); click(nav,UiAction::Maps,true,w,h);save("02-travel");break;
-            case 1: check(!city && maps,"travel opens map catalog");key(SDL_SCANCODE_ESCAPE);break;
-            case 2: check(city && !maps,"travel back to map");key(SDL_SCANCODE_M);break;
+            case 0: check(city && !maps,"M opens local map"); click(nav,UiAction::Maps,true,w,h);map_started_=elapsed_ms;break;
+            case 1:
+                check(!city && maps,"travel opens map catalog");
+                click(nav,UiAction::MapFocus,true,w,h,1);break;
+            case 2:
+                check(maps && !city,"touch previews a destination");
+                if(elapsed_ms-map_started_<150) {--map_step_;break;}
+                save("02-travel");break;
+            case 3: pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);break;
+            case 4: check(maps,"pad only previews");key(SDL_SCANCODE_ESCAPE);break;
+            case 5: check(city && !maps,"travel back to map");key(SDL_SCANCODE_M);break;
             default: check(!city && !maps,"M closes local map");key(SDL_SCANCODE_M);key(SDL_SCANCODE_ESCAPE);break;
             }
-            if(map_step_<4)--frame_;
+            if(map_step_<7)--frame_;
             break;
         case 7:
             check(!city && !maps && !nav.root, "direct map return");
@@ -205,10 +279,23 @@ public:
             }
             save("03-menu");
             break;
-        case 10:
-            click(nav, UiAction::Garage, true, w, h);
+        case 10: {
+            const auto b=std::find_if(nav.buttons.begin(),nav.buttons.end(),
+                [](const UiButton& item){return item.action==UiAction::Garage;});
+            check(b!=nav.buttons.end(),"garage entry");
+            const float x=b->x+b->w/2,y=b->y+b->h/2;
+            stick(SDL_EVENT_FINGER_DOWN,x,y);
+            // A release from a different input must not steal the gesture.
+            auto release=input_event();
+            release.type=SDL_EVENT_MOUSE_BUTTON_UP;
+            release.button.button=SDL_BUTTON_LEFT;
+            release.button.x=w*.5f;
+            release.button.y=h*.5f;
+            push(release);
+            stick(SDL_EVENT_FINGER_UP,x,y);
             save("04-garage");
             break;
+        }
         case 11:
             check(garage && nav.root, "finger open garage");
             if (audio_step_ == 0) {
@@ -244,7 +331,7 @@ public:
                 break;
             }
             if(guide_step_==1) {
-                check(nav.section==SettingsPage::Guide,"open controls");
+                check(nav.section==SettingsPage::Guide && nav.section_row==guide_chapters-1,"return to last chapter");
                 click(nav,UiAction::Back,true,w,h);
                 ++guide_step_;
                 --frame_;
@@ -258,9 +345,11 @@ public:
             if(guide_step_==3) {
                 check(nav.section==SettingsPage::Bindings,"open bindings");
                 click(nav,UiAction::Bind,false,w,h,5);
-                key(SDL_SCANCODE_F6);++guide_step_;--frame_;break;
+                save("05c-remap");
+                ++guide_step_;--frame_;break;
             }
             if(guide_step_==4) {
+                key(SDL_SCANCODE_F6);
                 key(SDL_SCANCODE_ESCAPE);key(SDL_SCANCODE_ESCAPE);key(SDL_SCANCODE_ESCAPE);
                 key(SDL_SCANCODE_F6);++guide_step_;--frame_;break;
             }
@@ -331,11 +420,18 @@ public:
                         break;
                     case 4:
                     case 9:
+                        if(nav.section!=SettingsPage::Controls) {
+                            click(nav,UiAction::Controls,true,w,h);
+                            save("touch-layout");
+                            --touch_step_;
+                            break;
+                        }
                         click(nav, UiAction::TouchSide, true, w, h);
                         if (touch_step_ == 10) click(nav, UiAction::TouchStyle, true, w, h);
                         break;
                     case 5:
                     case 10:
+                        key(SDL_SCANCODE_ESCAPE);
                         key(SDL_SCANCODE_ESCAPE);
                         key(SDL_SCANCODE_ESCAPE);
                         break;
@@ -365,6 +461,20 @@ public:
                     click(nav, UiAction::Leave, false, w, h);
                 else if (trial.phase() == TrialPhase::FreeRide && !nav.root) {
                     if (ticks < hold_until_tick_) break;
+                    // Leaving by mouse or Escape can put the desktop dial and
+                    // minimap where the next touch controls will be. Switch
+                    // via the empty road and require the touch HUD next frame.
+                    if (touch_step_ == 0 || touch_step_ == 6 || touch_step_ == 11) {
+                        if (!nav.touch_ui) {
+                            check(!requested_touch_hud_, "touch did not switch the ride HUD");
+                            check(nav.hit(.5f, .45f).action == UiAction::None, "neutral touch area");
+                            stick(SDL_EVENT_FINGER_DOWN, .5f, .45f, 31);
+                            stick(SDL_EVENT_FINGER_UP, .5f, .45f, 31);
+                            requested_touch_hud_ = true;
+                            break;
+                        }
+                        requested_touch_hud_ = false;
+                    }
                     const float u = hud_scale(w, h);
                     const TouchLayout layout(w / u, h / u, input.swapped(), input.joystick());
                     const auto state = input.touch();

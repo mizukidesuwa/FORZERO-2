@@ -1,11 +1,16 @@
 #version 450
 
 layout(set = 2, binding = 0) uniform sampler2D atlas;
+layout(set = 2, binding = 1) uniform sampler2D views;
 layout(location = 1) in vec2 texcoord;
 layout(location = 0) in vec4 vColor;
 layout(location = 0) out vec4 outColor;
 
 void main() {
+    if (texcoord.x < -0.5) {
+        outColor = texture(views, texcoord + vec2(2.0, 0.0)) * vColor;
+        return;
+    }
     // Text uses the atlas. Rounded corners, dots and strokes use a unit
     // circle centred at (4, 0), outside the atlas UV range. The same batch
     // can draw a hairline or a large disc at any display scale.

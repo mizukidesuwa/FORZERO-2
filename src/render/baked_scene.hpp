@@ -43,6 +43,12 @@ struct Pairing {
     std::uint32_t world,props,signs;
 };
 
+// label is diagnostic only. Mesh/sign views share ownership of the
+// immutable source and stay valid through the last staged GPU copy.
+MeshPack decode(std::shared_ptr<const ReadOnlyFile> file,const std::string& label,
+                RadianceGrid& light,SignPack& signs,Pairing& pairing,
+                const std::atomic_bool* cancel,double& decode_ms,double& grid_ms);
+
 MeshPack load(const std::string& path,RadianceGrid& light,SignPack& signs,Pairing& pairing,
               const std::atomic_bool* cancel,double& read_ms,double& decode_ms,double& grid_ms);
 

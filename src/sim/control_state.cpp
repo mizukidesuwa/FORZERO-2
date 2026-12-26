@@ -1,7 +1,7 @@
 #include "sim/control_state.hpp"
 
 #include "core/math.hpp"
-#include "sim/rider.hpp"
+#include "sim/rider_motion.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,7 +22,7 @@ double steering_axis(const DriveInput& input) {
     return static_cast<double>(input.right ? 1 : 0) - static_cast<double>(input.left ? 1 : 0);
 }
 
-void update_brake_pressure(Rider& rider, const DriveInput& input, double dt, RideMode mode, const SimParams& params) {
+void update_brake_pressure(RiderMotion& rider, const DriveInput& input, double dt, RideMode mode, const SimParams& params) {
     const auto& br = params.braking;
     if (!input.brake || (input.brake_press.has_value() && rider.brake_press != input.brake_press)) {
         rider.brake_held_from_motion = false;
@@ -61,7 +61,7 @@ double integrate_rolling(double speed, double acceleration, double resistance, d
     return signum(acceleration) * std::max(0.0, std::abs(acceleration) - resistance) * dt;
 }
 
-void apply_braking(Rider& rider, double acceleration, double resistance, double grass_brake,
+void apply_braking(RiderMotion& rider, double acceleration, double resistance, double grass_brake,
                    bool can_reverse, double dt, const SimParams& params) {
     const auto& br = params.braking;
     const double previous = rider.speed;

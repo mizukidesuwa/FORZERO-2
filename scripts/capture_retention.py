@@ -45,6 +45,21 @@ def storage_report(*, limit=25_000_000_000):
         print(f"Build storage: {total/1e9:.2f} GB. Largest directories:", file=sys.stderr)
         for key in sorted(groups, key=groups.get, reverse=True)[:6]:
             print(f"  {groups[key]/1e9:.2f} GB  {key}", file=sys.stderr)
+        try:
+            from storage_policy import EPHEMERAL_RULES, find_unknown_dirs, iter_rule_matches
+            unknown = find_unknown_dirs(ROOT)
+            if unknown:
+                names = ", ".join(p.relative_to(ROOT).as_posix() for p, _ in unknown[:5])
+                suffix = f" (+{len(unknown) - 5})" if len(unknown) > 5 else ""
+                print(f"Unregistered build dirs ({len(unknown)}): {names}{suffix}", file=sys.stderr)
+            ephemeral = list(iter_rule_matches(EPHEMERAL_RULES, ROOT))
+            if ephemeral:
+                names = ", ".join(p.relative_to(ROOT).as_posix() for _, p in ephemeral[:5])
+                suffix = f" (+{len(ephemeral) - 5})" if len(ephemeral) > 5 else ""
+                print(f"Ephemeral dirs ({len(ephemeral)}): {names}{suffix}", file=sys.stderr)
+            print("Run: python -B scripts/storage_gc.py", file=sys.stderr)
+        except Exception:
+            pass
     return total
 
 

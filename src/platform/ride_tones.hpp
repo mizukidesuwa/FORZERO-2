@@ -1,5 +1,7 @@
 #pragma once
 
+#include "platform/ride_synth.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -38,12 +40,12 @@ inline double oscillator(Wave wave, double phase, double hz) {
 
 } // namespace ride_tone_detail
 
-std::vector<float> freehub_tick();
-
 // Mono F32 at 48 kHz, before player volume. Timings in milliseconds from
 // FORZERO-6 src/ui/audio.js (BUILTIN_TONES, playBuiltInTone, playFreehubTick).
 inline std::vector<float> ride_tone(std::string_view name) {
     if (name == "freehub") return freehub_tick();
+    if (name == "splash") return splash_sound();
+    if (name == "bell") return bicycle_bell();
     using namespace ride_tone_detail;
     struct Note {
         std::string_view key;
@@ -62,8 +64,11 @@ inline std::vector<float> ride_tone(std::string_view name) {
         {"finish",    659,  85,  90, Wave::triangle, .10},
         {"finish",    784, 170,  90, Wave::triangle, .11},
         {"finish",   1047, 255, 220, Wave::triangle, .12},
-        {"bell",     1760,   0, 220, Wave::sine,     .09},
-        {"bell",     2637,   0, 180, Wave::sine,     .06},
+        {"best",      659,   0, 132, Wave::sine,     .10},
+        {"best",      988,  78, 148, Wave::triangle, .09},
+        {"best",     1318, 155, 200, Wave::sine,     .08},
+        {"best",     1175, 272, 203, Wave::sine,     .065},
+        {"best",     1568, 272, 188, Wave::sine,     .045},
         {"rejoin",    440,   0,  70, Wave::sine,     .08},
         {"rejoin",    330,  65,  90, Wave::sine,     .08},
         {"ping",     1180,   0,  60, Wave::sine,     .075},
@@ -73,9 +78,6 @@ inline std::vector<float> ride_tone(std::string_view name) {
         {"catch",    1175, 140, 190, Wave::triangle, .12},
         {"hazard",    220,   0,  90, Wave::sawtooth, .045},
         {"hazard",    185,  80, 120, Wave::triangle, .05},
-        {"splash",    410,   0,  47, Wave::triangle, .035},
-        {"splash",    230,  22,  85, Wave::sine,     .047},
-        {"splash",    530,  38,  38, Wave::triangle, .021},
     };
 
     std::vector<float> pcm;
@@ -102,6 +104,9 @@ inline std::vector<float> ride_tone(std::string_view name) {
             phase += 2.0 * std::numbers::pi * hz / rate;
         }
     }
+    // Lower frequent UI transients most. Never increase an imported clip.
+    const float trim=name=="ping" ? .30f : name=="hazard" ? .60f : .47f;
+    for(float& sample:pcm) sample*=trim;
     return pcm;
 }
 

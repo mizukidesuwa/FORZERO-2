@@ -1,7 +1,8 @@
 #include "sim/dynamics.hpp"
 
 #include "core/math.hpp"
-#include "sim/rider.hpp"
+#include "sim/rider_motion.hpp"
+#include "sim/planar_contact.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +11,7 @@ namespace forzero {
 
 namespace {
 
-void end_flight(Rider& b) {
+void end_flight(RiderMotion& b) {
     b.airtime = 0.0;
     b.air_pitch = 0.0;
     b.air_yaw = 0.0;
@@ -19,7 +20,7 @@ void end_flight(Rider& b) {
     b.held_brake = false;
 }
 
-void release_grip(Rider& b, const SimParams& params) {
+void release_grip(RiderMotion& b, const SimParams& params) {
     b.lateral_speed = 0.0;
     b.lateral_force = 0.0;
     b.slide_angle = 0.0;
@@ -80,7 +81,7 @@ double brake_at_axle(
     return std::min(demand, available) * (1.0 - slip * lock * ar.brake_slide_loss);
 }
 
-double trail_power(const Rider& b, double loose, double power) {
+double trail_power(const RiderMotion& b, double loose, double power) {
     const double throttle = b.throttle * clamp((std::abs(b.steering) - 0.27) * 1.65, 0.0, 1.0);
     const double boost = (b.skill == "rocket") ? 0.83 : (b.power_slip * 3.6);
     const double excess = clamp(power - 0.72, 0.0, 0.35) * (b.vehicle == VehicleId::Bike ? loose : 1.0);
@@ -96,7 +97,7 @@ double air_angle(double angle, double active, double held, double step, double l
 
 // Change basis without changing the world velocity. This includes both the
 // -yaw * forward term and its longitudinal counterpart, yaw * side.
-void rotate_velocity(Rider& b, double yaw) {
+void rotate_velocity(RiderMotion& b, double yaw) {
     const double c = std::cos(yaw), s = std::sin(yaw);
     const double forward = b.speed;
     b.speed = forward * c + b.lateral_speed * s;
@@ -109,7 +110,7 @@ double trail_gear_speed(const BikeTuning& bike,int gear,const SimParams& params)
     return params.traction.stock_redline_speed(gear)/bike.trail.reduction[gear];
 }
 
-bool shift_trail(Rider& rider,int direction,const SimParams& params) {
+bool shift_trail(RiderMotion& rider,int direction,const SimParams& params) {
     if(rider.vehicle!=VehicleId::Trail || !rider.bike.trail.manual_start || !rider.bike.drive_enabled ||
        rider.shift>0 || (direction!=1 && direction!=-1)) return false;
     const int gear=rider.gear+direction;
@@ -119,7 +120,7 @@ bool shift_trail(Rider& rider,int direction,const SimParams& params) {
     return true;
 }
 
-double transmission(Rider& rider, double dt, const SimParams& params) {
+double transmission(RiderMotion& rider, double dt, const SimParams& params) {
     const double speed = std::abs(rider.speed);
     if (rider.vehicle == VehicleId::Bike) {
         return 1.0 - 0.12 * clamp((rider.cadence - 160.0) / 65.0, 0.0, 1.0);
@@ -161,13 +162,13 @@ double transmission(Rider& rider, double dt, const SimParams& params) {
     return force;
 }
 
-void begin_flight(Rider& rider, bool gas, bool brake, double steer) {
+void begin_flight(RiderMotion& rider, bool gas, bool brake, double steer) {
     rider.held_gas = gas;
     rider.held_brake = brake;
     rider.held_turn = signum(steer);
 }
 
-void recover_impact(Rider& rider, double retained, const SimParams& params) {
+void recover_impact(RiderMotion& rider, double retained, const SimParams& params) {
     if (rider.crash_time != 0.0) return;
     const double side = rider.lateral_speed;
     const double direction = std::abs(rider.lean) > 0.05 ? rider.lean : side;
@@ -178,7 +179,7 @@ void recover_impact(Rider& rider, double retained, const SimParams& params) {
     rider.crash_time = params.traction.recovery;
 }
 
-void clear_motion(Rider& rider, const SimParams& params) {
+void clear_motion(RiderMotion& rider, const SimParams& params) {
     release_grip(rider, params);
     rider.front_lift = 0.0;
     rider.rear_lift = 0.0;
@@ -188,7 +189,7 @@ void clear_motion(Rider& rider, const SimParams& params) {
 }
 
 SuspensionState& update_suspension(
-    Rider& rider,
+    RiderMotion& rider,
     double dt,
     const std::string& spring_type,
     const TerrainContact* contact,
@@ -221,7 +222,7 @@ SuspensionState& update_suspension(
 }
 
 double axle_braking(
-    const Rider& rider,
+    const RiderMotion& rider,
     SuspensionState& state,
     RideMode mode,
     double front_demand,
@@ -255,7 +256,7 @@ double axle_braking(
     return mix(demand, front + rear, (bike.uses_axle_brakes() ? 1.0 : assist.grip_blend) * clamp(rider.speed / 2.0, 0.0, 1.0));
 }
 
-void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& params) {
+void wheel_dynamics(RiderMotion& b, const WheelDynamicsStep& s, const SimParams& params) {
     const double dt = s.dt;
     const double v = s.velocity;
     const auto& car = params.chassis_for(b.vehicle);
@@ -369,10 +370,14 @@ void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& param
     const double traction_align = (counter ? 1.45 : 1.0) * assist.self_align;
     const double correcting = clamp(side * traction_align * 0.20, -0.72, 0.72) * weight;
     const double motion = std::hypot(v, side);
-    const bool walking = motion < 0.13 && !s.gas;
+    // A stalled wheel can still be walked around under steering input.
+    // Keep the usual foot-down delay and leave drive and braking untouched.
+    const bool stalled = s.drive_blocked && s.steer != 0.0 && motion < (b.pivot_time>0 ? .35 : .13);
+    const bool walking = (motion < .13 && !s.gas) || stalled;
     b.pivot_time = (walking && s.steer != 0.0) ? (b.pivot_time + dt) : 0.0;
     const double pivot = clamp((b.pivot_time - rules.walk_delay) * 5.0, 0.0, 1.0);
-    b.foot_step = pivot * (0.78 + 0.22 * std::sin(b.pivot_time * 12.0));
+    constexpr double step_rate = 12.0;
+    b.foot_step = pivot * (0.78 + 0.22 * std::sin(b.pivot_time * step_rate));
     const double low_yaw = walking
         ? car.pivot * s.steer * pivot * (0.38 + 0.62 * b.foot_step)
         : steer_balance * clamp(v / rules.walk_speed, 0.0, 1.0);
@@ -388,6 +393,17 @@ void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& param
     const double yaw = mix(low_yaw, s.requested_yaw * authority, rotation) + correcting;
     const double response = car.response * (manual ? ar.steer_response : 1.0);
     b.yaw_rate = mix(b.yaw_rate, yaw, blend_rate(response * (1.0 - 0.22 * overload), dt));
+    // After one planted step against a vehicle, the axles can oppose a
+    // resisting torque with equal and opposite lateral forces. Reserve
+    // existing side demand and never exceed the commanded pivot rate.
+    if (b.vehicle == VehicleId::Trail && stalled && pivot > 0.0 && (yaw - b.yaw_rate) * yaw > 0.0) {
+        const double support = clamp((b.pivot_time - rules.walk_delay - 2*kPi/step_rate) * 5.0, 0.0, 1.0);
+        const double reserve = std::min(b.front_grip * b.front_load, b.rear_grip * (1 - b.front_load));
+        const double torque = std::max(0.0, reserve - std::abs(b.lateral_force)) * s.wheel_load * wheelbase;
+        const double inertia = contact::Body::rectangle(1.0, 1.02, b.traffic_radius());
+        const double delta = torque * dt / inertia;
+        b.yaw_rate += support * clamp(yaw - b.yaw_rate, -delta, delta);
+    }
 
     const double available = (b.front_grip * b.front_load + b.rear_grip * (1.0 - b.front_load)) * s.wheel_load;
     const double inertia = b.speed * b.yaw_rate;
@@ -436,7 +452,7 @@ void wheel_dynamics(Rider& b, const WheelDynamicsStep& s, const SimParams& param
     b.chair_roll = mix(b.chair_roll, 0.0, blend_rate(7.0, dt));
 }
 
-void settle_flight(Rider& b, double stability, double impact, const SimParams& params,
+void settle_flight(RiderMotion& b, double stability, double impact, const SimParams& params,
                    const TerrainContact& landing, RideMode mode) {
     if (b.airtime == 0.0) return;
     const auto& rules = params.traction;

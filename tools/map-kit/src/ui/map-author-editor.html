@@ -68,7 +68,13 @@ button[aria-pressed=true],.primary {
   display:grid;
   grid-template-columns:230px minmax(0,1fr) 266px;
   min-height:55vh;
-  height:calc(100dvh - 155px);
+}
+@media(min-width:691px) {
+  body {
+    display:grid;
+    grid-template-rows:auto auto minmax(55vh,1fr) auto;
+    height:100dvh;
+  }
 }
 aside {
   background:var(--panel);
@@ -137,6 +143,9 @@ h3 {
 .status .invalid {
   color:#ffbb9f;
 }
+.status .controls {
+  margin:0;
+}
 .fields {
   display:grid;
   gap:.4rem;
@@ -157,7 +166,18 @@ h3 {
   width:auto;
   justify-self:start;
 }
-.controls {
+.check-group {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:.25rem .45rem;
+  font-size:.82rem;
+}
+.check-group label {
+  display:flex;
+  align-items:center;
+  gap:.3rem;
+}
+.controls:not([hidden]) {
   display:flex;
   gap:.35rem;
   flex-wrap:wrap;
@@ -248,7 +268,7 @@ h3 {
 </aside>
 </main>
 <footer class="status">
-<output id="validation" role="status" aria-live="polite"></output><output id="coordinates" class="muted"></output>
+<output id="validation" role="status" aria-live="polite"></output><span id="repair-prompt" class="controls" hidden><button id="repair-accept" type="button">进入修复</button><button id="repair-dismiss" type="button">保留当前稿</button></span><output id="coordinates" class="muted"></output>
 </footer>
 <script id="asset-catalog" type="application/json"><!-- @catalog --></script>
 <!-- @editor -->

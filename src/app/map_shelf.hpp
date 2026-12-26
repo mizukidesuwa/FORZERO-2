@@ -20,6 +20,10 @@ class MapShelf {
 public:
     MapShelf(MapLibrary& source,DocumentTransfer& transfer):library(source),files(transfer){}
     void cancel(){deadline={};}
+    void focus(const std::string& id) {
+        for(size_t i=0;i<library.maps().size();++i)
+            if(library.maps()[i]->desc.id==id) {cursor=i;return;}
+    }
     void decorate(HudState& state,bool enabled) const {
         auto& menu=state.menu;
         menu.local_enabled=enabled;
@@ -29,6 +33,8 @@ public:
         if(auto e=selected()) {
             menu.local_count="第 "+std::to_string(cursor+1)+" 项，共 "+std::to_string(library.maps().size())+" 项";
             menu.local_name=e->desc.title;
+            menu.local_sites=local_site_count(e);
+            menu.local_preview=local_preview(e);
             menu.local_version=e->desc.id;
             menu.local_delete=Clock::now()<deadline;
         }
@@ -51,7 +57,7 @@ public:
         } else if(action==UiAction::MapEdit || action==UiAction::MapNew || action==UiAction::MapExport) {
             const bool editor=action!=UiAction::MapExport;
             if(!row && action!=UiAction::MapNew) return {};
-            auto data=editor?library.editor(action==UiAction::MapNew?nullptr:row):row->source;
+            auto data=editor?library.editor(action==UiAction::MapNew?nullptr:row):library.original(row);
             files.save(editor?Type::Editor:Type::Map,[data=std::move(data)](const auto& path){
                 std::ofstream out(path,std::ios::binary);
                 out.write(data.data(),data.size());

@@ -306,13 +306,69 @@ function emitBaigangPlazaProps(site,sinks) {
   }
 }
 
-/** @param {Lot} site @param {Sinks} sinks */
+/** Upgraded WHUT shuttle shelter preserving the exact 8.2x2.7 footprint,
+ * solid collider, and two station sign inscriptions. Local -Z faces the road.
+ * @param {Lot} site @param {Sinks} sinks */
 export function emitCampusStation(site,sinks) {
-  const {p,inscription,lamp}=house(site,sinks);
-  emitTransitBay({...site,collides:true,mode:'stop',index:0,accent:'#12685e'},sinks);
+  const {box,solid,p,inscription,lamp}=house(site,sinks);
+  const dark='#2c3c44',steel='#4c5d62',teal='#12685e',wood='#a67245',cream='#f4ecda',glassTint='#5c8f99',tactile='#d9ae45';
+  solid(0,0,8.0,2.6,3.5);
+  // Chamfered stone waiting plinth + roadside yellow tactile edge strip
+  box([0,.09,0],[8.0,.18,2.6],'#b8b1a3');
+  box([0,.185,-1.18],[7.6,.02,.24],tactile);
+  // 4 dark steel columns anchored on stone shoes
+  for(const x of [-3.05,-1.05,1.05,3.05]){
+    box([x,.24,.88],[.24,.12,.26],'#7b7a72');
+    box([x,1.58,.88],[.13,2.80,.15],steel);
+    box([x,2.92,.06],[.10,.12,1.95],steel);
+  }
+  // Light double-layer steel & warm timber canopy roof + teal fascia
+  box([0,3.02,.04],[6.95,.18,2.62],dark);
+  box([0,2.90,.04],[6.72,.05,2.42],wood);
+  box([0,2.98,-1.24],[6.95,.24,.10],teal);
+  box([0,2.84,-1.24],[6.90,.06,.12],cream);
+  // Rear framed windbreak glass panels
+  box([0,1.56,.90],[6.15,1.86,.06],glassTint);
+  box([0,2.50,.90],[6.22,.10,.12],dark);
+  box([0,.62,.90],[6.22,.10,.12],dark);
+  // Integrated shuttle route-map & timetable showcase box (geometric, no extra textures)
+  box([-1.95,1.60,.82],[1.55,1.35,.10],dark);
+  box([-1.95,1.60,.76],[1.38,1.18,.04],cream);
+  box([-1.95,2.04,.73],[1.26,.20,.03],teal);
+  // Colored route diagram line + station dots inside showcase
+  box([-1.95,1.56,.73],[1.10,.05,.02],'#1c7c7d');
+  for(let i=-2;i<=2;i++)box([-1.95+i*.25,1.56,.72],[.07,.07,.025],i===0?'#d95f3c':'#f4ecda');
+  for(let r=0;r<2;r++)box([-1.95,1.26-r*.16,.73],[1.05,.06,.02],'#5a686e');
+  // Warm slatted timber bench with dark steel supports & armrest
+  for(const lx of [-1.25,.85,2.15])box([lx,.39,.40],[.10,.42,.44],dark);
+  for(let i=0;i<3;i++)box([.45,.62,.26+i*.14],[3.65,.06,.11],i===1?'#b88351':wood);
+  box([.45,.62,.40],[.06,.09,.44],steel);
+  // Side stainless waiting guardrails
+  for(const sx of [-3.32,3.32]){
+    box([sx,.70,.85],[.06,1.02,.06],steel);
+    box([sx,.70,-.35],[.06,1.02,.06],steel);
+    box([sx,1.06,.25],[.06,.06,1.26],steel);
+    box([sx,.58,.25],[.04,.04,1.22],steel);
+  }
+  // Dual-bin campus recycling station on the east side
+  box([3.62,.58,.52],[.58,.82,.42],dark);
+  box([3.48,1.01,.52],[.26,.08,.40],'#2e7d63');
+  box([3.76,1.01,.52],[.26,.08,.40],'#5b7382');
+  // Standalone west shuttle pole & lightbox marker
+  box([-3.68,1.72,-.78],[.12,3.12,.12],steel);
+  box([-3.68,2.92,-.78],[.20,.96,.82],teal);
+  box([-3.68,2.98,-.78],[.22,.36,.58],cream);
+  box([-3.68,1.76,-.78],[.14,.92,.62],cream);
+  for(let i=0;i<3;i++)box([-3.68,1.48+.20*i,-.78],[.16,.06,.48],i%2?dark:teal);
+  // Rooftop lightbox mount for the two station roof sign inscriptions (no extra sign layers!)
+  box([0,3.54,-1.07],[5.92,1.16,.08],dark);
+  box([0,3.11,-1.07],[4.6,.10,.16],steel);
   inscription(site.name,'WHUT  /  SHUTTLE',5.7,0,3.54,-1.12,Math.PI);
   inscription(site.name,'WHUT  /  SHUTTLE',5.7,0,3.54,-1.02);
-  lamp(p(0,2.58,0));
+  // Flush canopy ceiling light strip housing + warm diffuser directly above lamp site (no floating light)
+  box([0,2.86,0],[1.65,.06,.24],dark);
+  box([0,2.825,0],[1.50,.03,.16],'#fff3cf');
+  lamp(p(0,2.78,0));
 }
 
 /** @param {Lot} site @param {Sinks} sinks */

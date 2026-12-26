@@ -6,6 +6,8 @@ import { frontageMaterial as finish } from '../../data/map-assets.js';
 import { emitCantedBay, emitFanlight, emitFrontageCourse, faceNormal, localModel } from '../assets/index.js';
 import { facadeOf, finishSolidModels, indexStreets, inOutline, masonry, plate, streetCell } from '../geometry.js';
 import { elevation } from './bloomsbury-terrain.js';
+import { buildHospital } from './bloomsbury-hospital.js';
+import { storefront, tenant } from './bloomsbury-shops.js';
 
 /** @typedef {import('../../data/bloomsbury.js').Block} Block
  * @typedef {{x:number,z:number,low:number,roof:number,block:Block}} Lot
@@ -315,7 +317,8 @@ function facade(face,lot,style,seed,main,centre) {
   if(width<1.68 || height<2.6) { panel(low,roof,paint); return; }
   const detailed=centre && main;
   const campusFront=centre && /^(Gower Street|Gordon Street|Gordon Square|Chenies Mews|University Street|Gower Place|Torrington Place|Malet Place)$/.test(street);
-  if(floors<2 || height<6 || (!main && (face.score>(centre?11:6) || width<5))) {
+  const brand=tenant(block.id,face);
+  if(floors<2 || height<6 || (!brand && !main && (face.score>(centre?11:6) || width<5))) {
     emitFrontageCourse({face,left:0,right:width,base:low,top:roof,bays,floors,
       family:style.upper,color:paint,offset:0},{masonry});
     return;
@@ -333,7 +336,8 @@ function facade(face,lot,style,seed,main,centre) {
   const mews=/Mews$/.test(street) && terrace && width>=5.2 && width<=10;
   const plinth=ground+.17;
   panel(low,plinth,retail?'#424d47':'#756e64');
-  if(retail) shopFront(face,plinth,first,seed);
+  if(brand) storefront(face,plinth,first,brand);
+  else if(retail) shopFront(face,plinth,first,seed);
   else {
     const pitch=width/bays;
     /** @param {number} from @param {number} to */
@@ -357,7 +361,7 @@ function facade(face,lot,style,seed,main,centre) {
       }
     } else course(0,bays);
   }
-  if(detailed || retail || campusFront) {
+  if(detailed || retail || campusFront || brand) {
     masonry.box(point(width/2,first,.093),[width+.03,.23,.35],style.cornice,yaw);
     masonry.box(point(width/2,top+.11,.155),[width+.06,.27,.49],style.cornice,yaw);
   }
@@ -411,6 +415,10 @@ export function* drawBlocks(lots,lines=[]) {
     const seed=Math.imul(block.id,0x9e3779b1)>>>0;
     const style=architecture(lot,seed,sides[primary]?.street ?? '');
     cap(block,lot.roof,style.roof);
+    if(block.id===4960726) {
+      buildHospital(sides,lot.low,lot.roof);
+      continue;
+    }
     for(let i=0;i<sides.length;i++) facade(sides[i],lot,style,seed,i===primary,centre);
     // Paths split the Senate House survey into several pieces. Only the
     // spine under the library stacks carries the upper floors.

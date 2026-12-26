@@ -9,5 +9,5 @@ void main() {
         vec2(-1.0,  3.0)
     );
     vNdc = pos[gl_VertexIndex];
-    gl_Position = vec4(vNdc, 1.0, 1.0);
+    gl_Position = vec4(vNdc, 0.0, 1.0);
 }

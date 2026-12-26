@@ -85,6 +85,8 @@ JsonValue parse_json(std::string_view text);
 JsonValue parse_json_file(const std::string& path);
 std::vector<JsonValue> parse_jsonl_file(const std::string& path);
 void for_each_jsonl_line(const std::string& path, const std::function<void(JsonValue&&, std::size_t)>& fn);
+// Escaped string contents for writers which already emit the enclosing quotes.
+std::string json_escape(std::string_view text);
 std::string to_json_string(const JsonValue& value);
 
 } // namespace forzero

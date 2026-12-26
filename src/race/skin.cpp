@@ -1,4 +1,5 @@
 #include "race/skin.hpp"
+#include "core/atomic_file.hpp"
 #include "core/json.hpp"
 #include "render/skin_geometry.hpp"
 
@@ -33,13 +34,9 @@ std::string load_text(const fs::path& file, std::size_t max_bytes = 131072) {
 
 void write_file(const fs::path& path, const std::string& text) {
     fs::create_directories(path.parent_path());
-    auto temp = path;
-    temp += ".tmp";
-    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-    out.write(text.data(), text.size());
-    out.close();
-    if (!out) throw std::runtime_error("无法写入皮肤文件");
-    fs::rename(temp, path);
+    AtomicFile file(path);
+    file.stream().write(text.data(), text.size());
+    if (!file.commit()) throw std::runtime_error("无法写入皮肤文件");
 }
 
 #include "skin_edit.inl"
@@ -139,6 +136,14 @@ void SkinStudio::sheet_result(bool ok) {
     message_=ok?"六视图已保存到皮肤库的 exports 文件夹":"无法写入六视图，请检查存档目录";
 }
 
+const RiderSkin* SkinStudio::display() const {
+    if (auto skin = preview()) return skin.get();
+    // Illustrate an empty studio without changing the equipped model or
+    // making the example available to export, apply or delete until tried.
+    static const auto example = parse_skin(to_json_string(skin_data().at("example")));
+    return example.get();
+}
+
 JourneyPage SkinStudio::page() const {
     auto skin = preview();
     JourneyPage p{"骑手皮肤", std::string(trying_ ? "试穿  " : "已穿戴  ") + (skin ? skin->label : "标准骑手"), message_};
@@ -154,6 +159,10 @@ JourneyPage SkinStudio::page() const {
             p.rows.push_back({part.id,locked(locked_,part.id)?"已锁定":"可以修改","lock:"+part.id});
         return p;
     }
+    if (trying_ && !original_) {
+        p.rows.push_back({"应用并保存",summary(*skin),"apply"});
+        p.rows.push_back({"取消试穿","恢复当前穿戴","cancel"});
+    }
     if (skin) {
         static constexpr const char* views[]{"正面","左侧","右侧","背面","斜后方","脸部特写"};
         p.rows.push_back({"切换角度",angle_<0?"自动旋转":views[angle_],"angle"});
@@ -167,10 +176,6 @@ JourneyPage SkinStudio::page() const {
         p.rows.push_back({"导出精修提示词","包含原稿和锁定范围","edit"});
         p.rows.push_back({"解除原稿保护","","release"});
         if(original_)return p;
-    }
-    if (trying_) {
-        p.rows.push_back({"应用并保存",summary(*skin),"apply"});
-        p.rows.push_back({"取消试穿","恢复当前穿戴","cancel"});
     }
     p.rows.push_back({"试穿落日小熊猫","短外套和星形徽章","example"});
     p.rows.push_back({"标准骑手","恢复原厂装扮","default"});

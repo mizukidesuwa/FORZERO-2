@@ -1,4 +1,6 @@
 #include "app/garage_style.hpp"
+#include "core/read_only_file.hpp"
+#include "render/baked_scene.hpp"
 #include "platform/memory_stats.hpp"
 #include "render/ride_font.hpp"
 #include "render/map_extras.hpp"
@@ -11,7 +13,7 @@ using namespace forzero;
 
 // One resource per process, so peak counters cannot inherit a previous load.
 int main(int argc,char** argv) try {
-    if(argc!=2) throw std::runtime_error("Choose font, garage, signs, or a map id");
+    if(argc!=2 && argc!=3) throw std::runtime_error("Choose font, garage, signs, map id, or --mapped/--buffered <scene.fzmb>");
     using Clock=std::chrono::steady_clock;
     const auto before=query_process_memory();
     const auto started=Clock::now();
@@ -24,7 +26,24 @@ int main(int argc,char** argv) try {
             <<" delta_ws="<<m.working_set_mb-before.working_set_mb<<'\n';
     };
     const std::string name=argv[1];
-    if(name=="font") {
+    if(argc==3) {
+        const bool direct=name=="--mapped";
+        if(!direct && name!="--buffered") throw std::runtime_error("Unknown resource mode");
+        auto source=std::make_shared<ReadOnlyFile>();
+        if(!(direct?source->open(argv[2]):source->open_buffered(argv[2])))
+            throw std::runtime_error("Cannot open scene");
+        if(source->mapped()!=direct) throw std::runtime_error("Mapping not available");
+        RadianceGrid grid;
+        SignPack signs;
+        baked::Pairing pair{};
+        double decode=0,grid_ms=0;
+        const auto mesh=baked::decode(std::move(source),argv[2],grid,signs,pair,nullptr,decode,grid_ms);
+        sample(name);
+        std::cout<<"[SCENE] id="<<mesh.map_id<<" revision="<<mesh.map_revision
+                 <<" bytes="<<mesh.file_bytes<<" source_crc="<<mesh.crc32<<" world_crc="<<pair.world
+                 <<" props_crc="<<pair.props<<" signs_crc="<<pair.signs
+                 <<" parts="<<mesh.submeshes.size()<<" groups="<<signs.groups.size()<<'\n';
+    } else if(name=="font") {
         for(char32_t c:std::u32string_view(U"武汉理工大学 消息 12.3 km/h")) {
             ride_glyph(c,Face::Body);
             ride_glyph(c,Face::Bold);

@@ -1,11 +1,19 @@
 #include "platform/document_transfer.hpp"
+#include "core/path_utf8.hpp"
 #include "race/profile_archive.hpp"
+#include "world/map_limits.hpp"
 
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <stdexcept>
+#ifdef SDL_PLATFORM_ANDROID
+#include <jni.h>
+#elif defined(SDL_PLATFORM_IOS)
+extern "C" void FZChooseChallenge(void*, SDL_DialogFileCallback, void*);
+extern "C" bool FZShareChallenge(void*, const char*, size_t, const char*);
+#endif
 
 namespace forzero {
 namespace {
@@ -28,16 +36,12 @@ constexpr Format formats[]={
     {{"FORZERO Ride","jsonl"},"ride",16*MiB},
     {{"PNG","png"},"views",16*MiB},
     {{"Text","txt"},"prompt",4*MiB},
-    {{"FORZERO Map","json"},"map",240003},
-    {{"FORZERO Map Editor","html"},"map-editor",4*MiB}
+    {{"FORZERO Map","json"},"map",map_limits::source_bytes+3}, // optional UTF-8 BOM
+    // The exported HTML embeds the draft with '<' escaped as a JSON Unicode escape.
+    {{"FORZERO Map Editor","html"},"map-editor",4*MiB+6*map_limits::source_bytes},
+    {{"FORZERO Challenge","json"},"BudgetChallenge",MiB},
+    {{"FORZERO Result","json"},"ChallengeResult",MiB}
 };
-string utf8(const fs::path& path) {
-    auto text=path.u8string();
-    return string(reinterpret_cast<const char*>(text.data()),text.size());
-}
-fs::path native(const string& text) {
-    return fs::path(reinterpret_cast<const char8_t*>(text.c_str()));
-}
 void require(bool ok,const char* why) {
     if(!ok) throw std::runtime_error(why);
 }
@@ -91,21 +95,21 @@ struct DocumentTransfer::Request {
         created=fs::create_directory(temporary);
         require(created,"无法创建导入目录");
         const auto& fmt=formats[int(type)];
-        if(!saving) copy_document(target,utf8(local),fmt.bytes);
+        if(!saving) copy_document(target,path_utf8(local),fmt.bytes);
         if(job) job(local);
         if(!saving) return;
         require(fs::is_regular_file(local) && fs::file_size(local)>0 && fs::file_size(local)<=fmt.bytes,
                 "无法导出文件");
 #ifdef SDL_PLATFORM_ANDROID
         if(target.starts_with("content://")) {
-            copy_document(utf8(local),target,fmt.bytes);
+            copy_document(path_utf8(local),target,fmt.bytes);
             return;
         }
 #endif
-        auto final=native(target);
+        auto final=path_from_utf8(target);
         if(final.extension().empty()) final+=local.extension();
-        auto extension=utf8(final.extension());
-        require(SDL_strcasecmp(extension.c_str(),utf8(local.extension()).c_str())==0,"请保留导出的文件扩展名");
+        auto extension=path_utf8(final.extension());
+        require(SDL_strcasecmp(extension.c_str(),path_utf8(local.extension()).c_str())==0,"请保留导出的文件扩展名");
         std::error_code ec;
         require(fs::copy_file(local,final,fs::copy_options::none,ec),"请另选新文件，已有文件会保留");
     }
@@ -137,6 +141,28 @@ void DocumentTransfer::save(Type type,Operation write,string notice) {
 void DocumentTransfer::open(Type type,Operation read,Operation apply,string notice) {
     start(type,false,std::move(read),std::move(apply),std::move(notice));
 }
+bool DocumentTransfer::share_challenge(const string& json,bool result) {
+    if(busy() || json.empty() || json.size()>MiB || !test_files_.empty()) return false;
+#ifdef SDL_PLATFORM_ANDROID
+    auto* env=static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    if(!env || env->PushLocalFrame(4)<0) return false;
+    auto activity=static_cast<jobject>(SDL_GetAndroidActivity());
+    auto type=activity?env->GetObjectClass(activity):nullptr;
+    auto method=type?env->GetMethodID(type,"shareChallenge","([BZ)Z"):nullptr;
+    auto bytes=method?env->NewByteArray(jsize(json.size())):nullptr;
+    if(bytes) env->SetByteArrayRegion(bytes,0,jsize(json.size()),reinterpret_cast<const jbyte*>(json.data()));
+    bool ok=bytes && !env->ExceptionCheck() && env->CallBooleanMethod(activity,method,bytes,jboolean(result));
+    if(env->ExceptionCheck()) {env->ExceptionClear();ok=false;}
+    env->PopLocalFrame(nullptr);
+    return ok;
+#elif defined(SDL_PLATFORM_IOS)
+    auto window=SDL_GetPointerProperty(SDL_GetWindowProperties(window_),SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER,nullptr);
+    return FZShareChallenge(window,json.data(),json.size(),input_name(result?Type::Result:Type::Challenge).c_str());
+#else
+    (void)result;
+    return false;
+#endif
+}
 void DocumentTransfer::start(Type type,bool save,Operation job,Operation apply,string notice) {
     if(busy()) return;
     request_=std::make_shared<Request>();
@@ -149,14 +175,19 @@ void DocumentTransfer::start(Type type,bool save,Operation job,Operation apply,s
     req.local=req.temporary/input_name(type);
     req.name="FORZERO-"+string(fmt.name)+"-"+id+"."+fmt.filter.pattern;
     if(!test_files_.empty()) {
-        req.target=utf8(fs::absolute(test_files_/input_name(type)));
+        req.target=path_utf8(fs::absolute(test_files_/input_name(type)));
         req.selected=true;
         return;
     }
 #ifdef SDL_PLATFORM_IOS
+    if(!save && type==Type::Challenge) {
+        auto window=SDL_GetPointerProperty(SDL_GetWindowProperties(window_),SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER,nullptr);
+        FZChooseChallenge(window,Request::choose,new std::weak_ptr<Request>(request_));
+        return;
+    }
     if(const char* dir=SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS)) {
         const auto file=fs::path(dir)/(save?req.name:input_name(type));
-        req.target=utf8(file);
+        req.target=path_utf8(file);
         std::error_code ec;
         if(!save && !fs::is_regular_file(fs::symlink_status(file,ec)))
             req.error="请在“文件”中放入 "+input_name(type);

@@ -15,6 +15,7 @@ namespace forzero::hud {
 namespace {
 using std::string;
 using G = GarageState;
+using V = GarageView;
 using part_labels::part_name;
 using part_labels::slot_name;
 
@@ -39,12 +40,14 @@ void primary_button(Canvas& c, int code, float x, float y, float w, float h, con
 void diagram(Canvas& c, const HudState& s, const G& g, const BikeParts& preview, Color paint, float x, float y,
              float w, float h, int slot, float spin = 0) {
     const bool bike = s.ride.vehicle == VehicleId::Bike;
-    const float k = std::min(w / (bike ? 566.f : 586.f), h / 289), mid = x + w / 2;
+    const bool inspect = g.view.open;
+    const float k = std::min(w / (bike ? 566.f : 586.f), (h - (inspect ? 170 : 0)) / 289) * g.view.zoom;
+    const float mid = x + w * (.5f + g.view.x);
     auto px = [&](float a) { return mid + (a - 302) * k; };
-    auto py = [&](float b) { return y + h / 2 + (b - 151) * k; };
+    auto py = [&](float b) { return y + h * (.5f + g.view.y) + (b - 151) * k; };
     // Continuous studio backdrop. The floor fades in below the hubs.
     c.gradient(x, y, w, h, {.626f, .709f, .745f, 1}, {.578f, .656f, .677f, 1}, 10);
-    const float floor = py(156);
+    const float floor = std::clamp(py(156), y + 10, y + h - 10);
     c.gradient(x, y + 10, w, floor - y - 10, {1, 1, .98f, 0}, {1, 1, .98f, .76f});
     c.gradient(x, floor, w, y + h - floor - 10, {1, 1, .98f, .76f}, {1, 1, .98f, 0});
     if (g.models && g.models->get(s.ride.vehicle).empty()) {
@@ -82,7 +85,7 @@ void diagram(Canvas& c, const HudState& s, const G& g, const BikeParts& preview,
     };
     if (rear_contact) contact(rear);
     if (front_contact) contact(front);
-    if (!bike && !g.styling && !g.editing(s.garage.tuning) && h - 306 * k > 106) {
+    if (!inspect && !bike && !g.styling && !g.editing(s.garage.tuning) && h - 306 * k > 106) {
         const float span = (w - 20) / 5;
         for (int i = 0; i < 5; ++i) {
             const float cx = x + 10 + span * (i + .5f);
@@ -103,7 +106,7 @@ void diagram(Canvas& c, const HudState& s, const G& g, const BikeParts& preview,
             for (const auto& p : t.p) c.verts.push_back(c.point(px(p.x), py(p.y), color));
         }
     }
-    if (g.styling) return;
+    if (g.styling || g.view.pure) return;
     const auto tuning = g.candidate_tuning(s.ride.vehicle, s.garage.tuning);
     const bool manual = tuning.assembly.has_value();
     // Project the wheel as it turns, including the shear of the side camera.
@@ -146,11 +149,11 @@ void diagram(Canvas& c, const HudState& s, const G& g, const BikeParts& preview,
                     c.disc(u, v, 8.2f, lettering);
                     c.disc(u, v, 6.f, white);
                     c.disc(u, v, 4.2f, accent);
-                } else if (std::abs(front.x - rear.x) > 130) {
+                } else if (g.view.names && std::abs(front.x - rear.x) > 130) {
                     c.disc(u, v, 4.8f, lettering);
                     c.disc(u, v, 3.2f, white);
                 }
-                if (std::abs(front.x - rear.x) > 130 && g.editor_page() != 2 && g.editor_page() != 4) {
+                if (!inspect && std::abs(front.x - rear.x) > 130 && g.editor_page() != 2 && g.editor_page() != 4) {
                     const float span = std::clamp(52 * k, 28.f, 46.f);
                     c.hit(Action::GarageCommand, G::asm_trail_focus + i, u - span / 2, v - span / 2, span, span);
                 }
@@ -182,25 +185,29 @@ void diagram(Canvas& c, const HudState& s, const G& g, const BikeParts& preview,
         const auto [ax, ay] = anchors[i];
         const bool active = slot == i;
         const float bw = std::clamp(62 * k, 57.f, 76.f), bh = std::clamp(29 * k, 30.f, 36.f);
-        const float v = std::clamp(py(a.v), y + bh / 2 + 8, y + h - bh / 2 - 8);
+        const float v = std::clamp(py(a.v), y + bh / 2 + (inspect ? 82 : 8), y + h - bh / 2 - (inspect ? 108 : 8));
         // Keep the complete label hit area clear of the two rotation controls.
         const float inset = bw / 2 + (v - y < spin + 8 + touch / 2 ? spin + 10 : 13);
         const float u = std::clamp(mid + direction * (a.u - 302) * std::min(w / 568, 1.38f * k), x + inset, x + w - inset);
         const Color mark = active ? accent : Color{.185f, .246f, .272f, 1};
-        c.stroke(ax, ay, u, v, active ? 2.4f : 1.35f, mark);
+        if (!g.view.names && !active) continue;
+        if (g.view.names) c.stroke(ax, ay, u, v, active ? 2.4f : 1.35f, mark);
         if (active && slot != 0) c.disc(ax, ay, 9, accent);
         c.disc(ax, ay, active ? 6.5f : 4.6f, white);
         c.disc(ax, ay, active ? 4.7f : 3.1f, mark);
+        if (!g.view.names) continue;
         c.box(u - bw / 2 - 1, v - bh / 2 - 1, bw + 2, bh + 2, {.15f, .21f, .23f, .36f}, 6);
         c.box(u - bw / 2, v - bh / 2, bw, bh, active ? accent : white, 5);
         c.text(u, v + 5, 16, slot_name(bike, i), lettering, Face::Bold, .5f);
-        c.hit(Action::GarageCommand, G::part + i, u - bw / 2, v - touch / 2, bw, touch);
+        const auto action = inspect ? Action::GarageView : Action::GarageCommand;
+        const int part = (inspect ? int(V::Part) : int(G::part)) + i;
+        c.hit(action, part, u - bw / 2, v - touch / 2, bw, touch);
         // In an end-on view the hubs can project onto each other. Only shrink
         // the overlapping model targets. The five labels stay full-size.
         float hit = touch;
         for (int j = 0; j < 5; ++j)
             if (i != j) hit = std::min(hit, std::max(std::abs(anchors[j].x - ax), std::abs(anchors[j].y - ay)));
-        c.hit(Action::GarageCommand, G::part + i, ax - hit / 2, ay - hit / 2, hit, hit);
+        c.hit(action, part, ax - hit / 2, ay - hit / 2, hit, hit);
     }
 }
 
@@ -352,7 +359,7 @@ void metrics(Canvas& c, const std::vector<Metric>& rows, float x, float y, float
     y += 24;
     for (const auto& row : rows) {
         const auto delta = row.delta();
-        const auto color = delta == 0 ? dim : row.neutral || row.improved() ? ice : warning;
+        const auto color = delta == 0 ? dim : row.neutral ? white : row.improved() ? ice : warning;
         c.rect(x, y, w, 1, hair);
         const float line = y + pitch * .5f + 5;
         c.text(x, line, 15, row.label, white, Face::Body, 0, w * .31f);
@@ -391,7 +398,7 @@ void bench_panel(Canvas& c, const G& g, float x, float y, float w, float h, bool
             "干湿地都从 30 km/h 开始全力制动。",
             "平地与上坡骑 30 秒，取末 5 秒平均速度。",
             bike ? "冲刺从静止开始，记录 10 秒内最高速度。" : "全油门并按住增压，取 10 秒内最高速度。",
-            "白线是对照值。条越长，单项表现越好。"};
+            "白线是对照值。刹停看距离，越短越早停住。"};
         for (int i = 0; i < 6; i++) c.text(x, y + 43 + (i + .5f) * pitch + 5, 15, tips[i], dim, Face::Body, 0, w);
         return;
     }
@@ -470,7 +477,9 @@ string bench_note(const G& g, bool change, int slot, bool bike = true) {
 // Each action edits the same candidate used by the bench and the rider.
 void assembly_panel(Canvas& c, const G& g, const DrivingTuning& active_tuning, const DrivingTuning& t,
                     float x, float y, float w, float bottom,
-                    bool allowed, bool party, bool room, bool touch, bool change, bool feedback) {
+                    bool allowed, bool party, bool room, const HudInput& input, bool change, bool feedback) {
+    const bool touch=input.touch_ui;
+    const char* shift=touch?"仪表旁点减挡或加挡":input.controller?"用未改绑的左右肩键换挡":"逗号减挡，句号加挡";
     const auto& kit = *t.assembly;
     const auto m = resolve_assembly(kit);
     auto find = [&](const char* mount) { return find_component(kit, mount); };
@@ -595,8 +604,7 @@ void assembly_panel(Canvas& c, const G& g, const DrivingTuning& active_tuning, c
             } else {
                 hint(3, "终传", "未安装后链轮");
             }
-            hint(4, "换挡方式",
-                 kit.engaged ? (touch ? "仪表旁点减挡或加挡" : "逗号、句号键或手柄左右肩键") : "根据车速自动升降挡");
+            hint(4, "换挡方式",kit.engaged ? shift : "根据车速自动升降挡");
         }
     } else if (!motor && page == 0) {
         for (int i = 0; i < 4; ++i) mount(i);
@@ -657,7 +665,7 @@ void assembly_panel(Canvas& c, const G& g, const DrivingTuning& active_tuning, c
     button(c, G::asm_blank, x, foot, unit, 40, "全部拆下");
     button(c, G::asm_undo, x + unit + 6, foot, unit, 40, "撤销", slate, action(g.can_undo(active_tuning)));
     button(c, G::asm_redo, x + unit * 2 + 12, foot, unit, 40, "重做", slate, action(g.can_redo(active_tuning)));
-    button(c, G::asm_save_copy, right - unit, foot, unit, 40, m.rideable ? "另存配装" : "保存草稿", selected);
+    button(c, G::asm_save_copy, right - unit, foot, unit, 40, "另存草稿", selected);
     string missing;
     if (!m.frame) missing += "车架 ";
     if (!m.front_wheel) missing += "前轮 ";
@@ -679,7 +687,7 @@ void assembly_panel(Canvas& c, const G& g, const DrivingTuning& active_tuning, c
     const auto why = motor ? motor_notes[page]
                            : room ? "房间会重新核算整车价格和组装合法性。"
                                   : page == 2 ? (touch ? "点选飞轮设定起步挡，后齿越大越省力。"
-                                                       : "点选起步挡，上路后用逗号和句号键换挡。")
+                                                       : string("选好起步挡，上路后")+shift+"。")
                                               : bench_note(g, change, page ? 2 : 0);
     c.text(x, foot + (feedback ? 61 : 73), 15, note.empty() ? why : note, note.empty() ? dim : warning, Face::Body, 0, w);
     button(c, G::asm_discard, x, bottom - 49, third, 49, "放弃更改");
@@ -687,8 +695,8 @@ void assembly_panel(Canvas& c, const G& g, const DrivingTuning& active_tuning, c
     primary_button(c, G::asm_install, x + third + 6, bottom - 49, third, 49,
                    !m.rideable ? "缺少部件" : !allowed ? party ? "派对限定" : "超出预算" : "确认装车", action(ready));
     button(c, G::test_section, right - third, bottom - 49, third, 49,
-           !g.can_test ? "先骑一段路" : g.repeat ? "重试原路段" : "临时试骑",
-           m.rideable && g.can_test ? selected : slate, action(m.rideable && g.can_test));
+           !m.rideable ? "试骑缺件" : !g.can_test ? "试骑条件" : g.repeat ? "重试原路段" : "临时试骑",
+           m.rideable && g.can_test ? selected : slate);
 }
 
 // Keep one gain and one trade-off next to the decision, using the rounded
@@ -696,11 +704,62 @@ void assembly_panel(Canvas& c, const G& g, const DrivingTuning& active_tuning, c
 string comparison_note(const std::vector<Metric>& rows) {
     string gain, loss;
     for (const auto& row : rows) {
-        if (!row.delta()) continue;
+        if (!row.delta() || row.neutral) continue;
         auto& result = row.improved() ? gain : loss;
         if (result.empty()) result = fmt("%s %+.1f %s", row.label, row.delta(), *row.suffix ? "个百分点" : "km/h");
     }
     return gain.empty() ? loss : loss.empty() ? gain : gain + "，" + loss;
+}
+
+void inspect_vehicle(Canvas& c, const HudState& s, const G& g) {
+    const float old_w = c.w, old_h = c.h;
+    const float scale = std::max(460.f / c.w, 535.f / c.h);
+    c.w *= scale;
+    c.h *= scale;
+    const auto v = s.ride.vehicle;
+    const auto p = g.preview(v, s.garage.parts, std::clamp(s.garage.slot - 1, 0, 4));
+    const auto t = g.candidate_tuning(v, s.garage.tuning);
+    const auto& view = g.view;
+    Color color = s.garage.paint_swatch;
+    if (g.styling) {
+        const auto paint = vehicle_paint(v, g.pending_paint);
+        color = {paint.r, paint.g, paint.b, 1};
+    }
+    c.rect(0, 0, c.w, c.h, {.6f, .68f, .7f, 1});
+    c.hit(Action::GarageView, V::Drag, 0, 0, c.w, c.h);
+    diagram(c, s, g, p, color, 0, 0, c.w, c.h, view.focus);
+    if (!view.pure) {
+        const bool bike = v == VehicleId::Bike;
+        string title = g.styling ? "外观预览" : g.editing(s.garage.tuning) ? "组装草稿"
+                       : g.in_library ? "配装预览" : p != s.garage.parts || t != s.garage.tuning ? "预选" : "实车";
+        if (g.in_library && !g.styling) title += "   " + g.selection(v).name;
+        else if (!g.styling && !t.assembly && view.focus >= 0) title += "   " + part_name(v, view.focus, p.slot(view.focus));
+        else title += bike ? "   自行车" : "   摩托车";
+        c.rect(0, 0, c.w, 67, ink);
+        c.chevron(24, 33, -1, ice);
+        c.text(41, 40, 18, "返回", white, Face::Bold);
+        c.hit(Action::Back, 0, 0, 0, 88, 67);
+        c.text(95, 40, 18, title, ice, Face::Bold, 0, c.w - 310);
+        if (!g.styling && (!t.assembly || (!bike && g.editing(s.garage.tuning))))
+            button(c, V::Labels, c.w - 209, 11, 96, 45, view.names ? "隐藏标注" : "显示标注", slate, Action::GarageView);
+        button(c, V::Show, c.w - 106, 11, 94, 45, "纯展示", selected, Action::GarageView);
+        const float w = std::min(660.f, c.w - 20), x = (c.w - w) / 2, y = c.h - 93;
+        const float stride = (w + 6) / 6;
+        c.box(x - 7, y, w + 14, 86, ink, 12);
+        const char* labels[] = {"左转", "右转", "缩小", "放大", view.pan ? "旋转" : "平移", "复位"};
+        const int controls[] = {V::Left, V::Right, V::Smaller, V::Larger, V::Pan, V::Reset};
+        for (int i = 0; i < 6; ++i)
+            button(c, controls[i], x + i * stride, y + 7, stride - 6, 44, labels[i],
+                   i == 4 && view.pan ? selected : slate, Action::GarageView);
+        const char* hint = s.input.controller ? "左右旋转   上下缩放   Y 复位   A 纯展示   B 返回"
+            : s.input.touch_ui ? (view.pan ? "拖动平移，轻触退出纯展示" : "横拖旋转，轻触退出纯展示")
+            : view.pan ? "拖动平移    滚轮缩放    R 复位    空格切换纯展示"
+                       : "横拖旋转    滚轮缩放    R 复位    空格切换纯展示";
+        c.text(x + 12, y + 73, 15, hint, dim, Face::Body, 0, w - 88);
+        c.text(x + w - 12, y + 73, 16, fmt("%.0f%%", 100 * view.zoom), ice, Face::Bold, 1);
+    }
+    c.w = old_w;
+    c.h = old_h;
 }
 
 void vehicle_workspace(Canvas& c, const HudState& s, const G& g) {
@@ -732,12 +791,14 @@ void vehicle_workspace(Canvas& c, const HudState& s, const G& g) {
     const bool room = s.journey.room_cap >= 0;
     c.rect(0, 0, c.w, c.h, ink);
     c.chevron(x + 9, y + 29, -1, ice);
-    c.text(x + 26, y + 37, 23, "车库", white, Face::Bold);
-    c.hit(Action::Back, 0, x - 5, y, 88, 55);
+    const bool challenge=s.garage.from_challenge && !g.in_library;
+    const float back_width=challenge && wide ? 163.f : 88.f;
+    c.text(x + 26, y + 37, challenge ? 19 : 23, challenge ? (wide ? "返回预算挑战" : "挑战") : "车库", white, Face::Bold);
+    c.hit(Action::Back, 0, x - 5, y, back_width, 55);
     if (wide && !s.journey.room_status.empty())
         c.text(x + 110, y + 36, 16, s.journey.room_status, ice, Face::Bold, 0, left - 135);
     const char* tabs[] = {"装车", "驾驶调校", "声音", "骑手皮肤"};
-    const float tab = std::min(118.f, (w - 88) / 4);
+    const float tab = std::min(118.f, (w - back_width) / 4);
     for (int i = 0; i < 4; i++) {
         float xx = x + w - (4 - i) * tab;
         c.text(xx + tab / 2, y + 35, 17, tabs[i], i ? dim : ice, Face::Bold, .5f, tab - 5);
@@ -762,11 +823,12 @@ void vehicle_workspace(Canvas& c, const HudState& s, const G& g) {
         c.hit(Action::GarageCommand, i ? G::spin_right : G::spin_left, cx - spin / 2, cy - spin / 2, spin, spin);
     }
     const float tools = top + dh + 56;
-    const float tool = g.rival ? (left - 18) / 4 : (left - 12) / 3;
+    const float tool = g.rival ? (left - 24) / 5 : (left - 18) / 4;
     button(c, G::library_page, x, tools, tool, 40, g.in_library ? "返回装车" : "配装库", g.in_library ? selected : slate);
     button(c, G::stock, x + tool + 6, tools, tool, 40, "恢复原厂", g.pending == G::stock ? selected : slate);
     button(c, G::personal_best, x + 2 * tool + 12, tools, tool, 40, "个人最佳", g.pending == G::personal_best ? selected : slate);
     if (g.rival) button(c, G::opponent, x + 3 * tool + 18, tools, tool, 40, "对手配装", g.pending == G::opponent ? selected : slate);
+    button(c, V::Open, x + left - tool, tools, tool, 40, "查看整车", selected, g.naming ? Action::None : Action::GarageView);
     const float py = tools + 50, ph = (wide ? bottom : ry - 10) - py;
     string summary;
     if (g.show_bench) bench_panel(c, g, x, py, left, ph, change, bike);
@@ -781,7 +843,7 @@ void vehicle_workspace(Canvas& c, const HudState& s, const G& g) {
     }
 
     const bool front_only = bike && slot == 0 && !t.rear_tyre.empty();
-    const string title = editing ? "自由组装" : g.in_library ? "配装库" : g.pending == G::stock ? "恢复原厂"
+    const string title = editing ? (bike ? "自行车草稿" : "摩托车草稿") : g.in_library ? "配装库" : g.pending == G::stock ? "恢复原厂"
                        : g.pending == G::opponent ? "对手配装" : g.pending == G::personal_best ? "个人最佳"
                        : front_only ? "前轮轮胎" : !bike && slot == 0 ? "前后轮胎" : slot_name(bike, slot);
     c.text(rx, ry + 25, 22, title, white, Face::Bold);
@@ -807,10 +869,11 @@ void vehicle_workspace(Canvas& c, const HudState& s, const G& g) {
         c.text(rx + 17, bottom - 62, 15, s.ride.toast_text, white, Face::Bold, 0, rw - 27);
     }
     if (editing) {
-        assembly_panel(c, g, s.garage.tuning, t, rx, ry + 40, rw, bottom, affordable, budget.illegal, room, s.input.touch_ui, change, feedback);
+        assembly_panel(c, g, s.garage.tuning, t, rx, ry + 40, rw, bottom, affordable, budget.illegal, room, s.input, change, feedback);
         if (!s.input.touch_ui && wide && s.ride.toast_text.empty())
             c.text(x, bottom + 25, 14,
-                   bike ? "数字键 1 至 3 切换分组     方向键换件     S 另存     Enter 装车     T 试骑"
+                   s.input.controller ? "X 切换分组    上下选择    左右换件    按左摇杆撤销    A 装车    B 返回"
+                   : bike ? "数字键 1 至 3 切换分组     方向键换件     S 另存     Enter 装车     T 试骑"
                         : "数字键 1 至 5 切换分组     方向键换件     Delete 拆下     Z 和 Y 撤销与重做     S 另存     Enter 装车     T 试骑",
                    dim);
         c.w = old_w;
@@ -839,7 +902,7 @@ void vehicle_workspace(Canvas& c, const HudState& s, const G& g) {
         }
         const float line = row_y + 4 * pitch, cell = (rw - 110) / 3;
         button(c, G::previous_page, rx, line, 46, 39, "‹");
-        button(c, G::save, rx + 51, line, cell, 39, "覆盖");
+        button(c, G::save, rx + 51, line, cell, 39, "用实车覆盖");
         button(c, G::rename, rx + 56 + cell, line, cell, 39, "重命名");
         button(c, g.selected < 4 ? G::restore : G::remove, rx + 61 + cell * 2, line, cell, 39,
                g.selected < 4 ? "恢复默认" : "移除");
@@ -847,7 +910,7 @@ void vehicle_workspace(Canvas& c, const HudState& s, const G& g) {
         const float share = (rw - 12) / 3;
         button(c, G::copy_setup, rx, line + 46, share, 38, "复制配装");
         button(c, G::paste_setup, rx + share + 6, line + 46, share, 38, "粘贴收藏");
-        button(c, G::duplicate, rx + 2 * share + 12, line + 46, share, 38, "另存当前车", selected);
+        button(c, G::duplicate, rx + 2 * share + 12, line + 46, share, 38, "另存实车", selected);
         c.text(rx, line + 106, 14, fmt("第 %d 页，共 %d 套", g.selected / 4 + 1, int(list.size())), dim);
         c.text(rx + rw, line + 106, feedback ? 15.f : 14.f, feedback ? s.ride.toast_text : "粘贴只收藏，确认后再装车",
                ice, feedback ? Face::Bold : Face::Body, 1, rw - 140);
@@ -966,7 +1029,9 @@ void vehicle_workspace(Canvas& c, const HudState& s, const G& g) {
                     : rebalance ? "退回部分零件" : !budget.valid ? "超出预算" : full ? "应用配装"
                     : change ? "确认装上" : "已装上";
     const string note = g.naming ? (g.name.empty() ? "输入名称，回车保存" : g.name + "_")
-                      : writing ? "正在编辑  " + g.selection(v).name
+                      : g.pending == G::remove ? "从配装库移除「" + g.selection(v).name + "」？实车保持不变"
+                      : g.pending == G::restore ? "将「" + g.selection(v).name + "」恢复为默认配装？"
+                      : g.pending == G::save ? "用当前实车覆盖「" + g.selection(v).name + "」？"
                       : rebalance ? "保留选中部件，其余部分零件将换回原厂。"
                       : !complete ? (bike ? "点击继续组装，补齐车架和两个车轮。" : "点击继续组装，补齐车架、车轮与悬挂。")
                       : g.in_library && !change ? "选择另一套方案即可对比。"
@@ -976,19 +1041,19 @@ void vehicle_workspace(Canvas& c, const HudState& s, const G& g) {
     const float third = (rw - 12) / 3;
     const bool choosing = writing || change || full || g.pending >= 0;
     if (choosing) button(c, G::cancel, rx, bottom - 49, third * .72f, 49, writing || g.in_library ? "取消" : "放弃修改");
-    else button(c, 0, rx, bottom - 49, third, 49, "返回", slate, Action::Back);
+    else button(c, 0, rx, bottom - 49, third, 49, challenge ? "返回挑战" : "返回", slate, Action::Back);
     const bool enable = writing || rebalance || (complete && budget.valid && (change || full));
     if (choosing)
         primary_button(c, rebalance && !writing ? G::rebalance : G::confirm, rx + third * .72f + 6, bottom - 49,
                        third * 1.23f, 49, ok, enable ? Action::GarageCommand : Action::None);
     const bool test = g.can_test && !writing && complete;
     const string test_label = test ? (g.repeat ? "重试原路段" : "临时试骑")
-                                   : s.race.phase == TrialPhase::FreeRide && !room ? "先骑一段路" : "仅自由骑行";
+                                   : writing ? "编辑中" : !complete ? "试骑缺件" : "试骑条件";
     if (test && !choosing) primary_button(c, G::test_section, rx + third + 6, bottom - 49, rw - third - 6, 49, test_label);
     else
         button(c, G::test_section, rx + (choosing ? third * 1.95f + 12 : third + 6), bottom - 49,
                choosing ? third * 1.05f : rw - third - 6, 49, test_label, test ? selected : slate,
-               test ? Action::GarageCommand : Action::None);
+               writing ? Action::None : Action::GarageCommand);
     if (!g.in_library) {
         const float ty = line + step * 3 + 3;
         button(c, G::undo_setup, rx, ty, 76, 36, "撤销", slate, g.can_undo(s.garage.tuning) ? Action::GarageCommand : Action::None);
@@ -999,6 +1064,7 @@ void vehicle_workspace(Canvas& c, const HudState& s, const G& g) {
                          : t.drive_ratio != s.garage.tuning.drive_ratio && t.drive_ratio > 0 ? "齿比越低，同车速下踏频越高"
                          : t.front_brake_share != s.garage.tuning.front_brake_share ? "前后轮分别受各自抓地力限制"
                          : t.rear_tyre != s.garage.tuning.rear_tyre ? "前轮影响转向，后轮影响驱动"
+                         : p.tyres != s.garage.parts.tyres ? "公路看滚阻，雨天和碎石弯看抓地"
                          : p.gears != s.garage.parts.gears ? "换齿组会改变轮上推力和踏频"
                          : p.brakes != s.garage.parts.brakes ? "制动力还受轮胎抓地力限制"
                          : p.sprint != s.garage.parts.sprint ? "冲刺强度与体力消耗会一起变化" : "尚未装上，取消可放弃预选";
@@ -1006,8 +1072,10 @@ void vehicle_workspace(Canvas& c, const HudState& s, const G& g) {
     }
     if (!s.input.touch_ui && s.ride.toast_text.empty() && wide)
         c.text(x, bottom + 25, 14,
-               g.in_library ? "方向键选方案     Ctrl+C 复制     Ctrl+V 收藏     Enter 装上"
-                            : "方向键选择零件     Enter 装上     T 试骑路段     Tab 返回",
+               s.input.controller ? "方向键选择     A 装上     按右摇杆查看整车     肩键切换页面     B 返回"
+               : g.in_library ? "方向键选方案     Ctrl+C 复制     Ctrl+V 收藏     Enter 装上"
+               : challenge ? "方向键选择零件     Enter 装上     Q 返回挑战     E 调整实车预算"
+                           : "方向键选择零件     Enter 装上     V 查看整车     Q 和 E 调整预算     T 试骑路段     Tab 返回",
                dim);
     c.w = old_w;
     c.h = old_h;
@@ -1025,6 +1093,11 @@ void draw_garage_parts(Canvas& c, const HudState& s) {
     }
     const GarageState empty{};
     const auto& g = s.garage.state ? *s.garage.state : empty;
+    if (g.view.open) {
+        c.w = canvas_w;
+        c.h = canvas_h;
+        return inspect_vehicle(c, s, g);
+    }
     if (!g.styling) {
         c.w = canvas_w;
         c.h = canvas_h;
@@ -1055,7 +1128,7 @@ void draw_garage_parts(Canvas& c, const HudState& s) {
     diagram(c, s, g, s.garage.parts, {paint.r, paint.g, paint.b, 1}, x, top, left_w, left_h - 56, -1);
     cmd(G::rotate_left, x, top + left_h - 48, 88, 44, "向左转");
     cmd(G::rotate_right, x + left_w - 88, top + left_h - 48, 88, 44, "向右转");
-    c.text(x + left_w / 2, top + left_h - 20, 16, menu[0].names[g.pending_style[0]], white, Face::Bold, .5f, left_w - 184);
+    button(c, V::Open, x + 96, top + left_h - 48, left_w - 192, 44, "查看整车", selected, Action::GarageView);
     const float rx = right_x, rw = right_w, pitch = std::min(66.f, (right_h - 215) / 5);
     for (int i = 0; i < 5; ++i) {
         float row = right_y + i * pitch;
@@ -1083,9 +1156,9 @@ void draw_garage_parts(Canvas& c, const HudState& s) {
         }
         c.hit(Action::Style, G::color_start + int(i), px, py + 34, gap - 6, 52);
     }
-    string note = g.awards.allowed(paint.id) ? "保存后上路，外观不会改变性能"
-                : paint.id == "amethyst" ? fmt("已获 %d 枚金牌，集齐 6 枚或取得作者奖牌解锁", g.awards.gold)
-                                         : "取得一枚作者奖牌解锁暗曜金";
+    string note = paint.id == "amethyst" ? fmt("%s    金牌 %d 枚，需 6 枚或 1 枚作者奖牌", g.awards.allowed(paint.id) ? "已解锁" : "预览", g.awards.gold)
+                : paint.id == "obsidian" ? fmt("%s    作者奖牌 %d 枚，需 1 枚", g.awards.allowed(paint.id) ? "已解锁" : "预览", g.awards.author)
+                : "保存后上路，外观不会改变性能";
     c.text(rx, py + 116, 15, note, dim, Face::Body, 0, rw);
     cmd(G::cancel_style, rx, bottom - 52, rw * .36f, 52, "取消");
     primary_button(c, G::apply_style, rx + rw * .36f + 8, bottom - 52, rw * .64f - 8, 52,
@@ -1094,43 +1167,153 @@ void draw_garage_parts(Canvas& c, const HudState& s) {
     c.h = canvas_h;
 }
 
+void draw_sound(Canvas& c, const HudState& s) {
+    const auto& g = s.garage;
+    const float ow = c.w, oh = c.h;
+    const bool wide = ow > oh * 1.23f;
+    const float scale = wide ? std::max(970.f / ow, 620.f / oh) : std::max(438.f / ow, 930.f / oh);
+    c.w *= scale;
+    c.h *= scale;
+    const float w = std::min(wide ? 1110.f : 570.f, c.w - 28);
+    const float x = (c.w - w) / 2, y = (c.h - (wide ? 592 : 905)) / 2;
+    const float right = x + w, top = y + 80, lw = wide ? w * .48f : w;
+    const float rx = wide ? x + lw + 28 : x, ry = wide ? top : top + 350, rw = right - rx;
+    const int slot = g.audio_preview_slot;
+    const auto& sound = sound_slots[slot];
+    const auto stored = g.sources[slot] == SoundSource::Player || g.sources[slot] == SoundSource::Unreadable;
+    c.rect(0, 0, c.w, c.h, ink);
+    c.chevron(x + 10, y + 33, -1, ice);
+    c.text(x + 27, y + 41, 21, g.sound_only ? "声音" : "车库", white, Face::Bold);
+    c.hit(Action::Back, 0, x, y, 90, 61);
+    if (!g.sound_only) {
+        const char* tabs[] = {"装车", "驾驶调校", "声音", "骑手皮肤"};
+        const float tw = std::min(112.f, (w - 86) / 4);
+        for (int i = 0; i < 4; ++i) {
+            const float tx = right - (4 - i) * tw;
+            c.text(tx + tw / 2, y + 39, 17, tabs[i], i == 2 ? ice : dim, Face::Bold, .5f, tw - 5);
+            if (i == 2) c.rect(tx + 8, y + 55, tw - 16, 3, ice);
+            c.hit(i == 3 ? Action::Skins : Action::Tab, i == 3 ? 0 : i, tx, y, tw, 58);
+        }
+    } else c.text(right, y + 40, 16, "调整后立即生效", ice, Face::Body, 1);
+    c.rect(x, y + 60, w, 1, hair);
+    const auto& mix=g.audio_mix;
+    const int scope=g.audio_scope;
+    const auto& setting=mix.slots[scope][slot];
+    const bool levels=g.audio_row>=10;
+    const float pitch=wide?76:52, cell=(lw+7)/3;
+    auto arrow=[&](int row, int d, float ax, float cy, float h) {
+        c.chevron(ax,cy,float(d),ice);
+        c.hit(Action::Adjust,(row+1)*d,ax-21,cy-h/2,42,h);
+    };
+    c.text(x,top+25,19,"自定义音效",white,Face::Bold);
+    c.text(x+111,top+25,15,fmt("%d 项",g.custom_wav_count),dim);
+    const float sx=x+lw-164;
+    c.box(sx,top,164,38,g.audio_row==7?selected:slate,8);
+    c.text(sx+82,top+25,17,scope_names[scope],ice,Face::Bold,.5f);
+    c.hit(Action::Select,7,sx+42,top,80,38);
+    for(int d:{-1,1}) arrow(7,d,sx+82+61*d,top+19,38);
+    for (int i = 0; i < SoundCount; ++i) {
+        const float a = x + i % 3 * cell, b = top + 42 + i / 3 * pitch;
+        const auto source = g.sources[i];
+        const auto custom = source == SoundSource::Player || source == SoundSource::Pack;
+        const char* origin = source == SoundSource::Player ? "个人副本" : source == SoundSource::Pack ? "音效包"
+                           : source == SoundSource::Unreadable ? "副本不可读" : scope ? "沿用全局" : "原版";
+        c.box(a, b, cell - 7, pitch - 7, slot == i ? selected : worktop, 8);
+        if (i == slot) c.box(a, b + 8, 3, pitch - 23, ice, 1.5f);
+        const float cy = b + (pitch - 7) * .5f;
+        c.text(a + 13, cy - 4, 17, sound_slots[i].name, white, Face::Bold, 0, cell - 25);
+        c.disc(a + 17, cy + 13, 3, source == SoundSource::Unreadable ? warning : custom && g.audio_use_custom ? ice : dim);
+        c.text(a + 28, cy + 18, 14, origin, custom && g.audio_use_custom ? ice : dim);
+        c.hit(Action::SoundSlotPick, i, a, b, cell - 7, pitch - 7);
+    }
+    const float strip=top+4*pitch+44, half_row=(lw-8)/2;
+    for(int i=0;i<2;++i) {
+        const int row=i+8;
+        const float a=x+i*(half_row+8);
+        c.box(a,strip,half_row,43,g.audio_row==row?selected:slate,8);
+        const string value=i?(setting.volume<0?"默认音量":fmt("音量 %d%%",setting.volume)):slot_labels[int(setting.mode)];
+        c.text(a+half_row/2,strip+27,16,value,ice,Face::Bold,.5f,half_row-75);
+        if(!i) c.hit(Action::Select,row,a+42,strip,half_row-84,43);
+        for(int d:{-1,1}) arrow(row,d,d<0?a+21:a+half_row-21,strip+21,43);
+    }
+    c.text(x,strip+67,15,string(sound.name)+"    "+sound.file,white,Face::Bold);
+    c.text(x+lw,strip+67,15,!g.audio_active?"输出不可用":s.ride.muted || !g.audio_volume ? "静音中"
+        : setting.mode==SlotMode::Silent || !setting.volume ? "本项静音"
+        : setting.mode==SlotMode::Original || !g.audio_use_custom ? "使用原版"
+        : g.sources[slot]==SoundSource::Unreadable ? "副本不可读"
+        : g.sources[slot]==SoundSource::Original ? (scope?"沿用全局":"使用原版"):"使用自定义音效",ice,Face::Bold,1);
+    if(wide) c.text(x,strip+94,15,"逐车设置优先，未替换的音效沿用全局。",dim);
+    for(int i=0;i<2;++i) {
+        const float a=rx+110*i;
+        c.text(a,ry+24,18,i?"分类混音":"播放与文件",i==levels?ice:dim,Face::Bold);
+        if(i==levels) c.rect(a,ry+33,i?73:91,2,ice);
+        c.hit(Action::SoundPanel,i,a-5,ry-7,106,46);
+    }
+    c.text(right,ry+24,16,"恢复默认",ice,Face::Bold,1);
+    c.hit(Action::Reset,0,right-96,ry-7,96,46);
+    const char* labels[]={"总音量","全局静音","音源","试听","重新扫描","导入 WAV","移除副本"};
+    const string values[]={fmt("%.0f%%",100*g.audio_volume),s.ride.muted?"开启":"关闭",
+        g.audio_use_custom?"优先自定义":"只用原版",sound.name,"更新本机音效",
+        string(stored?"替换":"用于")+sound.name+"    最长 30 秒",stored?sound.file:"无个人副本"};
+    const int rows=levels?1+bus_count:7;
+    const float rh=(wide?413.f:371.f)/rows;
+    for(int i=0;i<rows;++i) {
+        const int row=levels?10+i:i;
+        const float a=ry+44+rh*i,cy=a+(rh-5)*.5f;
+        const bool focus=g.audio_row==row, adjust=levels || i<4;
+        const char* label=levels?(i?bus_labels[i-1]:"混音预设"):labels[i];
+        const int preset=mix.preset();
+        const string value=levels?(i?fmt("%d%%",mix.gains[i-1]):preset>=0?audio_presets[preset].name:"自定义"):values[i];
+        c.box(rx,a,rw,rh-5,focus?selected:slate,8);
+        c.text(rx+14,cy+6,17,label,row==6 && stored?warning:white,Face::Bold);
+        const float left=rx+122;
+        if(levels && i) {
+            const float width=rw-260;
+            c.box(left+25,cy-2,width,4,worktop,2);
+            if(mix.gains[i-1]) c.box(left+25,cy-2,width*mix.gains[i-1]*.01f,4,focus?ice:dim,2);
+        }
+        c.text(right-(adjust?49:19),cy+6,16,value,focus?ice:dim,Face::Bold,1,rw-185);
+        if((levels && !i) || (!levels && i)) c.hit(Action::Select,row,rx,a,rw,rh-5);
+        if(adjust) for(int d:{-1,1}) arrow(row,d,d<0?left:right-23,cy,rh-5);
+    }
+    const float foot=ry+rows*rh+69;
+    const auto hint = s.input.touch_ui ? "轻触箭头调整，轻触试听播放所选音效"
+        : s.input.controller ? "方向键选择与调整    A 确认    B 返回" : "上下选择项目和分类    左右调整    Enter 确认    Esc 返回";
+    const auto& feedback = s.ride.toast_text;
+    c.text(wide ? x : rx, foot, 15, feedback.empty() ? hint : feedback, feedback.empty() ? dim : ice,
+           Face::Body, 0, w);
+    if (g.sound_prompt != SoundPrompt::None) {
+        if (c.buttons) c.buttons->clear();
+        const bool reset = g.sound_prompt == SoundPrompt::Reset, remove = g.sound_prompt == SoundPrompt::Remove;
+        const float bw = std::min(w, 515.f), bx = (c.w - bw) / 2, by = (c.h - 234) / 2;
+        c.rect(0, 0, c.w, c.h, {.008f, .014f, .021f, .78f});
+        c.box(bx, by, bw, 234, slate, 14);
+        const string title = reset ? "恢复默认声音？" : string(remove ? "移除" : "替换") + sound.name + "的个人副本？";
+        c.text(bx + 20, by + 40, 22, title, white, Face::Bold, 0, bw - 40);
+        c.text(bx + 20, by + 76, 16, reset ? "恢复均衡混音与原版音效，保留总音量和静音。" : string(scope_names[scope])+"    "+sound.file, white);
+        c.text(bx + 20, by + 104, 15, reset ? "自定义音效和导入原件都会保留。" : "旧副本移入对应目录的 removed 文件夹。", dim, Face::Body, 0, bw - 40);
+        if (!reset) c.text(bx + 20, by + 131, 15, remove ? "原文件保留，未替换的逐车声音沿用全局。" : "选择有效 WAV 后才会替换，导入原件保持不变。", dim, Face::Body, 0, bw - 40);
+        const float half = (bw - 48) / 2;
+        button(c, 0, bx + 20, by + 162, half, 51, "取消", !g.sound_confirm ? selected : worktop, Action::SoundDecision);
+        button(c, 1, bx + 28 + half, by + 162, half, 51, reset ? "确认恢复" : remove ? "确认移除" : "选择文件",
+               g.sound_confirm ? selected : worktop, Action::SoundDecision);
+    }
+    c.w = ow;
+    c.h = oh;
+}
+
 void draw_drawer(Canvas& c, const HudState& s) {
+    if (s.garage.open && s.garage.tab == 2) return draw_sound(c, s);
     const float w = std::min(c.w, 490.f), edge = w - 30;
     const float y = std::max(22.f, (c.h - 650) * .4f);
     c.rect(0, 0, c.w, c.h, {0, 0, .02f, .28f});
     c.rect(0, 0, w, c.h, ink);
     c.chevron(34, y + 19, -1, ice);
-    c.text(57, y + 29, 26, s.menu.maps_open ? "切换地图" : "车库与调校", white, Face::Bold);
-    c.text(edge, y + 26, 15, s.input.touch_ui ? "返回" : "返回  Esc", dim, Face::Body, 1);
+    c.text(57, y + 29, 26, "车库与调校", white, Face::Bold);
+    c.text(edge - (s.input.touch_ui ? 0 : 44), y + 26, 15, "返回", dim, Face::Body, 1);
+    if(!s.input.touch_ui) keycap(c,edge,y+20,s.input.controller?"B":"Esc",ice);
     c.hit(Action::Back, 0, 0, y - 6, w, 56);
-    if (s.menu.maps_open) {
-        const int n = int(s.menu.map_items.size());
-        c.text(30, y + 70, 15, "选择骑行地点", ice);
-        c.text(edge, y + 70, 15, fmt("第 %d 项，共 %d 项", s.menu.map_cursor + 1, n), dim, Face::Bold, 1);
-        const float pitch = std::min(61.f, (c.h - y - 157) / 8);
-        const int first=(s.menu.map_cursor/8)*8;
-        for (int i = first; i < std::min(n,first+8); ++i) {
-            const float top = y + 90 + (i-first) * pitch;
-            const bool sel = i == s.menu.map_cursor;
-            if (sel) c.box(21, top, w - 42, pitch - 4, blue);
-            else c.rect(30, top + pitch - 3, w - 60, 1, hair);
-            const auto& m = s.menu.map_items[i];
-            c.text(35, top + pitch / 2 + 4, 14, fmt("%02d", i + 1), sel ? white : dim, Face::Bold);
-            c.text(72, top + pitch / 2 + 5, 18, m.label, white, Face::Bold, 0, w - 225);
-            c.text(edge - 23, top + pitch / 2 + 4, 15, m.active ? "当前地点" : "前往", sel ? white : ice, Face::Body, 1);
-            c.chevron(edge - 4, top + pitch / 2 - 2, 1, white);
-            c.hit(Action::Select, i, 21, top, w - 42, pitch - 4);
-        }
-        if(n>8) {
-            for(int j=0;j<2;++j) {
-                float x=24+j*(w-48)*.5f;
-                c.box(x,c.h-53,(w-52)*.5f,42,blue);
-                c.text(x+(w-52)*.25f,c.h-26,16,j?"下一页":"上一页",white,Face::Bold,.5f);
-                c.hit(Action::MapPage,j,x,c.h-53,(w-52)*.5f,42);
-            }
-        } else c.text(30, c.h - 28, 14, s.input.touch_ui ? "轻触列表选择，轻触顶部返回" : "↑ ↓ 选择     Enter 前往", dim);
-        return;
-    }
+
     const char* tabs[] = {"装车", "驾驶调校", "声音", "骑手皮肤"};
     const float tw = (w - 48) / 4;
     for (int i = 0; i < 4; ++i) {
@@ -1139,38 +1322,27 @@ void draw_drawer(Canvas& c, const HudState& s) {
         c.text(x + tw / 2, y + 85, 17, tabs[i], s.garage.tab == i ? white : dim, Face::Bold, .5f);
         c.hit(i == 3 ? Action::Skins : Action::Tab, i == 3 ? 0 : i, x, y + 51, tw, 52);
     }
-    const bool tune = s.garage.tab == 1, bike = s.ride.vehicle == VehicleId::Bike;
-    c.text(30, y + 138, 15, tune ? "调校不占用改装预算" : fmt("已载入 %d 个自定义音效", s.garage.custom_wav_count), ice);
+    const bool bike = s.ride.vehicle == VehicleId::Bike;
+    c.text(30, y + 138, 15, "实车调校立即生效，不占改装预算", ice, Face::Body, 0, w - 154);
     c.text(edge, y + 138, 15, "恢复默认", white, Face::Bold, 1);
     c.hit(Action::Reset, 0, edge - 90, y + 107, 96, 45);
     const char* tuning[] = {"预设", "胎压", "制动力度", "转向响应", "传动微调"};
-    const char* sound[] = {"音量", "静音", "音源", "试听", "重新扫描", "导入 WAV"};
-    const int count = tune ? 5 : 6;
-    const float pitch = std::min(62.f, (c.h - y - (tune ? 279 : 232)) / count);
-    for (int i = 0; i < count; ++i) {
+    const float pitch = std::min(62.f, (c.h - y - 279) / 5);
+    for (int i = 0; i < 5; ++i) {
         const float top = y + 156 + i * pitch;
-        const bool sel = i == (tune ? s.garage.tuning_row : s.garage.audio_row);
+        const bool sel = i == s.garage.tuning_row;
         if (sel) c.box(20, top, w - 40, pitch - 3, {.09f, .21f, .44f, 1});
-        string label = tune ? tuning[i] : sound[i], val;
-        if (tune) val = i ? fmt("%+.0f%%", 100 * s.garage.tuning.param(i - 1)) : s.garage.tuning_preset_label;
-        else if (i == 0) val = fmt("%.0f%%", 100 * s.garage.audio_volume);
-        else if (i == 1) val = s.ride.muted ? "开启" : "关闭";
-        else if (i == 2) val = s.garage.audio_use_custom ? "优先使用自定义音效" : "原版音效";
-        else
-            val = i == 3 ? sound_slots[s.garage.audio_preview_slot].name
-                         : i == 4 ? "扫描 WAV 文件"
-                                  : std::string("用于") + sound_slots[s.garage.audio_preview_slot].name + "  30 秒以内";
-        c.text(33, top + pitch * .5f + 5, 16, label, sel ? white : dim);
+        const string val = i ? fmt("%+.0f%%", 100 * s.garage.tuning.param(i - 1)) : s.garage.tuning_preset_label;
+        c.text(33, top + pitch * .5f + 5, 16, tuning[i], sel ? white : dim);
         c.text((w + 98) * .5f, top + pitch * .5f + 5, 16, val, white, Face::Bold, .5f, w - 215);
         c.hit(Action::Select, i, 20, top, w - 40, pitch - 3);
-        if (tune || i < 4)
-            for (int d : {-1, 1}) {
-                float x = d == -1 ? 145 : edge - 10;
-                c.chevron(x, top + pitch * .5f - 1, float(d), sel ? white : dim);
-                c.hit(Action::Adjust, (i + 1) * d, x - 22, top, 44, pitch - 3);
-            }
+        for (int d : {-1, 1}) {
+            float x = d == -1 ? 145 : edge - 10;
+            c.chevron(x, top + pitch * .5f - 1, float(d), sel ? white : dim);
+            c.hit(Action::Adjust, (i + 1) * d, x - 22, top, 44, pitch - 3);
+        }
     }
-    if (tune) {
+    {
         const auto bt = build_tuned_vehicle(s.ride.vehicle, s.garage.parts, s.garage.tuning);
         c.text(30, c.h - 83, 15,
                fmt("公路 %.1f    %s %.1f km/h", bt.road_speed * 3.6, bike ? "冲刺" : "增压", bt.sprint_speed * 3.6), ice);
@@ -1180,10 +1352,10 @@ void draw_drawer(Canvas& c, const HudState& s) {
     }
     if (!s.ride.toast_text.empty() || s.ride.loading_map) return;
     c.text(30, c.h - 24, 14,
-           s.input.touch_ui ? (tune ? "轻触箭头调整，轻触顶部返回" : "选择试听音效，再导入对应的 WAV")
-           : tune           ? "[ ] 切换分页    ← → 调整"
-                            : "← → 调整    Enter 试听、扫描或导入",
-           dim);
+           s.input.touch_ui ? "轻触箭头调整，轻触顶部返回"
+           : s.input.controller ? "肩键切页    上下选择    左右调整    Y 恢复默认"
+                                : "[ ] 切换分页    ← → 调整",
+           dim, Face::Body, 0, w - 60);
 }
 
 } // namespace forzero::hud

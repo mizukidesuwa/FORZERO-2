@@ -7,19 +7,29 @@
 
 namespace forzero {
 
+struct DeferredMap;
 struct LocalMap {
     MapDescriptor desc;
     std::string source,canonical,revision,hash;
     bool temporary=false;
+    int schema=0;
     std::vector<OfficialCourse> courses;
     std::vector<RoadsideLandmark> sites;
     std::vector<CityLabel> labels;
     JsonValue details;
     std::filesystem::path directory;
+    // Index-only records own neither a converter nor a world. Compiled entries
+    // have no deferred state and retain the existing, immutable riding data.
+    std::shared_ptr<DeferredMap> deferred;
+    std::string source_key;
     ~LocalMap();
 };
 using LocalEntry=std::shared_ptr<const LocalMap>;
 using LocalMaps=std::vector<LocalEntry>;
+LocalEntry resolve_local_map(const LocalEntry& entry);
+LocalEntry indexed_map(std::string_view id,std::string_view revision);
+const CustomRoute* local_preview(const LocalEntry& entry);
+int local_site_count(const LocalEntry& entry);
 LocalEntry installed_map(std::string_view id,std::string_view revision);
 std::string local_stem(const std::string& id,const std::string& revision);
 std::string map_stem(const std::string& id,const std::string& revision);
@@ -37,7 +47,13 @@ private:
 class MapLibrary {
 public:
     explicit MapLibrary(std::filesystem::path root):root_(std::move(root)) {}
-    void load(bool defer_mesh=false);
+    void load(bool defer_mesh=false,bool migrate=true);
+    static std::vector<std::filesystem::path> source_paths(std::string_view index);
+    std::string_view snapshot() const {return snapshot_;}
+    void verify_sources(bool rebuild=true) const;
+    // Call once the previous ride's borrowed landmark views have been retired.
+    void release_inactive(std::string_view destination) const;
+    std::string original(const LocalEntry& entry) const;
     LocalEntry prepare(const std::filesystem::path& file) const;
     // Validate a room transfer in a worker. Never commit it to maps.json.
     LocalEntry receive(std::string text) const;
@@ -50,7 +66,9 @@ private:
     std::filesystem::path root_;
     std::string snapshot_;
     LocalMaps maps_;
+    bool deferred_=false;
+    LocalEntry indexed_entry(const JsonValue& row,const std::vector<MapDescriptor>& catalog) const;
     LocalEntry compile(std::string text,bool defer_mesh=false,bool temporary=false) const;
-    void commit(LocalMaps next);
+    void commit(LocalMaps next,bool migrating=false);
 };
 }

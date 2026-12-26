@@ -1,7 +1,7 @@
 #include "sim/wheel_contact.hpp"
 
 #include "core/math.hpp"
-#include "sim/rider.hpp"
+#include "sim/rider_motion.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,8 +9,8 @@
 namespace forzero {
 
 double wheel_contact(
-    Rider& rider,
-    WorldQuery& query,
+    RiderMotion& rider,
+    RoadQuery& query,
     const TerrainContact* contact,
     bool exploring,
     bool wet,
@@ -24,11 +24,10 @@ double wheel_contact(
     const bool deck = contact ? contact->over_deck : false;
     const auto& offsets = params.axles_for(rider.vehicle);
 
-    std::vector<std::optional<std::string>> previous;
-    if (rider.has_wheel_materials) previous = rider.wheel_materials;
-
-    std::vector<std::optional<std::string>> samples;
-    samples.reserve(2);
+    // Keep both old samples until the queries have succeeded. Reuse the
+    // rider's two slots, including when an axle is in the air.
+    const auto& previous = rider.wheel_materials;
+    std::array<std::optional<std::string>, 2> samples;
 
     double rolling = 0.0;
     double vibration = 0.0;
@@ -45,9 +44,7 @@ double wheel_contact(
             center = rider.surface_kind;
         }
         double grip = 0.0;
-        if (!center.has_value()) {
-            samples.push_back(std::nullopt);
-        } else {
+        if (center.has_value()) {
             const double px = x + dx * offsets[static_cast<std::size_t>(axle)];
             const double pz = z + dz * offsets[static_cast<std::size_t>(axle)];
             const std::string& kind = *center;
@@ -66,9 +63,9 @@ double wheel_contact(
             const double scale = profile.grip * (wet ? profile.wet : 1.0);
             grip += scale;
 
-            if (samples.size() < previous.size() && previous[samples.size()].has_value() &&
-                *previous[samples.size()] != name) {
-                const auto& old_profile = params.material_for(*previous[samples.size()]);
+            if (rider.has_wheel_materials && static_cast<std::size_t>(axle) < previous.size() && previous[axle] &&
+                *previous[axle] != name) {
+                const auto& old_profile = params.material_for(*previous[axle]);
                 const double hit = std::max(profile.bump, old_profile.bump);
                 impulse = std::max(impulse, hit);
             }
@@ -76,7 +73,7 @@ double wheel_contact(
             vibration += (name == "tiles")
                 ? profile.vibration * (1.0 + 0.7 * std::sin(rider.travel * 13.0))
                 : profile.vibration;
-            samples.push_back(name);
+            samples[axle] = std::move(name);
             ++count;
         }
         const double value = center.has_value() ? grip : 1.0;
@@ -85,7 +82,8 @@ double wheel_contact(
     }
 
     rider.edge_roll = clamp(rider.edge_roll * std::exp(-14.0 * dt) + tilt * 0.085, -0.09, 0.09);
-    rider.wheel_materials = std::move(samples);
+    rider.wheel_materials.resize(samples.size());
+    std::move(samples.begin(), samples.end(), rider.wheel_materials.begin());
     rider.has_wheel_materials = true;
     rider.contact_rolling = count ? (rolling / static_cast<double>(count)) : 1.0;
     rider.split_grip = split;

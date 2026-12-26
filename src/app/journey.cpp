@@ -39,15 +39,23 @@ void Journey::refresh(const BudgetContext& ctx, const Rider& rider) {
             p.rows.push_back({"剧情工坊", "读取本地作品，正式游玩或试演", "workshop"});
         if (phone.home() && story.playing())
             p.rows.insert(p.rows.begin(), {"继续剧情", "查看消息、日程和当前任务", "continue"});
+        if (phone.home()) {
+            p.rows.push_back({"探索", "查看本图的路段和入口", "explore"});
+            p.rows.push_back({"成就", "查看荣誉与收藏", "honors"});
+            p.rows.push_back({"友人对战", "实时联机与预算挑战", "community"});
+            p.rows.push_back({"骑行记录", "本次与累计里程", "ride-log"});
+        }
         break;
     case Room:
         p = friends.page(ctx);
         break;
     case PlaybackMenu:
         p = playback.menu();
+        p.format = JourneyPage::Directory;
         break;
     case Skins:
         p = skins.page();
+        p.format = JourneyPage::Directory;
         break;
     case Workshop:
         p = story.page();
@@ -61,7 +69,14 @@ void Journey::refresh(const BudgetContext& ctx, const Rider& rider) {
         break;
     case Challenge:
         p = budget.page(ctx);
-        p.rows.push_back({"前往车库", "调整配装后按 Q 返回挑战", "garage"});
+        p.format = JourneyPage::Budget;
+        if(budget.exchange()) {
+#if defined(__ANDROID__) || defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+            p.rows.insert(p.rows.begin()+1,{"系统分享","打开分享面板，由你选择接收方","share-document"});
+#else
+            p.body+="\n另存后可在系统文件管理器中分享。";
+#endif
+        }
         break;
     default:
         return;
@@ -382,6 +397,33 @@ void Journey::pick_studio_into(const std::string& id, const PickInput& in, Journ
     }
 }
 
+JourneyIntent Journey::open_garage(const BudgetContext& ctx, const Rider& rider, int focus) {
+    JourneyIntent intent;
+    if (screen != Challenge && screen != Room) return intent;
+    if (screen == Challenge) intent.garage_rival = budget.comparison(ctx);
+    garage_origin = ReturnPoint{screen, focus, view.sheet, view.key_focus, view.scroll};
+    transition(Closed, ctx, rider, intent);
+    intent.toggle_garage = intent.invalidate_nav = true;
+    return intent;
+}
+
+void Journey::return_from_garage(const BudgetContext& ctx, const Rider& rider) {
+    if (!garage_origin) return;
+    const auto origin = *garage_origin;
+    garage_origin.reset();
+    restore_view(origin, ctx, rider);
+}
+
+void Journey::restore_view(ReturnPoint origin, const BudgetContext& ctx, const Rider& rider) {
+    show(origin.screen);
+    view.focus = origin.focus;
+    view.sheet = origin.sheet;
+    view.key_focus = origin.key_focus;
+    view.scroll = origin.scroll;
+    refresh(ctx, rider);
+    view.reveal = true;
+}
+
 JourneyIntent Journey::pick(int index, const PickInput& in) {
     const auto& rows = view.page.rows;
     if (index < 0 || index >= int(rows.size()) || !rows[index].enabled ||
@@ -394,12 +436,14 @@ JourneyIntent Journey::pick(int index, const PickInput& in) {
         pick_studio_into(id, in, intent);
         return intent;
     }
+    if ((screen == Room || screen == Challenge) && id == "garage")
+        return open_garage(in.budget, in.rider, index);
+    if ((screen == Room || screen == Challenge) && id == "route") {
+        if (screen == Challenge || friends.can_pick_route()) intent.route_focus = index;
+        else intent.toast = "当前房间暂时不能更换路线";
+        return intent;
+    }
     if (screen == Room) {
-        if (id == "garage") {
-            transition(Closed, in.budget, in.rider, intent);
-            intent.toggle_garage = true;
-            return intent;
-        }
         if (id == "vehicle") {
             intent.toggle_vehicle = true;
             intent.reopen_room = true;
@@ -435,7 +479,7 @@ JourneyIntent Journey::pick(int index, const PickInput& in) {
                 return intent;
             }
         }
-        if (id == "join" || id == "custom" || id == "import")
+        if (id == "preview-invite" || id == "custom" || id == "import")
             invitation = in.read_clipboard ? in.read_clipboard() : std::string{};
         if (id == "maps") {
             friends.show_maps(in.map_catalog);
@@ -446,7 +490,7 @@ JourneyIntent Journey::pick(int index, const PickInput& in) {
         }
         if (id == "cloak") {
             transition(Closed, in.budget, in.rider, intent);
-        } else if (friends.active() && id != "host" && id != "join") {
+        } else if (friends.active() && id != "host" && id != "join" && id != "ask-leave" && id != "back" && id != "maps") {
             refresh(in.budget, in.rider);
             view.reveal = true;
         } else {
@@ -478,14 +522,10 @@ JourneyIntent Journey::pick(int index, const PickInput& in) {
         transition(Workshop, in.budget, in.rider, intent);
         intent.unpause = true;
     } else if (screen == Challenge) {
-        if (id == "garage") {
-            auto comparison = budget.comparison(in.budget);
-            transition(Closed, in.budget, in.rider, intent);
-            intent.toggle_garage = true;
-            intent.garage_rival = comparison;
-            return intent;
-        }
-        if (auto launch = budget.select(id, in.budget)) {
+        if(id=="open-document") intent.file_op.kind=JourneyIntent::FileOp::OpenChallenge;
+        else if(id=="save-document") intent.file_op.kind=JourneyIntent::FileOp::SaveChallenge;
+        else if(id=="share-document") intent.file_op.kind=JourneyIntent::FileOp::ShareChallenge;
+        else if (auto launch = budget.select(id, in.budget)) {
             stage_challenge_into(*launch, in.current_setup, in.budget, in.rider, 360, intent);
         } else {
             transition(Challenge, in.budget, in.rider, intent);

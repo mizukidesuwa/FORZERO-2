@@ -10,24 +10,28 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 from prepare_content import groups, prepare
 from release_version import SOURCE as PACK
 from verify import evidence_dir, registration, ps_command, FLAGS
-from runtime_content import ROOT, RIDE_AUDIO_SOURCES, checked, digest
+from runtime_content import ROOT, MUSIC_TRACKS, RIDE_AUDIO_SOURCES, checked, digest
+from third_party_licenses import CGLTF_SOURCE_FILES, MP3_SOURCE_FILES
 
 OUTPUT=ROOT/"build/delivery"
 EXTENSIONS={
     "src":{".h",".hpp",".inl",".cpp",".inc"},
-    "shaders":{".glsl"},
+    "shaders":{".glsl",".h"},
     "scripts":{".ps1",".py",".cmake",".cmd",".html"},
     "docs":{".txt",".md"},
-    "platform":{".java",".xml",".in",".cmake",".sh",".md"},
+    "platform":{".java",".xml",".in",".cmake",".sh",".md",".m"},
 }
 
 
 def sources():
     yield from RIDE_AUDIO_SOURCES
     yield from ("version.json",".gitattributes","LICENSE","AGENTS.md","GLOSSARY.md","CHANGELOG.md","CMakeLists.txt","CMakePresets.json",".gitignore",
-                "assets/arcade/dila.bin","assets/external/dam-roadblock.glb",
+                "assets/arcade/dila.bin","assets/external/dam-roadblock.glb","assets/ui/views.png",
                 "assets/fonts/NotoSansSC-Regular.otf","assets/fonts/NOTICE.txt","assets/fonts/OFL.txt",
                 "third_party/stb/stb_truetype.h","content/index.json")
+    yield from CGLTF_SOURCE_FILES
+    yield from MP3_SOURCE_FILES
+    yield from MUSIC_TRACKS
     yield from ("platform/windows/ride.ico","platform/windows/ride.rc",
                 "platform/ios/Icons.xcassets/Contents.json",
                 "platform/ios/Icons.xcassets/AppIcon.appiconset/Contents.json",
@@ -52,7 +56,7 @@ def sources():
         # Retired sources may still be in the index before staging a deletion.
         for retired in ("tools/hk-dam-baseline/export-scene-meshes.mjs", "baselines/hk-dam-r5/drive-collision.json"):
             if retired in names and not (ROOT/retired).exists(): names.remove(retired)
-    for extra in ("tools/bake-content.mjs","tools/city-map/london.mjs","tools/roadside/clearance.mjs","tools/roadside/trunks.mjs",
+    for extra in ("tools/engine-kit/example.cpp","tools/bake-content.mjs","tools/city-map/london.mjs","tools/roadside/clearance.mjs","tools/roadside/trunks.mjs",
                   "tools/roadside/palms.mjs","tools/roadside/puddles.mjs","tools/roadside/puddles.test.mjs",
                   "tools/roadside/rock-colliders.mjs","tools/roadside/whut-trees.mjs"):
         if extra not in names: names.append(extra)

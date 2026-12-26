@@ -46,6 +46,13 @@ class QuickCheckTests(unittest.TestCase):
         self.assertIn("src/online/bad.cpp:1", joined)
         self.assertIn("CMakeLists.txt: forzero_sim must not link SDL3", joined)
 
+    def test_engine_dependencies(self):
+        self.write("src/engine/road.hpp", '#include <span>\n#include "core/math.hpp"\n#include "engine/segment.hpp"\n')
+        self.assertEqual(qc.check_layer_boundaries(self.root), [])
+        self.write("src/core/bad.hpp", '#include "engine/road.hpp"\n')
+        self.write("src/engine/bad.hpp", '#include "race/story.hpp"\n#include <SDL3/SDL.h>\n#include "../world/map.hpp"\n')
+        self.assertEqual(len(qc.check_layer_boundaries(self.root)), 4)
+
     def test_no_runtime_shell_exec(self):
         self.write(
             "src/app/clean.cpp",

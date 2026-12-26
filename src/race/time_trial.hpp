@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/math.hpp"
+#include "race/speed_challenge.hpp"
 #include "sim/bike_build.hpp"
 #include "sim/rider.hpp"
 #include "world/map_world_query.hpp"
@@ -136,6 +137,7 @@ struct TrialStepEvent {
     bool gate_crossed = false;
     bool finished = false;
     bool new_pb = false;
+    bool pb_save_failed = false;
     int gate_index = -1;
     std::optional<double> split_delta_ms;
 };
@@ -145,6 +147,10 @@ std::optional<double> crosses_gate(
     const Vec3& prev_pos,
     const Vec3& next_pos,
     double margin = 0.35);
+
+// Quantize once at recording time. Sampling cadence and compaction belong
+// to the session, and the vehicle is stored once per RunRecord.
+GhostSample make_ghost_sample(double t_ms, const GhostPose& pose, MapWorldQuery& world);
 
 std::optional<GhostPose> sample_ghost_at(
     const RunRecord& record,
@@ -173,6 +179,7 @@ public:
     void set_save_root(const std::string& root) { save_root_ = root; }
     void set_traffic_density(int density) { traffic_density_=std::clamp(density,0,3); }
     int traffic_density() const { return traffic_density_; }
+    std::uint32_t traffic_nonce() const { return traffic_nonce_; }
     void set_tuning(const DrivingTuning& t) { active_tuning_=t; }
     void set_vehicle(VehicleId v) { active_vehicle_ = v; }
     VehicleId active_vehicle() const { return active_vehicle_; }
@@ -180,12 +187,15 @@ public:
 
     TrialPhase phase() const { return phase_; }
     const CustomRoute& active_route() const { return route_; }
+    std::uint64_t attempt_serial() const { return attempt_serial_; }
     const std::vector<RouteGate>& workshop_gates() const { return workshop_gates_; }
     const std::optional<RunRecord>& pb_record() const { return pb_record_; }
     const RunRecord* best_ghost(const MapWorldQuery& world) const;
     const std::optional<RunRecord>& last_record() const { return last_record_; }
 
     int next_gate() const { return next_gate_; }
+    void start_speed_challenge(std::uint64_t round = 0);
+    const SpeedResult* speed_result() const { return speed_ ? &speed_->result : nullptr; }
     int countdown_ticks() const { return countdown_ticks_; }
     double elapsed_ms() const { return elapsed_ms_; }
     double last_finish_ms() const { return last_finish_ms_; }
@@ -195,6 +205,7 @@ public:
             ? feedback_.advice(vehicle,parts,last_record_->time_ms,tuning) : std::nullopt;
     }
     bool last_was_new_pb() const { return last_new_pb_; }
+    bool last_pb_save_failed() const { return last_pb_save_failed_; }
     std::optional<double> last_split_delta_ms() const { return last_split_delta_ms_; }
     std::optional<double> last_finish_delta_ms() const { return last_finish_delta_ms_; }
     BudgetClass active_budget() const { return active_budget_; }
@@ -206,6 +217,7 @@ public:
     void enter_workshop(const std::string& campus, const std::string& map_revision);
     bool drop_gate(const Vec3& pos, double heading, MapWorldQuery& world, double min_spacing_m = 10.0);
     bool undo_gate();
+    std::optional<CustomRoute> save_workshop(MapWorldQuery& world);
     bool finish_workshop_and_race(
         MapWorldQuery& world,
         BudgetClass budget_cls,
@@ -247,7 +259,10 @@ public:
     std::string route_path_for(const CustomRoute& route) const;
 
 private:
+    std::optional<SpeedChallenge> speed_;
+    std::uint64_t attempt_serial_ = 0;
     int traffic_density_=0;
+    std::uint32_t traffic_nonce_=0;
     std::string save_root_ = "saves";
     TrialPhase phase_ = TrialPhase::FreeRide;
 
@@ -280,6 +295,7 @@ private:
     double last_finish_ms_ = 0.0;
     RideFeedback feedback_;
     bool last_new_pb_ = false;
+    bool last_pb_save_failed_ = false;
     std::optional<double> last_split_delta_ms_;
     std::optional<double> last_finish_delta_ms_;
 

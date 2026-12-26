@@ -1,8 +1,8 @@
 #pragma once
 
 #include "core/math.hpp"
-#include "sim/params.hpp"
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <string>
@@ -12,6 +12,48 @@ namespace forzero {
 
 // Steeper faces are barriers, not surfaces supporting a pair of wheels.
 inline constexpr double kMaxRampGrade = 2.0;
+
+struct TerrainStepRules {
+    double max_step_up = 0.0;
+    double probe_spacing = 0.0;
+    double refinement_spacing = 0.0;
+    double max_grass_uphill_grade = 0.0;
+};
+
+struct TerrainContactRules {
+    double gravity = 0.0;
+    double pitch_rate = 0.0;
+    double max_pitch = 0.0;
+    double contact_travel = 0.0;
+    double contact_slop = 0.0;
+    double rest_height_epsilon = 0.0;
+    double paved_offset = 0.0;
+    double loose_offset = 0.0;
+    double offset_rate = 0.0;
+    double chassis_clearance = 0.0;
+    double support_velocity_rate = 0.0;
+    double max_support_speed = 0.0;
+    double landing_speed = 0.0;
+    double air_drag = 0.0;
+    double one_wheel_grip = 0.0;
+    double slope_window_meters = 0.0;
+    double crest_max_up_speed = 0.0;
+    double lip_min_grade = 0.0;
+    double lip_min_span = 0.0;
+    double lip_speed_scale = 0.0;
+    double lip_max_up_speed = 0.0;
+    double air_pitch_rate = 0.0;
+    double air_pitch_max_rate = 0.0;
+    double landing_speed_loss = 0.0;
+    double landing_recovery_time = 0.0;
+};
+
+// References are borrowed for one synchronous integration step.
+struct TerrainSettings {
+    const TerrainStepRules& terrain_step;
+    const TerrainContactRules& terrain_contact;
+    const std::array<double, 2>& axles; // rear then front, in metres
+};
 
 struct SupportSample {
     double x = 0.0;
@@ -69,11 +111,10 @@ struct TerrainContactStepInput {
     bool held = false;
     double lift = 0.0;
     double dt = 0.0;
-    VehicleId vehicle = VehicleId::Bike;
     std::function<SupportPoint(double, double)> support_at;
     std::function<std::string(double, double, bool)> material_at;
 };
 
-TerrainContact step_terrain_contact(const TerrainContactStepInput& step, const SimParams& params);
+TerrainContact step_terrain_contact(const TerrainContactStepInput& step, const TerrainSettings& params);
 
 } // namespace forzero

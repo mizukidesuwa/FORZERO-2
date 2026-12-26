@@ -1,6 +1,6 @@
 // @ts-check
 import { ROAD_Y } from '../../core/math.js';
-import { campusId, engineering, entranceFixtures, places, revision, rides, survey } from '../../data/bloomsbury.js';
+import { ambulance, campusId, engineering, entranceFixtures, places, revision, rides, survey } from '../../data/bloomsbury.js';
 import { quadObstacles, wilkinsSite } from '../../data/bloomsbury-wilkins.js';
 import { campusRoofs } from '../../data/bloomsbury-campus.js';
 import { localFrame } from '../assets/local-model.js';
@@ -46,6 +46,7 @@ export function makeLayout() {
   for(const {u,v,w,depth,height} of quadObstacles)
     furniture.push(campusFootprint(cx+u*Math.cos(yaw)+v*Math.sin(yaw),
       cz-u*Math.sin(yaw)+v*Math.cos(yaw),w,depth,yaw,height));
+  furniture.push(campusFootprint(ambulance.x,ambulance.z,ambulance.w,ambulance.depth,ambulance.yaw,ambulance.height));
   /** @type {Map<number,typeof lots>} */
   const buildings=new Map();
   for(const lot of lots)indexFootprint(buildings,lot,lot,3);
@@ -105,7 +106,7 @@ export function makeLayout() {
     buildingRings:lot=>lot.block.walls,
     /** @param {number} x @param {number} z */
     point:(x,z)=>[x,z]};
-  return {lots,paths,lines,plan,paved,grass,buildingAt,inBounds,safeToRide,
+  return {lots,furniture,paths,lines,plan,paved,grass,buildingAt,inBounds,safeToRide,
     /** @param {number} x @param {number} z */
     nearestSafeRoad:(x,z)=>nearestPathSpot(respawns,x,z,elevation)};
 }

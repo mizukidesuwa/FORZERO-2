@@ -9,16 +9,52 @@ namespace forzero {
 // use SDL keys or the hit regions of the last frame, including pagination.
 struct PhoneCheck : RideUiCheck {
     bool arcade=false;
-    int step=0;
+    int step=0,app_step=0;
     std::string item;
     double meters=0,freeze=0;
     float dragged=0;
+    // Open the actual home screen at every stop. The only dwell is in the
+    // capture driver so the GPU can upload the first preview on a cold start.
+    void handset(const RideNavigation& nav,const Journey& j,const std::string& campus,bool maps,
+                 int w,int h,const std::string& dir,double ms) {
+        using A=UiAction;
+        capture.clear();
+        if(ms>35000) throw std::runtime_error("Phone travel timed out at "+campus+" step "+std::to_string(step));
+        auto shot=[&](std::string name) {
+            if(!dir.empty()) capture=(std::filesystem::path(dir)/(name+".bmp")).string();
+        };
+        switch(step) {
+        case 0: key(SDL_SCANCODE_I);shot("phone-"+campus);break;
+        case 1:
+            if(j.screen!=Journey::Handset || !j.phone.home()) throw std::runtime_error("Phone unavailable at "+campus);
+            if(++app_step==8) {passed=true;std::cout<<"[PASS] Eight map travel and handset desktops\n";return;}
+            item=campus;
+            key(SDL_SCANCODE_ESCAPE);key(SDL_SCANCODE_M);break;
+        case 2: click(nav,A::Maps,true,w,h);freeze=ms;break;
+        case 3:
+            if(!maps) throw std::runtime_error("Travel list did not open");
+            click(nav,A::MapFocus,true,w,h,app_step);break;
+        case 4:
+            if(!maps || campus!=item) throw std::runtime_error("Browsing changed maps");
+            if(ms-freeze<140) return;
+            shot("preview-"+std::to_string(app_step));break;
+        case 5:
+            if(app_step%3==0) key(SDL_SCANCODE_RETURN);
+            else if(app_step%3==1) pad(SDL_GAMEPAD_BUTTON_SOUTH);
+            else click(nav,A::Select,true,w,h,app_step);
+            shot("load-"+std::to_string(app_step));break;
+        case 6:
+            if(campus==item || maps) return;
+            step=0;return;
+        }
+        ++step;
+    }
     void advance(const RideNavigation& nav,const Journey& j,const RideEvents& e,const Rider& r,
                  int w,int h,const std::string& dir,double ms) {
         using A=UiAction;
         const auto& page=j.view.page;
         auto expect=[&](bool ok) {
-            if (!ok) throw std::runtime_error("Phone UI failed at step "+std::to_string(step)+
+            if (!ok) throw std::runtime_error("Phone UI failed at step "+std::to_string(step)+" app "+std::to_string(app_step)+
                 " "+page.title+" "+page.body);
         };
         auto shot=[&](const std::string& name) {
@@ -92,6 +128,27 @@ struct PhoneCheck : RideUiCheck {
             break;
         case 3: expect(!j.open()); key(SDL_SCANCODE_I); shot("03-phone"); break;
         case 4:
+            if(app_step<15) {
+                auto focused=[&](const char* id){return j.open() && page.rows.at(j.view.focus).id==id;};
+                switch(app_step++) {
+                case 0: pick("ride-log");shot("03a-record");break;
+                case 1: expect(nav.section==SettingsPage::RideLog); tap(A::Honors);break;
+                case 2: expect(nav.section==SettingsPage::Honors); key(SDL_SCANCODE_ESCAPE);break;
+                case 3: expect(nav.section==SettingsPage::RideLog); key(SDL_SCANCODE_ESCAPE);break;
+                case 4: expect(focused("ride-log"));pick("honors");break;
+                case 5: expect(nav.section==SettingsPage::Honors);pad(SDL_GAMEPAD_BUTTON_EAST);break;
+                case 6: expect(focused("honors"));pick("explore");break;
+                case 7: expect(e.map_open && e.city.exploring);key(SDL_SCANCODE_ESCAPE);break;
+                case 8: expect(focused("explore"));pick("community");shot("03b-community");break;
+                case 9: expect(nav.section==SettingsPage::Community);tap(A::Challenges);break;
+                case 10: expect(j.screen==Journey::Challenge);key(SDL_SCANCODE_ESCAPE);break;
+                case 11: expect(nav.section==SettingsPage::Community);tap(A::Friends);break;
+                case 12: expect(j.screen==Journey::Room);key(SDL_SCANCODE_ESCAPE);break;
+                case 13: expect(nav.section==SettingsPage::Community);key(SDL_SCANCODE_ESCAPE);break;
+                case 14: expect(focused("community"));break;
+                }
+                return;
+            }
             expect(j.screen==Journey::Handset && j.phone.home());
             if (!pick("venues")) return;
             shot("04-ledger"); break;

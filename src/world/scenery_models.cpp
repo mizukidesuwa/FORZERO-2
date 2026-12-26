@@ -1,4 +1,5 @@
 #include "world/scenery_models.hpp"
+#include "world/race_arch.hpp"
 #include <cmath>
 #include <stdexcept>
 
@@ -46,19 +47,15 @@ struct Builder {
         prop.blocks.push_back({x,z,w,d,0,h});
     }
     void arch() {
-        for(double side:{-1.,1.}) {
-            const double x=side*3.65;
-            box(x,.16,0,.82,.32,.94,iron);
-            box(x,2.1,0,.39,3.92,.52,blue);
-            box(x,2.16,0,.41,1.2,.56,ivory);
-            for(int k=0;k<3;++k) box(x,.6+k*.25,0,.42,.12,.56,gold);
-            block(x,0,.82,.94,4.5);
-        }
-        box(0,4.24,0,8,.72,.58,iron);
-        box(0,4.61,0,8.12,.14,.67,blue);
-        box(0,3.87,0,7.92,.08,.61,ivory);
-        for(int j=0;j<3;++j) for(int i=0;i<32;++i)
-            if((i+j)%2) box((i-15.5)*.24,4.01+j*.23,0,.24,.23,.59,ivory);
+        const arch::Layout a;
+        arch::build(a,[&](double x,double y,double w,double h,double d,Color c) {
+            box(x,y,0,w,h,d,c);
+        },[&](double width,double y,double h,double d) {
+            box(0,y,0,width,h,d,iron);
+            for(int j=0;j<3;++j) for(int i=0;i<32;++i)
+                if((i+j)%2) box((i-15.5)*.24,4.01+j*.23,0,.24,.23,.59,ivory);
+        });
+        for(double side:{-1.,1.}) block(side*a.post,0,.82,.94,4.5);
     }
     void cone() {
         box(0,.045,0,.5,.09,.5,iron);

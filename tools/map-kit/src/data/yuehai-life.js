@@ -20,7 +20,8 @@ export const liyuan = {
 };
 
 /** Each divided road uses its actual carriageway in survey order.
- * @type {{ways:number[], kind:import('./commute.js').VehicleKind, counts:[number,number,number], oneWay?:boolean, lane:number}[]} */
+ * @type {{ways:number[], kind:import('./commute.js').VehicleKind, counts:[number,number,number], oneWay?:boolean,
+ * lane:number, exitLane?:number}[]} */
 export const yuehaiTraffic = [
   {ways:[488453361,231407864,1434756580],kind:'ebike',counts:[7,13,21],lane:3.25},
   {ways:[231530787],kind:'shared',counts:[2,4,7],lane:2.7},
@@ -35,8 +36,10 @@ export const yuehaiTraffic = [
   {ways:[69570022,633620770,231067704,679999336,633620768,633620769],kind:'car',counts:[4,7,11],oneWay:true,lane:1.6},
   {ways:[1050921384,633620766,1463427748,633620767,1578094737],kind:'car',counts:[4,8,11],oneWay:true,lane:1.4},
   {ways:[1578094746,633620701,1049950455,633620700,1050921382],kind:'car',counts:[4,8,12],oneWay:true,lane:1.4},
-  {ways:[28240194,1466225963,987583389],kind:'car',counts:[5,8,12],oneWay:true,lane:1.45},
-  {ways:[328900405,1463853522,1463853523],kind:'car',counts:[4,7,11],oneWay:true,lane:1.45},
+  // Baishi has a through lane on the centreline. The last westbound
+  // turn leaves the divided three-lane section for two-lane Xuefu.
+  {ways:[28240194,1466225963,987583389],kind:'car',counts:[5,8,12],oneWay:true,lane:0,exitLane:1.45},
+  {ways:[328900405,1463853522,1463853523],kind:'car',counts:[4,7,11],oneWay:true,lane:0},
   {ways:[96327307],kind:'car',counts:[3,5,8],oneWay:true,lane:1.6},
   {ways:[689220808],kind:'car',counts:[3,5,8],oneWay:true,lane:1.6},
   {ways:[1051817800,26922965,69347634,1463622133,1466141381],kind:'car',counts:[4,7,10],oneWay:true,lane:1.5},

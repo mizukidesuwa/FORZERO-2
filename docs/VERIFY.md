@@ -17,6 +17,8 @@ python scripts/release_version.py --next-beta --dry-run
 
 ## 常用检查
 
+按专题复查时，可从[引擎边界](ENGINE.md)、[独立源码候选](ENGINE_KIT.md)、[动态世界](TRAFFIC.md#自由骑行的时段与场所)、[探索与好友挑战](EXPLORATION.md)、[渲染对照](RENDER_PROBES.md)、[离线参考](LIGHTING_REFERENCE.md)和[逐帧绘制准备](FRAME_PREPARE.md)进入。各页标注了代码入口、测试输入与已验证范围。
+
 ```powershell
 python -X utf8 scripts/quick_check.py --ctest
 python -X utf8 scripts/verify.py --build
@@ -27,7 +29,17 @@ git config core.hooksPath .githooks
 
 - `quick_check.py` 是秒级提交前护栏（版本化钩子见 `.githooks/pre-commit`）；`verify.py` 的全部验收组见 [scripts/verify.py](../scripts/verify.py) 的 `SUITES`（含[摩托车自由组装复验](TRAIL_WORKSHOP.md#复验)），自动优先 `pwsh` 并在缺失时回退系统 `powershell`。
 - 报告位于 `build/acceptance/<UTC>/summary.json`，定位失败直接复用其中命令；复验自建路线时以日志里的 `Save root` 定位测试档案。`--simulate-cutout` 仅在界面检查生效；SDL 虚拟手柄不能替代真实扳机行程与真人手感。
-- **采图与归档**：运行 `python -B scripts/capture_retention.py` 预览过期截图与构建容量，加 `--apply` 执行。采图复用已有入口，新入口仅在整轮成功后登记；长期基线或跨轮对照在报告目录放空文件 `.keep`（不占轮换名额）；手动反复调试使用固定临时截图目录；长期截图归档须按项目相对路径无损 ZIP 并逐文件校验、记录恢复方法后再删原件。
+- **采图与归档**：任务收尾运行 `python -B scripts/storage_gc.py` 预览分级回收（默认预算 4 GiB、先保报告清重型 `.bmp`/拷贝件、再按 LRU 淘汰，自动跳过 `.active.lock` 活跃锁与含 `saves/` 的目录），确认后加 `--apply`；`deliver.py` 全量打包成功后也会自动执行。未登记的顶层目录仅告警不静默删除，确需清理加 `--prune-unknown`。兼容轮换仍可运行 `python -B scripts/capture_retention.py`（加 `--apply` 执行）。临时实验统一写入 `build/scratch/<主题>/`；新 `.keep` 优先使用 JSON（`{"reason": "说明", "expires": "YYYY-MM-DD", "keep_blobs": false}`），`build/scratch/` 下 `keep_blobs: false` 会一并瘦身临时 `.apk`/`.zip`，`keep_blobs: true` 超 500 MiB 会告警；旧空 `.keep` 默认全保、需瘦身时显式传 `--slim-legacy-keep`。长期截图归档须按项目相对路径无损 ZIP 并逐文件校验、记录恢复方法后再删原件。
+
+## 赛局车流
+
+武理「南湖赶早八」使用隔离存档，经 SDL 选择正式赛线、加速、转向、通过第二道门并重试。运行方法、不同走线和回放边界见[动态交通与驾驶策略](TRAFFIC.md)。
+
+```powershell
+python -B scripts/verify_race_traffic.py --repeat 3 --capture
+python -B scripts/verify_race_traffic.py --cases station-right clear-right station-pass early-brake yield merge
+python -B scripts/verify_race_traffic.py --cases draw turn turn-late cross-clear left-pass inbound inbound-left wide wide-right wide-brake meet meet-late
+```
 
 ## 骑行物理
 
@@ -58,9 +70,10 @@ python -X utf8 scripts/deliver.py --check
 ```powershell
 python -X utf8 scripts/release_retention.py
 python -X utf8 scripts/release_retention.py --apply
+python -X utf8 scripts/release_retention.py --keep-latest 1
 ```
 
-- `deliver.py` 全量通过后自动轮换旧发行包（`--check` 不触发），`build`、`build-emulator`、`build-android` 合计达 25 GB 时输出只提醒不阻断的容量提示。长期保留某版在 `build/delivery` 或 `build-emulator` 放同前缀空文件（如 `FORZERO-2-v0.1.0-beta.4.keep`）。临时复建用 `TemporaryDirectory`。
+- `deliver.py` 全量通过后自动轮换旧发行包（`--check` 不触发），`build`、`build-emulator`、`build-android` 合计达 25 GB 时输出只提醒不阻断的容量提示。若 `version.json` 已提前升版但尚未打包，可用 `--keep-latest 1` 预览或清理旧版交付包与旧模拟器 APK。长期保留某版在 `build/delivery` 或 `build-emulator` 放同前缀空文件（如 `FORZERO-2-v0.1.0-beta.4.keep`）。临时复建用 `TemporaryDirectory`。
 - 发布前确认源文件、脚本、资源索引与内容包已提交并推送，记录提交号或标签并另从干净目录复建；切勿把未提交改动、签名材料或本地存档视为已有云端备份。
 
 ### 分别构建
@@ -79,6 +92,8 @@ python -X utf8 scripts/source_kit.py --verify
 
 ## Android 独立模拟器
 
+在独立模拟器运行[探索、跨端保速房与可选画面专项](MOBILE_CHECKS.md)，可用 `--apk` 指向隔离安装包。先核对 Windows 客户端和模拟器应用是否来自同一批源码。六个画面开关同时开启的长测使用 `--full --directions --endurance-seconds=1801`，不测手机实际功耗。苹果平台另见 [iPhone 与 iPad 复验入口](../platform/ios/README.md)。
+
 覆盖升级专项使用同签名的新旧 x86_64 包。运行 `python -B scripts/verify_upgrade_android.py <旧模拟器APK> <新模拟器APK>`。脚本只在一次性模拟器中安装，保留旧地图源文件，检查武理启动、同大小损坏自动修复、设置内修复、档案与作品保护、安装失败重试和触控骑行重启。结果在 `build/acceptance`。打包时 `VerifyInstall.java` 另在临时目录模拟旧清单、中断和重复启动。
 
 ```powershell
@@ -90,6 +105,15 @@ python -X utf8 scripts/emulator_suite.py --endurance-seconds=1801
 先构建 Windows 客户端与 Android 工具链，需硬件虚拟化与 Vulkan。结果位于 `build-emulator/suite-*/summary.json`；手动指定已运行模拟器用 `scripts/verify_emulator.py`（`--port`、`--serial`）。跨进程联机经 ADB 反向端口，不衡量无线网络；系统文件选择器、ROM 限制、发热与听感须在真机复核。
 
 ## 性能与影像
+
+### 远处建筑闪烁
+
+先运行 `build/forzero_frame_prepare_check.exe --projection` 验证通用深度排序和距离还原，再从游戏入口连续采集武理「佰港城夜归」。需要 Pillow。检查每扇窗与窗框的对比度及相邻帧变化，结果写入 `build/scratch/scene-depth-*/report.json`。两条命令按可用显卡选择，实际设备见各场景的 `capture.log`。定位与数据见[渲染对照](RENDER_PROBES.md#专题二远景与实骑)。
+
+```powershell
+python -B -X utf8 scripts/verify_scene_depth.py
+python -B -X utf8 scripts/verify_scene_depth.py --low-power
+```
 
 ### 地图与资源
 
@@ -115,9 +139,23 @@ node tools/map-kit/scripts/build-map-author-kit.mjs
 cmake --build build --target forzero_app forzero_map_package_check forzero_friends_check --parallel 8
 python -B -X utf8 scripts/verify_map_library.py
 python -B -X utf8 scripts/verify_map_dialog.py
+python -B -X utf8 scripts/verify_map_dialog.py --large
 .\tools\friends\verify.ps1 -SharedMap
+.\tools\friends\verify.ps1 -LargeMap -Speed -IsolatedBinary
 python -B -X utf8 scripts/verify_library_android.py --friends --picker
 ```
+
+**容量与迁移**　容量定义在 [作者工具](../tools/map-kit/src/data/map-authoring.js)，随内置转换器生成 [C++ 常量](../src/world/map_limits.hpp)。改动后重建转换器、作者 ZIP 和客户端。下列命令各自创建隔离目录，检查四张压力图的实际导入、赛线、交通和物理预览，再连续安装 1000 个不同修订，检查未使用的缓存释放和索引重开。最后一项耗时较长。索引打开时间不含游戏启动、首次切图与网格生成。各图分别考察不同上限，不代表各项上限可以同时用满。
+
+```powershell
+$case = "build/scratch/map-capacity/" + [Guid]::NewGuid().ToString('N')
+node tools/map-kit/scripts/verify-capacity.mjs --suite "$case/suite"
+build/forzero_map_package_check.exe --capacity "$case/suite" "$case/profile"
+build/forzero_map_package_check.exe --catalog tools/map-kit/scripts/fixtures/cycle-crossing-ugc.json "$case/catalog"
+ctest --test-dir build -R '^(archive|map_package|friends|story|story_standalone|traffic|package)$' --output-on-failure
+```
+
+本机地图库 v2 使用 `maps.json` 索引和 `map-sources/` 原稿。第一次迁移 v1 时保留原字节副本 `maps-v1.json`。索引只存放修订、内容标识和预览等资料。原稿按长度与 CRC 校验，进入地图时再核对规范化内容标识。备份只收索引引用的原稿，恢复到新档案时逐图转换校验。旧客户端不支持 v2 地图库。原协议的玩家地图房不能与新版混用，访客退出后不会安装临时地图。
 
 Windows 专项包含同修订冲突、容量、旧档重装、备份恢复、地图与剧情、AI、上下层检查门，以及通过游戏菜单安装、导出、旅行、完赛、重启和删除。另用 Chrome 测试导出的编辑副本。地图库专项的文件交换使用测试目录，另测分段传输、不同修订、内容冲突、无效包、长标识、晚加入和退房。Windows 的 verify_map_dialog.py 在独立存档上驱动该游戏进程的系统打开与保存对话框，核对导出字节。-SharedMap 启动两个真实客户端，房主从内置图切换到本机图，访客临时收图、比赛中断线重连，退房回武理。证据在 `build/checks`。Android 专项需要上文模拟器环境，临时打包，在独立模拟器中验证两次启动。--friends 用 ADB 反向端口连接 Windows 房主，--picker 通过系统 DocumentsUI 导入再导出，证据在 `build/acceptance`。更换旧版作者包后先重建 ZIP。
 

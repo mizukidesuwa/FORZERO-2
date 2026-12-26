@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "../src/render/map_vertex.h"
+#include "../src/render/tyre_contact.h"
 
 layout(location = 0) in vec3 aPos;
 #ifdef MAP_TABLE
@@ -25,10 +26,11 @@ layout(set = 1, binding = 0) uniform VertUBO {
     mat4 uModel;
     mat4 uFarLightVp;
     mat4 uNearLightVp;
-    vec4 uVertParams; // x = timeSec, y = isFoliage (1 or 0), z = propFadeStart, w = propFadeEnd
+    vec4 uVertParams; // x = timeSec, y = foliage (1), gates (-1) or default (0), z/w = prop fade
     vec4 uGrid;       // xyz = radiance grid origin, w = enabled (1 or 0)
     vec4 uEye;
-    vec4 uWind;        // xyz = eye pos, w = unused
+    vec4 uWind;       // xy = wind, zw = optional horizontal/vertical light reach in cells
+    vec4 uTyre;
 };
 
 layout(location = 0) out vec3 vWorld;
@@ -43,13 +45,20 @@ layout(location = 8) flat out vec2 vPropInfo; // x = coverage, y = isPropFoliage
 #ifdef LABEL_PASS
 layout(location = 9) flat out vec4 vLabel;
 #endif
+layout(location = 10) out float vVolumeWeight;
 
-vec4 volumeLight(vec3 p) {
+vec4 volumeLight(vec3 p, out float sampleWeight) {
+    sampleWeight = 0.0;
     if (uGrid.w <= 0.0001) return vec4(0.0);
     vec3 q = (p - uGrid.xyz) / 4.0;
     vec3 d = min(q, vec3(64.0, 16.0, 64.0) - q);
+    // Keep interpolation in the atlas, but fade by the continuous camera
+    // position so moving the grid cannot switch an entire facade on at once.
+    if (uWind.z > 0.0) d = min(d, uWind.zwz - abs(p - uEye.xyz) / 4.0);
     float fade = smoothstep(0.6, 3.0, min(min(d.x, d.z), d.y)) * uGrid.w;
     if (fade <= 0.0) return vec4(0.0);
+    // The optional path interpolates coverage alongside premultiplied RGBA.
+    if (uWind.z > 0.0) sampleWeight = fade;
     float y = clamp(floor(q.y - 0.5), 0.0, 14.0);
     vec2 a = vec2(mod(y, 4.0), floor(y / 4.0));
     vec2 b = vec2(mod(y + 1.0, 4.0), floor((y + 1.0) / 4.0));
@@ -67,6 +76,7 @@ void main() {
     vec3 aCol = vec3(middle.y,attributes[offset+2u]);
     vec2 aUv = attributes[aEntry % FZ_MAP_UVS];
 #endif
+    vUv = aUv;
 #ifdef PROP_INSTANCES
     float c = cos(aPropMeta.x);
     float s = sin(aPropMeta.x);
@@ -98,6 +108,9 @@ void main() {
     vWallSeed = 255.0;
 #else
     vec3 pos = aPos;
+#if !defined(MAP_TABLE) && !defined(LABEL_PASS)
+    pos = tyreContact(pos, uTyre);
+#endif
     if (uVertParams.y > 0.5) {
         float sway = sin(uVertParams.x * 1.85 + pos.x * 0.42 + pos.z * 0.37)
                    + 0.45 * cos(uVertParams.x * 3.05 + pos.x * 1.15 - pos.z * 0.85);
@@ -106,6 +119,20 @@ void main() {
     }
     vec4 world = uModel * vec4(pos, 1.0);
     vec3 worldNorm = normalize(mat3(uModel) * aNorm);
+#if !defined(MAP_TABLE) && !defined(LABEL_PASS)
+    // Arrows share a draw with gates (U <= -2) and paint (zero UV). Tip distant marks towards
+    // the camera, especially side-on turn exits that shrink below a pixel.
+    if (uVertParams.y < -0.5 && aUv.x > -1.5 && dot(aUv, aUv) > 0.0) {
+        vec2 delta = world.xz - aUv - uEye.xz;
+        float d = length(delta);
+        vec2 view = delta / max(1.0, d);
+        float side = 1.0 - abs(dot(aNorm.xz, view));
+        float tilt = mix(0.27, 0.54, side) * smoothstep(18.0, 54.0, d);
+        world.y += tilt * (1.10 + dot(aUv, view));
+        vUv = vec2(smoothstep(86.0, 112.0, max(d, aNorm.y)), 0.0);
+        worldNorm = vec3(0.0, 1.0, 0.0);
+    }
+#endif
     vColor = aCol;
     vPropInfo = vec2(1.0, 0.0);
     vWallSeed = (aUv.y <= -32.0)
@@ -117,8 +144,7 @@ void main() {
 #endif
     vWorld = world.xyz;
     vNormal = worldNorm;
-    vUv = aUv;
-    vIndirect = volumeLight(world.xyz + worldNorm * 1.45);
+    vIndirect = volumeLight(world.xyz + worldNorm * 1.45, vVolumeWeight);
     vFarShadow = uFarLightVp * vec4(world.xyz + worldNorm * 0.16, 1.0);
     vNearShadow = uNearLightVp * vec4(world.xyz + worldNorm * 0.065, 1.0);
     gl_Position = uVp * world;

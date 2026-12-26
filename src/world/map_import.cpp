@@ -1,4 +1,5 @@
 #include "world/map_import.hpp"
+#include "world/map_limits.hpp"
 #include <quickjs.h>
 #include <miniz.h>
 #include <chrono>
@@ -64,8 +65,8 @@ JSValue utf8(JSContext* ctx,JSValueConst,int argc,JSValueConst* args) {
 }
 } // namespace
 
-ImportedMap compile_map(const string& source,const std::filesystem::path& folder,MapOutput output) {
-    if(source.size()>240000) throw std::runtime_error("地图超过 240000 字节");
+ImportedMap compile_map(const string& source,const std::filesystem::path& folder,MapOutput output,std::string_view expected_hash) {
+    if(source.size()>map_limits::source_bytes) throw std::runtime_error("地图超过 "+std::to_string(map_limits::source_bytes)+" 字节");
     // A fresh interpreter per job, without OS bindings or a module loader.
     // The only evaluated source is the immutable bundled converter.
     std::unique_ptr<JSRuntime,decltype(&JS_FreeRuntime)> runtime(JS_NewRuntime(),JS_FreeRuntime);
@@ -93,13 +94,18 @@ ImportedMap compile_map(const string& source,const std::filesystem::path& folder
     Value model(c,JS_NewArrayBufferCopy(c,reinterpret_cast<const uint8_t*>(geometry.data()),geometry.size()));
     JSValue args[]{input.v,info.v,model.v};
     Value result(c,JS_Call(c,fn.v,global.v,3,args));
+    auto hash=result.get("hash").str();
+    if (!expected_hash.empty() && expected_hash!=hash)
+        throw std::runtime_error("地图内容已更改，无法复用旧网格");
     if(output!=MapOutput::Mesh) result.get("world").save(folder/"world.fzwq");
     if(output!=MapOutput::World) {
         result.get("mesh").save(folder/"building");
         std::filesystem::rename(folder/"building",folder/"scene.fzmesh");
     }
     if(output==MapOutput::Mesh) return {};
-    return {result.get("canonical").str(),result.get("hash").str(),parse_json(result.get("details").str())};
+    auto details=result.get("details").str();
+    if (details.size()>16*1024*1024) throw std::runtime_error("地图转换数据过大");
+    return {result.get("canonical").str(),std::move(hash),parse_json(details)};
 }
 
 string map_editor_html(const string& draft) {

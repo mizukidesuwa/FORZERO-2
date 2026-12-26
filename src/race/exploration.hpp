@@ -1,0 +1,49 @@
+#pragma once
+
+#include "race/activities.hpp"
+#include "race/speed_challenge.hpp"
+
+namespace forzero {
+struct MapDescriptor;
+std::string exploration_identity(const std::string& id,const std::string& revision);
+std::string exploration_identity(const MapDescriptor& map);
+std::string exploration_percent(int found,int total);
+
+// One map's prepared geometry and transient exploration state. Discovery
+// records themselves live in ActivityProgress and survive a map switch.
+class Exploration {
+public:
+    struct Section {
+        std::string id, name;
+        segments::Features features;
+        std::vector<RouteGate> gates;
+    };
+    void prepare(MapWorldQuery&, const WorkshopNetwork*, const std::vector<OfficialCourse>&);
+    void disable(segments::Status status) { *this = {}; status_ = status; }
+    segments::Status status() const { return status_; }
+    const auto& sections() const { return sections_; }
+    const std::string& record_key() const { return key_; }
+    bool discovered(const ActivityProgress& p,const Section& section) const {
+        const auto it=p.discovered.find(key_);
+        return it!=p.discovered.end() && it->second.contains(section.id);
+    }
+    int found(const ActivityProgress& p) const {
+        if(!p.discovered.contains(key_)) return 0;
+        return int(std::count_if(sections_.begin(),sections_.end(),[&](const auto& s){return discovered(p,s);}));
+    }
+    void reset() { active_.clear(); }
+    // Called once per free-ride physics step. Returns only first discoveries.
+    const Section* step(Vec3 from, Vec3 to, std::uint64_t tick, ActivityProgress&);
+    std::string collection(const ActivityProgress&) const;
+    std::string awards(const ActivityProgress&) const;
+private:
+    struct Active { std::size_t index, next; };
+    segments::Status status_ = segments::Status::Missing;
+    std::string map_, key_;
+    std::vector<Section> sections_;
+    std::unordered_map<std::uint64_t, std::vector<std::size_t>> entrances_;
+    std::vector<Active> active_;
+    std::uint64_t expected_{};
+    Vec3 previous_{};
+};
+} // namespace forzero

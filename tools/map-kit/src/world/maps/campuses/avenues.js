@@ -1,4 +1,5 @@
 import { whutGrounds,whutSkyline,openAxis } from './whut-grounds.js';
+import { campusApproaches } from './campus-approaches.js';
 import { TAU, ROAD_Y, range } from '../../../core/math.js';
 import { campusEdges, campusGeometry as style } from '../../../data/campus-survey.js';
 import { emitPlanter,emitAzaleaBed,emitFloweringTree,emitLowHedgeBorder,transitFootprints, emitCampusArcade, emitCycleShelter, emitMountainTree, emitStreetTreeBed, emitParkBench, emitStreetLamp } from '../../assets/index.js';
@@ -44,8 +45,8 @@ export function squares(layout,pave) {
 }
 
 function seats({survey},put) {
-  for(const {x,z,rx,rz,form} of survey.courts) {
-    if(form!=='ring') continue;
+  for(const {x,z,rx,rz,form,seating=true} of survey.courts) {
+    if(form!=='ring'||!seating) continue;
     for(let i=0;i<16;i++) {
       const t=TAU*(i+.5)/16;
       const u=x+Math.cos(t)*rx*.94, v=z+Math.sin(t)*rz*.94;
@@ -187,7 +188,7 @@ export function plantAvenues(layout,solids,layoutBounds) {
           const habitat=line.name.includes('湖')?'bank':'grove';
           // Interleave low-detail crowns along long boulevards, keeping every trunk.
           const roadside=featured ? i%style.groveDetailInterval!==2 : i%8===0;
-          emitMountainTree({x,y:0,z,height:size*4.18,roadside,habitat},{scenery,foliage});
+          emitMountainTree({x,y:0,z,height:size*4.18,roadside,habitat,compactBranches:true},{scenery,foliage});
           treeSites.push({x,z,r:size*1.93,color:i%3});
         }
         indexSolid(campusFootprint(x,z,.5,.5));
@@ -204,4 +205,5 @@ export function plantAvenues(layout,solids,layoutBounds) {
     }
   }
   if(wuhan)whutGrounds(layout,{clear,put,indexSolid});
+  else if(south||survey.nodes.towerE) campusApproaches(layout,{south,clear,put});
 }

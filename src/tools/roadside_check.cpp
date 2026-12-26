@@ -6,6 +6,7 @@
 #include "sim/bike_build.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -25,11 +26,11 @@ struct ExpectedMap {
 constexpr ExpectedMap maps[] = {
     {"shunde", "2.6.6", 10, 18, 9, 58, 0},
     {"shunde2", "2.6.6fork-b7", 10, 11, 8, 1660, 0},
-    {"gdut", "gdut-1", 12, 13, 12, 7031, 0},
-    {"zzu", "zzu-1", 14, 13, 12, 9246, 0},
-    {"whut", "whut-1", 12, 97, 76, 17086, 4213},
-    {"yuehai", "yuehai-p6", 23, 148, 131, 15866, 0},
-    {"bloomsbury", "bloomsbury-p6", 12, 1006, 42, 732, 0},
+    {"gdut", "gdut-1", 12, 49, 30, 7031, 0},
+    {"zzu", "zzu-1", 14, 34, 23, 9239, 0},
+    {"whut", "whut-1", 12, 102, 79, 16797, 4213},
+    {"yuehai", "yuehai-p6", 23, 148, 131, 15660, 0},
+    {"bloomsbury", "bloomsbury-p6", 12, 1030, 54, 732, 0},
     {"tai-tam-tuk", "5", 8, 0, 0, 336, 0},
 };
 
@@ -322,6 +323,18 @@ void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
     } else if (world.campus()=="tai-tam-tuk") {
         check_tai_tam_tuk_rocks_and_dam(world);
     } else if (world.campus()=="yuehai") {
+        // A pair of rail centres and both carriageways at the same station.
+        require(!world.safe_to_ride(738.7281,-48.0371,true,true) &&
+                !world.safe_to_ride(537.5591,50.3212,true,true),"Baishi rail missing");
+        require(world.safe_to_ride(737.2773,-53.8591,true,true) &&
+                world.safe_to_ride(740.1789,-42.2151,true,true),"Baishi lane obstructed");
+        // Ground-level samples across the median fall under two flyovers.
+        // The same XZ positions must be open on the raised deck.
+        for (const auto& [x,z,ground,deck] : std::initializer_list<std::array<double,4>>{
+                {269.243285,281.873716,2.245,10.257},{496.031690,81.948034,1.906,13.799}}) {
+            require(world.is_camera_blocked(x,z,.38,ground),"missing median under flyover");
+            require(!world.is_camera_blocked(x,z,.38,deck),"median obstructs flyover");
+        }
         // The clump beside the lake has a clear centre and offset stalks.
         require(!world.is_tree_blocked(-36,128,0),"solid centre in a bamboo clump");
         require(world.is_tree_blocked(-35.65,128,0) && !world.is_tree_blocked(-35.6,128,0),
@@ -340,6 +353,7 @@ void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
         check_tree_ride(world,-162.78419317373496,607.3762551720321,.15);
         require(world.safe_to_ride(-162.418693,607.741755,false,true),"false corner hit on lakeside tree");
     } else if (world.campus()=="bloomsbury") {
+        require(!world.safe_to_ride(-229.72,-146.82,true,true),"missing UCLH ambulance");
         // Offset from the midpoint to miss the third trunk just beyond the pair.
         check_tree_gap(world,292.4877816,91.88778161,2.35619449);
         check_tree_ride(world,176.2252251553975,835.7992729817884,.31);

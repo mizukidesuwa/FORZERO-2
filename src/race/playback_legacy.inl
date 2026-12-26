@@ -72,11 +72,13 @@ void Playback::import_file(const fs::path& path,MapWorldQuery& world) {
         if(path.extension()==".jsonl") {
             auto file=read_playback(path);
             require(file.campus==campus_ && file.record.revision==revision_);
+            restore_traffic(file,campus_,revision_);
             imported_.clear();
             imported_.push_back(std::move(file.record));
             warning_="已载入友人回放。换图后需重新载入。";
             return;
         }
+        if (auto local=installed_map(campus_,revision_)) require(local->schema<3);
         std::ifstream in(path,std::ios::binary|std::ios::ate);
         require(in && in.tellg()>0 && in.tellg()<=10000000);
         std::string text(size_t(in.tellg()),'\0');

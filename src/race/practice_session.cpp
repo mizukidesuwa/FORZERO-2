@@ -25,15 +25,13 @@ namespace {
 
 constexpr double kGhostIntervalMs = 80.0;
 
-double round_q(double x, double factor) {
-    return std::round(x * factor) / factor;
-}
-
 void replay_step(const RecordedTick& rt, Rider& rider, MapWorldQuery& world, const WeatherParams& weather,
                  RideMode ride_mode, const SimParams& params, const TrafficSystem* traffic) {
     rt.restore_gear(rider);
+    rider.traffic.replaying = true;
     move_cyclist(rider, rt.input, params.clock.physics_step, false, rt.clock_sec, rt.now_ms, rt.sky ? rt.sky->road(params) : weather, ride_mode,
-                 true, world, params, traffic, rt.clock_sec + params.clock.physics_step);
+                 true, world, params, traffic, rt.traffic_sec + params.clock.physics_step);
+    rider.traffic.replaying = false;
 }
 
 } // namespace
@@ -84,13 +82,22 @@ const RecordedTick* PracticeSession::anchored_takeover_tick() const {
     return &anchored_ticks_[takeover_idx_];
 }
 
+double PracticeSession::traffic_time(double live) const {
+    if (phase_ == PracticePhase::LeadInReplay) {
+        if (auto* tick = recorded_tick_at_cursor()) return tick->traffic_sec;
+    } else if (phase_ != PracticePhase::Off) {
+        if (auto* tick = anchored_takeover_tick()) return tick->traffic_sec + elapsed_ms_*.001;
+    }
+    return live;
+}
+
 void PracticeSession::record_pre_step(
     int sim_tick,
     double clock_sec,
     double now_ms,
     const Rider& rider_before_step,
     const DriveInput& input,
-    const std::string& context_key, std::optional<SkySample> sky) {
+    const std::string& context_key, std::optional<SkySample> sky, std::optional<double> traffic_sec) {
     if (context_key != context_key_) {
         clear_history();
         context_key_ = context_key;
@@ -107,6 +114,7 @@ void PracticeSession::record_pre_step(
     RecordedTick rt;
     rt.sim_tick = sim_tick;
     rt.clock_sec = clock_sec;
+    rt.traffic_sec = traffic_sec.value_or(clock_sec);
     rt.now_ms = now_ms;
     rt.input = input;
     rt.sky = sky;
@@ -193,17 +201,8 @@ void PracticeSession::rebuild_practice_ghost_and_meta(MapWorldQuery& world, cons
         const double t_ms = static_cast<double>(i - takeover_idx_) * step_ms_;
         if (i == takeover_idx_ || i == exit_idx_ || t_ms >= next_sample_ms) {
             const auto& rt = anchored_ticks_[i];
-            const double y_rel = rt.pos.y - world.ride_elevation(rt.pos.x, rt.pos.z);
-            rec.samples.push_back({
-                round_q(t_ms, 1000.0),
-                round_q(rt.pos.x, 1000.0),
-                round_q(y_rel, 1000.0),
-                round_q(rt.pos.z, 1000.0),
-                round_q(rt.heading, 10000.0),
-                round_q(rt.speed, 1000.0),
-                round_q(rt.travel, 1000.0),
-                round_q(rt.steering, 1000.0),
-            });
+            rec.samples.push_back(make_ghost_sample(t_ms, {
+                rt.pos, rt.heading, rt.speed, rt.travel, rt.steering, rec.vehicle}, world));
             if (t_ms >= next_sample_ms) next_sample_ms += kGhostIntervalMs;
         }
     }
@@ -364,6 +363,11 @@ PracticeStepResult PracticeSession::step_lead_in(
     if (replay_cursor_ >= takeover_idx_) {
         res.lead_in_finished = true;
         if (!is_section_drill_) {
+            // Discard the abandoned future. Keeping those ticks produced a
+            // discontinuity in the next rewind and in section traffic clocks.
+            while (ticks_.size()>takeover_idx_) ticks_.pop_back();
+            while (!snaps_.empty() && snaps_.back().sim_tick >= takeover_sim_tick()) snaps_.pop_back();
+            last_snap_tick_ = -1000000;
             phase_ = PracticePhase::Off;
             practice_gates_.clear();
             practice_ghost_rec_.reset();

@@ -202,7 +202,7 @@ def parse_fzpr_avenue_trees(path: Path) -> List[Dict]:
     out = []
     for i in range(count):
         eo = 16 + i * 112
-        name = data[eo : eo + 31].split(b"\0", 1)[0].decode("utf-8")
+        name = data[eo : eo + 32].split(b"\0", 1)[0].decode("utf-8")
         flags, radius, bottom, top = struct.unpack_from("<Ifff", data, eo + 32)
         if not (flags & 4):  # kFlagIsAvenue
             continue

@@ -34,34 +34,11 @@ function vehicle({kind,route,paint},detail,phase=1) {
     return model;
   }
   emitLondonTrafficVehicle({kind,detail},{scenery:model});
-  if(detail && kind==='bus'){
-    // Front glazing, access doors on the kerb side, lights and wheel hubs.
-    const rubber='#242b34',glass='#384e60';
-    model.box([4.58,1.54,0],[.068,1.11,2.19],glass);
-    model.box([4.58,3.06,0],[.068,.87,2.16],glass);
-    model.box([4.625,1.54,.23],[.028,1.12,.046],rubber);
-    model.box([4.66,.32,0],[.03,.14,2.28],rubber);
-    for(const side of [-1,1]){
-      model.box([4.66,.68,side*.88],[.046,.23,.48],rubber);
-      model.box([4.69,.68,side*.85],[.035,.15,.30],'#fff0c1');
-      model.box([4.69,.68,side*1.06],[.035,.15,.09],'#f89d47');
-      model.box([-4.657,.71,side*1.02],[.03,.30,.14],'#f74d42');
-      model.box([side*4.672,.52,0],[.04,.135,.53],side>0?'#f7f2db':'#f7c853');
-      for(const x of [-2.976,2.976]){
-        model.tube([x,.325,side*1.15],[x,.325,side*1.23],.33,.33,rubber,12);
-        model.tube([x,.325,side*1.23],[x,.325,side*1.25],.19,.19,'#879398',10);
-      }
-    }
-    for(const x of [3.87,-.76]){
-      model.box([x,1.24,-1.206],[1.16,2,.044],rubber);
-      for(const half of [-1,1])model.box([x+.28*half,1.27,-1.236],[.48,1.79,.035],glass);
-    }
-  }
   if(detail && route===390){
     // Amber route digits on the front display.
-    model.box([4.687,2.37,0],[.045,.47,1.44],'#202633');
+    model.box([4.624,2.37,0],[.022,.345,1.44],'#202633');
     for(const [u,v,w,h] of routeNumber)
-      model.box([4.716,2.37+v*.17,-u*.18],[.016,h*.17,w*.18],'#ffd571');
+      model.box([4.642,2.37+v*.145,-u*.18],[.012,h*.145,w*.18],'#ffd571');
   }
   return model;
 }
@@ -104,7 +81,8 @@ export function buildLondonTraffic({edges}) {
     const {kind,route,street,counts,points,speed,lane,stops}=line;
     const path=travelTable(points.map(([x,z])=>[x,0,z]),lane+1.5);
     const {halfL,halfW,height}=kind==='bike'||kind==='car'?commuteRules.shapes[kind]:londonTraffic.dimensions[kind];
-    cityVehicles.push({kind,route,street,path,speed,counts,lane:-lane,district:line===londonLines[0]?district:null,
+    cityVehicles.push({kind,route,street,path,speed,counts,lane:-lane,mapPreset:line.mapPreset,
+      district:line===londonLines[0]?district:null,
       timetable:service(path,speed,stops),model:vehicle(line,true),lodModel:vehicle(line,false),
       pedalModel:kind==='bike'?vehicle(line,true,-1):undefined,
       halfL,halfW,height,terminalFade:londonTraffic.terminalFade,

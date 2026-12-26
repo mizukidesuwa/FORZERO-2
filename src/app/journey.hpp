@@ -48,7 +48,8 @@ struct JourneyIntent {
         bool resume_bus = false;
     };
     struct FileOp {
-        enum Kind { None, OpenSkin, SaveSkin, SaveSkinText, OpenPlayback, SavePlayback };
+        enum Kind { None, OpenSkin, SaveSkin, SaveSkinText, OpenPlayback, SavePlayback,
+                    OpenChallenge, SaveChallenge, ShareChallenge };
         Kind kind = None;
         std::filesystem::path source;
     };
@@ -65,6 +66,7 @@ struct JourneyIntent {
     bool leave_activity = false;
     bool play_ping = false;
     bool toggle_garage = false;
+    int route_focus = -1;
     bool toggle_vehicle = false;
     bool reopen_room = false;
     bool board_bus = false;
@@ -129,6 +131,13 @@ struct Journey {
     RideMode online_prior_mode = RideMode::Standard;
     int64_t seek_id = 0;
     Screen screen = Closed;
+    struct ReturnPoint {
+        Screen screen;
+        int focus, sheet;
+        bool key_focus;
+        HandsetScroll scroll;
+    };
+    std::optional<ReturnPoint> garage_origin;
     JourneyView view;
     VenueSession venues;
     bool offer_hidden = false;
@@ -177,6 +186,9 @@ struct Journey {
     JourneyIntent settle_story(const std::string& status, double ms,
                                const BudgetContext& ctx, const Rider& rider);
     JourneyIntent open_workshop(const BudgetContext& ctx, const Rider& rider);
+    JourneyIntent open_garage(const BudgetContext& ctx, const Rider& rider, int focus);
+    void return_from_garage(const BudgetContext& ctx, const Rider& rider);
+    void restore_view(ReturnPoint origin, const BudgetContext& ctx, const Rider& rider);
     JourneyIntent pick(int index, const PickInput& in);
     JourneyIntent update_frame(const FrameInput& in);
 

@@ -12,7 +12,8 @@ import { createDeterministicZip } from './deterministic-zip.mjs';
 const root = resolve(import.meta.dirname, '..');
 
 export async function makeMapEditorPage({ compact = false } = {}) {
-  const template = await readFile(join(root,'src/ui/map-author-editor.html'),'utf8');
+  // Keep the embedded editor identical in LF and Windows autocrlf checkouts.
+  const template = (await readFile(join(root,'src/ui/map-author-editor.html'),'utf8')).replaceAll('\r\n','\n');
   const editor = await esbuild.build({ absWorkingDir:root, entryPoints:[join(root,'src/ui/map-author-editor.js')],
     bundle:true, format:'iife', target:'es2022', write:false, minify:compact, legalComments:'none' });
   const catalog = { version: mapAssetCatalogVersion, assets: mapAssetDefinitions };

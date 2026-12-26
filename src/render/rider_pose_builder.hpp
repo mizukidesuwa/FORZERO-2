@@ -5,6 +5,7 @@
 #include "race/time_trial.hpp"
 #include "render/camera.hpp"
 #include "render/skin_geometry.hpp"
+#include "render/support_motion.hpp"
 #include "sim/bike_style.hpp"
 #include "sim/params.hpp"
 #include "sim/rider.hpp"
@@ -100,6 +101,14 @@ Mat4 trail_support_pitch(double pitch);
 // ride-feedback.js loadResponse. Visual feedback only, never a force on the vehicle.
 double trail_load_response(const Rider& rider, const SimParams& params);
 double trail_brake_pitch(const Rider& rider, const SimParams& params, double prior, double dt);
+
+// Owned by the live view. Recorded riders never consume another rider's filters.
+struct RiderFeedback {
+    SupportMotion motion;
+    VehicleId vehicle = VehicleId::Bike;
+    double brake_pitch = 0;
+    void step(const Rider& r, const SimParams& params);
+};
 
 // Match FORZERO-6 time-trial.js interpolatedRiderPose. Keep the simulation,
 // timer and recordings at the latest complete step, even on sub-step frames.
@@ -216,6 +225,7 @@ struct RiderKinematics {
     bool reversing = false;
     int trail_foot_index = 0;
     Mat4 body_pose;
+    Mat4 head_pose;
 };
 
 struct TrailArmPose {
@@ -224,17 +234,18 @@ struct TrailArmPose {
 };
 
 Mat4 bicycle_body_transform(double tuck, double stand, double bob, double body_roll);
-RiderKinematics solve_rider_kinematics(const Rider& rider, bool is_trail);
+RiderKinematics solve_rider_kinematics(const Rider& rider, bool is_trail, const SupportMotion* motion = nullptr);
 Vec3 bicycle_pedal(double side, double angle);
 Vec3 bicycle_foot_target(const Vec3& pedal, double side, double foot, bool reversing, double stride);
 Vec3 solve_leg_ik(const Vec3& hip, const Vec3& ankle);
 Vec3 solve_arm_ik(const Vec3& shoulder, const Vec3& wrist, double side);
-TrailArmPose solve_trail_arm(double side, const Mat4& grip_pose);
+TrailArmPose solve_trail_arm(double side, const Mat4& grip_pose, const Mat4& body = {});
 
 // Default stock rider limb builders (pure in-process, testable without GPU/SDL3)
 void build_default_bike_limbs(RiderLimbsMesh& out, const Rider& rider, const Mat4& steer_transform,
-                              const Vec3& grip = kDefaultBikeGrip);
-void build_default_trail_arms(RiderLimbsMesh& out, const Mat4& steer_transform, double support_pitch);
+                              const Vec3& grip = kDefaultBikeGrip, const RiderKinematics* pose = nullptr);
+void build_default_trail_arms(RiderLimbsMesh& out, const Mat4& steer_transform, double support_pitch,
+                              const Mat4& body = {});
 
 class RiderLimbsBuilder {
 public:
@@ -291,6 +302,9 @@ struct BikePartFlags {
 };
 
 struct RiderPackLayout {
+    // Rest meshes retained once at upload. Dynamic buffers are reused per frame.
+    RiderLimbsMesh bike_body;
+    std::array<RiderLimbsMesh, 6> trail_bodies;
     VehicleMetrics bike;
     VehicleMetrics trail{
         {-0.68, 0.317, 0.0},
@@ -338,6 +352,7 @@ struct RiderDrawItem {
     const char* part_name = nullptr; // nullptr when dynamic_slot != None
     RiderDynamicSlot dynamic_slot = RiderDynamicSlot::None;
     Mat4 model;
+    std::array<float, 4> tyre{}; // local up.xy, radius, compression in metres
     float roughness = 0.55f;
     bool use_mesh_cull = true;
     bool has_paint = false;
@@ -348,6 +363,7 @@ struct RiderDrawItem {
 
 struct RiderSceneInput {
     const Rider* rider = nullptr;
+    const SupportMotion* motion = nullptr;
     const CameraFrame* cam = nullptr;
     const RiderSkin* player_skin = nullptr;
     const float* bike_paint_rgb = nullptr;

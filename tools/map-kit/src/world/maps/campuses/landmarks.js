@@ -1,5 +1,6 @@
-import { emitEastTeachingFour, emitBoxueHall, emitNanhuLibrary, emitJianhuHall, emitPegasusSquare, emitBaigangMall, emitCampusStation, emitMafangshanGate } from '../../assets/index.js';
+import { emitEastTeachingFour, emitBoxueHall, emitNanhuLibrary, emitJianhuHall, emitPegasusSquare, emitBaigangMall, emitCampusStation, emitMafangshanGate, emitWhutCanteenFrontage, emitWhutServiceFrontage, emitWhutDormFrontage } from '../../assets/index.js';
 import { entrance } from './entrances.js';
+import { frontDetails } from './campus-approaches.js';
 import { sports } from './sports.js';
 import { frontageMaterial } from '../../../data/map-assets.js';
 import { TAU } from '../../../core/math.js';
@@ -381,7 +382,8 @@ function administration(site,{wing,box,volume,inscription,pool,p,solid,hedge,end
   }
   box([0,h+.46,depth*.36],[w*.27,1.14,depth*.3],ivory);
   box([0,5,depth*.42],[w*.35,.58,depth*.2],ivory);
-  inscription(site.name,'ADMINISTRATION',11,0,5.85,depth*.52);
+  // Keep the lower edge of the sign clear of the canopy face.
+  inscription(site.name,'ADMINISTRATION',11,0,5.85,depth*.52+.04);
   if(zzu) {
     pool(0,63,23,13,21);
     for(const s of [-1,0,1]) {
@@ -417,6 +419,7 @@ function publicHall(site,{box,volume,wing,solid,endWall}) {
     }
   }
   if(shop) {
+    if(zone==='Z08') return; // street-facing bays are built by frontDetails
     for(let i=-4;i<=4;i++) {
       const v=i*depth*.097;
       box([w*.43,3.65,v],[2.8,.6,depth*.094],i%2?'#679e89':'#a04432');
@@ -489,6 +492,13 @@ function redCore(site,{wing,volume,box,inscription}) {
 /** @param {import('../../../data/campus-survey.js').CampusLot} site @param {import('../../assets/local-model.js').Footprint} footprint */
 export function buildLandmark(site,footprint) {
   const a=architecture(site,footprint);
+  frontDetails(site,a);
+  if (site.zone==='W01') {
+    const whutSinks={footprint,masonry,scenery,lamp:addLampSite};
+    if (site.name==='智苑食堂') return emitWhutCanteenFrontage(site,whutSinks);
+    if (site.name==='智园服务站') return emitWhutServiceFrontage(site,whutSinks);
+    if (site.form==='dorm' && site.name.startsWith('智园')) return emitWhutDormFrontage(site,whutSinks);
+  }
   const custom={eastFour:emitEastTeachingFour,boxue:emitBoxueHall,nanhu:emitNanhuLibrary,jianhu:emitJianhuHall,pegasus:emitPegasusSquare,
     mall:emitBaigangMall,station:emitCampusStation,whutGate:emitMafangshanGate}[site.form];
   if(custom)return custom(site,{footprint,masonry,scenery,inscription:a.inscription,lamp:addLampSite});

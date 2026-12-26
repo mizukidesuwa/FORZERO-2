@@ -52,6 +52,13 @@ const thresholds = [
   {u:-48.18,v:10.72,w:4.41,depth:3.16,height:14},
 ];
 
+// Gower Street ironwork (OSM ways 55445832 and 847530490). Set back the
+// northern run at the narrow pavement and break both runs at the wing doors.
+export const streetRails=[
+  [-80.1,-49.96,56.61],[-46.14,-11.96,56.61],
+  [11.15,45.95,57.21],[49.76,75.94,57.21],
+].map(([a,b,v])=>({u:(a+b)/2,v,w:b-a,depth:.17,height:1.28}));
+
 /** Full sizes in the same local frame as the architecture.
  * @type {QuadObstacle[]} */
-export const quadObstacles = [...quadBeds, ...quadCafe, ...quadGates, quadLetters, ...thresholds];
+export const quadObstacles = [...quadBeds, ...quadCafe, ...quadGates, quadLetters, ...thresholds, ...streetRails];

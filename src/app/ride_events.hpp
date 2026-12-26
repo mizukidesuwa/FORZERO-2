@@ -1,6 +1,7 @@
 #pragma once
 #include "race/tuning_io.hpp"
 #include "app/race_prep.hpp"
+#include "app/exploration_map.hpp"
 #include "race/activities.hpp"
 #include "race/rivals.hpp"
 #include "render/gpu_renderer.hpp"
@@ -13,10 +14,12 @@ struct RideEvents {
     RivalRace pack;
     BusRide bus;
     CityMap city;
+    ExplorationMap survey;
+    bool explore_from_map=false;
     bool panel = false, map_open = false, strong = false;
     int pack_difficulty = 0;
     int tab = 0, site = 0;
-    std::string progress_file;
+    ActivitySaveSession progress_file;
     bool busy() const { return session.active() || bus.active(); }
     bool overlay() const { return panel || map_open || bus.choosing(); }
     bool ended() const { return session.active() && !session.running(); }
@@ -38,11 +41,7 @@ struct RideEvents {
             site=(site+step+n)%n;
         } else {
             const int n=int(entries.size());
-            for(int i=0;i<n;++i) {
-                cursor=(cursor+n+step)%n;
-                if (entries[cursor].route.official || entries[cursor].route.waypoints.size()>=2) break;
-                if (!step) step=1;
-            }
+            if(n) cursor=(cursor+n+step)%n;
         }
     }
     void decorate(HudState& s, const MapWorldQuery& world, const Rider& player,
@@ -73,6 +72,7 @@ struct RideEvents {
                 s.events.title="连续接单";
                 s.events.note="同时接三单，沿途补单";
                 const auto stops=roadside_landmarks(world.campus(),world.map_revision());
+                if(stops.empty()) s.events.unavailable="本图暂无可送达的地点";
                 if (site>0 && site<=int(stops.size())) {
                     const auto& p=stops[site-1];
                     s.events.title=p.name;
@@ -84,7 +84,10 @@ struct RideEvents {
                 s.events.note=std::string(player.vehicle==VehicleId::Bike?"自行车":"摩托车")+
                     (route.reversed?"    反向":"    正向")+"    "+std::to_string(route.laps)+" 圈";
                 wins(route,profile.team_difficulty);
-            }
+                if(tab==3 && !route.starts_before_gate) s.events.unavailable="此路线没有起跑门，请另选固定或工坊路线";
+                else if(tab<2 && !route.official && route.waypoints.size()<2)
+                    s.events.unavailable="此路线缺少配速轨迹，请另选固定或工坊路线";
+            } else s.events.unavailable="本图没有可用路线";
         }
         if (!panel && trial.team() && !pack.poses().empty()) {
             s.events.team=true;

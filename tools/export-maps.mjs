@@ -52,9 +52,7 @@ import {
 
 import * as bData from './map-kit/src/data/bloomsbury.js';
 import { terrainGrid as bTerrainGrid } from './map-kit/src/data/bloomsbury-altitude.js';
-import { quadObstacles } from './map-kit/src/data/bloomsbury-wilkins.js';
 import { stations as bStations } from './map-kit/src/data/bloomsbury-stations.js';
-import { localFrame } from './map-kit/src/world/assets/local-model.js';
 import { makeLayout as makeBloomsburyLayout } from './map-kit/src/world/maps/bloomsbury-layout.js';
 import { elevation as bElevation } from './map-kit/src/world/maps/bloomsbury-terrain.js';
 
@@ -135,8 +133,8 @@ function buildYuehaiCrossingsData(layout) {
     const grid = indexStreets(paths);
     return (x, z) => grid.get(streetCell(x, z))?.some(s => streetGapSquared(s, x, z) < (s.path.width - kerb / 2) ** 2) ?? false;
   };
-  const occupied = (x, z, m) => layout.paved(x, z, m + 1.5) || Boolean(layout.buildingAt(x, z, m));
-  // Match yuehai-layout.js line 70: occupied checks paved || lotAt (approx buildingAt with y = elevation)
+  // A completed crossing includes its own piers. Test the pre-bridge lots instead.
+  const occupied = layout.pierOccupied;
   const flyoverDecks = [];
   const bridgeFootprints = [];
 
@@ -549,19 +547,8 @@ async function exportMap(mapId, rig) {
     const heights = [];
     for (let j = 0; j < rows.length; j++) for (let i = 0; i < rows[j].length; i++) heights.push(rows[j][i]);
 
-    const entrance = localFrame(bData.engineering);
-    const footprints = bData.entranceFixtures.map(([u, v, w, d, h]) => {
-      const [x, , z] = entrance.p(u, 0, v);
-      return { ...campusFootprint(x, z, w, d, bData.engineering.yaw, h), low: -Infinity, bridgeIndex: -1 };
-    });
-    const { x: cx, z: cz, yaw } = bData.wilkinsSite ?? (await import('./map-kit/src/data/bloomsbury-wilkins.js')).wilkinsSite;
-    for (const { u, v, w, depth, height } of quadObstacles) {
-      footprints.push({
-        ...campusFootprint(cx + u * Math.cos(yaw) + v * Math.sin(yaw), cz - u * Math.sin(yaw) + v * Math.cos(yaw), w, depth, yaw, height),
-        low: -Infinity,
-        bridgeIndex: -1,
-      });
-    }
+    // Use the very same street fixtures as the live map, including the hospital forecourt.
+    const footprints = layout.furniture.map(part => ({ ...part, low: -Infinity, bridgeIndex: -1 }));
     const polyLots = layout.lots.map(lot => ({
       x: lot.x, z: lot.z, w: lot.w, depth: lot.depth,
       low: lot.low, roof: lot.roof, rings: lot.block.walls,

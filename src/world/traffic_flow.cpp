@@ -1,0 +1,351 @@
+#include "world/traffic_flow.hpp"
+#include "sim/rider.hpp"
+
+#include <iomanip>
+#include <sstream>
+
+namespace forzero {
+namespace {
+constexpr int hz = TrafficMotion::hz;
+constexpr int first_tick = -3*hz;
+// Keep absolute phases exact with integer arithmetic. After a very long run
+// compact the in-memory history to a rolling window for roadside playback.
+constexpr std::size_t max_changes = 40000;
+constexpr int max_tick = 7*24*3600*hz;
+
+double path_speed(const TrafficActor& a, double local) {
+    if (!a.schedule) return a.speed;
+    const auto& s = *a.schedule;
+    double t = std::fmod(a.start + a.direction*local,s.period);
+    if (t < 0) t += s.period;
+    if (t >= s.duration()) return 0;
+    auto b = std::upper_bound(s.rows.begin()+1,s.rows.end(),t,
+                              [](double v,const auto& r){return v < r.time;});
+    const auto& prev = *(b-1);
+    return (b->distance-prev.distance)/(b->time-prev.time);
+}
+} // namespace
+
+double TrafficMotion::local(double time) const {
+    double tick = time*hz;
+    if (changes.empty() || tick < changes.front().tick) return time*cruise*.01;
+    auto it = changes.end();
+    if (tick < changes.back().tick)
+        it = std::upper_bound(changes.begin(),it,tick,[](double v,const Key& k){return v < k.tick;});
+    const auto& k = *(it-1);
+    return (k.phase + (tick-k.tick)*k.rate) / (100.*hz);
+}
+
+void TrafficMotion::change(int tick, int next) {
+    int phase = tick*cruise;
+    if (!changes.empty()) {
+        const auto& k = changes.back();
+        phase = k.phase + (tick-k.tick)*k.rate;
+    }
+    changes.push_back({tick,phase,next});
+}
+
+double traffic_speed(const TrafficActor& a, double time) {
+    if (a.responses) if (auto sample=a.responses->at(a.index,time))
+        return std::hypot(sample->vx,sample->vz);
+    if (!a.motion) return path_speed(a,time);
+    double local = a.motion->local(time);
+    return path_speed(a,local) * ((a.motion->local(time+.001)-local)*1000);
+}
+
+namespace {
+using Agent = RaceFlow::Agent;
+
+// All drivers read the same snapshot. Yield to an occupied lane first,
+// then to through traffic. Break ties by arrival time and stable fleet order.
+void observe(Agent& me, const TrafficActor& car, const Agent& other, const TrafficActor* vehicle, int tick) {
+    const auto& p = me.pose.point;
+    const auto& q = other.pose.point;
+    double x = q.x-p.x, z = q.z-p.z;
+    double front = x*me.fx + z*me.fz, side = z*me.fx - x*me.fz;
+    double dot = me.fx*other.fx + me.fz*other.fz;
+    double cross = me.fx*other.fz - me.fz*other.fx;
+    double length = vehicle ? vehicle->half_l : 1.02;
+    double width = vehicle ? vehicle->half_w : .52;
+    double span = car.half_w + width + .35;
+    const double gap = front-car.half_l-length;
+    const double headway = car.motion->headway;
+    auto limit = [&](double value, const char* reason) {
+        if (value>=me.limit) return;
+        me.limit=value;
+        car.motion->reason=reason;
+        car.motion->waiting_for=vehicle ? int(other.id) : -1;
+    };
+    // Before leaving the kerb, check the space *after* pulling out. Keep
+    // room for a passing bicycle if opposing traffic will arrive during the
+    // manoeuvre. Once rolling into the lane, avoid stopping diagonally.
+    if (car.role==TrafficActor::Depart && me.progress>=0 && me.progress<1 &&
+        dot<-.86 && front>0 && other.speed>.4) {
+        double merge=10-me.progress;
+        double until=(front-merge-length)/other.speed;
+        double lateral=std::abs(side+(merge-front)*cross/dot-car.shift);
+        double channel=lateral-car.half_w-width;
+        if (until>-.8 && until<merge/(car.speed*.55)+headway &&
+            channel<1.04+.45*headway) limit(0,"merge");
+    }
+    // A passing rider beside a pulling-out vehicle owns that space until clear.
+    if ((car.role==TrafficActor::Pilot || car.role==TrafficActor::Pass || car.role==TrafficActor::Depart) &&
+        dot>.76 && gap<0 && front>-(other.speed*2.4+length+car.half_l) &&
+        other.speed>me.speed+.4 && std::abs(side)<span+std::abs(car.shift)) {
+        double toward = car.shift * side;
+        // The indicator blinks, the intention does not. Once committed,
+        // keep moving instead of freezing halfway across the lane.
+        if ((car.role==TrafficActor::Depart && toward>0 && me.progress>=0 && me.progress<1) ||
+            (car.role!=TrafficActor::Depart &&
+             ((toward<0 && me.progress>=0 && me.progress<5) ||
+              (toward>0 && me.progress>=-45 && me.progress<-36))))
+            limit(0,"passing");
+    }
+    if (front<=0) return;
+    if (std::abs(side)<span && (dot>.78 || other.speed<.4)) {
+        // Maintain a personal time gap and enough room to brake behind a queue.
+        double lead = std::max(0.,other.speed*dot);
+        double room = std::max(0.,gap-.85);
+        double follow = std::min(std::sqrt(lead*lead + 6*room),
+                                  room/headway + std::min(0.,lead-me.speed)*.35);
+        limit(std::max(0.,follow),"following");
+        return;
+    }
+    if (std::abs(cross)<.18) {
+        if (dot<0 && std::abs(side)<span && gap<me.speed*2+5)
+            limit(std::max(0.,(gap-1.)*.45),"oncoming");
+        return;
+    }
+    // Intersect the forward rays. Use time intervals, not just proximity:
+    // an early arrival clears the junction rather than stopping mid-crossing.
+    const double theirs = -side/cross;
+    const double ours = front + dot*theirs;
+    if (ours<0 || theirs < -length || other.speed<.4 || ours>car.speed*3.6+5) return;
+    const double a = ours/std::max(1.,me.speed);
+    const double b = theirs/other.speed;
+    if (std::abs(cross)>.55 && b>=0 && b<4.2 && (!vehicle || vehicle->role!=TrafficActor::Yield)) {
+        // Look beyond the tangent intersection. A long vehicle turning onto
+        // the other approach sweeps the inside corner well before its centre
+        // reaches that intersection. Reserve a full approach width there.
+        const auto f=car.path->forward(me.distance+car.direction*(ours+2.5));
+        const double bend=car.direction*(me.fx*f.x+me.fz*f.z);
+        bool yielding=car.role==TrafficActor::Yield && me.progress>=-2 && me.progress<14;
+        if (yielding || (bend<.80 && (!vehicle || vehicle->role==TrafficActor::Through))) {
+            const double reserve=car.half_l+width+clamp(car.path->width,3.8,5.)+
+                                 (bend<.8 ? .95 : 0.);
+            // Include the tail swinging out as the driver straightens.
+            // The timetable already knows about low turn speeds and stops.
+            const double clear=ours+car.half_l+width+1.+(bend<.8 ? car.half_l+2. : 0.);
+            const double window=b-length/other.speed-.65*headway;
+            if (window>0) {
+                double future=traffic_distance(car,double(tick)/hz+window);
+                double travel=car.direction*(future-me.distance);
+                if (std::isfinite(travel) && travel>clear) return;
+            }
+            auto& m=*car.motion;
+            if (ours>=reserve-.65 || tick<m.wait_until) {
+                if (tick>=m.wait_until) m.wait_at=me.distance+car.direction*std::max(0.,ours-reserve);
+                m.wait_until=tick+hz;
+                m.waiting_for=vehicle ? int(other.id) : -1;
+                m.reason="turn";
+                return;
+            }
+            // Committed. A real obstruction is still handled by the
+            // occupied-lane and emergency braking checks above.
+            if (me.speed>.4 && b>a+.4) return;
+        }
+    }
+    if (b>3.8 || b+(length+car.half_w+1)/other.speed+.7 < ours/std::max(1.,me.limit) ||
+        b>a+(car.half_l+width+1)/std::max(1.,me.speed)+headway) return;
+    if (vehicle) {
+        bool yield = car.role==TrafficActor::Yield, priority = vehicle->role==TrafficActor::Yield;
+        if (theirs>length+1 && (yield!=priority ? priority : a+.25<b || (std::abs(a-b)<=.25 && me.id<other.id)))
+            return;
+    }
+    const double stop = ours - car.half_l - (width+.9)/std::abs(cross);
+    if (stop>0) limit(std::min(stop,std::sqrt(5*stop)),"crossing");
+}
+
+void decide(RaceFlow& flow, std::vector<TrafficActor>& fleet, int tick, const Rider& rider, WorldQuery& world) {
+    auto& agents = flow.nearby;
+    agents.clear();
+    double time = double(tick)/hz;
+    Agent player{};
+    player.pose.point = rider.position;
+    player.speed = std::abs(rider.speed);
+    player.fx = std::cos(rider.heading)*(rider.speed<0?-1:1);
+    player.fz = std::sin(rider.heading)*(rider.speed<0?-1:1);
+    auto apply = [&](TrafficMotion& m,int rate) {
+        if (rate==m.rate()) return;
+        m.change(tick,rate);
+        ++flow.changes;
+        if (flow.changes>max_changes && m.changes.size()>256)
+            m.changes.erase(m.changes.begin(),m.changes.end()-128);
+    };
+    for (std::size_t i=0;i<fleet.size();++i) {
+        auto& a = fleet[i];
+        auto& m = *a.motion;
+        auto pose = traffic_position(a,time);
+        // The decision precedes this tick's physics. Use the latest
+        // completed displacement on the current route, never a future pose.
+        const auto* sample=a.responses->at(int(i),time);
+        if (pose && !sample) {
+            const double last=time-1./TrafficResponses::hz;
+            sample=a.responses->at(int(i),last);
+            if (sample) pose=traffic_position(a,last);
+        }
+        if (!pose) {
+            // Hold an off-map departure if its entrance would be in close view.
+            const auto& gate = a.direction>0?a.path->rows.front().point:a.path->rows.back().point;
+            const double distance = std::hypot(gate.x-rider.position.x,gate.z-rider.position.z);
+            apply(m,distance<85 ? 0 : m.cruise);
+            continue;
+        }
+        double dx = pose->point.x - rider.position.x, dz = pose->point.z - rider.position.z;
+        double square = dx*dx+dz*dz;
+        if (square>280*280) {
+            apply(m,m.cruise);
+            continue;
+        }
+        double base = path_speed(a,m.local(time));
+        // Look through a dwell when checking whether the lane is free to leave.
+        double distance=traffic_distance(a,time);
+        agents.push_back({i,*pose,pose->forward.x*a.direction,pose->forward.z*a.direction,
+                          base*m.rate()*.01,a.speed*m.cruise*.01,base,
+                          a.role==TrafficActor::None ? 0 : (distance-a.at)*a.direction,
+                          traffic_elevation(world,*pose),distance});
+        auto& agent = agents.back();
+        if (tick>=m.wait_until) {
+            m.waiting_for=-2;
+            m.reason=base==0 ? "dwell" : "cruise";
+        }
+        if (sample) {
+            agent.speed=std::hypot(sample->vx,sample->vz);
+            if (agent.speed>.4) {
+                agent.fx=sample->vx/agent.speed;
+                agent.fz=sample->vz/agent.speed;
+            }
+        }
+        if (square<90*90 && std::abs(agent.elevation-rider.position.y)<2.2)
+            observe(agent,a,player,nullptr,tick);
+    }
+    std::sort(agents.begin(),agents.end(),[](const Agent& a,const Agent& b) {
+        return a.pose.point.x<b.pose.point.x || (a.pose.point.x==b.pose.point.x && a.id<b.id);
+    });
+    for (auto& a:agents) {
+        for (auto* b=&a+1;b!=agents.data()+agents.size();++b) {
+            if (b->pose.point.x-a.pose.point.x>46) break;
+            if (std::abs(b->pose.point.z-a.pose.point.z)>46) continue;
+            if (std::abs(a.elevation-b->elevation)>2.2) continue;
+            observe(a,fleet[a.id],*b,&fleet[b->id],tick);
+            observe(*b,fleet[b->id],a,&fleet[a.id],tick);
+        }
+    }
+    for (auto& agent:agents) {
+        auto& a = fleet[agent.id];
+        auto& m = *a.motion;
+        if (tick<m.wait_until) {
+            double room=std::max(0.,(m.wait_at-agent.distance)*a.direction);
+            agent.limit=std::min({agent.limit,std::sqrt(5*room),1.7*room});
+        }
+        int desired = std::min(m.cruise,int(std::round(100*agent.limit/std::max(1.,agent.base))));
+        // Bounded acceleration. A stationary queue must be able to start again.
+        int up = std::max(1,int(100*1.65/(hz*a.speed)));
+        int down = std::max(1,int(100*(desired==0?7:3.8)/(hz*a.speed)));
+        apply(m,std::clamp(desired,m.rate()-down,m.rate()+up));
+    }
+}
+} // namespace
+
+void TrafficSystem::advance(double seconds, const Rider& rider, WorldQuery& world) {
+    if (!flow_ || flow_->next>max_tick) return;
+    while (flow_->next<=seconds*hz+1e-7 && flow_->next<=max_tick) {
+        decide(*flow_,actors_,flow_->next,rider,world);
+        ++flow_->next;
+    }
+}
+
+// The optional P1 tail carries relative poses and velocities in 1e-5 SI
+// units. Old plans keep their exact bytes. No imported sample drives the
+// rider. A mismatched traffic asset disables the overlay.
+std::string TrafficSystem::race_record() const {
+    if (!flow_ || flow_->changes>max_changes || (responses_ && responses_->truncated)) return {};
+    const auto& f=*flow_;
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out<<std::setprecision(17)<<'R'<<f.version<<' '<<f.revision<<' '<<f.seed<<' '<<density_<<' '
+       <<f.spawn.x<<' '<<f.spawn.z<<' '<<f.heading<<' '<<actors_.size();
+    for (auto& a:actors_) {
+        const auto& keys=a.motion->changes;
+        out<<' '<<keys.size();
+        int prev=first_tick;
+        for (auto k:keys) {
+            out<<' '<<k.tick-prev<<' '<<k.rate;
+            prev=k.tick;
+        }
+    }
+    if (responses_ && !responses_->samples.empty()) {
+        out<<" P1 "<<responses_->samples.size();
+        int prev=0;
+        for (const auto& k:responses_->samples) {
+            if (k.tick<prev || std::hypot(k.x,k.z)>99.999 || std::hypot(k.vx,k.vz)>99.999) return {};
+            out<<' '<<k.tick-prev<<' '<<k.id;
+            for (double v:{k.x,k.z,k.yaw,k.vx,k.vz}) out<<' '<<std::llround(v*100000);
+            prev=k.tick;
+            if (out.tellp()>350000) return {};
+        }
+    }
+    return std::move(out).str();
+}
+
+bool TrafficSystem::restore_race(const std::string& data) {
+    if (!scene_ || data.size()>350000) return false;
+    std::istringstream in(data);
+    in.imbue(std::locale::classic());
+    std::string version;
+    std::uint32_t revision,seed;
+    Vec3 spawn;
+    int density;
+    std::size_t count;
+    double heading;
+    if (!(in>>version>>revision>>seed>>density>>spawn.x>>spawn.z>>heading>>count) ||
+        (version!="R2" && version!="R3" && version!="R4") || density<1 || density>3 || std::abs(spawn.x)>1e6 || std::abs(spawn.z)>1e6 ||
+        std::abs(heading)>1e6) return false;
+    TrafficSystem copy=*this;
+    copy.form_race(density,spawn,heading,seed,version[1]-'0');
+    if (!copy.flow_ || copy.flow_->revision!=revision || copy.actors_.size()!=count) return false;
+    for (auto& a:copy.actors_) {
+        int tick=first_tick, n;
+        if (!(in>>n) || n<0 || copy.flow_->changes+n>max_changes) return false;
+        for (int i=0;i<n;++i) {
+            int delta,rate;
+            if (!(in>>delta>>rate) || delta<(i?1:0) || delta>max_tick-tick ||
+                rate<0 || rate>a.motion->cruise || rate==a.motion->rate()) return false;
+            tick+=delta;
+            a.motion->change(tick,rate);
+        }
+        copy.flow_->changes+=n;
+    }
+    if (!(in>>std::ws).eof()) {
+        std::string tag;
+        int n, tick=0, group=0;
+        if (!copy.responses_ || !(in>>tag>>n) || tag!="P1" || n<1 || n>int(TrafficResponses::capacity)) return false;
+        auto& track=*copy.responses_;
+        for (int i=0;i<n;++i) {
+            int delta,id,x,z,yaw,vx,vz;
+            if (!(in>>delta>>id>>x>>z>>yaw>>vx>>vz) || id<0 || id>=int(count) ||
+                delta<0 || delta>max_tick*TrafficResponses::hz/hz-tick ||
+                std::hypot(x,z)>10000000 || std::abs(double(yaw))>314160 || std::hypot(vx,vz)>10000000) return false;
+            tick+=delta;
+            group=delta ? 1 : group+1;
+            if (group>8 || track.at(id,double(tick)/TrafficResponses::hz)) return false;
+            track.affected[id]=true;
+            track.samples.push_back({tick,id,x/1e5,z/1e5,yaw/1e5,vx/1e5,vz/1e5});
+        }
+        if (!(in>>std::ws).eof()) return false;
+    }
+    copy.flow_->next=max_tick+1;
+    *this=std::move(copy);
+    return true;
+}
+} // namespace forzero

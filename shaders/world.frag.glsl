@@ -1,6 +1,22 @@
 #version 450
-#ifdef OPAQUE_PASS
-// Only static, opaque world geometry. No alpha tests or transparent LOD.
+#if defined(EXTRA_OPAQUE)
+#define OPAQUE_PASS
+#define EXTRA_LIGHTING
+#elif defined(EXTRA_LABEL)
+#define LABEL_PASS
+#define EXTRA_LIGHTING
+#elif defined(PROP_INSTANCES)
+#define EXTRA_LIGHTING
+#elif defined(BASE_PROP)
+#define PROP_INSTANCES
+#endif
+#extension GL_GOOGLE_include_directive : require
+#include "prop_coverage.h"
+#ifdef EXTRA_LIGHTING
+#include "../src/render/cloud_deck.h"
+#endif
+#if defined(OPAQUE_PASS) || defined(PROP_INSTANCES)
+// Props only shade with read-only EQUAL. Their depth pass handles the fade.
 layout(early_fragment_tests) in;
 #endif
 
@@ -16,6 +32,9 @@ layout(location = 8) flat in vec2 vPropInfo;
 #ifdef LABEL_PASS
 layout(location = 9) flat in vec4 vLabel;
 #endif
+#ifdef EXTRA_LIGHTING
+layout(location = 10) in float vVolumeWeight;
+#endif
 
 layout(location = 0) out vec4 outColor;
 
@@ -28,8 +47,15 @@ layout(set = 2, binding = 5) uniform sampler2D uCover;
 layout(set = 2, binding = 6) uniform sampler2D uCanopy;
 layout(set = 2, binding = 7) uniform sampler2D uIrradiance;
 layout(set = 2, binding = 8) uniform sampler2D uFloor;
+#ifdef EXTRA_LIGHTING
+layout(set = 2, binding = 9) uniform sampler2D uCloudDensity;
+#endif
 #ifdef LABEL_PASS
+#ifdef EXTRA_LIGHTING
+layout(set = 2, binding = 10) uniform sampler2DArray uLabels;
+#else
 layout(set = 2, binding = 9) uniform sampler2DArray uLabels;
+#endif
 #endif
 
 layout(set = 3, binding = 0) uniform FragUBO {
@@ -45,7 +71,7 @@ layout(set = 3, binding = 0) uniform FragUBO {
     vec4 uRiderPos;     // xyz = rider pos, w = contactShadowStrength
     vec4 uRiderFwd;     // xyz = rider forward / head dir, w = 0
     vec4 uHeadPos;      // xyz = headlight world pos, w = 0
-    vec4 uScreenSize;   // xy = target width, height
+    vec4 uScreenSize;   // xy = target size, zw = horizontal/vertical light reach in cells
     vec4 uCoverDomain;  // x = originX, y = originZ, z = invSize (0 if disabled), w = 0
     vec4 uMatProps;     // x = roughness, y = metallic, z = wide PCF, w = shadowStrength
     vec4 uLightSite[6]; // xyz = local light world pos
@@ -54,6 +80,15 @@ layout(set = 3, binding = 0) uniform FragUBO {
     vec4 uLightMeta;    // x = streetCount, y = precipitation
     vec4 uPaintTint;    // xyz = sRGB target paint, w = strength. For ghost/traffic, x = coverage.
     vec4 uCanopyDomain; // xyz = origin, w = invSpan (0 if disabled)
+#ifdef EXTRA_LIGHTING
+    vec4 uDeck;
+    vec4 uAir;
+    vec4 uSurface;
+    vec4 uLeaves;
+    vec4 uRearContact;
+    vec4 uFrontContact;
+    vec4 uBlockers[5];
+#endif
 };
 
 // Material IDs:
@@ -80,19 +115,36 @@ float hash(vec2 p) {
     return fract((q.x + q.y) * q.z);
 }
 
-float ign(vec2 xy) {
-    return fract(52.9829189 * fract(dot(xy, vec2(0.06711056, 0.00583715))));
+#ifdef EXTRA_LIGHTING
+// Keep the fade centred on the observer, with enough room to gather
+// neighbouring samples even immediately before a 64 m field recenter.
+float fieldDistance(vec3 p, vec2 uv) {
+    if (uDeck.x>0.) {
+        vec2 eye=abs(p.xz-uEye.xz);
+        return max(eye.x,eye.y)*(.29/66.);
+    }
+    return max(abs(uv.x),abs(uv.y));
 }
 
+#endif
 vec4 indirectAt(vec3 p) {
     if (uCanopyDomain.w <= 0.0001) return vec4(0.0);
     vec3 rel = p - uCanopyDomain.xyz;
     vec2 offset = rel.xz * uCanopyDomain.w;
+#ifdef EXTRA_LIGHTING
+    float radius=fieldDistance(p,offset);
+    if (radius >= 0.29) return vec4(0.0);
+#else
     if (max(abs(offset.x), abs(offset.y)) >= 0.29) return vec4(0.0);
+#endif
     vec2 uv = offset + 0.5;
     float ground = textureLod(uFloor, uv, 0.0).a;
     float h = rel.y - ((ground > 0.0 ? ground : 0.375) - 0.5) * 128.0;
+#ifdef EXTRA_LIGHTING
+    float falloff = (1.0 - smoothstep(0.18, 0.29, radius))
+#else
     float falloff = (1.0 - smoothstep(0.18, 0.29, max(abs(offset.x), abs(offset.y))))
+#endif
                   * (1.0 - smoothstep(1.6, 8.0, abs(h)));
     vec4 e = textureLod(uIrradiance, uv, 0.0);
     return vec4(e.rgb * e.rgb, e.a) * falloff;
@@ -102,8 +154,14 @@ vec4 localSky(vec3 pos, float blur) {
     if (uCanopyDomain.w <= 0.0001) return vec4(0.0);
     vec3 rel = pos - uCanopyDomain.xyz;
     vec2 uv = rel.xz * uCanopyDomain.w;
+#ifdef EXTRA_LIGHTING
+    float radius=fieldDistance(pos,uv);
+    if (radius >= 0.29) return vec4(0.0);
+    float influence = 1.0 - smoothstep(0.19, 0.29, radius);
+#else
     if (max(abs(uv.x), abs(uv.y)) >= 0.29) return vec4(0.0);
     float influence = 1.0 - smoothstep(0.19, 0.29, max(abs(uv.x), abs(uv.y)));
+#endif
     float lod = blur + log2(max(float(textureSize(uCanopy, 0).x), 1.0) / 512.0);
     vec4 sampleField = textureLod(uCanopy, 0.5 + uv, lod);
     float ceiling = (sampleField.a - 0.5) * 128.0 - rel.y;
@@ -386,7 +444,23 @@ vec3 applyFog(vec3 color, vec3 viewDir, vec3 sunDir) {
             smoothstep(58.0, 320.0, d) * 0.44 + sunAlign * 0.42);
         fogColor = mix(fogColor,clearFog,uSun.w);
     }
+#ifdef EXTRA_LIGHTING
+    if (uAir.w>0.) {
+        float horizon=1.-smoothstep(.02,.36,abs(viewDir.y));
+        float extinction=1.-exp(-uAir.w*max(0.,d-24.));
+        haze=mix(haze, max(haze,extinction),uAir.x*horizon);
+        fogColor=mix(fogColor,uFogColor.rgb+.18*uSunScatter.rgb*sunAlign,uAir.x*farHaze);
+    }
+#endif
     return mix(color, fogColor, haze);
+#ifdef EXTRA_LIGHTING
+}
+
+float tyreShade(vec4 wheel,vec2 fwd) {
+    vec3 p=vWorld-wheel.xyz;
+    float along=dot(p.xz,fwd), lateral=dot(p.xz,vec2(-fwd.y,fwd.x));
+    return wheel.w*exp(-along*along*23.-lateral*lateral*124.)*(1.-smoothstep(.05,.29,abs(p.y)));
+#endif
 }
 
 void main() {
@@ -398,11 +472,10 @@ void main() {
 #ifndef OPAQUE_PASS
     if (isMirror && vWorld.y < uFillHigh.w + 0.007) discard;
 
-    // Complementary IGN dither fade for roadside props & avenue canopy transitions
-    if (vPropInfo.x < 1.0) {
-        float rDither = ign(gl_FragCoord.xy);
-        if (vPropInfo.x < 0.0 ? rDither < 1.0 + vPropInfo.x : rDither >= vPropInfo.x) discard;
-    }
+#ifdef PROP_INSTANCES
+    // Coplanar near/far meshes can both pass EQUAL at the same pixel.
+    if (!propCovered(vPropInfo.x, gl_FragCoord.xy)) discard;
+#endif
 #endif
 
     vec3 n = normalize(vNormal);
@@ -411,14 +484,15 @@ void main() {
     float dist = length(viewVec);
     vec3 viewDir = viewVec / max(dist, 1e-4);
 
+#ifdef PROP_INSTANCES
+    int matId = 0;
+#else
     int matId = int(uParams.w + 0.5);
+#endif
 #ifndef OPAQUE_PASS
-    // Traffic uses complementary coverage for the two meshes during LOD transitions.
+    // One mesh throughout the original traffic fade interval.
     if (matId == 13) {
-        float d = ign(gl_FragCoord.xy);
-        float coverage = uPaintTint.x;
-        float detail = uPaintTint.y;
-        if (d >= coverage || (detail < 0.0 ? d < coverage * (1.0 + detail) : d >= coverage * detail)) discard;
+        if (ign(gl_FragCoord.xy) >= uPaintTint.x) discard;
         matId = 5;
     }
 #endif
@@ -440,14 +514,51 @@ void main() {
 
     // Emissive 3D route checkpoint gates (matId == 9)
     if (matId == 9) {
+        if (vUv.x < -1.5) {
+            // Alpha pass has no depth writes. Reject the far face even when
+            // the route normal is reversed. Subpixel checks resolve to grey.
+            vec3 enamel = vColor;
+            if (vUv.x < -2.5) {
+                vec2 cell = vec2(-3.0 - vUv.x, vUv.y);
+                vec2 fw = max(fwidth(cell), vec2(.001));
+                vec2 wave = abs(fract(cell * .5 + .25) - .5) * 2.0 - .5;
+                vec2 grid = clamp(2.0 * wave / fw, -1.0, 1.0);
+                float weight = 1.0 - smoothstep(.36, 1.12, max(fw.x, fw.y));
+                float checks = .5 - .5 * grid.x * grid.y * weight;
+                enamel = mix(vec3(.035,.058,.08), vec3(.96,.94,.82), checks);
+            }
+            if (dot(viewDir, n) <= 0.0) discard;
+            float shade = .84 + .26 * max(dot(sunDir,n),0.) + .17 * n.y;
+            outColor = vec4(applyFog(enamel * shade, viewDir, sunDir), .98);
+            return;
+        }
         float shadeG = 0.80 + 0.20 * max(n.y, 0.0);
         vec3 gateCol = vColor * 1.55 * shadeG;
-        outColor = vec4(applyFog(gateCol, viewDir, sunDir), 0.74);
+        outColor = vec4(applyFog(gateCol, viewDir, sunDir), 0.74 * (1.0 - vUv.x));
         return;
     }
 
     vec2 uvFootprint = fwidth(vUv);
     vec3 baseColor = vColor;
+#ifndef OPAQUE_PASS
+    // Road cars share one mesh per body and footprint. Paint is packed
+    // sRGB24, held exactly in the unused third traffic uniform component.
+    bool roadCar = uParams.w == 13.0 && uPaintTint.z > 0.0;
+    if (roadCar && vUv.y > 7.0) {
+        // Four rotating alloy spokes on a circular hub. Evaluate the fourth
+        // harmonic in wheel space. No geometry split or per-wheel draw.
+        vec2 axis = vUv - vec2(0.0,8.0);
+        axis *= inversesqrt(max(0.001,dot(axis,axis)));
+        vec2 second = vec2(axis.x*axis.x-axis.y*axis.y,2.0*axis.x*axis.y);
+        vec2 fourth = vec2(second.x*second.x-second.y*second.y,-2.0*second.x*second.y);
+        float wave = dot(fourth,uMatProps.xy);
+        float aa = smoothstep(.08,.41,max(uvFootprint.x,uvFootprint.y));
+        baseColor *= .69 + .31 * (1.0-aa) * (2.0*smoothstep(-.55,.55,wave)-1.0);
+    } else if (roadCar && vUv.x > 0.5) {
+        uint rgb = uint(uPaintTint.z);
+        baseColor *= vec3(rgb >> 16u, (rgb >> 8u) & 255u, rgb & 255u) / 255.0;
+    }
+#endif
     bool isFrontage = (matId == 0 && vUv.y <= -32.0);
     if (isFrontage) {
         baseColor = frontageColor(baseColor, vColor, n, viewDir, vWallSeed, uvFootprint, daylight, wetness);
@@ -540,7 +651,14 @@ void main() {
         shadow = mix(1.0, shadow, uMatProps.w);
     }
     // Daylight drifting cloud shadow (FORZERO-6 shaders.js:403-424)
+#ifdef EXTRA_LIGHTING
+    if (uDeck.x>0.) {
+        float density=textureLod(uCloudDensity,cloudDeckUv(vWorld,sunDir,uDeck),0.).r;
+        shadow*=1.-uAir.z*cloudDeckMask(density,uAir.y);
+    } else if (!isMirror && cloudShadow > 0.001 && wetness < 0.1 && daylight>.001) {
+#else
     if (!isMirror && cloudShadow > 0.001 && wetness < 0.1 && daylight>.001) {
+#endif
         vec2 cp = vWorld.xz - sunDir.xz * vWorld.y / max(sunDir.y, 0.05);
         float skyCover = noise(cp * 0.047 + vec2(0.014, 0.009) * timeSec);
         shadow *= 1.0 - daylight * (1.-smoothstep(0.,.1,wetness)) * cloudShadow * smoothstep(0.34, 0.71, skyCover);
@@ -568,6 +686,14 @@ void main() {
         float NdotV = max(dot(surface, viewDir), 0.0);
         float fresnel = 0.08 + 0.36 * pow(1.0 - NdotV, 3.6);
         float shimmer = pow(max(dot(reflect(-sunDir, surface), viewDir), 0.0), 150.0);
+#ifdef EXTRA_LIGHTING
+        if (uSurface.w>0.) {
+            float edge=pow(1.-clamp(NdotV,0.,1.),5.);
+            fresnel=mix(fresnel,uSurface.y+(1.-uSurface.y)*edge,uSurface.w);
+            shimmer=pow(max(dot(reflect(-sunDir,surface),viewDir),0.),2./(uSurface.x*uSurface.x));
+            waterBase*=uSurface.z;
+        }
+#endif
         float wash = bank + (ripple2 + broad) * 0.015;
         float foamFade = 1.0 - smoothstep(40.0, 120.0, dist);
         float foamBreak = smoothstep(0.18, 0.85, 0.50 + 0.34 * ripple + 0.24 * (ripple2 - broad));
@@ -790,6 +916,12 @@ void main() {
         allowSpec = true;
     }
 
+#ifndef OPAQUE_PASS
+    if (roadCar) {
+        rough = abs(vUv.y-3.0) < .1 ? 0.88 : abs(vUv.y-2.0) < .1 ? 0.16 : 0.34;
+        if (vUv.y > 1.5 && vUv.y < 2.5) f0 = 0.095;
+    }
+#endif
     // Rain desaturation on non-road surfaces (FORZERO-6 shaders.js:672-676)
     if (wetness > 0.01 && matId != 2) {
         float lumC = dot(color, vec3(0.2126, 0.7152, 0.0722));
@@ -804,8 +936,37 @@ void main() {
     float occ = max(canopyShade, irradiance.a);
     fill *= mix(vec3(1.035), vec3(0.24, 0.34, 0.51), occ);
     fill += irradiance.rgb * (1.24 - 0.64 * max(n.y, 0.0));
+#ifdef EXTRA_LIGHTING
+    vec4 localIndirect = vIndirect;
+    float w = vVolumeWeight;
+    if (w > 0.0 && w < 1.0) {
+        // Reconstruct the perspective-interpolated probe offset. The mirror
+        // uses the same volume as the main view but reflects the eye height.
+        vec3 offset = 1.45 * vNormal - viewVec;
+        if (isMirror) offset.y += 2.0 * (uEye.y - uFillHigh.w);
+        vec3 edge = uScreenSize.zwz - abs(offset) * 0.25;
+        float target = smoothstep(0.6, 3.0, min(min(edge.x, edge.z), edge.y));
+        // Move w toward target by C(w)=1-(1-w)^3*(1+3w). Evaluate C(w)/w
+        // as a polynomial, so tiny coverage never needs a reciprocal.
+        float confidenceOverWeight = w * (6.0 + w * (3.0 * w - 8.0));
+        // Shelter is a separate geometric estimate. Keep its original weight.
+        localIndirect.rgb *= 1.0 + max(target - w, 0.0) * confidenceOverWeight;
+    }
+#else
+#define localIndirect vIndirect
+#endif
     fill *= 1.0 - 0.32 * max(0.0, vIndirect.a - occ);
-    fill += max(vec3(0.0), vIndirect.rgb - 0.58 * irradiance.rgb) * (0.90 - 0.26 * n.y);
+    fill += max(vec3(0.0), localIndirect.rgb - 0.58 * irradiance.rgb) * (0.90 - 0.26 * n.y);
+#ifdef EXTRA_LIGHTING
+    if ((matId==1 || matId==2 || matId==10) && uLightMeta.z>0.) {
+        float occlusion=0.;
+        for (int i=0;i<int(uLightMeta.z);++i) {
+            vec3 p=(vWorld-uBlockers[i].xyz)/uBlockers[i].w;
+            occlusion=max(occlusion,max(0.,1.-dot(p.xz,p.xz)*.35-abs(p.y)*1.6));
+        }
+        fill*=1.-.19*occlusion*occlusion*(1.-smoothstep(14.,20.,dist));
+    }
+#endif
     shadow *= 1.0 - occ * (0.18 + 0.30 * wetness);
     if ((matId == 0 && !isFrontage) || matId == 5) {
         float gloss = smoothstep(0.02, 0.68, max(color.r, max(color.g, color.b)));
@@ -814,6 +975,17 @@ void main() {
         specLight += uFillHigh.rgb * pow(1.0 - abs(dot(n, viewDir)), 3.0) * 0.125 * gloss;
     }
 
+#ifdef EXTRA_LIGHTING
+    vec4 response=isFoliageMat ? uLeaves : uSurface;
+    if (response.w>0.) {
+        color*=response.z;
+        rough=mix(rough,response.x,.8);
+        f0=mix(f0,response.y,.8);
+        allowSpec=true;
+        float grazing=1.-clamp(abs(dot(viewDir,n)),0.,1.);
+        specLight+=uFillHigh.rgb*(response.w*grazing*grazing*(.035+.12*wetness));
+    }
+#endif
     vec3 light = fill + (uSunColor.rgb * wrapSun * shadow) + streetLightAt(vWorld, n);
 
     // Warm vertical streetlamp reflection streaks on wet asphalt (FORZERO-6 shaders.js:705-714)
@@ -856,6 +1028,12 @@ void main() {
             float tireOcc = exp(-(ax * ax) / (0.54 * 0.54) - (az * az) / (0.11 * 0.11));
             float axle = abs(ax) - 0.54;
             tireOcc = max(tireOcc, exp(-axle * axle * 21.0 - az * az * 74.0));
+#ifdef EXTRA_LIGHTING
+            if (uLeaves.w>0.) {
+                tireOcc=max(tyreShade(uFrontContact,fwd),tyreShade(uRearContact,fwd));
+                bikeOcc*=uRiderPos.w;
+            }
+#endif
             float contact = clamp(bikeOcc * 0.45 + tireOcc * 0.55, 0.0, 1.0) * (1.0 - smoothstep(0.35, 0.95, dy));
             float contactStrength = mix(mix(0.40, 0.78, wetness),0.70,daylight);
             light *= 1.0 - clamp(contact * contactStrength, 0.0, 0.72);
@@ -920,6 +1098,12 @@ void main() {
     }
 
 #ifndef OPAQUE_PASS
+    // Lens emission only. Signals keep their authored meshes and colours.
+    if (uParams.w == 13.0 && vUv.y >= 3.9 && vUv.y <= 5.1) {
+        float running = 1.0 - smoothstep(.13,.85,daylight);
+        if (vUv.y < 4.5) shaded += vec3(1.40,1.20,.84)*running;
+        else shaded += vec3(1.0,.032,.010)*(.40*running + 1.50*uPaintTint.y);
+    }
     // QSS 2 marks in the moving rider's untextured UV channel.
     if (matId == 5 && vUv.x < -16.5 && vUv.y > 0.0 && vUv.y <= 1.001) {
         if (abs(vUv.x + 17.0) < 0.01) shaded += toLinear(vColor) * (0.58 * min(1.0, vUv.y));

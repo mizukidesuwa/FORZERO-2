@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "../src/render/scene_depth.h"
 
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
@@ -35,7 +37,7 @@ vec3 agxContrast(vec3 x) {
 float linearize(float d) {
     float n = uParams.z;
     float f = uParams.w;
-    return (n * f) / max(f - d * (f - n), 1e-4);
+    return sceneDistance(d, n, f);
 }
 
 vec3 focusFar(vec2 uv, vec3 center) {
@@ -44,7 +46,7 @@ vec3 focusFar(vec2 uv, vec3 center) {
     ivec2 dsz = textureSize(uDepth, 0);
     ivec2 dpx = clamp(ivec2(uv * vec2(dsz)), ivec2(0), dsz - ivec2(1));
     float depth = texelFetch(uDepth, dpx, 0).r;
-    if (depth >= 1.0) return center; // Sky has no optical depth.
+    if (depth <= 0.0) return center; // Sky has no optical depth.
     float z = linearize(depth);
     float amount = uAoParams.y * smoothstep(38.0, 148.0, z);
     if (amount < 0.01) return center;

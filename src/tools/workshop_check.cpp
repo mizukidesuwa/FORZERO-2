@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 
 using namespace forzero;
@@ -120,6 +121,11 @@ double beam_clearance(const RouteGate& gate) {
         return (vertices.at(i) - gate.pos.x) * gate.side.x + (vertices.at(i + 2) - gate.pos.z) * gate.side.z;
     };
     double lowest = 1e9;
+    for(size_t i=0;i<vertices.size();i+=11) {
+        const auto height=vertices[i+1]-gate.pos.y-gate.rise;
+        if(vertices[i+9]<-1.5 && height<3. && std::abs(offset(i))<gate.half_width-.001)
+            throw std::runtime_error("Arch narrows the timing gate");
+    }
     for (size_t j = 0; j < indices.size(); ++j) {
         const auto a = indices[j] * 11, b = indices[j % 3 == 2 ? j-2 : j+1] * 11;
         const double x = offset(a), z = offset(b);
@@ -277,6 +283,49 @@ void check_trial(const WorkshopRoute& route, MapWorldQuery& world, const JsonVal
     std::cout << "Saved and reloaded " << file << "\n";
 }
 
+void check_arrow_preview(MapWorldQuery& world) {
+    // A long straight with no intermediate samples, then a right angle.
+    CustomRoute route;
+    route.preview={{0,0,0},{200,0,0},{200,0,160}};
+    route.gates.resize(3);
+    for(size_t i=0;i<3;++i) route.gates[i].pos=route.preview[i];
+    const auto marks=road_arrows(route,1,{120,0,0},world);
+    if(marks.empty() || marks.size()>30 || marks.front().x<114 ||
+       marks.back().dz!=1 || marks.back().z<24 || marks.back().z>32)
+        throw std::runtime_error("Road arrows must show the exit beyond the upcoming bend");
+    if(marks!=road_arrows(route,1,{120.5,0,0},world))
+        throw std::runtime_error("Road arrows moved with the rider");
+    for(size_t i=1;i<marks.size();++i)
+        if(marks[i].ahead_m-marks[i-1].ahead_m!=4)
+            throw std::runtime_error("Road arrow sequence is discontinuous");
+    const auto finish=road_arrows(route,2,{200,0,144},world);
+    if(finish.empty() || finish.front().z<138 || finish.back().z>160 ||
+       !road_arrows(route,3,{200,0,160},world).empty())
+        throw std::runtime_error("Road arrows crossed the finish");
+}
+
+void check_network_cache() {
+    std::ifstream file("assets/maps/shunde2/workshop.json", std::ios::binary);
+    const std::string bytes(std::istreambuf_iterator<char>{file}, {});
+    WorkshopCache live;
+    const auto first = live.load(bytes);
+    if (!first || live.load(bytes) != first) throw std::runtime_error("Workshop cache miss");
+    auto candidate = live;
+    const auto second = candidate.load(bytes+" ");
+    if (!second || first == second || candidate.load(bytes) != first)
+        throw std::runtime_error("Changed workshop source or return visit ignored");
+    if (candidate.load(R"({"routeRules":{"schemaVersion":2}})"))
+        throw std::runtime_error("Unsupported workshop rules reused");
+    bool rejected = false;
+    try { candidate.load(bytes+"!"); }
+    catch (const std::runtime_error&) { rejected = true; }
+    if (!rejected || candidate.load(bytes) != first)
+        throw std::runtime_error("Broken workshop replaced valid graph");
+    candidate.load(bytes+"  ");
+    if (candidate.load(bytes+" ") == second || live.load(bytes) != first)
+        throw std::runtime_error("Workshop cache eviction or cancellation failed");
+}
+
 void check_network(const std::filesystem::path& file, bool demo, const std::string& expected = {}) {
     const auto data = parse_json_file(file.string());
     const auto& campus = data.at("campus").as_string();
@@ -287,6 +336,7 @@ void check_network(const std::filesystem::path& file, bool demo, const std::stri
         throw std::runtime_error("Unexpected workshop revision");
     const auto dir = "assets/maps/" + campus + "/";
     MapWorldQuery world(dir + "world.fzwq");
+    check_arrow_preview(world);
     if (world.campus() != campus || world.map_revision() != data.at("mapRevision").as_string())
         throw std::runtime_error("Network and map must have the same revision");
     // --all routes on the exact asset loaded by the game, against the offline examples.
@@ -392,11 +442,161 @@ void check_route_store_crud() {
     fs::remove_all(dir, ec);
     std::cout << "[PASS] RouteStore CRUD, atomic rename, PB collision guard, and 8-map builtin delete protection\n";
 }
+
+#ifdef _WIN32
+void check_record_path_lengths() {
+    namespace fs = std::filesystem;
+    const auto temp = fs::canonical(fs::temp_directory_path());
+    const auto dir = temp/("forzero-record-path-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (!fs::create_directory(dir)) throw std::runtime_error("Long record test directory already exists");
+    const auto cwd = fs::current_path();
+    auto extended = [](fs::path path) {
+        path=fs::absolute(path).lexically_normal().make_preferred();
+        const auto& name=path.native();
+        return name.starts_with(L"\\\\") ? fs::path(L"\\\\?\\UNC\\"+name.substr(2)) : fs::path(L"\\\\?\\"+name);
+    };
+    auto require=[](bool ok,const char* message) {
+        if(!ok) throw std::runtime_error(message);
+    };
+    auto read_bytes=[&](const fs::path& path) {
+        std::ifstream in(extended(path),std::ios::binary);
+        require(bool(in),"Cannot open record bytes");
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    auto remove_sample=[&](const fs::path& path) {
+        std::error_code ec;
+        fs::remove(extended(path),ec);
+        require(!ec,"Cannot remove completed record path sample");
+    };
+    try {
+        MapWorldQuery world("assets/maps/bloomsbury/world.fzwq");
+        const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+        CustomRoute route;
+        route.id="network-1798194318825983";
+        route.campus=world.campus();
+        route.name="Record path test";
+        route.map_revision=world.map_revision();
+        route.gates={make_gate_from_pose({0,0,0},0),make_gate_from_pose({25,0,0},0)};
+        RunRecord record;
+        record.route_id=route.id;
+        record.campus=route.campus;
+        record.map_revision=route.map_revision;
+        record.budget_class=budget_class_name(BudgetClass::Cap400);
+        record.weather="day";
+        record.time_ms=5000;
+        record.splits_ms={0,5000};
+        record.samples={{0,0,0,0},{5000,25,0,0}};
+        // Relative cases use the same temporary volume, even if the checked
+        // out source and the OS temporary directory are on different drives.
+        fs::current_path(dir);
+        struct Case { int length; bool relative, unicode, listing; };
+        std::string bytes;
+        int i=0;
+        for(const auto test:{Case{0,false,false,false},Case{189,false,false,false},Case{190,false,false,false},
+                             Case{193,false,false,true},Case{194,true,false,true},
+                             Case{0,false,true,false},Case{193,true,true,false},Case{200,false,true,false}}) {
+            fs::path leaf=test.unicode ? fs::path(u8"测试成绩-") : fs::path("record-");
+            leaf+=std::to_string(++i);
+            if(test.length) {
+                const auto used=(dir/leaf).native().size();
+                require(used<=std::size_t(test.length),"Temporary directory too deep for record boundary test");
+                leaf+=std::wstring(std::size_t(test.length)-used,L'a');
+            }
+            const auto root=dir/leaf;
+            RouteStore store((test.relative?leaf:root).string());
+            const auto path=fs::absolute(store.record_path(route,BudgetClass::Cap400,"day",VehicleId::Bike,1));
+            if(test.length) require(path.native().size()==std::size_t(test.length+66),"Record filename length changed");
+            require(path.filename()=="bloomsbury_network-1798194318825983_400_day_traffic1.json","Record filename changed");
+            require(store.save_best(route,record,BudgetClass::Cap400,"day",VehicleId::Bike,1),"Cannot save record at path boundary");
+            const auto loaded=store.load_best(route,BudgetClass::Cap400,"day",VehicleId::Bike,1);
+            require(loaded && loaded->time_ms==record.time_ms && loaded->route_id==route.id,"Cannot reload record at path boundary");
+            require(fs::exists(extended(path)),"Record stored at the wrong path");
+            if(bytes.empty()) bytes=read_bytes(path);
+            else require(bytes==read_bytes(path),"Record serialization changed with directory spelling");
+            RouteLibraryEntry entry;
+            entry.route=route;
+            store.refresh_best(entry,BudgetClass::Cap400,"day",VehicleId::Bike,1);
+            require(entry.pb_ms==record.time_ms,"Cannot refresh PB at path boundary");
+            if(test.listing) {
+                require(store.save_route(route,false),"Cannot stage route at portable path boundary");
+                const auto rows=store.list_routes(world,params,BudgetClass::Cap400,"day",VehicleId::Bike,1);
+                const auto found=std::find_if(rows.begin(),rows.end(),[&](const auto& row){return row.route.id==route.id;});
+                require(found!=rows.end() && found->pb_ms==record.time_ms,"Cannot list PB at portable path boundary");
+            }
+            auto improved=record;
+            improved.time_ms=4000;
+            improved.splits_ms.back()=4000;
+            improved.samples.back().t_ms=4000;
+            require(store.save_best(route,improved,BudgetClass::Cap400,"day",VehicleId::Bike,1),"Cannot replace long-path PB");
+            const auto replaced=store.load_best(route,BudgetClass::Cap400,"day",VehicleId::Bike,1);
+            require(replaced && replaced->time_ms==4000,"Replacement PB was not persisted");
+            auto pending=path;
+            pending+=".tmp";
+            require(!fs::exists(extended(pending)),"Temporary PB sibling not removed after rename");
+
+            // The existing package-record guard must find records whose full
+            // names exceed MAX_PATH, even if their parent directory is short.
+            if(test.length==200) {
+                require(fs::create_directory(extended(pending)),"Cannot stage occupied temporary sibling");
+                require(!store.save_best(route,record,BudgetClass::Cap400,"day",VehicleId::Bike,1),"Overwrote PB despite occupied temporary sibling");
+                const auto retained=store.load_best(route,BudgetClass::Cap400,"day",VehicleId::Bike,1);
+                require(retained && retained->time_ms==4000 && fs::is_directory(extended(pending)),"Write failure lost the previous PB");
+                auto package=route;
+                package.id="official-bloomsbury-record-path-guard";
+                package.package_distances={0,25};
+                const auto file=store.record_path(package,BudgetClass::Cap400,"day",VehicleId::Bike,1);
+                require(fs::absolute(file).native().size()>=260,"Package guard path did not exceed MAX_PATH");
+                auto incompatible=record;
+                incompatible.route_id=package.id;
+                incompatible.map_revision="other-revision";
+                require(RouteStore::save_record_file(incompatible,file),"Cannot stage incompatible package PB");
+                auto current=record;
+                current.route_id=package.id;
+                require(!store.save_best(package,current,BudgetClass::Cap400,"day",VehicleId::Bike,1),"Overwrote incompatible package PB");
+                const auto original=RouteStore::load_record_file(file);
+                require(original && original->map_revision==incompatible.map_revision,"Package PB guard lost original file");
+                const auto blocked=root/"blocked";
+                {
+                    std::ofstream output(extended(blocked),std::ios::binary);
+                    output<<"sentinel";
+                    require(bool(output),"Cannot stage blocked parent");
+                }
+                RouteStore denied(blocked.string());
+                require(!denied.save_best(package,current,BudgetClass::Cap400,"day",VehicleId::Bike,1)
+                        && read_bytes(blocked)=="sentinel","Failed path overwrote a parent file");
+                remove_sample(blocked);
+                remove_sample(file);
+                remove_sample(pending);
+            }
+            if(test.listing) {
+                remove_sample(store.route_path(route));
+                remove_sample(root/"routes");
+            }
+            remove_sample(path);
+            remove_sample(root/"records");
+            remove_sample(root);
+        }
+        fs::current_path(cwd);
+    } catch (...) {
+        fs::current_path(cwd);
+        std::cerr<<"Record path failure preserved at "<<dir.string()<<'\n';
+        throw;
+    }
+    std::error_code ec;
+    if(dir.parent_path()==temp && fs::is_directory(fs::symlink_status(dir)))
+        fs::remove(extended(dir),ec);
+    if(ec) std::cout<<"Record path samples retained at "<<dir.string()<<'\n';
+    std::cout<<"[PASS] RouteStore Windows absolute, relative, Unicode and MAX_PATH record I/O\n";
+}
+#endif
 } // namespace
 
 int main(int argc, char** argv) {
     try {
         check_route_store_crud();
+#ifdef _WIN32
+        check_record_path_lengths();
+#endif
         const GateDraw original{{},true,false,false};
         const auto edit=[&](auto change){
             auto current=original;
@@ -407,6 +607,7 @@ int main(int argc, char** argv) {
         edit([](auto& g){g.terminal=false;});
         edit([](auto& g){g.active=true;});
         edit([](auto& g){g.workshop=true;});
+        edit([](auto& g){g.finish=true;});
         edit([](auto& g){g.gate.pos.x+=.001;});
         edit([](auto& g){g.gate.forward.z+=.01;});
         edit([](auto& g){g.gate.side.y+=.01;});
@@ -417,6 +618,7 @@ int main(int argc, char** argv) {
         const bool demo = argc == 3 && std::string(argv[2]) == "--demo";
         if (argc != 2 && !demo) throw std::runtime_error("Usage: forzero_workshop_check <snapshot.json|--all> [--demo]");
         if (std::string(argv[1]) == "--all") {
+            check_network_cache();
             for (const std::string campus : {"shunde2", "gdut", "zzu", "whut", "yuehai", "bloomsbury"})
                 check_network("build/route-workshop/" + campus + ".json", demo, campus);
         } else {

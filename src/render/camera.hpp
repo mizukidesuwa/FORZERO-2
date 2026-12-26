@@ -41,7 +41,8 @@ struct CameraFrame {
     double near_z = 0.56;
     double far_z = 4200.0;
     Mat4 view;
-    Mat4 vp;
+    Mat4 vp; // Scene ZO reversed depth: near = 1, far = 0.
+    void set_projection(double fov, double aspect);
     bool initialized = false;
     bool postcard = false;
     double gaze = 0.0;

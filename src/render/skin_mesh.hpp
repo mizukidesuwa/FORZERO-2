@@ -23,5 +23,5 @@ std::vector<std::uint8_t> render_skin_sheet(const RiderSkin& skin, bool trail, c
 // Draw in bicycle root coordinates or motorcycle support coordinates.
 void build_skin_mesh(RiderLimbsMesh& out, const RiderSkin& skin, const Rider& rider,
                      const Mat4& steer, bool trail, double support_pitch = 0.0,
-                     const Vec3& grip = kDefaultBikeGrip);
+                     const Vec3& grip = kDefaultBikeGrip, const RiderKinematics* solved = nullptr);
 } // namespace forzero

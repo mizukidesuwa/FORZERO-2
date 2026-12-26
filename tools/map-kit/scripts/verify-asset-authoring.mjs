@@ -4,11 +4,11 @@ import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { withRandom } from '../src/core/math.js';
 import * as emitters from '../src/world/assets/index.js';
-import { mapAssetDefinitions } from '../src/data/map-authoring.js';
+import { mapAssetCatalogVersion, mapAssetDefinitions } from '../src/data/map-authoring.js';
 import { parseMapPackage } from '../src/world/map-package-format.js';
 import { Shape } from '../src/core/shape.js';
 import { structureIssues } from '../src/ui/asset-structure.js';
-import { worldShapes, treeSites, lampSites } from '../src/world/geometry.js';
+import { worldShapes, treeSites, lampSites, transitSites } from '../src/world/geometry.js';
 import { exampleMap, inspectMap } from '../src/ui/asset-inspection.js';
 import { assetIndex, search } from './lib/asset-index.mjs';
 import { internalSample, recipes } from './lib/asset-examples.mjs';
@@ -24,8 +24,10 @@ for (const name of readdirSync(assets)) {
 }
 const noSharedRandom = () => assert.fail('An independent preview consumed the world random stream');
 const rows=assetIndex(), available=rows.filter(r=>r.kind==='public'), internal=rows.filter(r=>r.kind==='internal');
-const layout=()=>[...worldShapes.map(s=>[s.vertices.length,s.indices.length]),treeSites.length,lampSites.length];
+const layout=()=>[...worldShapes.map(s=>[s.vertices.length,s.indices.length]),treeSites.length,lampSites.length,transitSites.length];
 const before=layout();
+assert.equal(available.length,35);
+assert.equal(mapAssetCatalogVersion,9);
 assert.deepEqual(available.map(r=>r.id).sort(),Object.keys(mapAssetDefinitions).sort());
 assert.deepEqual(internal.map(r=>r.symbol).sort(),Object.keys(recipes).sort());
 assert.deepEqual([...available,...internal].map(r=>r.symbol).sort(),Object.keys(emitters).filter(s=>s.startsWith('emit')).sort());
@@ -49,7 +51,8 @@ for(const {symbol} of internal) {
   assert.throws(()=>parseMapPackage(JSON.stringify({...map,assets:[{id:symbol,x:10,z:12}]})),/unknown public asset/);
 }
 assert.deepEqual(layout(),before,'Independent previews must leave live geometry and sites untouched');
-for(const [query,want] of [['长椅','park-bench'],['public crane','portal-crane'],['双鲤','emitLeapingCarp'],['倒角','Shape.beveledBox']]) {
+for(const [query,want] of [['长椅','park-bench'],['public crane','portal-crane'],['双鲤','emitLeapingCarp'],['倒角','Shape.beveledBox'],
+  ['智苑食堂','emitWhutCanteenFrontage'],['智园服务站','emitWhutServiceFrontage'],['智园二舍','emitWhutDormFrontage'],['智园 铺装','emitWhutZhiyuanGrounds']]) {
   assert.ok(search(rows,query).some(r=>r.id===want),query);
 }
 
@@ -81,7 +84,7 @@ assert.equal(structureIssues(spec,damaged,[],()=>0)[0].code,'SEAT_CONTACT');
 assert.throws(()=>emitters.localFrame({x:0,z:0,scale:0}),RangeError);
 console.log('Verified 21 rotation, slope and crane clearance scenarios, including a detached-seat negative control.');
 
-for(const symbol of ['emitLeapingCarp','localModel','loftRings']) {
+for(const symbol of ['emitLeapingCarp','emitWhutCanteenFrontage','emitWhutZhiyuanGrounds','localModel','loftRings']) {
   const {code}=cli(['example',symbol]);
   const sample=spawnSync(process.execPath,['--input-type=module','-'],{cwd:resolve(import.meta.dirname,'..'),input:code,encoding:'utf8'});
   assert.equal(sample.status,0,sample.stderr);

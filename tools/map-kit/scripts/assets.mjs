@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { assetIndex, references, search } from './lib/asset-index.mjs';
 import { probeStructure } from './lib/asset-probes.mjs';
 import { helperExample, internalSample, recipes } from './lib/asset-examples.mjs';
-import { exampleMap, inspectMap } from '../src/ui/asset-inspection.js';
-import { mapAssetDefinitions, mapAuthoringLimits } from '../src/data/map-authoring.js';
+import { exampleMap, findUnsupportedMapFieldDetails, inspectMap, stripUtf8Bom } from '../src/ui/asset-inspection.js';
+import { parseMapPackage } from '../src/world/map-package-format.js';
+import { mapAssetDefinitions, mapAuthoringLimits, trafficMapPackageVersion } from '../src/data/map-authoring.js';
 import { starter } from '../src/data/asset-examples.js';
 
 const usage = [
@@ -24,8 +25,8 @@ const summary=({kind,id,symbol,source})=>({kind,id,symbol,source});
 const internalCode=symbol=>[
   "import { "+symbol+" } from './src/world/assets/index.js';",
   "import { internalInputs } from './scripts/lib/asset-examples.mjs';",
-  "const {spec,sinks,mesh}=internalInputs('"+symbol+"');",
-  symbol+"(spec,sinks);",
+  "const {args,mesh}=internalInputs('"+symbol+"');",
+  symbol+"(...args);",
   "console.log(mesh.indices.length/3);",
 ].join('\n');
 function describe(item) {
@@ -44,27 +45,64 @@ function describe(item) {
 
 let input;
 function checkFile(file) {
-  const text=readFileSync(file==='-'?0:file,'utf8').replace(/^\uFEFF/,'');
+  const text=stripUtf8Bom(readFileSync(file==='-'?0:file,'utf8'));
   if (Buffer.byteLength(text)>mapAuthoringLimits.bytes) throw Error('地图超过字节限制');
   const data=JSON.parse(text);
   const pack=data?.format!==undefined ? data : {...starter(),assets:[data],assetVersion:mapAssetDefinitions[data?.id]?.since??1};
   input=pack;
-  const reports=inspectMap(JSON.stringify(pack));
-  for (const [i,spec] of (pack.assets??[]).entries()) {
-    const fields=mapAssetDefinitions[spec.id].parameters;
-    for (const name of Object.keys(spec)) {
-      if(name==='id'||name==='collides'||Object.hasOwn(fields,name)) continue;
-      reports[i].issues.push({code:'FIELD',asset:spec.id,part:'assets['+i+'].'+name,input:spec,
-        actual:name,expected:Object.keys(fields),hint:'移除地图包会忽略的属性，按 describe 查看可调参数。'});
+  const serialized=JSON.stringify(pack);
+  const normalized=parseMapPackage(serialized,{allowUnknownFields:true});
+  const unsupportedDetails=findUnsupportedMapFieldDetails(pack,normalized);
+  if (unsupportedDetails.length===1 && unsupportedDetails[0].path==='traffic' && pack.schemaVersion<trafficMapPackageVersion) {
+    parseMapPackage(serialized);
+  }
+  const toFieldIssue=(detail,asset,hint)=>({
+    code:'FIELD',asset,part:detail.path,input:detail.parent,
+    actual:detail.key,expected:detail.expected,hint,
+  });
+  let reports;
+  try {
+    reports=inspectMap(serialized,{allowUnknownFields:true});
+  } catch (error) {
+    if (unsupportedDetails.length) {
+      return {
+        reports:[],
+        mapIssues:unsupportedDetails.map(detail=>toFieldIssue(
+          detail,
+          /^assets\[(\d+)\]\./.test(detail.path) ? (pack.assets?.[Number(RegExp.$1)]?.id ?? normalized.id) : normalized.id,
+          /^assets\[\d+\]\./.test(detail.path)
+            ? '移除地图包会忽略的属性，按 describe 查看可调参数。'
+            : '移除地图包尚未支持的字段，不要依赖静默丢弃。',
+        )),
+      };
+    }
+    throw error;
+  }
+  const mapIssues=[];
+  for (const detail of unsupportedDetails) {
+    const match=/^assets\[(\d+)\]\.(.+)$/.exec(detail.path);
+    const index=match ? Number(match[1]) : -1;
+    if (match && reports[index]) {
+      reports[index].issues.push(toFieldIssue(
+        detail,pack.assets[index].id,'移除地图包会忽略的属性，按 describe 查看可调参数。',
+      ));
+    } else {
+      mapIssues.push(toFieldIssue(
+        detail,normalized.id,'移除地图包尚未支持的字段，不要依赖静默丢弃。',
+      ));
     }
   }
-  return reports;
+  return {reports,mapIssues};
 }
 
 function check() {
   const results=[];
-  if(key==='-'||key.endsWith('.json')) results.push(...checkFile(key));
-  else {
+  const mapIssues=[];
+  if(key==='-'||key.endsWith('.json')) {
+    const checked=checkFile(key);
+    results.push(...checked.reports);
+    mapIssues.push(...checked.mapIssues);
+  } else {
     const entries=key==='all'?rows.filter(r=>r.kind!=='helper'):[row];
     for(const item of entries) {
       if(!item||item.kind==='helper') throw Error('请指定资产 ID、发射器名或地图文件。');
@@ -82,9 +120,9 @@ function check() {
     cases+=probes.cases;
     report.issues.push(...probes.issues);
   }
-  const issues=results.flatMap(r=>r.issues);
+  const issues=[...mapIssues,...results.flatMap(r=>r.issues)];
   const ok=issues.length===0;
-  if(json) print({ok,count:results.length,cases,results});
+  if(json) print({ok,count:results.length,cases,...(mapIssues.length && {issues:mapIssues}),results});
   else if(!ok) print(issues);
   else if(results.length===1) print({...results[0],cases});
   else console.log(results.length+' 个资产的网格和足迹校验通过，另验 '+cases+' 个结构场景');
@@ -117,14 +155,15 @@ try {
     else console.log(internalCode(row.symbol));
   } else throw Error('只有 public 资产可以导出地图。基础函数请用 describe 查看签名和调用。\n'+usage);
 } catch(error) {
-  const i=Number(error.path?.match(/^assets\[(\d+)\]/)?.[1]??0);
-  const spec=input?.assets?.[i]??input;
+  const index=error.path?.match(/^assets\[(\d+)\]/)?.[1];
+  const mapIssue=input?.format!==undefined && index===undefined;
+  const spec=mapIssue ? input : input?.assets?.[index??0]??input;
   const asset=spec?.id??key;
   const part=error.path??command;
   const field=part?.split('.').at(-1);
-  const problem={code:error.path?'MAP_PACKAGE':'INPUT',asset,part,input:spec??key,actual:spec?.[field]??null,
-    expected:mapAssetDefinitions[asset]?.parameters?.[field]??error.message,
-    hint:error.message+' · '+(Object.hasOwn(mapAssetDefinitions,asset)?'node scripts/assets.mjs describe '+asset:'node scripts/assets.mjs search public')};
+  const problem={code:error.path?'MAP_PACKAGE':'INPUT',asset,part,input:mapIssue?asset:spec??key,actual:spec?.[field]??null,
+    expected:mapIssue?error.message:mapAssetDefinitions[asset]?.parameters?.[field]??error.message,
+    hint:mapIssue?error.message:error.message+' · '+(Object.hasOwn(mapAssetDefinitions,asset)?'node scripts/assets.mjs describe '+asset:'node scripts/assets.mjs search public')};
   print({ok:false,issues:[problem]});
   process.exitCode=1;
 }

@@ -27,6 +27,9 @@ export const revision=definition.mapRevision;
 const {arrival:[x,,z],heading}=definition.display;
 export const arrival = {x,z,heading};
 
+// Off-road patient transport bay, between the Euston Road doors and Gower Street.
+export const ambulance = {x:-229.72,z:-146.82,yaw:-2.597,w:6.14,depth:2.16,height:2.88};
+
 // OSM east face of Engineering Front Building. The main door looks across
 // Malet Place (+u) and the open campus gates face Torrington Place (+v).
 export const engineering = {

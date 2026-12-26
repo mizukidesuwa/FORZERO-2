@@ -54,12 +54,20 @@ struct BudgetLaunch {
 };
 
 struct BudgetComparison { BikeParts parts; DrivingTuning tuning; };
+struct BudgetDocument {
+    JsonValue data;
+    std::string title, description;
+    bool result=false;
+};
 
 class BudgetChallenges {
 public:
     void load(const std::string& save_root);
     JourneyPage page(const BudgetContext& ctx) const;
-    std::optional<BudgetLaunch> select(const std::string& id, const BudgetContext& ctx);
+    std::optional<BudgetLaunch> select(const std::string& id, const BudgetContext& ctx,
+                                       const std::filesystem::path& selected_file={});
+    const std::optional<BudgetDocument>& exchange() const { return exchange_; }
+    bool back() { if(!exchange_) return false; exchange_.reset(); return true; }
     std::optional<BudgetComparison> comparison(const BudgetContext& ctx) const;
     bool active() const { return !attempt_id_.empty(); }
     std::string finish(const RunRecord& run);
@@ -74,6 +82,8 @@ private:
     JsonValue archive_;
     std::string notice_, participant_, selected_id_, attempt_id_, running_id_, course_id_, traffic_suffix_, compare_id_;
     std::optional<BudgetLaunch> launch_;
+    std::optional<BudgetDocument> exchange_;
+    std::optional<BudgetDocument> document(std::string_view kind) const;
     int limit_ = 400;
     bool read_only_ = false;
     void persist(JsonValue next);

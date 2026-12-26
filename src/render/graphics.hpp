@@ -28,6 +28,9 @@ struct RenderChoice {
     int scale=100;
     GraphicsDetail custom{};
     bool air_motes=true;
+    bool sky_lighting=false, surface_response=false;
+    bool temporal=false, motion_filter=false;
+    bool transfer_lighting=false;
     GraphicsDetail details() const {
         if(quality==GraphicsMode::Custom) return custom;
         const auto b=render_budget(quality);
@@ -61,7 +64,9 @@ public:
     explicit AutoGraphics(GraphicsSettings settings={}) { configure(settings); }
     void configure(GraphicsSettings settings) {
         settings_=settings;
-        current_={settings.mode==GraphicsMode::Auto?GraphicsMode::Clear:settings.mode,settings.scale,settings.custom,settings.air_motes};
+        current_={settings.mode==GraphicsMode::Auto?GraphicsMode::Clear:settings.mode,settings.scale,
+                  settings.custom,settings.air_motes,settings.sky_lighting,settings.surface_response,
+                  settings.temporal,settings.motion_filter,settings.transfer_lighting};
         slow_=spare_=0;
         cooldown_=1.;
     }

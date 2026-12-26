@@ -222,6 +222,22 @@ std::vector<double> stations(const Path& path, const JsonValue& rules, const std
 }
 } // namespace
 
+std::shared_ptr<const WorkshopNetwork> WorkshopCache::load(std::string_view source) {
+    auto& [current, previous] = recent_;
+    if (!current || current->bytes != source) {
+        if (previous && previous->bytes == source) {
+            current.swap(previous);
+        } else {
+            const auto data = parse_json(source);
+            if (data.at("routeRules").at("schemaVersion").as_number() != 1) return {};
+            auto entry = std::make_shared<const Entry>(source, data);
+            previous = std::move(current);
+            current = std::move(entry);
+        }
+    }
+    return {current, &current->graph};
+}
+
 WorkshopNetwork::WorkshopNetwork(const JsonValue& data) {
     const auto& rules = data.at("routeRules");
     const auto& gates = data.at("workshopGates");

@@ -7,7 +7,7 @@
 
 namespace forzero {
 
-struct Rider;
+struct RiderMotion;
 
 struct AxleState {
     double travel = 0.0;
@@ -37,6 +37,7 @@ struct WheelDynamicsStep {
     double asymmetry = 0.0;
     bool brake = false;
     bool gas = false;
+    bool drive_blocked = false;
     double loose = 0.0; // 0 on dry pavement, 1 on loose or fully flooded ground
     double grass = 0.0;
     bool gravity = false;
@@ -45,15 +46,15 @@ struct WheelDynamicsStep {
 };
 
 // A manual request is accepted once per shift, before the next fixed step.
-bool shift_trail(Rider& rider, int direction, const SimParams& params);
+bool shift_trail(RiderMotion& rider, int direction, const SimParams& params);
 double trail_gear_speed(const BikeTuning& bike, int gear, const SimParams& params);
-double transmission(Rider& rider, double dt, const SimParams& params);
-void begin_flight(Rider& rider, bool gas, bool brake, double steer);
-void recover_impact(Rider& rider, double retained, const SimParams& params);
-void clear_motion(Rider& rider, const SimParams& params);
-SuspensionState& update_suspension(Rider& rider, double dt, const std::string& spring_type, const TerrainContact* contact, const SimParams& params);
+double transmission(RiderMotion& rider, double dt, const SimParams& params);
+void begin_flight(RiderMotion& rider, bool gas, bool brake, double steer);
+void recover_impact(RiderMotion& rider, double retained, const SimParams& params);
+void clear_motion(RiderMotion& rider, const SimParams& params);
+SuspensionState& update_suspension(RiderMotion& rider, double dt, const std::string& spring_type, const TerrainContact* contact, const SimParams& params);
 double axle_braking(
-    const Rider& rider,
+    const RiderMotion& rider,
     SuspensionState& state,
     RideMode mode,
     double front_demand,
@@ -63,8 +64,8 @@ double axle_braking(
     bool front_loaded,
     bool rear_loaded,
     const SimParams& params);
-void wheel_dynamics(Rider& rider, const WheelDynamicsStep& s, const SimParams& params);
-void settle_flight(Rider& rider, double stability, double impact, const SimParams& params,
+void wheel_dynamics(RiderMotion& rider, const WheelDynamicsStep& s, const SimParams& params);
+void settle_flight(RiderMotion& rider, double stability, double impact, const SimParams& params,
                    const TerrainContact& landing, RideMode mode);
 
 } // namespace forzero

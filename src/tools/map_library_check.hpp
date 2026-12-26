@@ -2,6 +2,7 @@
 #include <iostream>
 #include <fstream>
 #include "world/map_library.hpp"
+#include "world/map_limits.hpp"
 #include "world/map_import.hpp"
 #include "race/route_store.hpp"
 #include "race/player_profile.hpp"
@@ -115,10 +116,23 @@ inline void check_library(const std::filesystem::path& fixtures) {
     profile.restore(fixtures/"save.zip");
     MapLibrary restored(ProfileArchive(root).active());
     restored.load(true);
-    expect(!fs::exists(restored.maps().front()->desc.mesh_path) &&
-        load_map_bundle(restored.maps().front()->desc,params.flyover_clearance)->mesh.find("road"),
+    const auto& index=restored.maps().front();
+    expect(index->deferred && index->source.empty() && index->courses.empty() &&
+        local_preview(index) && local_preview(index)->gates.size()==base->courses.front().route.gates.size() &&
+        local_site_count(index)==int(base->sites.size()),"lightweight catalog preview");
+    expect(load_map_bundle(index->desc,params.flyover_clearance)->mesh.find("road"),
         "first trip after restore");
-    expect(restored.maps().size()==2 && restored.maps()[0]->source==base->source,"restore original");
+    expect(restored.maps().size()==2 && restored.original(index)==base->source &&
+        resolve_local_map(index)->source==base->source,"restore original");
+    auto riding=resolve_local_map(index);
+    auto cache=riding->directory;
+    restored.release_inactive("whut");
+    expect(fs::exists(cache),"active reader lost its map");
+    riding.reset();
+    restored.release_inactive(index->desc.id);
+    expect(fs::exists(cache),"current map released");
+    restored.release_inactive("whut");
+    expect(!fs::exists(cache) && resolve_local_map(index)->source==base->source,"deferred map eviction and reload");
     library.erase(base);
     library.publish(catalog);
     expect(!installed_map("fixture-deck","1"),"removed revision");
@@ -133,10 +147,52 @@ inline void check_library(const std::filesystem::path& fixtures) {
     std::cout<<"[PASS] backup, restore and reinstalled ghost\n";
     MapLibrary full(fixtures/"full");
     for(int i=0;i<16;++i) full.install(full.prepare(fixtures/(std::to_string(i)+".json")));
-    reject([&]{full.install(base);},"16 revisions");
+    expect(full.install(base) && full.maps().size()==17,"old revision cap");
     MapLibrary bytes(fixtures/"bytes");
     for(int i=0;i<6;++i) bytes.install(bytes.prepare(fixtures/("large"+std::to_string(i)+".json")));
-    reject([&]{bytes.install(bytes.prepare(fixtures/"large6.json"));},"byte quota");
+    expect(bytes.install(bytes.prepare(fixtures/"large6.json")),"old byte quota");
+    expect(bytes.install(bytes.prepare(fixtures/"at-limit.json")),"maximum byte budget");
+    auto paths=MapLibrary::source_paths(bytes.snapshot());
+    expect(paths.size()==8 && fs::file_size(fixtures/"bytes"/paths.back())==map_limits::source_bytes &&
+        bytes.snapshot().size()<240000,"lightweight independent sources");
+    using J=JsonValue;
+    auto legacy=fixtures/"legacy";
+    fs::create_directory(legacy);
+    auto v1=to_json_string(J::make_object({{"version",J::make_number(1)},
+        {"maps",J::make_array({J::make_string(base->source)})}}));
+    std::ofstream(legacy/"maps.json",std::ios::binary)<<v1;
+    MapLibrary old(legacy);
+    old.load(true,false);
+    expect(old.snapshot()==v1 && !fs::exists(legacy/"maps-v1.json"),"read-only legacy archive");
+    old.load(true);
+    auto originals=MapLibrary::source_paths(old.snapshot());
+    std::ifstream saved(legacy/"maps-v1.json",std::ios::binary);
+    expect(std::string(std::istreambuf_iterator<char>(saved),{})==v1 && originals.size()==1,
+        "legacy byte preservation");
+    auto original_path=legacy/originals.front();
+    auto timestamp=fs::last_write_time(original_path);
+    MapLibrary upgraded(legacy);
+    upgraded.load(true);
+    expect(upgraded.original(upgraded.maps().front())==base->source &&
+        upgraded.install(upgraded.prepare(fixtures/"next.json")) && fs::last_write_time(original_path)==timestamp,
+        "unchanged map rewritten");
+    std::fstream(original_path,std::ios::binary|std::ios::in|std::ios::out).put('!');
+    reject([&]{upgraded.verify_sources();},"same-size corruption");
+    reject([&]{load_map_bundle(upgraded.maps().front()->desc,{});},"corrupt trip");
+    reject([&]{upgraded.erase(upgraded.maps().front());},"discarding edited source");
+    auto capacity=[](size_t n,std::string size) {
+        J::Array rows;
+        for(size_t i=0;i<n;++i)
+            rows.push_back(J::make_object({{"key",J::make_string(size+std::to_string(10000000+i))}}));
+        return MapLibrary::source_paths(to_json_string(J::make_object({{"version",J::make_number(2)},
+            {"maps",J::make_array(std::move(rows))}})));
+    };
+    expect(capacity(1000,"00000400").size()==1000 && capacity(64,"01000000").size()==64,
+        "revision and byte boundaries");
+    reject([&]{capacity(1001,"00000400");},"revision overflow");
+    reject([&]{capacity(65,"01000000");},"library overflow");
+    reject([&]{capacity(1,"01000001");},"single file overflow");
+    reject([&]{capacity(1,"../abcde");},"unsafe source path");
     std::ofstream(root/"maps.json")<<"{";
     reject([&]{library.load();},"corrupt library");
     expect(library.maps().size()==2,"lost last good maps");

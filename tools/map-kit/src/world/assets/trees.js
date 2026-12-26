@@ -106,10 +106,10 @@ export function emitLowTree({ x, z, size, crown }, { scenery, foliage, trunkFoot
 
 /**
  * Emit a lightweight hillside tree silhouette with optional LOD trunk detail.
- * @param {{ x: number, y: number, z: number, height: number, roadside?: boolean, withTrunk?: boolean, habitat?: 'grove' | 'ridge' | 'bank' }} spec
+ * @param {{ x: number, y: number, z: number, height: number, roadside?: boolean, compactBranches?: boolean, withTrunk?: boolean, habitat?: 'grove' | 'ridge' | 'bank' }} spec
  * @param {{ scenery: Pick<PropScenerySink, 'tube'>, foliage: Pick<PropFoliageSink, 'ellipsoid'> & Partial<Pick<import('../../core/shape.js').Shape,'vertex'|'indices'>>, trunkFootprint?: TreeTrunkSink }} sinks
  */
-export function emitMountainTree({ x, y, z, height, roadside = false, withTrunk = true, habitat }, { scenery, foliage, trunkFootprint }) {
+export function emitMountainTree({ x, y, z, height, roadside = false, compactBranches = false, withTrunk = true, habitat }, { scenery, foliage, trunkFootprint }) {
   // Keep each stand related, with individual changes in height and lean.
   const stand = habitat ? Math.sin(x * .069 + z * .047) + .8 * Math.cos(z * .115 - x * .038) : 0;
   if (!roadside || !withTrunk || height < 1.6) {
@@ -165,8 +165,12 @@ export function emitMountainTree({ x, y, z, height, roadside = false, withTrunk 
    * @param {number} hue @param {number} sides */
   function branch(u, h, v, width, rise, hue, sides) {
     const end = point(u, h, v);
-    scenery.tube(fork, end, height * .028, height * .013, bark, 4, false);
-    foliage.ellipsoid(end, [height * width, height * rise, height * width * .87], palette[hue], sides, 3, .055*s, yaw+u);
+    // The secondary crowns overlap the main crown. A single equator is
+    // enough for their small lobes. Keep the trunk and fork anchors intact.
+    const small = compactBranches && hue !== 0;
+    scenery.tube(fork, end, height * .028, height * .013, bark, compactBranches ? 3 : 4, false);
+    foliage.ellipsoid(end, [height * width, height * rise, height * width * .87], palette[hue],
+      compactBranches ? Math.min(6, sides) : sides, small ? 2 : 3, .055*s, yaw+u);
   }
   if (habitat === 'bank' && wide) {
     // Banyans overhang the lake. Hanging aerial roots stop well above

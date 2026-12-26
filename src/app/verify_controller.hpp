@@ -14,6 +14,7 @@ class ControllerCheck : public RideUiCheck {
     SDL_JoystickID id=0;
     SDL_Joystick* pad_device=nullptr;
     int step=0,started=0;
+    int controls_page=0;
     bool check_neutral=false;
     DriveInput last;
     void axis(SDL_GamepadAxis key,Sint16 value) {
@@ -36,6 +37,17 @@ class ControllerCheck : public RideUiCheck {
 
 public:
     ~ControllerCheck() { detach(); }
+    // A fixture uses id 0 for pushed events or its own SDL virtual pad.
+    // Always pass removals so InputActions can release a detached pad.
+    bool external_pad(const SDL_Event& e) const {
+        switch(e.type) {
+        case SDL_EVENT_GAMEPAD_ADDED: return e.gdevice.which!=id;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            return e.gbutton.which && e.gbutton.which!=id;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION: return e.gaxis.which && e.gaxis.which!=id;
+        default: return false;
+        }
+    }
     SDL_JoystickID attach() {
         SDL_VirtualJoystickDesc desc;
         SDL_INIT_INTERFACE(&desc);
@@ -217,6 +229,20 @@ public:
             if(!nav_tap(UiAction::Options)) return;
             break;
         case 24:
+            if(!controls_page) {
+                if(!nav.settings || nav.nested() || !nav_tap(UiAction::Controls)) return;
+                ++controls_page;
+                return;
+            }
+            if(controls_page<5) {
+                if(nav.section!=SettingsPage::Controls || nav.controls_tab!=controls_page%3) return;
+                if(controls_page==1) save("04a-touch.bmp");
+                if(controls_page==2) save("04b-keyboard.bmp");
+                if(controls_page==3) save("04c-gamepad.bmp");
+                tap(controls_page==4?SDL_GAMEPAD_BUTTON_EAST:SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+                ++controls_page;
+                return;
+            }
             if(!nav.settings || nav.nested()) return;
             if(!nav_tap(UiAction::Bindings)) return;
             break;

@@ -19,6 +19,22 @@ struct ActivityProgress {
     bool operator==(const ActivityProgress&) const = default;
 };
 
+// One active profile for the entire riding session. A failed initial read
+// must not authorize replacing that profile if the file becomes readable later.
+class ActivitySaveSession {
+public:
+    bool open(const std::string& path, ActivityProgress& progress);
+    void changed() { if (!path_.empty()) dirty_ = true; }
+    bool flush(const ActivityProgress& progress);
+    const std::string& path() const { return path_; }
+    bool protected_file() const { return protected_; }
+    bool pending() const { return dirty_; }
+
+private:
+    std::string path_;
+    bool protected_ = false, dirty_ = false;
+};
+
 enum class ActivityPhase { Idle, HeadStart, Chasing, Caught, Escaped, Delivering, Delivered, Timeout };
 struct ActivityEvent {
     bool countdown_tick = false, go = false, delivered = false, finished = false, save = false;

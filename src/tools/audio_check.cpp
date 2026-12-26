@@ -3,6 +3,7 @@
 #include "platform/ride_tones.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +11,7 @@
 #include <stdexcept>
 
 using namespace forzero;
+namespace fs=std::filesystem;
 using Samples = std::vector<float>;
 
 static void require(bool ok, const char* message) {
@@ -72,7 +74,7 @@ int main(int argc, char** argv) {
             require(peak(impact)>.001f && impact==campus_click(message),"Campus impact timing");
             require(peak(render(audio,rider,2400,false))==0,"Campus impact tail");
         }
-        constexpr int lengths[] = {1152, 11520, 24000, 10800, 4800, 24000, 11760, 8640, 6336, 9120, 17040, 10800};
+        constexpr int lengths[] = {1152, 11520, 24000, 10800, 4800, 24000, 76800, 8640, 24000, 9120, 17040, 10800};
         static_assert(std::size(lengths) == SoundCount);
         for (int i = 0; i < SoundCount; ++i) {
             const auto expected = ride_tone(sound_slots[i].key);
@@ -81,7 +83,7 @@ int main(int argc, char** argv) {
             require(render(audio, rider, lengths[i], false, 137) == expected, "Preview differs from source tone");
         }
         audio.play_finish(true);
-        require(render(audio, rider, 24000, false) == ride_tone("finish"), "PB tone");
+        require(render(audio, rider, 24000, false) == ride_tone("best"), "PB tone");
         audio.play_gate();
         require(render(audio, rider, 11520, false) == ride_tone("checkpoint"), "Gate tone");
         write_wav(dir / "checkpoint.wav", Samples(480, .25f));
@@ -90,7 +92,7 @@ int main(int argc, char** argv) {
         audio.play_gate();
         require(peak(render(audio, rider, 480, false)) == .25f, "Custom override");
         {
-            const auto bank=dir/"custom";
+            const auto bank=dir/("custom-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             auto wave=dir/"source.wav";
             write_wav(wave,Samples(960,.125f));
             AudioEngine::install_wav(SoundSlot::Gate,wave,bank);
@@ -106,6 +108,113 @@ int main(int argc, char** argv) {
             user.reload_custom_wavs();
             user.play_gate();
             require(peak(render(user,rider,960,false))==.125f,"invalid import changed installed audio");
+            write_wav(wave,Samples(960,.375f));
+            rejected=false;
+            try {AudioEngine::install_wav(SoundSlot::Gate,wave,bank);}
+            catch(const std::exception&){rejected=true;}
+            require(rejected,"unconfirmed replacement");
+            AudioEngine::install_wav(SoundSlot::Gate,wave,bank,true);
+            user.reload_custom_wavs();
+            require(user.sources()[Gate]==SoundSource::Player,"replacement not detected");
+            user.play_gate();
+            require(peak(render(user,rider,960,false))==.375f,"replacement ignored");
+            AudioEngine::retire_wav(Gate,bank);
+            user.reload_custom_wavs();
+            require(user.sources()[Gate]==SoundSource::Pack && fs::exists(wave) && !fs::exists(bank/"gate.wav") &&
+                std::distance(fs::directory_iterator(bank/"removed"),fs::directory_iterator{})==2,"personal copies or source lost");
+            user.play_gate();
+            require(peak(render(user,rider,960,false))==.25f,"pack fallback");
+        }
+        {
+            const auto bank=dir/("scope-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(bank/"bike");
+            write_wav(bank/"checkpoint.wav",Samples(400,.125f));
+            write_wav(bank/"bike/gate.wav",Samples(400,.0625f));
+            AudioEngine scoped;
+            scoped.init(false,dir.string(),bank);
+            auto hear=[&](int scope) {
+                scoped.preview_sound(Gate,scope);
+                return peak(render(scoped,rider,400,false));
+            };
+            require(hear(0)==.125f && hear(1)==.0625f && hear(2)==.125f,"scoped precedence and legacy alias");
+            AudioSettings settings;
+            settings.slots[1][Gate].volume=50;
+            settings.slots[0][Gate].mode=SlotMode::Silent;
+            scoped.apply_settings(settings);
+            require(hear(0)==0 && hear(1)==.03125f && hear(2)==0,"per-vehicle trim and inheritance");
+            settings.slots[1][Gate]={SlotMode::Original,-1};
+            scoped.apply_settings(settings);
+            scoped.preview_sound(Gate,1);
+            require(render(scoped,rider,11520,false)==ride_tone("checkpoint"),"force original");
+            AudioEngine::retire_wav(Gate,bank/"bike");
+            scoped.apply_settings({});
+            scoped.reload_custom_wavs();
+            require(hear(1)==.125f && fs::exists(bank/"checkpoint.wav"),"scoped removal affected global");
+            AudioEngine::retire_wav(Gate,bank);
+            scoped.reload_custom_wavs();
+            require(hear(1)==.25f && fs::exists(dir/"checkpoint.wav"),"global removal affected pack");
+        }
+        {
+            AudioSettings levels;
+            levels.gains.fill(0);
+            AudioEngine channels;
+            channels.init(false);
+            channels.apply_settings(levels);
+            Rider state;
+            state.speed=13;
+            channels.play_gate();
+            channels.play_campus(false);
+            require(peak(render(channels,state,4800,true))==0,"bus leak");
+            levels.gains[int(AudioBus::Wind)]=80;
+            channels.apply_settings(levels);
+            require(peak(render(channels,state,4800,true))>0,"independent wind");
+            channels.set_muted(true);
+            std::array<audio::Stereo,256> stereo;
+            channels.mix_stereo(stereo,state,true);
+            for(auto frame:stereo) require(!frame.left && !frame.right,"stereo mute");
+            channels.set_muted(false);
+            levels.gains.fill(0);
+            levels.gains[int(AudioBus::Race)]=50;
+            channels.apply_settings(levels);
+            for(int i=0;i<100;++i) channels.play_gate();
+            auto half=ride_tone("checkpoint");
+            for(auto& x:half) x*=.5f;
+            require(render(channels,state,int(half.size()),true)==half,"burst suppression / race gain");
+        }
+        {
+            WorldSound world;
+            AudioEngine engine;
+            std::array<audio::Stereo,2048> pcm;
+            auto power=[&] {
+                engine.set_world(world);
+                engine.mix_stereo(pcm,rider,true);
+                audio::Stereo energy;
+                for(auto s:pcm) {energy.left+=s.left*s.left;energy.right+=s.right*s.right;}
+                return energy;
+            };
+            auto empty=power();
+            require(empty.left==0 && empty.right==0,"world without data");
+            world.add({42,WorldSound::Type::Car,2,-1,14,4,1});
+            auto left=power();
+            require(left.left>left.right && left.right>0,"left moving source");
+            world.near[0].lateral=1;
+            for(int i=0;i<8;++i) power();
+            auto right=power();
+            require(right.right>right.left,"passing to the right");
+            for(unsigned i=1;i<=90;++i) world.add({i,WorldSound::Type::Car,float(i),0,12,0,1});
+            require(world.count==WorldSound::capacity && world.near.back().distance<=6,"vehicle cap");
+            world={};
+            world.rain=1;
+            engine.set_muted(true);
+            engine.set_muted(false);
+            auto rain=power();
+            require(rain.left>0 && rain.right>0 && rain.left!=rain.right,"stereo rain");
+            AudioSettings silent;
+            silent.gains[int(AudioBus::Ambient)]=0;
+            engine.apply_settings(silent);
+            engine.set_muted(true);
+            engine.set_muted(false);
+            require(power().left==0,"ambient mute");
         }
         audio.set_use_custom_wavs(false);
         rider.speed = 12;
@@ -119,8 +228,58 @@ int main(int argc, char** argv) {
         audio.set_muted(false);
         require(coasting == render(audio, rider, 48000, true), "Mixer depends on frame boundaries");
         require(peak(coasting) > .001f, "Silent bicycle");
+        {
+            // A custom single-sample pulse must replace every built-in pawl, including
+            // after the sequence wraps. Compare with the same continuous ride layers.
+            const auto bank = dir / "hub";
+            std::filesystem::create_directories(bank);
+            write_wav(bank / sound_slots[Freehub].file, Samples(1, .25f));
+            write_wav(bank / sound_slots[Splash].file, Samples(480, .125f));
+            AudioEngine custom;
+            custom.init(false, bank.string());
+            auto pulses = render(custom, rider, 48000, true, 137);
+            Samples bed(pulses.size());
+            RideSynth synth;
+            const auto targets = ride_audio_targets(rider);
+            synth.render(bed.data(), static_cast<int>(bed.size()), targets, true);
+            int hits = 0;
+            for (std::size_t i = 0; i < bed.size(); ++i) {
+                if (pulses[i] == bed[i]) continue;
+                require(pulses[i] == bed[i] + .25f, "Built-in pawl leaked into custom audio");
+                ++hits;
+            }
+            require(hits == static_cast<int>(targets.freewheel_rate), "Custom freehub cadence");
+            custom.set_muted(true);
+            custom.set_use_custom_wavs(false);
+            custom.set_muted(false);
+            require(render(custom, rider, 48000, true) == coasting, "Original freehub restore");
+            custom.set_muted(true);
+            custom.set_use_custom_wavs(true);
+            custom.set_muted(false);
+            custom.play(Splash);
+            require(peak(render(custom, rider, 480, false)) == .125f, "Custom splash");
+        }
         auto tail = render(audio, rider, 48000, false);
         require(peak(tail) > 0 && std::abs(tail.back()) < 1e-7f, "Pause fade");
+        // A held physics impulse must not restart the recording every mix block.
+        for (bool landing : {false, true}) {
+            Rider hit{};
+            hit.contact_impulse = .6;
+            if (landing) hit.landing_impulse = hit.contact_impulse;
+            AudioEngine one, split;
+            const auto impact = render(one, hit, 24000, true, 24000);
+            require(peak(impact) > 0 && impact == render(split, hit, 24000, true, 137),
+                    "Impact depends on block boundaries");
+            require(peak(render(split, hit, 2400, true)) == 0, "Held contact replayed");
+            hit.contact_impulse = hit.landing_impulse = 0;
+            render(split, hit, 800, true);
+            hit.contact_impulse = .6;
+            if (landing) hit.landing_impulse = hit.contact_impulse;
+            require(peak(render(split, hit, 4800, true)) > 0, "New impact missing");
+            split.set_muted(true);
+            split.set_muted(false);
+            require(render(split, hit, 24000, true) == impact, "Impact reset");
+        }
         // Compare sustained ride layers without menu tones, gates or other one-shots.
         auto audition = [](Rider state) {
             AudioEngine mixer;
@@ -151,6 +310,21 @@ int main(int argc, char** argv) {
         test.terrain_contact.front = test.terrain_contact.rear = false;
         const auto air = ride_audio_targets(test);
         require(!air.road_gain && !air.grass_gain && !air.gravel_gain, "Airborne tyre noise");
+        {
+            auto skid = test;
+            skid.slip = 1;
+            auto& contact = skid.terrain_contact;
+            contact.front_surface = contact.rear_surface = "paved";
+            require(!ride_audio_targets(skid).paved_slip_gain, "Airborne rubber scrub");
+            contact.front = contact.rear = true;
+            const auto paved = ride_audio_targets(skid);
+            require(paved.slip_gain > 0 && paved.paved_slip_gain == paved.slip_gain, "Paved skid");
+            contact.front_surface = "gravel";
+            require(ride_audio_targets(skid).paved_slip_gain == paved.slip_gain * .5, "Mixed skid");
+            contact.rear_surface = "grass";
+            const auto loose = ride_audio_targets(skid);
+            require(loose.slip_gain == paved.slip_gain && !loose.paved_slip_gain, "Loose skid");
+        }
         test.vehicle = VehicleId::Trail;
         test.speed = test.rpm = 0;
         require(peak(audition(test)) == 0, "Stopped motor");

@@ -1,8 +1,7 @@
-#include "sim/rider.hpp"
+#include "sim/rider_motion.hpp"
 #include "sim/wind.hpp"
 #include "sim/ride_heading.hpp"
 
-#include "race/rivals.hpp"
 #include "sim/control_state.hpp"
 #include "sim/wheel_contact.hpp"
 
@@ -11,55 +10,7 @@
 
 namespace forzero {
 
-Rider make_cyclist(const SimParams& params, WorldQuery& query) {
-    return make_vehicle_rider(VehicleId::Bike, params.stock_bike, params, query);
-}
-
-Rider make_vehicle_rider(VehicleId vehicle, const BikeTuning& tuning, const SimParams& params, WorldQuery& query) {
-    Rider r;
-    r.vehicle = vehicle;
-    r.bike = tuning;
-    r.gear = std::max(0,tuning.trail.manual_start-1);
-    r.position = query.course_ground(params.course, params.course.spawn);
-    r.surface_kind = query.course_surface_kind(params.course, r.position);
-    r.heading = params.course.heading;
-    r.paved = (r.surface_kind == "paved");
-    r.last_road_surface = r.surface_kind;
-    r.energy = 1.0;
-    return r;
-}
-
-void relocate_rider(Rider& rider, const Vec3& position, double heading, const SimParams& params) {
-    rider.traffic = {};
-    rider.position = position;
-    rider.heading = heading;
-    rider.drafting = false;
-    rider.draft_charge = rider.draft_burst = 0;
-    rider.rival_drift = {};
-    rider.has_terrain_contact = false;
-    rider.has_wheel_materials = false;
-    rider.wheel_materials.clear();
-    rider.drop_origin = std::nullopt;
-    rider.recovery_origin = std::nullopt;
-    rider.gear = std::max(0,rider.bike.trail.manual_start-1);
-    rider.shift = 0.0;
-    rider.rpm = 1300.0;
-    rider.skill.clear();
-    rider.skill_held = false;
-    rider.skill_force = 1.0;
-    rider.skill_limit = 1.0;
-    rider.skill_yaw = 1.0;
-    rider.regen_drag = 0.0;
-    rider.power_slip = 0.0;
-    rider.boost_bonus = 0.0;
-    rider.boost_locked = false;
-    rider.rocket_time = 0.0;
-    rider.has_traction_part = false;
-    rider.traction_part.clear();
-    clear_motion(rider, params);
-}
-
-void update_vehicle_skill(Rider& rider, const DriveInput& input, double dt, bool grounded, const SimParams& params) {
+void update_vehicle_skill(RiderMotion& rider, const DriveInput& input, double dt, bool grounded, const SimParams& params) {
     const bool held = input.sprint;
     const double speed = std::max(0.0, rider.speed);
     rider.skill.clear();
@@ -125,7 +76,7 @@ void update_vehicle_skill(Rider& rider, const DriveInput& input, double dt, bool
     rider.energy = clamp(rider.energy, 0.0, 1.0);
 }
 
-void update_bicycle_posture(Rider& rider, const DriveInput& input, double grade, double dt, const SimParams& params) {
+void update_bicycle_posture(RiderMotion& rider, const DriveInput& input, double grade, double dt, const SimParams& params) {
     const double speed = rider.speed;
     const bool turn = steering_axis(input) != 0.0;
     const bool braking = input.brake || rider.brake > 0.2;
@@ -145,8 +96,8 @@ void update_bicycle_posture(Rider& rider, const DriveInput& input, double grade,
     rider.pedal_phase = std::fmod(rider.pedal_phase - rider.cadence * (kTau / 60.0) * dt, kTau);
 }
 
-Vec3 move_cyclist(
-    Rider& rider,
+Vec3 integrate_rider(
+    RiderMotion& rider,
     const DriveInput& input_in,
     double dt,
     bool exploring,
@@ -155,15 +106,9 @@ Vec3 move_cyclist(
     const WeatherParams& weather,
     RideMode ride_mode,
     bool collision,
-    WorldQuery& query,
+    RoadQuery& query,
     const SimParams& params,
-    const TrafficSystem* traffic,
-    std::optional<double> traffic_clock,
-    RivalRace* rivals, PeerRide* peers) {
-    if (traffic && rider.traffic.generation != traffic->generation()) {
-        rider.traffic = {};
-        rider.traffic.generation = traffic->generation();
-    }
+    MotionContacts* contacts) {
     const Vec3 p = rider.position;
     const TerrainContact* contact = rider.has_terrain_contact ? &rider.terrain_contact : nullptr;
     const double previous_speed = rider.speed;
@@ -288,11 +233,8 @@ Vec3 move_cyclist(
     const double wet_grip = wet_steering ? wet_grip_scale(params, bike, weather.grip_scale) : 1.0;
     const double wet_brake = wet ? wet_brake_scale(bike, weather.brake_scale) : 1.0;
     const bool eligible = rear_loaded && paved && !input.brake && !rider.hazard;
-    const auto wake = peers ? peers->player_draft(rider,dt,eligible) : rivals ? rivals->player_draft(rider, dt, eligible) : DraftEffect{};
-    if (!rivals && !peers) {
-        rider.drafting = false;
-        rider.draft_charge = rider.draft_burst = 0;
-    }
+    const auto wake = contacts ? contacts->draft(eligible) : DraftEffect{};
+    if (!contacts) rider.drafting = false;
 
     const double hill_acceleration = grade * tcr.gravity * projection;
     if (paved || gravel) {
@@ -552,6 +494,7 @@ Vec3 move_cyclist(
     wstep.boosting = (rider.skill == "rocket") || rider.sprinting;
     wstep.asymmetry = rider.split_grip;
     wstep.gas = input.gas;
+    wstep.drive_blocked = contacts && contacts->consume_drive_block();
     wstep.brake = input.brake;
     wstep.loose = paved ? film : 1.0;
     wheel_dynamics(rider, wstep, params);
@@ -589,18 +532,10 @@ Vec3 move_cyclist(
     const double cosine = std::cos(motion_heading);
     const double sine = std::sin(motion_heading);
     const double travel = rider.speed * dt;
-    double step_x = cosine * travel - sine * rider.lateral_speed * dt;
-    double step_z = sine * travel + cosine * rider.lateral_speed * dt;
-    if (rider.rival_drift.x || rider.rival_drift.z) {
-        auto& drift = rider.rival_drift;
-        step_x += drift.x * dt;
-        step_z += drift.z * dt;
-        const double decay = std::exp(-5 * dt);
-        drift.x *= decay;
-        drift.z *= decay;
-        if (std::hypot(drift.x, drift.z) < .04) drift = {};
-    }
-    if (traffic) advance_traffic_impact(rider, step_x, step_z, dt, grounded);
+    Vec2 delta{cosine * travel - sine * rider.lateral_speed * dt,
+               sine * travel + cosine * rider.lateral_speed * dt};
+    if (contacts) delta = contacts->displacement(delta, grounded);
+    const auto [step_x, step_z] = delta;
 
     const double target_x = p.x + step_x;
     const double target_z = p.z + step_z;
@@ -632,7 +567,7 @@ Vec3 move_cyclist(
     const double trunk_rear = axles[0] - tyre_radius;
     const double trunk_front = axles[1] + tyre_radius;
     const bool is_trail = (rider.vehicle == VehicleId::Trail);
-    const WorldQuery::TrunkEnvelope trunk_env{
+    const RoadQuery::TrunkEnvelope trunk_env{
         is_trail ? 0.32 : 0.35,
         is_trail ? 0.04 : 0.025,
         1.05,
@@ -695,7 +630,7 @@ Vec3 move_cyclist(
     double wall_impulse = 0.0;
 
     if (movement == "blocked") {
-        rider.traffic.kick_x = rider.traffic.kick_z = 0;
+        if (contacts) contacts->blocked();
         const double step_len = std::hypot(step_x, step_z);
         bool slid = false;
         double front_impact = 1.0;
@@ -804,21 +739,17 @@ Vec3 move_cyclist(
     }
 
     double ride_limit=INFINITY;
-    if ((traffic || rivals || peers) && collision && !rider.hazard) {
+    if (collision && contacts && contacts->enabled()) {
         const auto clear = [&](double px, double pz) { return movement_at(px, pz, support_at(px, pz)) == "clear"; };
-        const double time = traffic_clock.value_or(clock_sec), before_x = x, before_z = z;
-        const int impacts = rider.traffic.impacts;
-        const auto rival_impacts=rider.rival_impacts;
-        if (traffic) traffic->resolve(rider, x, z, time, query, params, clear);
-        if (peers && peers->collision && before_x==x && before_z==z && impacts==rider.traffic.impacts)
-            peers->resolve(rider,x,z,now_ms,clear);
-        else if (rivals && before_x == x && before_z == z && impacts == rider.traffic.impacts)
-            rivals->resolve(rider, x, z, std::isfinite(time) ? time * 1000 : now_ms, clear);
+        const double before_x = x, before_z = z;
+        const auto correction = contacts->resolve({x, z}, clear);
+        x = correction.position.x;
+        z = correction.position.z;
         // Impact immunity must not let the drivetrain store speed against
         // a vehicle. Limit only motion opposed by the position correction.
         if (dt>0 && (before_x!=x || before_z!=z)) {
             const double opposed=(before_x-x)*cosine+(before_z-z)*sine;
-            if (rider.rival_impacts==rival_impacts && rider.speed*opposed>0) {
+            if (!correction.constrained && rider.speed*opposed>0) {
                 const double achieved=((x-p.x)*cosine+(z-p.z)*sine)/dt;
                 rider.speed=clamp(achieved,std::min(0.,rider.speed),std::max(0.,rider.speed));
                 if (x==p.x && z==p.z) rider.lateral_speed=0;
@@ -847,7 +778,6 @@ Vec3 move_cyclist(
     tc_in.held = held;
     tc_in.lift = rider.lift_velocity;
     tc_in.dt = dt;
-    tc_in.vehicle = rider.vehicle;
     tc_in.support_at = [&](double px, double pz) -> SupportPoint {
         if (!needs_deck) return support_at(px, pz);
         SupportPoint s = support_at(px, pz);
@@ -857,7 +787,8 @@ Vec3 move_cyclist(
         return query.surface_kind_at(px, pz, exploring, use_deck);
     };
 
-    TerrainContact next_contact = step_terrain_contact(tc_in, params);
+    TerrainContact next_contact = step_terrain_contact(tc_in,
+        {params.terrain_step, params.terrain_contact, params.axles_for(rider.vehicle)});
 
     if (movement == "cliff" && !rider.drop_origin.has_value() && p.y - height_after > max_step_up) {
         rider.drop_origin = p;
@@ -885,10 +816,8 @@ Vec3 move_cyclist(
     rider.terrain_contact = std::move(next_contact);
     rider.has_terrain_contact = true;
     rider.position = rider.terrain_contact.position;
-    if (rider.traffic.landing && rider.terrain_contact.grounded_support) {
+    if (contacts && rider.terrain_contact.grounded_support && contacts->consume_landing())
         rider.speed *= 1 - .24 * rider.terrain_contact.landing;
-        rider.traffic.landing = false;
-    }
 
     if (!rider.hazard.has_value() && rider.terrain_contact.landing > 0.15) {
         const double landing_mitigation = 1.0 - stability;
@@ -915,75 +844,6 @@ Vec3 move_cyclist(
     rider.landing_impulse = std::max(rider.hazard.has_value() ? 0.0 : rider.terrain_contact.landing, rider.landing_impulse * impact_decay);
     rider.travel += forward * std::min(ride_limit,std::hypot(x - p.x, grounded ? rise : 0.0, z - p.z));
     return p;
-}
-
-JsonValue serialize_rider_step_json(int tick, double physics_step, const Rider& rider) {
-    JsonValue obj = JsonValue::make_object();
-    obj.set("tick", JsonValue::make_number(static_cast<double>(tick)));
-    obj.set("t", JsonValue::make_number(nz(static_cast<double>(tick) * physics_step)));
-    obj.set("position", JsonValue::make_array({
-        JsonValue::make_number(nz(rider.position.x)),
-        JsonValue::make_number(nz(rider.position.y)),
-        JsonValue::make_number(nz(rider.position.z)),
-    }));
-    obj.set("speed", JsonValue::make_number(nz(rider.speed)));
-    obj.set("lateralSpeed", JsonValue::make_number(nz(rider.lateral_speed)));
-    obj.set("heading", JsonValue::make_number(nz(rider.heading)));
-    obj.set("steering", JsonValue::make_number(nz(rider.steering)));
-    obj.set("throttle", JsonValue::make_number(nz(rider.throttle)));
-    obj.set("brake", JsonValue::make_number(nz(rider.brake)));
-    obj.set("brakeHeldFromMotion", JsonValue::make_bool(rider.brake_held_from_motion));
-    obj.set("stationaryBrake", JsonValue::make_number(nz(rider.stationary_brake)));
-    obj.set("yawRate", JsonValue::make_number(nz(rider.yaw_rate)));
-    obj.set("lean", JsonValue::make_number(nz(rider.lean)));
-    obj.set("slip", JsonValue::make_number(nz(rider.slip)));
-    obj.set("gripLoad", JsonValue::make_number(nz(rider.grip_load)));
-    obj.set("dynamicLoad", JsonValue::make_number(nz(rider.dynamic_load)));
-    obj.set("frontLoad", JsonValue::make_number(nz(rider.has_front_load ? rider.front_load : 0.0)));
-    obj.set("rearLoad", JsonValue::make_number(nz(rider.rear_load)));
-    obj.set("frontSlip", JsonValue::make_number(nz(rider.front_slip)));
-    obj.set("rearSlip", JsonValue::make_number(nz(rider.rear_slip)));
-    obj.set("slideAngle", JsonValue::make_number(nz(rider.slide_angle)));
-    obj.set("surfaceKind", JsonValue::make_string(rider.surface_kind));
-    obj.set("paved", JsonValue::make_bool(rider.paved));
-    if (rider.has_wheel_materials) {
-        JsonValue::Array wm;
-        for (const auto& m : rider.wheel_materials) {
-            wm.push_back(m.has_value() ? JsonValue::make_string(*m) : JsonValue::make_null());
-        }
-        obj.set("wheelMaterials", JsonValue::make_array(std::move(wm)));
-    } else {
-        obj.set("wheelMaterials", JsonValue::make_null());
-    }
-    obj.set("frontMaterialGrip", JsonValue::make_number(nz(rider.front_material_grip)));
-    obj.set("rearMaterialGrip", JsonValue::make_number(nz(rider.rear_material_grip)));
-    obj.set("inPuddle", JsonValue::make_bool(rider.in_puddle));
-    obj.set("puddleDepth", JsonValue::make_number(nz(rider.puddle_depth)));
-    obj.set("hazard", rider.hazard.has_value() ? JsonValue::make_string(*rider.hazard) : JsonValue::make_null());
-    obj.set("crashTime", JsonValue::make_number(nz(rider.crash_time)));
-    obj.set("travel", JsonValue::make_number(nz(rider.travel)));
-
-    if (rider.has_terrain_contact) {
-        const auto& c = rider.terrain_contact;
-        JsonValue tc = JsonValue::make_object();
-        tc.set("front", JsonValue::make_bool(c.front));
-        tc.set("rear", JsonValue::make_bool(c.rear));
-        tc.set("groundedSupport", JsonValue::make_bool(c.grounded_support));
-        tc.set("overDeck", JsonValue::make_bool(c.over_deck));
-        tc.set("pitch", JsonValue::make_number(nz(c.pitch)));
-        tc.set("verticalSpeed", JsonValue::make_number(nz(c.vertical_speed)));
-        tc.set("offset", JsonValue::make_number(nz(c.offset)));
-        tc.set("frontGap", JsonValue::make_number(nz(c.front_gap)));
-        tc.set("rearGap", JsonValue::make_number(nz(c.rear_gap)));
-        tc.set("centerSurface", JsonValue::make_string(c.center_surface));
-        tc.set("frontSurface", c.front_surface.has_value() ? JsonValue::make_string(*c.front_surface) : JsonValue::make_null());
-        tc.set("rearSurface", c.rear_surface.has_value() ? JsonValue::make_string(*c.rear_surface) : JsonValue::make_null());
-        tc.set("landing", JsonValue::make_number(nz(c.landing)));
-        obj.set("terrainContact", std::move(tc));
-    } else {
-        obj.set("terrainContact", JsonValue::make_null());
-    }
-    return obj;
 }
 
 } // namespace forzero

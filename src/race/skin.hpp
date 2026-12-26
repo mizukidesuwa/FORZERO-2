@@ -30,7 +30,10 @@ public:
     JourneyPage page() const;
     void select(std::string_view id);
     SkinPtr preview() const { return original_ ? pinned_ : trying_ ? candidate_ : active_; }
+    const RiderSkin* display() const;
     SkinPtr active() const { return active_; }
+    const auto& collection() const { return library_; }
+    bool readable() const { return !dir_.empty(); }
     bool frozen() const { return frozen_; }
     int angle() const { return angle_; }
     std::filesystem::path sheet_path(bool trail) const;

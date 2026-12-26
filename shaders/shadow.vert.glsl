@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "../src/render/tyre_contact.h"
 
 layout(location = 0) in vec3 aPos;
 #ifdef PROP_INSTANCES
@@ -9,6 +11,7 @@ layout(location = 5) in vec4 aPropMeta; // x = yaw, y = phase, z = tint, w = kin
 layout(set = 1, binding = 0) uniform ShadowUBO {
     mat4 uLightVp;
     mat4 uModel;
+    vec4 uTyre;
 };
 
 void main() {
@@ -19,6 +22,6 @@ void main() {
     vec3 pos = aPropPos.xyz + vec3(localPos.x * c - localPos.z * s, localPos.y, localPos.x * s + localPos.z * c);
     gl_Position = uLightVp * vec4(pos, 1.0);
 #else
-    gl_Position = uLightVp * uModel * vec4(aPos, 1.0);
+    gl_Position = uLightVp * uModel * vec4(tyreContact(aPos, uTyre), 1.0);
 #endif
 }

@@ -17,19 +17,39 @@ struct VehicleRigPose {
     Mat4 fork;
     Mat4 steer;
     Vec3 front_hub{};
+    double front_squash = 0., rear_squash = 0.;
     double turn = 0.0;
     double spin = 0.0;
 };
 
 VehicleRigPose solve_vehicle_rig(const Rider& rider, bool is_trail, const RiderPackLayout& layout,
-                                 double front_travel, double rear_travel) {
+                                 double front_travel, double rear_travel, const SupportMotion* motion = nullptr) {
     VehicleRigPose rig{};
     rig.root = ride_transform(rider, is_trail);
+    const VehicleMetrics& m = is_trail ? layout.trail : layout.bike;
+    const double span = m.front.x - m.rear.x;
+    if (motion && rider.has_terrain_contact && span > .1) {
+        // Lower the hubs by the amount removed at the contact patch, without
+        // changing the rolling radius, wheel phase or simulated contact.
+        const double depth = is_trail ? .017 : .009;
+        rig.front_squash = depth * motion->front;
+        rig.rear_squash = depth * motion->rear;
+        const double pitch = std::atan2(rig.rear_squash - rig.front_squash, span);
+        Vec3 pivot = m.rear;
+        pivot.y -= rig.rear_squash;
+        rig.root = mat4_multiply(rig.root, mat4_multiply(mat4_placement(pivot, 0., 0., pitch),
+                                                        mat4_placement(m.rear * -1.)));
+    }
     rig.chassis = rig.root;
     rig.swing = rig.root;
-    const VehicleMetrics& m = is_trail ? layout.trail : layout.bike;
     if (is_trail) {
         compute_trail_suspension(rig.root, front_travel, rear_travel, m, rig.chassis, rig.swing);
+    } else if (motion && span > .1) {
+        // Hardtail: pitch the frame and rider about the rear axle. The
+        // telescoping lower fork and both wheel hubs stay on the road.
+        const double pitch = -std::atan2(clamp(front_travel, -.035, .035), span);
+        rig.chassis = mat4_multiply(rig.root, mat4_multiply(mat4_placement(m.rear, 0., 0., pitch),
+                                                           mat4_placement(m.rear * -1.)));
     }
     rig.turn = (is_trail ? kTrailSteerScale : kBikeSteerScale) * rider.steering;
     rig.spin = -rider.travel / m.tyre_radius;
@@ -122,6 +142,31 @@ double trail_brake_pitch(const Rider& rider, const SimParams& params, double pri
     const double stroke = rider.has_suspension ? rider.suspension.front.travel - rider.suspension.rear.travel : 0.0;
     const double response = clamp(trail_load_response(rider, params) + stroke * 3.0, -0.78, 1.0);
     return mix(prior, response * p.maximum, 1.0 - std::exp(-p.rate * dt));
+}
+
+void RiderFeedback::step(const Rider& r, const SimParams& params) {
+    if (vehicle != r.vehicle || !r.has_terrain_contact) {
+        *this = {};
+        vehicle = r.vehicle;
+        if (!r.has_terrain_contact) return;
+    }
+    const auto& ground = r.terrain_contact;
+    const bool supported = !r.crash_time && !r.airtime && (ground.front || ground.rear);
+    const bool trail = r.vehicle == VehicleId::Trail;
+    const double dt = params.clock.physics_step;
+    brake_pitch = trail_brake_pitch(r, params, brake_pitch, dt);
+    auto pressure = [&](bool contact, double weight, double lift, const AxleState& axle) {
+        if (!contact || !r.has_front_load) return 0.;
+        const double normal = r.has_suspension ? axle.contact : 1.;
+        return weight * normal * clamp(1. - lift / .025, 0., 1.);
+    };
+    const double grip = std::max({r.grip_load, r.front_slip, r.rear_slip, r.brake_lock});
+    motion.advance({r.speed, r.accel, ground.rear ? r.throttle : 0., r.brake,
+                    r.lean, r.yaw_rate, r.cadence, r.foot_step, r.landing_impulse, supported,
+                    grip, r.lateral_speed, r.slide_angle,
+                    pressure(ground.front, r.front_load, r.front_lift, r.suspension.front),
+                    pressure(ground.rear, 1. - r.front_load, r.rear_lift, r.suspension.rear)},
+                   dt, trail ? 6.0 : 4.6, trail ? 9.0 : 7.5);
 }
 
 void RidePose::before_step(const Rider& r) {
@@ -368,7 +413,7 @@ Mat4 bicycle_body_transform(double tuck, double stand, double bob, double body_r
         mat4_placement({-kBikeHipPivot.x, -kBikeHipPivot.y, -kBikeHipPivot.z}));
 }
 
-RiderKinematics solve_rider_kinematics(const Rider& rider, bool is_trail) {
+RiderKinematics solve_rider_kinematics(const Rider& rider, bool is_trail, const SupportMotion* motion) {
     RiderKinematics k{};
     k.spin = is_trail
         ? (-rider.travel / kTrailTyreRadius)
@@ -376,15 +421,58 @@ RiderKinematics solve_rider_kinematics(const Rider& rider, bool is_trail) {
                                       : (-rider.travel / kBikeTyreRadius / kLegacyVisualRatio));
     k.reversing = (rider.airtime == 0.0) && (rider.speed < -0.05) && std::hypot(rider.speed, rider.lateral_speed) < 2.5;
     k.trail_foot_index = static_cast<int>(std::ceil(clamp(rider.foot_step, 0.0, 1.0) * 5.0));
-    k.foot = is_trail
-        ? (static_cast<double>(k.trail_foot_index) / 5.0)
-        : std::max(rider.foot_step, k.reversing ? clamp(-rider.speed / 0.4, 0.0, 1.0) : 0.0);
+    // Allow the sole to plant fully despite filtering the short walking pulse.
+    const double foot = motion ? clamp(motion->foot / .94, 0., 1.) : rider.foot_step;
+    k.foot = is_trail ? foot : std::max(foot, k.reversing ? clamp(-rider.speed / 0.4, 0.0, 1.0) : 0.0);
     k.stride = -rider.travel * kTau / 1.2;
     k.bob = 0.009 * std::cos(k.spin * 2.0) + rider.stand * 0.012 * std::sin(k.spin) +
             (k.reversing ? k.foot * (0.008 * std::cos(2.0 * k.stride) - 0.035) : 0.0);
-    k.body_roll = clamp(rider.lean * 0.28, -0.22, 0.22);
-    k.body_pose = is_trail ? mat4_identity()
-                           : bicycle_body_transform(rider.tuck, rider.stand, k.bob, k.body_roll);
+    if (!motion) {
+        k.body_roll = clamp(rider.lean * 0.28, -0.22, 0.22);
+        k.body_pose = is_trail ? mat4_identity()
+                               : bicycle_body_transform(rider.tuck, rider.stand, k.bob, k.body_roll);
+        k.head_pose = k.body_pose;
+        return k;
+    }
+
+    const auto& m = *motion;
+    const double protect = std::max(m.caution, std::abs(m.slide));
+    const double turn = m.bank * (1. - .75 * protect);
+    const double stand = is_trail ? 0. : rider.stand;
+    const double tuck = is_trail ? 0. : rider.tuck;
+    // Pedal reaction opposes the existing standing frame rock. The pelvis
+    // crosses the saddle while the shoulders rotate towards the loaded grip.
+    const double effort = is_trail ? 0. : m.stroke * (1. - .7 * tuck);
+    const double sweep = effort * std::sin(k.spin);
+    const double twist = effort * std::cos(k.spin);
+    const double drive = m.push * (1. - .85 * tuck) * (1. - .6 * protect);
+    // Existing motorcycle support pitch already includes the suspension
+    // stroke. Flex at the waist on impact and unwind as support returns.
+    const double reach = std::abs(rider.steering);
+    const double brace = m.brace * (1. - .64 * reach);
+    const double fold = (is_trail ? -.30 * drive + .21 * brace : -.205 * drive + .135 * brace)
+                      + .095 * protect * (1. - m.brace) - .14 * m.compression;
+    const double pitch = fold + kTuckPitch * tuck + kStandPitch * stand;
+    // Bring the outside shoulder forward to reach the far grip. In a drift
+    // let the upper body follow the velocity instead of adding more bank.
+    const double yaw = -.13 * m.look - .15 * rider.steering + (.045 + .05 * stand) * twist - .10 * m.slide;
+    k.body_roll = (is_trail ? .34 : .26) * turn - (.055 + .08 * stand) * sweep
+                - .18 * m.bank * protect + .20 * m.slide;
+    Vec3 shift{};
+    if (!is_trail) {
+        shift = {kTuckReach * tuck + kStandReach * stand + .026 * drive - .029 * brace,
+                 k.bob + kStandRise * stand - .023 * m.compression + .009 * effort * std::cos(2. * k.spin),
+                 (.012 + .014 * stand) * sweep + .028 * turn};
+    }
+    k.body_pose = mat4_multiply(mat4_placement(kBikeHipPivot + shift, k.body_roll, yaw, pitch),
+                                mat4_placement(kBikeHipPivot * -1.));
+    // Maintain a level gaze through the bend. Pivot at the neck, in the
+    // original rider coordinates (before mounting on the motorcycle).
+    const Vec3 neck = is_trail ? Vec3{.04, 1.405, 0.} : Vec3{.114, 1.357, 0.};
+    const double nod = -.67 * pitch - .075 * m.brace;
+    const Mat4 gaze = mat4_placement(neck, -.70 * m.bank - .48 * k.body_roll,
+                                     -.32 * m.look - .6 * yaw - .25 * m.slide, nod);
+    k.head_pose = mat4_multiply(k.body_pose, mat4_multiply(gaze, mat4_placement(neck * -1.)));
     return k;
 }
 
@@ -440,7 +528,7 @@ Vec3 solve_arm_ik(const Vec3& shoulder, const Vec3& wrist, double side) {
     return lerp(shoulder, wrist, clamp(mid / reach, 0.0, 1.0)) + projected * bend;
 }
 
-TrailArmPose solve_trail_arm(double side, const Mat4& grip_pose) {
+TrailArmPose solve_trail_arm(double side, const Mat4& grip_pose, const Mat4& body) {
     constexpr Vec3 kWaist{-0.193, 1.028, 0.0};
     static const Mat4 kTorso = mat4_multiply(
         mat4_placement(kWaist, 0.0, 0.0, 0.23),
@@ -449,7 +537,7 @@ TrailArmPose solve_trail_arm(double side, const Mat4& grip_pose) {
     const Vec3 cuff{0.128, 1.205, side * 0.194};
     const Vec3 elbow{0.192, 1.133, side * 0.218};
     const Vec3 grip{kTrailGripBase.x, kTrailGripBase.y, side * kTrailGripBase.z};
-    const Vec3 upper = mat4_transform_point(kTorso, shoulder);
+    const Vec3 upper = mat4_transform_point(body, mat4_transform_point(kTorso, shoulder));
     const Vec3 wrist = mat4_transform_point(grip_pose, grip) - kTrailMount;
     const Vec3 joint = solve_arm_ik(upper, wrist, side);
     const double t = (cuff.x - shoulder.x) / (elbow.x - shoulder.x);
@@ -461,7 +549,8 @@ TrailArmPose solve_trail_arm(double side, const Mat4& grip_pose) {
 // Default Rider Limb Builders (folded from rider_limbs.cpp)
 // ---------------------------------------------------------------------------
 
-void build_default_trail_arms(RiderLimbsMesh& out, const Mat4& steer_transform, double support_pitch) {
+void build_default_trail_arms(RiderLimbsMesh& out, const Mat4& steer_transform, double support_pitch,
+                              const Mat4& body) {
     out.vertices.clear();
     out.indices.clear();
     out.body_pose = mat4_identity();
@@ -469,7 +558,7 @@ void build_default_trail_arms(RiderLimbsMesh& out, const Mat4& steer_transform, 
     // The renderer pitches the seated body about the footrests. Undo that
     // rotation at the grips so the hands follow the handlebar under braking.
     const Mat4 target = mat4_multiply(trail_support_pitch(support_pitch), steer_transform);
-    const TrailArmPose arms[] = {solve_trail_arm(-1.0, target), solve_trail_arm(1.0, target)};
+    const TrailArmPose arms[] = {solve_trail_arm(-1.0, target, body), solve_trail_arm(1.0, target, body)};
     RiderMeshEmitter emit(out);
 
     // movingPoweredSkinArms emits the two gloves before flushing the tube chains.
@@ -500,20 +589,22 @@ void build_default_trail_arms(RiderLimbsMesh& out, const Mat4& steer_transform, 
 }
 
 void build_default_bike_limbs(RiderLimbsMesh& out, const Rider& rider,
-                              const Mat4& steer_transform, const Vec3& grip) {
+                              const Mat4& steer_transform, const Vec3& grip, const RiderKinematics* pose) {
     out.vertices.clear();
     out.indices.clear();
 
-    const RiderKinematics kin = solve_rider_kinematics(rider, /*is_trail=*/false);
+    const RiderKinematics kin = pose ? *pose : solve_rider_kinematics(rider, false);
     out.body_pose = kin.body_pose;
 
     RiderMeshEmitter emit(out);
     for (double side : {-1.0, 1.0}) {
         const double a = kin.spin + (side < 0.0 ? kPi : 0.0);
         const Vec3 pedal = bicycle_pedal(side, a);
-        const double foot_angle = mix(0.12 * std::sin(a) - 0.07, 0.0, kin.reversing ? kin.foot : 0.0);
+        const double foot_angle = mix(0.12 * std::sin(a) - 0.07, 0.0, kin.foot);
         const Vec3 target = bicycle_foot_target(pedal, side, kin.foot, kin.reversing, kin.stride);
-        const Mat4 shoe_place = mat4_placement(target + Vec3{0.037, 0.032, 0.0}, 0.0, 0.0, foot_angle);
+        // Pivot the sole on top of the pedal, not around the ankle.
+        const Vec3 sole = target + Vec3{0., .5 * kPedalSize.y * (1. - kin.foot), 0.};
+        const Mat4 shoe_place = mat4_placement(sole - rotate({-.037, -.046, 0.}, foot_angle, 0.), 0., 0., foot_angle);
 
         const Vec3 hip = mat4_transform_point(out.body_pose, {-0.222, 0.990, side * 0.109});
         const Vec3 ankle = mat4_transform_point(shoe_place, {-0.076, 0.048, 0.0});
@@ -538,8 +629,7 @@ void build_default_bike_limbs(RiderLimbsMesh& out, const Rider& rider,
         // Arms (jersey sleeve -> forearm -> gloved hand gripping handlebar)
         const Vec3 shoulder = mat4_transform_point(out.body_pose, {-0.02, 1.347, side * 0.143});
         const Vec3 hand = mat4_transform_point(steer_transform, {grip.x, grip.y + 0.016, side * grip.z});
-        const Vec3 elbow = lerp(mat4_transform_point(out.body_pose, {0.151, 1.136, side * 0.204}),
-                                hand, rider.tuck * 0.25);
+        const Vec3 elbow = solve_arm_ik(shoulder, hand, side);
         const Vec3 hem = lerp(shoulder, elbow, 0.57);
 
         emit.ellipsoid(shoulder, {0.067, 0.075, 0.071}, kColJersey, 10, 6, 0.0, -0.22);
@@ -666,6 +756,47 @@ const char* trail_rider_mesh_name(int foot_index) {
     return kNames[static_cast<std::size_t>(clamped)];
 }
 
+namespace {
+// Stock meshes have no joint attributes. Blend the two narrow bands at the
+// waist and neck in bind space. All vertices of the helmet move together.
+void append_stock_body(RiderLimbsMesh& out, const RiderKinematics& k, bool trail,
+                       const RiderLimbsMesh& rest, const RiderLimbsMesh& next, float blend) {
+    const auto first = out.vertices.size();
+    const auto base = static_cast<std::uint32_t>(first / 11);
+    out.vertices.insert(out.vertices.end(), rest.vertices.begin(), rest.vertices.end());
+    for (auto index : rest.indices) out.indices.push_back(base + index);
+    const Vec3 mount = trail ? kTrailMount : Vec3{};
+    auto mounted = [&](const Mat4& pose) {
+        return mat4_multiply(mat4_placement(mount), mat4_multiply(pose, mat4_placement(mount * -1.)));
+    };
+    const auto body = mounted(k.body_pose);
+    const auto head = mounted(k.head_pose);
+    const float neck = trail ? 1.215f : 1.315f;
+    for (std::size_t i = 0; i < rest.vertices.size(); i += 11) {
+        auto* v = &out.vertices[first + i];
+        if (blend > 0) {
+            for (int j = 0; j < 6; ++j) v[j] += blend * (next.vertices[i+j] - v[j]);
+        }
+        const float y = v[1];
+        if (trail && y <= .84f) continue;
+        const float torso = trail ? std::min(1.f, (y - .84f) / .12f) : 1.f;
+        const float gaze = std::clamp((y - neck) / .08f, 0.f, 1.f);
+        for (int j : {0, 3}) {
+            const float x0 = v[j], y0 = v[j+1], z0 = v[j+2];
+            for (int axis = 0; axis < 3; ++axis) {
+                auto apply = [&](const Mat4& m) {
+                    return m.m[axis] * x0 + m.m[4+axis] * y0 + m.m[8+axis] * z0 +
+                           (j == 0 ? m.m[12+axis] : 0.f);
+                };
+                const float b = apply(body);
+                const float target = gaze > 0 ? b + (apply(head) - b) * gaze : b;
+                v[j+axis] += (target - v[j+axis]) * torso;
+            }
+        }
+    }
+}
+} // namespace
+
 void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout& layout,
                              RiderDrawList& out) const {
     out.opaque_draws.clear();
@@ -759,7 +890,16 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
     const bool rider_is_trail = (rider.vehicle == VehicleId::Trail && layout.has_trail_pack);
     const double player_front_tr = rider.has_suspension ? rider.suspension.front.travel : 0.0;
     const double player_rear_tr = rider.has_suspension ? rider.suspension.rear.travel : 0.0;
-    const VehicleRigPose player_rig = solve_vehicle_rig(rider, rider_is_trail, layout, player_front_tr, player_rear_tr);
+    const VehicleRigPose player_rig = solve_vehicle_rig(rider, rider_is_trail, layout, player_front_tr,
+                                                       player_rear_tr, input.motion);
+    auto tyre = [&](bool front) {
+        const auto& m = rider_is_trail ? layout.trail : layout.bike;
+        const double depth = front ? player_rig.front_squash : player_rig.rear_squash;
+        if (depth > 0.) {
+            out.opaque_draws.back().tyre = {float(std::sin(player_rig.spin)), float(std::cos(player_rig.spin)),
+                                            float(m.tyre_radius), float(depth)};
+        }
+    };
 
     double support_pitch = 0.0;
     Mat4 body_world = player_rig.root;
@@ -774,16 +914,28 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
     }
 
     const bool custom_skin = input.player_skin && (rider_is_trail ? input.player_skin->trail : input.player_skin->bike);
+    const bool dynamic_body = input.motion && !custom_skin &&
+        !(rider_is_trail ? layout.trail_bodies[0] : layout.bike_body).vertices.empty();
+    const auto kin = solve_rider_kinematics(rider, rider_is_trail,
+                                            (dynamic_body || custom_skin) ? input.motion : nullptr);
     if (custom_skin) {
         build_skin_mesh(out.player_limbs, *input.player_skin, rider, player_rig.steer,
-                        rider_is_trail, support_pitch, layout.bike_grip);
+                        rider_is_trail, support_pitch, layout.bike_grip, &kin);
     } else if (rider_is_trail) {
-        build_default_trail_arms(out.player_limbs, player_rig.steer, support_pitch);
+        build_default_trail_arms(out.player_limbs, player_rig.steer, support_pitch, kin.body_pose);
     } else {
-        build_default_bike_limbs(out.player_limbs, rider, player_rig.steer, layout.bike_grip);
+        build_default_bike_limbs(out.player_limbs, rider, player_rig.steer, layout.bike_grip, &kin);
+    }
+    if (dynamic_body) {
+        const double frame = clamp(kin.foot, 0., 1.) * 5.;
+        const int lo = static_cast<int>(frame);
+        const auto& rest = rider_is_trail ? layout.trail_bodies[lo] : layout.bike_body;
+        const auto& next = rider_is_trail ? layout.trail_bodies[std::min(lo+1, 5)] : rest;
+        append_stock_body(out.player_limbs, kin, rider_is_trail, rest, next,
+                          rider_is_trail ? static_cast<float>(frame - lo) : 0.f);
     }
     if (!rider_is_trail) {
-        body_world = mat4_multiply(player_rig.root, out.player_limbs.body_pose);
+        body_world = mat4_multiply(player_rig.chassis, out.player_limbs.body_pose);
     }
 
     const BikePartFlags& active_bike_parts = layout.has_player_bike_style
@@ -801,10 +953,10 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
     out.front_lamp_world = rider_is_trail
         ? mat4_transform_point(mat4_multiply(player_rig.chassis, player_rig.fork),
                                {0.620 - layout.trail.pivot.x, 0.824 - layout.trail.pivot.y, 0.0})
-        : mat4_transform_point(player_rig.root, {0.559, 1.002, 0.0});
+        : mat4_transform_point(player_rig.chassis, {0.559, 1.002, 0.0});
     out.rear_lamp_world = rider_is_trail
         ? mat4_transform_point(player_rig.chassis, {-0.81, 0.68, 0.0})
-        : mat4_transform_point(player_rig.root, {-0.435, 0.872, 0.0});
+        : mat4_transform_point(player_rig.chassis, {-0.435, 0.872, 0.0});
 
     if (grips) {
         const GripFeedback fallback_fb{};
@@ -833,7 +985,7 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
 
             out.opaque_draws.push_back(make_static_draw(
                 trail_bank, "trail_frame", player_rig.chassis, 0.45f, true, nullptr, true, draw_main));
-            if (!custom_skin) {
+            if (!custom_skin && !dynamic_body) {
                 out.opaque_draws.push_back(make_static_draw(
                     RiderMeshBank::StockTrail, trail_rider_mesh_name(player_trail_foot),
                     body_world, 0.55f, true, nullptr, true, draw_main));
@@ -854,10 +1006,12 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
                 trail_bank, rear_wheel,
                 mat4_multiply(player_rig.root, mat4_placement(layout.trail.rear, 0.0, 0.0, player_rig.spin)),
                 0.65f, false, nullptr, true, draw_main));
+            tyre(false);
             out.opaque_draws.push_back(make_static_draw(
                 trail_bank, front_wheel,
                 mat4_multiply(player_rig.root, mat4_placement(player_rig.front_hub, 0.0, player_rig.turn, player_rig.spin)),
                 0.65f, false, nullptr, true, draw_main));
+            tyre(true);
         } else {
             const RiderMeshBank bike_bank = layout.has_player_bike_style
                 ? RiderMeshBank::PlayerBike
@@ -866,15 +1020,15 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
 
             if (active_bike_parts.frame) {
                 out.opaque_draws.push_back(make_static_draw(
-                    bike_bank, "bike_frame", player_rig.root, 0.45f, true, stock_paint, true, draw_main));
+                    bike_bank, "bike_frame", player_rig.chassis, 0.45f, true, stock_paint, true, draw_main));
             }
-            if (!hide_bike_rider && !custom_skin) {
+            if (!hide_bike_rider && !custom_skin && !dynamic_body) {
                 out.opaque_draws.push_back(make_static_draw(
                     RiderMeshBank::StockBike, "bike_body", body_world, 0.55f, true, nullptr, true, draw_main));
             }
             if (active_bike_parts.steering) {
                 out.opaque_draws.push_back(make_static_draw(
-                    bike_bank, "bike_steering", mat4_multiply(player_rig.root, player_rig.fork),
+                    bike_bank, "bike_steering", mat4_multiply(player_rig.chassis, player_rig.fork),
                     0.45f, true, stock_paint, true, draw_main));
             }
             if (active_bike_parts.fork_lower) {
@@ -888,14 +1042,18 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
                     return std::nullopt;
                 },
                 [&](const char* name, Vec3 p, double yaw, double phase) {
+                    const std::string_view part{name};
+                    const auto& mount = part == "bike_ring" || part == "bike_chain"
+                        ? player_rig.chassis : player_rig.root;
                     out.opaque_draws.push_back(make_static_draw(
-                        bike_bank, name, mat4_multiply(player_rig.root, mat4_placement(p, 0.0, yaw, phase)),
+                        bike_bank, name, mat4_multiply(mount, mat4_placement(p, 0.0, yaw, phase)),
                         0.65f, false, nullptr, true, draw_main));
+                    if (part.ends_with("_wheel")) tyre(p.x == player_rig.front_hub.x);
                 },
                 layout.bike.rear, player_rig.front_hub, player_rig.turn, player_rig.spin, rider.pedal_phase);
             if (!hide_bike_rider && !out.player_limbs.indices.empty()) {
                 out.opaque_draws.push_back(make_dynamic_draw(
-                    RiderDynamicSlot::PlayerLimbs, player_rig.root, 0.55f, true, draw_main));
+                    RiderDynamicSlot::PlayerLimbs, player_rig.chassis, 0.55f, true, draw_main));
             }
         }
     }

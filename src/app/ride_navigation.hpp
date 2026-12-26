@@ -12,6 +12,21 @@ struct RideNavigation {
     bool root = false, settings = false;
     SettingsPage section=SettingsPage::Root;
     int section_row=0;
+    struct Location { SettingsPage page; int row; bool settings; };
+    std::vector<Location> parents;
+    void enter(SettingsPage page) {
+        parents.push_back({section, focus(), settings});
+        submenu(page);
+    }
+    bool previous() {
+        if(parents.empty()) return false;
+        const auto parent=parents.back();
+        parents.pop_back();
+        settings=parent.settings;
+        submenu(parent.page);
+        focus()=parent.row;
+        return true;
+    }
     bool nested() const { return section!=SettingsPage::Root; }
     void submenu(SettingsPage page) {
         section=page;
@@ -23,11 +38,10 @@ struct RideNavigation {
         if (key!=SDL_SCANCODE_LEFT && key!=SDL_SCANCODE_RIGHT &&
             key!=SDL_SCANCODE_UP && key!=SDL_SCANCODE_DOWN) return false;
         int& current=phone?phone->focus:focus();
-        if (!phone && !settings && current==0 && key==SDL_SCANCODE_DOWN) {current=1;return true;}
         // Widgets can open the same app as a dock icon. The icon is the last
         // registered target for its index and owns directional navigation.
         auto selectable=[&](const UiButton& b) {
-            if (!phone) return true;
+            if (!phone) return b.action!=UiAction::VersionLink;
             if (b.action!=UiAction::JourneyPick) return false;
             const UiButton* end=buttons.data()+buttons.size();
             return std::none_of(&b+1,end,[&](auto& later){return later.action==b.action && later.index==b.index;});
@@ -35,7 +49,10 @@ struct RideNavigation {
         const UiButton* from=nullptr;
         for (const auto& b:buttons) if (b.index==current && selectable(b)) from=&b;
         if (!from) return false;
-        float best=10;
+        // Down from Resume has always opened the poster. In portrait the
+        // quick actions are one row below Phone, reachable with left, down.
+        if(!phone && !nested() && !settings && current==0 && key==SDL_SCANCODE_DOWN) {current=1;return true;}
+        float best=10,nearest_row=10;
         const int original=current;
         for(const auto& b:buttons) {
             if(b.index==original || b.index>=n || !selectable(b)) continue;
@@ -45,6 +62,12 @@ struct RideNavigation {
             float ahead=horizontal?dx:dy;
             if(key==SDL_SCANCODE_UP || key==SDL_SCANCODE_LEFT) ahead=-ahead;
             if(ahead<.01f) continue;
+            // A short row of story apps sits between the dock and four
+            // shortcuts. Visit that row first even if a farther icon aligns.
+            if(phone && !horizontal) {
+                if(ahead>nearest_row+.005f) continue;
+                if(ahead<nearest_row-.005f) {nearest_row=ahead;best=10;}
+            }
             float cost=ahead+2.2f*std::abs(horizontal?dy:dx);
             if(cost<best){best=cost;current=b.index;}
         }
@@ -52,11 +75,46 @@ struct RideNavigation {
         return !phone || current!=original;
     }
     int row = 0, settings_row = 0, detail = 0;
+    int graphics_tab=0,controls_tab=0;
+    UiAction pending_confirmation=UiAction::None;
+    bool confirm_selected=false,compare_after=true;
+    int preview_minute=-1;
+    bool pressed_by_touch=false;
     float reveal = 0;
     std::vector<UiButton> buttons;
     UiButton down{};
     SDL_FingerID finger = 0;
-    bool touch_ui = false;
+    bool touch_ui = false, pad_ui = false;
+    // Keep the first hint until an intentional action. SDL may mirror a
+    // finger as a mouse and send axis jitter even while navigating by key.
+    void observe_input(const SDL_Event& e) {
+        switch(e.type) {
+        case SDL_EVENT_FINGER_DOWN:
+            if(e.tfinger.touchID!=SDL_MOUSE_TOUCHID) { touch_ui=true; pad_ui=false; }
+            return;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            if(std::abs(int(e.gaxis.value))<9000) return;
+            [[fallthrough]];
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            touch_ui=false;
+            pad_ui=true;
+            return;
+        case SDL_EVENT_MOUSE_MOTION:
+            if(e.motion.which==SDL_TOUCH_MOUSEID || std::abs(e.motion.xrel)+std::abs(e.motion.yrel)<4) return;
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            if(e.button.which==SDL_TOUCH_MOUSEID) return;
+            break;
+        case SDL_EVENT_MOUSE_WHEEL:
+            if(e.wheel.which==SDL_TOUCH_MOUSEID || (!e.wheel.y && !e.wheel.x)) return;
+            break;
+        case SDL_EVENT_KEY_DOWN:
+            if(e.key.repeat || e.key.scancode==SDL_SCANCODE_UNKNOWN) return;
+            break;
+        default: return;
+        }
+        touch_ui=pad_ui=false;
+    }
     struct HandsetDrag { SDL_FingerID finger; float start, last; bool moved=false; };
     std::optional<HandsetDrag> handset_drag;
 
@@ -93,6 +151,8 @@ struct RideNavigation {
     int& focus() { return nested() ? section_row : settings ? settings_row : row; }
     void close() {
         root = settings = false;
+        pending_confirmation=UiAction::None;
+        parents.clear();
         section=SettingsPage::Root;
         row = settings_row = 0;
         reveal = 0;
@@ -100,10 +160,13 @@ struct RideNavigation {
     }
     void invalidate() {
         handset_drag.reset();
+        preview_minute=-1;
         buttons.clear();
         down = {};
     }
     void decorate(HudState& s) {
+        s.input.touch_ui=touch_ui;
+        s.input.controller=pad_ui;
 #ifdef SDL_PLATFORM_IOS
         // UIKit owns termination. Returning from SDL_main leaves a blank app.
         s.menu.can_quit=false;
@@ -113,6 +176,12 @@ struct RideNavigation {
         s.menu.section=section;
         s.menu.focus = focus();
         s.menu.detail = detail;
+        s.menu.graphics_tab=graphics_tab;
+        s.menu.controls_tab=controls_tab;
+        s.menu.pending_confirmation=pending_confirmation;
+        s.menu.confirm_selected=confirm_selected;
+        s.menu.compare_after=compare_after;
+        s.env.preview_minute=preview_minute;
         s.menu.reveal = reveal;
     }
     UiButton hit(float x, float y) const {
@@ -135,27 +204,50 @@ struct RideNavigation {
             return true;
         if (touch && e.tfinger.touchID == SDL_MOUSE_TOUCHID)
             return true;
-        const auto b = touch ? hit(e.tfinger.x, e.tfinger.y)
-                             : hit((motion ? e.motion.x : e.button.x) / std::max(width, 1),
-                                   (motion ? e.motion.y : e.button.y) / std::max(height, 1));
-        if (touch)
-            touch_ui = true;
-        if (motion && root && !drawer && b.action != UiAction::None)
+        const float u=touch?e.tfinger.x:(motion?e.motion.x:e.button.x)/std::max(width,1);
+        const float v=touch?e.tfinger.y:(motion?e.motion.y:e.button.y)/std::max(height,1);
+        const auto b=hit(u,v);
+        // Scrubbing only touches the preview. A cancelled gesture must not
+        // clear ride history, change the service clock or write the profile.
+        if(down.action==UiAction::Timeline || (down.action==UiAction::None && b.action==UiAction::Timeline &&
+           (e.type==SDL_EVENT_FINGER_DOWN || e.type==SDL_EVENT_MOUSE_BUTTON_DOWN))) {
+            if(down.action==UiAction::None) {
+                down=b;
+                pressed_by_touch=touch;
+                finger=touch?e.tfinger.fingerID:0;
+            } else if(touch!=pressed_by_touch || (touch && finger!=e.tfinger.fingerID)) return true;
+            const bool inside=u>=down.x-.018f && u<=down.x+down.w+.018f &&
+                v>=down.y-.022f && v<=down.y+down.h+.022f;
+            preview_minute=inside?std::clamp(int((u-down.x)/down.w*1440),0,1439):-1;
+            if(e.type==SDL_EVENT_FINGER_UP || e.type==SDL_EVENT_MOUSE_BUTTON_UP || e.type==SDL_EVENT_FINGER_CANCELED) {
+                const int minute=preview_minute;
+                preview_minute=-1;
+                down={};
+                if(minute>=0 && e.type!=SDL_EVENT_FINGER_CANCELED) dispatch(UiAction::Timeline,minute);
+            }
+            return true;
+        }
+        const bool row=b.action!=UiAction::GraphicsTab && b.action!=UiAction::ControlsTab &&
+            b.action!=UiAction::ConfirmChoice && b.action!=UiAction::RestoreBinding && b.action!=UiAction::SelectMode &&
+            b.action!=UiAction::TimePreset && b.action!=UiAction::Timeline && b.action!=UiAction::VersionLink;
+        if (row && motion && !touch_ui && !pad_ui && root && !drawer && b.action != UiAction::None &&
+            std::abs(e.motion.xrel)+std::abs(e.motion.yrel)>=4)
             focus() = b.index;
         if (motion || e.type == SDL_EVENT_FINGER_MOTION)
-            return down.action != UiAction::None && (!touch || finger == e.tfinger.fingerID);
+            return down.action!=UiAction::None && touch==pressed_by_touch && (!touch || finger==e.tfinger.fingerID);
         if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_FINGER_DOWN) {
             if (down.action != UiAction::None)
                 return b.action != UiAction::None;
             if (b.action == UiAction::None)
                 return false;
             down = b;
+            pressed_by_touch=touch;
             finger = touch ? e.tfinger.fingerID : 0;
-            if (root && !drawer)
+            if (root && !drawer && row)
                 focus() = b.index;
             return true;
         }
-        if (down.action == UiAction::None || (touch && finger != e.tfinger.fingerID))
+        if (down.action == UiAction::None || touch!=pressed_by_touch || (touch && finger != e.tfinger.fingerID))
             return false;
         const auto prev = down;
         down = {};
@@ -163,7 +255,7 @@ struct RideNavigation {
             e.tfinger.y<prev.y-.025f && e.tfinger.x>=prev.x && e.tfinger.x<=prev.x+prev.w)
             dispatch(prev.action,prev.index);
         else if (e.type != SDL_EVENT_FINGER_CANCELED && b.action == prev.action && b.index == prev.index)
-            dispatch(b.action, adjustable(b.action) &&
+            dispatch(b.action, adjustable(b.action) && section!=SettingsPage::Graphics &&
                 (touch?e.tfinger.x:e.button.x/float(std::max(width,1))) < b.x+b.w*.38f ? -1 : b.index);
         return true;
     }

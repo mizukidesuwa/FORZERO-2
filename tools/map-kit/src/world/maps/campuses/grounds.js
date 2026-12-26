@@ -162,6 +162,8 @@ function hills(layout,put) {
   const pitch=bole?campusEdges.whut.grovePitch:style.hillTrees;
   for(let i=first.x;i<last.x;i+=pitch) for(let j=first.z;j<last.z;j+=pitch) {
     const x=i+Math.sin(j*3+i)*step*.5,z=j+Math.cos(i*2-j)*step*.5,y=elevation(x,z);
+    // The low lawn berms on Tianjian Avenue are not an extension of the mountain forest.
+    if(survey.nodes.towerE && z>survey.nodes.hou[1]) continue;
     if(y<.15 || gravel(x,z,style.trailMargin) || wet(x,z) ||
       survey.pavilions.some(({center:[u,v]})=>Math.hypot(x-u,z-v)<8)) continue;
     const h=Math.sin(2*x+z);
@@ -194,6 +196,15 @@ function crossings(layout,put) {
         const span=Math.hypot(from[0]-to[0],from[1]-to[1]),yaw=-Math.atan2(a.f[2],a.f[0]);
         scenery.box([(from[0]+to[0])/2,.083,(from[1]+to[1])/2],[span,.16,.52],'#c7bfb2',yaw);
         emitRailFence({from,to},{scenery,footprint:put});
+        if(layout.survey.nodes.lingW) {
+          for(const [x,z] of [from,to]) {
+            // Cap the existing end post. Keep the approach and the deck clear.
+            scenery.box([x,.64,z],[.49,1.28,.49],'#a9a18f',yaw);
+            scenery.box([x,1.3,z],[.56,.12,.56],'#e3d9be',yaw);
+            scenery.box([x,1.16,z],[.51,.13,.51],'#405b5c',yaw);
+            scenery.box([x,.21,z],[.55,.32,.55],'#797774',yaw);
+          }
+        }
       }
     }
     if(kind==='deck') {

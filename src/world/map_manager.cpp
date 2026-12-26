@@ -60,6 +60,7 @@ MapDescriptor preview_map(const std::string& folder) {
 }
 
 bool MapDescriptor::available() const {
+    if(resolve_local) return true;
     std::error_code ec;
     return (ensure_mesh || std::filesystem::is_regular_file(mesh_path, ec)) && std::filesystem::is_regular_file(world_path, ec);
 }
@@ -85,6 +86,16 @@ MapDescriptor select_start_map(const std::vector<MapDescriptor>& catalog, const 
 std::unique_ptr<LoadedMapBundle> load_map_bundle(const MapDescriptor& desc, FlyoverClearance clearance,
                                                  const std::atomic<bool>* cancel) {
     namespace fs = std::filesystem;
+    if(desc.resolve_local) {
+        auto actual=desc.resolve_local();
+        if(desc.explicit_mesh) {
+            actual.mesh_path=desc.mesh_path;
+            actual.explicit_mesh=true;
+        }
+        if(!desc.world_path.empty()) actual.world_path=desc.world_path;
+        if(cancel && cancel->load(std::memory_order_relaxed)) return {};
+        return load_map_bundle(actual,clearance,cancel);
+    }
     if (!desc.available())
         throw std::runtime_error("Incomplete map package " + desc.id + ": " + desc.mesh_path + ", " + desc.world_path);
 
@@ -129,6 +140,8 @@ std::unique_ptr<LoadedMapBundle> load_map_bundle(const MapDescriptor& desc, Flyo
     }
 
     if (desc.preview) {
+        if (desc.preview_crc && *desc.preview_crc!=world.crc32())
+            throw std::runtime_error("地图缓存已过期，请重新载入原稿");
         if (mesh.version!=5 || mesh.preview_world_crc!=world.crc32() || !world.matches_bounds(mesh.bounds))
             throw std::runtime_error("Preview mesh/world mismatch: re-export both files together");
         for (const auto& spawn : world.spawns()) {
@@ -162,122 +175,26 @@ std::unique_ptr<LoadedMapBundle> load_map_bundle(const MapDescriptor& desc, Flyo
     return bundle;
 }
 
-MapAsyncLoader::~MapAsyncLoader() {
-    cancel_and_wait();
-}
-
-void MapAsyncLoader::join_worker() {
-    if (worker_.joinable()) {
-        worker_.join();
-    }
-}
-
-void MapAsyncLoader::cancel() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (cancel_token_) {
-        cancel_token_->store(true, std::memory_order_relaxed);
-    }
-    ++generation_;
-    ready_.reset();
-    if(state_==AsyncLoadState::Failed) state_=AsyncLoadState::Idle;
-    if (state_ == AsyncLoadState::Loading || state_ == AsyncLoadState::Ready) {
-        state_ = AsyncLoadState::Cancelled;
-    }
-}
-
-void MapAsyncLoader::cancel_and_wait() {
-    cancel();
-    join_worker();
-}
-
-void MapAsyncLoader::start(const MapDescriptor& desc,FlyoverClearance clearance,
+void MapAsyncLoader::start(const MapDescriptor& desc, FlyoverClearance clearance,
                            std::unique_ptr<MapPreparation> preparation) {
-    cancel_and_wait();
-
-    std::shared_ptr<std::atomic<bool>> token = std::make_shared<std::atomic<bool>>(false);
-    std::uint64_t gen = 0;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        cancel_token_ = token;
-        gen = ++generation_;
-        target_id_ = desc.id;
-        error_.clear();
-        ready_.reset();
-        state_ = AsyncLoadState::Loading;
-    }
-
-    worker_ = std::thread([this, desc, clearance, token, gen,step=std::move(preparation)]() mutable {
-        try {
-            auto bundle = load_map_bundle(desc, clearance, token.get());
-            if (!bundle) return;
-            if (step) {
-                step->prepare(*bundle,*token);
-                bundle->preparation=std::move(step);
+    const bool staged = bool(preparation);
+    load_.start(desc.id, staged,
+        [desc, clearance, step=std::move(preparation)](const std::atomic_bool& cancel) mutable {
+            auto bundle = load_map_bundle(desc, clearance, &cancel);
+            if (bundle && step && !cancel.load(std::memory_order_relaxed)) {
+                step->prepare(*bundle, cancel);
+                bundle->preparation = std::move(step);
             }
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (gen == generation_ && !token->load(std::memory_order_relaxed)) {
-                ready_ = std::move(bundle);
-                if (!ready_->preparation) state_ = AsyncLoadState::Ready;
-            }
-        } catch (const std::exception& e) {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (gen == generation_ && !token->load(std::memory_order_relaxed)) {
-                error_ = e.what();
-                ready_.reset();
-                state_ = AsyncLoadState::Failed;
-            }
-        }
-    });
+            return bundle;
+        });
 }
 
 AsyncLoadState MapAsyncLoader::advance() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (state_==AsyncLoadState::Loading && ready_) {
-        try {
-            if (ready_->preparation->advance(*ready_)) state_=AsyncLoadState::Ready;
-        } catch (const std::exception& e) {
-            error_=e.what();
-            ready_.reset();
-            state_=AsyncLoadState::Failed;
-        }
-    }
-    return state_;
-}
-
-AsyncLoadState MapAsyncLoader::state() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return state_;
-}
-
-std::string MapAsyncLoader::target_id() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return target_id_;
-}
-
-std::string MapAsyncLoader::error() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return error_;
-}
-
-std::unique_ptr<LoadedMapBundle> MapAsyncLoader::take_ready() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (state_ != AsyncLoadState::Ready || !ready_) return nullptr;
-    auto out = std::move(ready_);
-    state_ = AsyncLoadState::Idle;
-    return out;
+    return load_.advance([](LoadedMapBundle& map) { return map.preparation->advance(map); });
 }
 
 void MapAsyncLoader::retire_sources(LoadedMapBundle& bundle) {
-    // take_ready has returned the worker's result. Unmapping large files
-    // can take longer than an entire frame. Keep the cleanup bounded to
-    // this one request and join it on destruction or the next start.
-    join_worker();
-    try {
-        worker_=std::thread([](MeshPack,PropPack,SignPack){},
-                            std::move(bundle.mesh),std::move(bundle.props),std::move(bundle.signs));
-    } catch(const std::exception&) {
-        // If thread creation fails, normal local destruction frees the inputs.
-    }
+    load_.retire(std::move(bundle.mesh), std::move(bundle.props), std::move(bundle.signs));
 }
 
 } // namespace forzero
