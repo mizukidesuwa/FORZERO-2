@@ -94,7 +94,8 @@ def parse_fzwq(path: Path) -> dict[str, Any]:
         spawn_count,
     ) = struct.unpack_from("<dddddIddddIIII", data, pos)
     pos += struct.calcsize("<dddddIddddIIII")
-    assert pos == 168, f"Expected FZWQ header end at 168, got {pos}"
+    if pos != 168:
+        raise ValueError(f"Expected FZWQ header end at 168, got {pos}")
 
     # 1. Spawns (32 + 64 + 3*8 = 120 bytes each)
     spawns = []

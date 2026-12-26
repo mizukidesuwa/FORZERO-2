@@ -51,6 +51,14 @@ class QuickCheckTests(unittest.TestCase):
         self.write("build/CTestTestfile.cmake", 'add_test(ui_copy "cmake" "-E" "true")\n')
         self.assertEqual(qc.check_ctest_ui_copy(build), [])
 
+    def test_verification_survives_python_optimization(self):
+        self.write("scripts/verify_library_android.py", 'assert device.read_bytes(path)==raw.encode()\n')
+        self.write("scripts/audit_collision.py", 'assert magic == b"FZWQ"\n')
+        self.write("scripts/check_client_launch.py", 'if not ok:\n    raise RuntimeError("check failed")\n')
+        errors = qc.check_python_syntax(self.root)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(all("Python -O" in error for error in errors))
+
     def test_layer_boundaries_clean_and_violations(self):
         self.write("src/core/math.hpp", '#pragma once\n#include <cmath>\n#include "core/crc32.hpp"\n')
         self.write("src/career/runtime.hpp", '#pragma once\n#include <string>\n#include "career/itinerary.hpp"\n')

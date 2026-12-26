@@ -113,13 +113,23 @@ def check_ui_copy() -> list[str]:
     return []
 
 
-def check_python_syntax() -> list[str]:
+def check_python_syntax(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
-    for path in sorted((ROOT / "scripts").glob("*.py")):
+    for path in sorted((root / "scripts").glob("*.py")):
         try:
             py_compile.compile(str(path), doraise=True)
         except py_compile.PyCompileError as exc:
-            errors.append(f"Python syntax error in {path.relative_to(ROOT)}: {exc}")
+            errors.append(f"Python syntax error in {path.relative_to(root)}: {exc}")
+            continue
+        if not path.name.startswith(("verify", "audit_", "check_")):
+            continue
+        tree = ast.parse(path.read_bytes(), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assert):
+                errors.append(
+                    f"{path.relative_to(root).as_posix()}:{node.lineno}: Python -O removes assert "
+                    "and its checks; use an explicit if and raise RuntimeError or ValueError."
+                )
     return errors
 
 

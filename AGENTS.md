@@ -36,3 +36,4 @@
 | `src/race` 的存档写入用 `AtomicFile` 并检查提交结果，失败保留原件 | `quick_check.py` 的 `file_io_boundaries` 拦截可写文件流，CTest 的 `atomic_file` 和 `playback` 验证写入失败与重试 |
 | SDL 读取本地 PNG 和 WAV 时使用客户端目录下的绝对 UTF-8 路径 | `platform/sdl_file.hpp` 统一转换，`file_io_boundaries` 拦截直接调用，`ride_audio` 核对中文路径与导入结果 |
 | 旧版对照只报告实际执行项，缺参考组或采样不完整须失败 | `traffic_check.cpp` 核对交通组、采样和两车型撞击，`replay_main.cpp` 核对摩托参考并区分原生自测通过和跳过 |
+| Python 验证失败时显式抛错，优化模式也须执行读取和比较 | `quick_check.py` 的 `check_python_syntax` 检查 `scripts/` 内 verify、audit_ 和 check_ 开头脚本的语法树 |
