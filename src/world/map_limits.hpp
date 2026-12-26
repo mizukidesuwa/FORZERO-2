@@ -11,6 +11,8 @@ inline constexpr std::size_t library_bytes = 1073741824;
 inline constexpr std::size_t revisions = 1000;
 inline constexpr std::size_t index_bytes = 16u << 20;
 inline constexpr std::size_t transfer_bytes = source_bytes;
+inline constexpr int coordinate = 64000;
+inline constexpr int terrain_grid = 513;
 inline constexpr std::size_t roads = 1024;
 inline constexpr std::size_t courses = 256;
 inline constexpr std::size_t gates = 1024;
@@ -19,5 +21,5 @@ inline constexpr std::size_t reset_points = 512;
 inline constexpr std::size_t road_nodes = 2048;
 inline constexpr std::size_t road_meters = 200000;
 inline constexpr std::size_t traffic_routes = 512;
-inline constexpr std::size_t traffic_works = 16;
+inline constexpr std::size_t traffic_works = 256;
 }

@@ -155,6 +155,12 @@ build/forzero_map_package_check.exe --catalog tools/map-kit/scripts/fixtures/cyc
 ctest --test-dir build -R '^(archive|map_package|friends|story|story_standalone|traffic|package)$' --output-on-failure
 ```
 
+只复核远坐标时，在项目根目录运行下列命令。样例位于 (63, −63) km，含 129 × 129 网格、约 600 m 标高、33 个落崖区和一条交通路线。检查 Windows 客户端安装、键盘通过两道门、逐字节导出、缩略图首点和重启。旧索引使用 0.1 m 单位，超出范围的路线以 `wide` 标记使用 0.2 m 单位，仅用于缩略图。
+
+```powershell
+python -B -X utf8 -c "import sys;sys.path.insert(0,'scripts');from verify_map_library import Report,verify_highland;r=Report();verify_highland(r);sys.exit(r.result())"
+```
+
 本机地图库 v2 使用 `maps.json` 索引和 `map-sources/` 原稿。第一次迁移 v1 时保留原字节副本 `maps-v1.json`。索引只存放修订、内容标识和预览等资料。原稿按长度与 CRC 校验，进入地图时再核对规范化内容标识。备份只收索引引用的原稿，恢复到新档案时逐图转换校验。旧客户端不支持 v2 地图库。原协议的玩家地图房不能与新版混用，访客退出后不会安装临时地图。
 
 Windows 专项包含同修订冲突、容量、旧档重装、备份恢复、地图与剧情、AI、上下层检查门，以及通过游戏菜单安装、导出、旅行、完赛、重启和删除。另用 Chrome 测试导出的编辑副本。地图库专项的文件交换使用测试目录，另测分段传输、不同修订、内容冲突、无效包、长标识、晚加入和退房。Windows 的 verify_map_dialog.py 在独立存档上驱动该游戏进程的系统打开与保存对话框，核对导出字节。-SharedMap 启动两个真实客户端，房主从内置图切换到本机图，访客临时收图、比赛中断线重连，退房回武理。证据在 `build/checks`。Android 专项需要上文模拟器环境，临时打包，在独立模拟器中验证两次启动。--friends 用 ADB 反向端口连接 Windows 房主，--picker 通过系统 DocumentsUI 导入再导出，证据在 `build/acceptance`。更换旧版作者包后先重建 ZIP。

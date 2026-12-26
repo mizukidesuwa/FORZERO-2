@@ -14,8 +14,7 @@ namespace {
 using J=JsonValue;
 namespace fs=std::filesystem;
 using Bytes=std::vector<std::uint8_t>;
-constexpr std::size_t file_limit=24u*1024*1024;
-constexpr std::size_t mesh_limit=32u*1024*1024;
+constexpr std::size_t mesh_limit=max_model_geometry;
 constexpr std::string_view alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 std::string encode_binary(const Bytes& bytes) {
@@ -79,10 +78,10 @@ void add_model(Scenery& s,const std::string& key,Bytes bytes) {
         raw+=m->bytes.size();
         gpu+=bytes_used(m->model);
     }
-    if(raw>max_model_bytes) throw std::runtime_error("模型合计超过 16 MiB，请精简后重试");
+    if(raw>max_model_bytes) throw std::runtime_error("模型合计超过 32 MiB，请精简后重试");
     auto asset=std::make_shared<SceneModel>();
     asset->model=parse_glb_model(bytes,key);
-    if(bytes_used(asset->model)+gpu>mesh_limit) throw std::runtime_error("模型几何超过 32 MiB");
+    if(bytes_used(asset->model)+gpu>mesh_limit) throw std::runtime_error("模型几何超过 96 MiB");
     asset->bytes=std::move(bytes);
     s.models.emplace(key,std::move(asset));
 }
@@ -148,7 +147,7 @@ std::string Scenery::encode() const {
 }
 
 Scenery Scenery::decode(std::string_view text) {
-    if(text.size()>file_limit) throw std::runtime_error("场景文件超过 24 MiB");
+    if(text.size()>file_limit) throw std::runtime_error("场景文件超过 48 MiB");
     const auto root=parse_json(text);
     if(root.at("format").as_string()!="forzero-scene-1") throw std::runtime_error("请选择二代场景文件");
     Scenery out;
@@ -184,7 +183,7 @@ void Scenery::save(const fs::path& path) const {
 // only on commit, never once per simulation step or pointer-motion event.
 PreparedScene Scenery::prepare(MapWorldQuery& world) const {
     if(campus!=world.campus() || revision!=world.map_revision()) throw std::runtime_error("请切换到作品对应的地图和版本");
-    if(items.size()>max_items) throw std::runtime_error("场景最多可放置 512 件物品");
+    if(items.size()>max_items) throw std::runtime_error("场景最多可放置 4096 件物品");
     PreparedScene out;
     std::set<int> ids;
     std::size_t bytes=0;
@@ -200,7 +199,7 @@ PreparedScene Scenery::prepare(MapWorldQuery& world) const {
         };
         auto obstacle=[&](SceneObstacle b) {
             auto p=point(b.x,b.top,b.z);
-            if(b.width*item.scale>128 || b.depth*item.scale>128 || b.top*item.scale>256)
+            if(b.width*item.scale>512 || b.depth*item.scale>512 || b.top*item.scale>1024)
                 throw std::runtime_error("模型尺寸过大，请先调整单位");
             if(item.solid) out.obstacles.push_back({p.x,p.z,item.scale*b.width,item.scale*b.depth,-item.yaw,p.y});
         };
@@ -216,7 +215,7 @@ PreparedScene Scenery::prepare(MapWorldQuery& world) const {
             for(auto b:shape.blocks) obstacle(b);
         }
         bytes+=bytes_used(*model);
-        if(bytes>mesh_limit) throw std::runtime_error("场景几何超过 32 MiB，请简化模型或减少副本");
+        if(bytes>mesh_limit) throw std::runtime_error("场景几何超过 96 MiB，请简化模型或减少副本");
         for(const auto& part:model->submeshes) {
             auto [it,added]=batches.emplace(std::make_pair(part.roughness,part.metallic),batches.size());
             if(added) {

@@ -61,7 +61,7 @@ std::shared_ptr<const TrafficPath> read_path(const J& path,const J& road,MapWorl
     out.rows.reserve(rows.size()/4);
     for (size_t i=0;i<rows.size();i+=4) {
         double d=rows[i].as_number(),x=rows[i+1].as_number(),y=rows[i+2].as_number(),z=rows[i+3].as_number();
-        check(d>=0 && d<=out.length && std::abs(x)<=4000 && std::abs(z)<=4000 && world.in_bounds(x,z)
+        check(d>=0 && d<=out.length && std::abs(x)<=map_limits::coordinate && std::abs(z)<=map_limits::coordinate && world.in_bounds(x,z)
             && std::abs(y-world.ride_elevation(x,z)-kRoadY)<.002,"交通路径越界或高度错误");
         if (!i) check(d==0,"交通路径起点弧长不为零");
         else {

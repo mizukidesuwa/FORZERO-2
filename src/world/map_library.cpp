@@ -17,6 +17,7 @@ struct DeferredMap {
     std::function<LocalEntry()> build;
     LocalEntry ready;
     int site_count=0;
+    bool wide=false;
     std::string path,gates;
     std::unique_ptr<CustomRoute> preview;
 };
@@ -108,31 +109,35 @@ string read_source(const fs::path& root,const string& key) {
     return text;
 }
 // A thumbnail only, never used for the simulation. Each pair uses 10 hex
-// digits at 0.1 m precision. Keep the same sampling density as the travel UI.
-void append_point(string& text,Vec3 p) {
+// digits. Existing rows use 10 cm units. Outlying routes use 20 cm units.
+void append_point(string& text,Vec3 p,bool wide) {
     for(double value:{p.x,p.z})
-        text+=hex_code(std::uint32_t(std::clamp(std::round(value*10)+524288.,0.,1048575.)),5);
+        text+=hex_code(std::uint32_t(std::clamp(std::round(value*(wide?5:10))+524288.,0.,1048575.)),5);
 }
-Vec3 point(std::string_view data) {
-    auto coord=[](auto s){return (double(read_hex(s))-524288.)*.1;};
+Vec3 point(std::string_view data,bool wide) {
+    auto coord=[wide](auto s){return (double(read_hex(s))-524288.)*(wide?.2:.1);};
     return {coord(data.substr(0,5)),kRoadY,coord(data.substr(5,5))};
 }
 J index_row(const LocalMap& entry) {
     string path,gates;
+    bool wide=entry.deferred && entry.deferred->wide;
     if(entry.deferred) {
         path=entry.deferred->path;
         gates=entry.deferred->gates;
     } else if(!entry.courses.empty()) {
         const auto& route=entry.courses.front().route;
         const auto& line=route.preview;
-        for(size_t i=0;i<line.size();i+=1+line.size()/360) append_point(path,line[i]);
-        if(!line.empty()) append_point(path,line.back());
-        for(auto& g:route.gates) append_point(gates,g.pos);
+        auto far=[](Vec3 p){return std::max(std::abs(p.x),std::abs(p.z))>52428.;};
+        wide=std::any_of(line.begin(),line.end(),far) ||
+             std::any_of(route.gates.begin(),route.gates.end(),[&](const auto& g){return far(g.pos);});
+        for(size_t i=0;i<line.size();i+=1+line.size()/360) append_point(path,line[i],wide);
+        if(!line.empty()) append_point(path,line.back(),wide);
+        for(auto& g:route.gates) append_point(gates,g.pos,wide);
     }
     return J::make_object({{"key",J::make_string(entry.source_key)},{"id",J::make_string(entry.desc.id)},
         {"title",J::make_string(entry.desc.title)},{"hash",J::make_string(entry.hash)},
         {"schema",J::make_number(entry.schema)},{"sites",J::make_number(entry.deferred?entry.deferred->site_count:entry.sites.size())},
-        {"path",J::make_string(std::move(path))},{"gates",J::make_string(std::move(gates))}});
+        {"wide",J::make_bool(wide)},{"path",J::make_string(std::move(path))},{"gates",J::make_string(std::move(gates))}});
 }
 void read_courses(LocalMap& map,MapWorldQuery& world) {
     for(auto& base:map.details.at("courses").as_array()) {
@@ -223,8 +228,8 @@ const CustomRoute* local_preview(const LocalEntry& entry) {
     std::call_once(data.preview_once,[&] {
         if(data.path.empty()) return;
         auto route=std::make_unique<CustomRoute>();
-        for(std::string_view s=data.path;!s.empty();s.remove_prefix(10)) route->preview.push_back(point(s));
-        for(std::string_view s=data.gates;!s.empty();s.remove_prefix(10)) route->gates.emplace_back().pos=point(s);
+        for(std::string_view s=data.path;!s.empty();s.remove_prefix(10)) route->preview.push_back(point(s,data.wide));
+        for(std::string_view s=data.gates;!s.empty();s.remove_prefix(10)) route->gates.emplace_back().pos=point(s,data.wide);
         data.preview=std::move(route);
     });
     return data.preview.get();
@@ -401,6 +406,7 @@ LocalEntry MapLibrary::indexed_entry(const J& row,const std::vector<MapDescripto
     auto data=std::make_shared<DeferredMap>();
     map->deferred=data;
     data->site_count=row.at("sites").as_int();
+    data->wide=row.bool_or("wide",false);
     data->path=row.at("path").as_string();
     data->gates=row.at("gates").as_string();
     const auto hex=[](const string& s){return s.find_first_not_of(hex_digits)==string::npos;};

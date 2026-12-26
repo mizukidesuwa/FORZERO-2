@@ -39,9 +39,9 @@ namespace {
 constexpr std::uint32_t kGlbMagic = 0x46546C67u;  // "glTF"
 constexpr std::uint32_t kChunkJson = 0x4E4F534Au; // "JSON"
 constexpr std::uint32_t kChunkBin = 0x004E4942u;  // "BIN\0"
-constexpr std::size_t kMaxJsonBytes = 2u * 1024u * 1024u;
-constexpr std::size_t kMaxGeometryBytes = 32u * 1024u * 1024u;
-constexpr unsigned kMaxPrimitives = 1024u;
+constexpr std::size_t kMaxJsonBytes = 4u * 1024u * 1024u;
+constexpr std::size_t kMaxGeometryBytes = max_model_geometry;
+constexpr unsigned kMaxPrimitives = 4096u;
 constexpr int kMaxNodeDepth = 64;
 
 // resolve_accessor has already checked the full strided range.

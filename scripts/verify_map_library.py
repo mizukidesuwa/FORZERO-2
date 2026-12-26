@@ -34,6 +34,21 @@ def fixtures(dest):
     (dest/"story.json").write_text(story,encoding="utf8")
     (dest/"absent.json").write_text(story.replace("fixture-deck","missing"),encoding="utf8")
 
+def verify_highland(report):
+    sample=report.folder/"highland.json"
+    report.run("highland-fixture","node",ROOT/"tools/map-kit/scripts/verify-capacity.mjs","--highland",sample)
+    if not report.game("large-install","library="+sample.as_posix()):
+        return
+    large=next((report.folder/"large-install/profiles").glob("verify-*"))
+    if (large/"exchange/FORZERO-map.json").read_bytes()!=sample.read_bytes():
+        raise ValueError("Large map export changed the original file")
+    row=json.loads((large/"maps.json").read_bytes())["maps"][0]
+    # Check both axes of the first preview point before reopening the index.
+    x,z=((int(row["path"][i:i+5],16)-524288)/5 for i in (0,5))
+    if not row.get("wide") or abs(x-62774.72)>.11 or abs(z+63000)>.11:
+        raise ValueError(f"Clipped distant route preview at {x}, {z}")
+    report.game("large-restart","library="+large.as_posix())
+
 def main():
     report=Report()
     kit=ROOT/"tools/map-kit/scripts"
@@ -45,11 +60,7 @@ def main():
     quarry=dest/"quarry.json"
     report.run("large-fixture","node",kit/"verify-capacity.mjs","--fixture",quarry)
     report.run("rooms",BUILD/"forzero_friends_check.exe","--room-maps",dest,quarry)
-    if report.game("large-install","library="+quarry.as_posix()):
-        large=next((report.folder/"large-install/profiles").glob("verify-*"))
-        if (large/"exchange/FORZERO-map.json").read_bytes()!=quarry.read_bytes():
-            raise ValueError("Large map export changed the original file")
-        report.game("large-restart","library="+large.as_posix())
+    verify_highland(report)
     for name in ["cycle-crossing","deck","straight","harbor","riverworks","tai-tam-tuk"]:
         report.run(name,checker,"--compile",dest/(name+".json"),report.folder/name)
     if report.game("install","library="+(dest/"cycle-crossing.json").as_posix()):

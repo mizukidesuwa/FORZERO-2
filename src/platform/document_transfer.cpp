@@ -1,4 +1,5 @@
 #include "platform/document_transfer.hpp"
+#include "world/scenery.hpp"
 #include "core/path_utf8.hpp"
 #include "race/profile_archive.hpp"
 #include "world/map_limits.hpp"
@@ -29,8 +30,8 @@ constexpr std::uint64_t MiB=1024*1024;
 constexpr Format formats[]={
     {{"FORZERO ZIP","zip"},"backup",ProfileArchive::max_bytes},
     {{"FORZERO Story","json"},"story",128000},
-    {{"FORZERO Scene","fzscene"},"scene",24*MiB},
-    {{"glTF Binary","glb"},"model",16*MiB},
+    {{"FORZERO Scene","fzscene"},"scene",Scenery::file_limit},
+    {{"glTF Binary","glb"},"model",max_model_bytes},
     {{"FORZERO Skin","json"},"skin",131072},
     {{"WAVE","wav"},"sound",16*MiB},
     {{"FORZERO Ride","jsonl"},"ride",16*MiB},
