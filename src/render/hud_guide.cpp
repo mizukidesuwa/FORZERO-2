@@ -34,10 +34,10 @@ constexpr Chapter guide[]{
         {"拖动时间轴预览，松手应用，滑出取消。","调整会清空倒回和选段。分时班次按新时段发车。","关闭道路车流会暂停相关事件，来车提示可单独关。"}}
 };
 constexpr Chapter updates[]{
-    {"本版内容","自由探索和保速挑战","玩法指南",A::Guide,0,
-        {"本版加入双向探索、保速挑战和分时通勤。","场所布景等六项效果可分别开启，默认关闭。","以下各页介绍当前开发版的未发布改动。"}},
+    {"本版内容","五图街道与骑行音乐","玩法指南",A::Guide,0,
+        {"伦敦和四座校园补上沿街店面、护栏和步道。","从游戏手机打开音乐，听原声或导入本地歌曲。","创作工坊支持更大的地图，路线草稿能跨图保留。"}},
     {"实景旅行","出发前先看看目的地","选择地图",A::Maps,2,
-        {"八张官方地图都有离线实拍，玩家图可预览路网。","点选地点先预览，确认后才加载，途中可以取消。","武理远处高楼保留窗格，管理学院楼去掉重复招牌。"}},
+        {"八张官方图都有离线实景，玩家图可预览路网。","从伦敦车站骑向校园，或到深大看新护栏。","武理校门外、郑大钟楼和广工饭堂都添了细节。"}},
     {"探索成就","每张地图都有一枚纪念章","查看成就",A::Honors,4,
         {"探索和成就可从主菜单、手机分别进入。","按地图和骑行方向收集足迹，点亮成长纪念章。","手机新增骑行记录，查看里程、移动时间和到访地图。"}},
     {"赛事拱门","认准蓝白立柱和棋盘格","赛事中心",A::Routes,16,
@@ -156,7 +156,7 @@ void draw_guide_book(Canvas& c,const HudState& s) {
         c.gradient(X,Y,W,ph,garage_selected,garage_slate,10);
         icon(c,page.target,X+W*.5f,Y+ph*.36f,ice,2);
     }
-    const auto caption=about?(topic==0?"已发布":"开发版    未发布"):page.name;
+    const auto caption=page.name;
     const float cw=c.measure(caption,14,Face::Bold)+25;
     c.box(X+11,Y+11,cw,28,ink,6);
     c.text(X+11+cw*.5f,Y+31,14,caption,ice,Face::Bold,.5f);
@@ -171,7 +171,7 @@ void draw_guide_book(Canvas& c,const HudState& s) {
         if(i<2) c.rect(X+37,midline+step*.5f,W-37,1,hair);
     }
     if(!about) controls_strip(c,s,topic,X,base-25,W);
-    else c.text(X+4,base-18,15,topic?"开发中的改动尚未打包发布":"已安装    "+m.release,dim,Face::Body,0,W-8);
+    else c.text(X+4,base-18,15,"已安装    "+m.release,dim,Face::Body,0,W-8);
     const bool keylist=!about && topic==0,available=m.chapter_lock.empty();
     float left=X;
     if(keylist) {
