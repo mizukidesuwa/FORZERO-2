@@ -1,8 +1,15 @@
+# FORZERO 2 · 0.1.0-beta.13 · 已本地打包
+
+2026-12-26，构建 17，代码提交 `16e4115`。本版包含[五图街面与通学路线](MAP_STREETS.md)、音效与手机音乐、玩家地图扩容、界面与赛事拱门等[更新](../CHANGELOG.md)。本机保留 Beta 12，未向外发布。
+
+- **取包**　[四包校验清单](../build/delivery/FORZERO-2-v0.1.0-beta.13-SHA256SUMS.txt)列出 Windows x64 便携包、Android ARM64 APK、iOS 源码与资源、完整源码归档。Windows 可直接运行 `build/delivery/FORZERO-2-v0.1.0-beta.13-Windows-x64/FORZERO 2.exe`。版本页应显示 `#17`。构建 16 的 Android 实景读取有误，已隔离该候选版。两个构建的文件名相同，已下载旧包请按清单重新核对。
+- **Windows 和源码**　开发版与[完整源码解压复建](../build/source-check/20261226-040644-154000/)分别通过 62 项 CTest。源码另过资源、注册、驾驶、骑行、存档和地图检查。[便携包](../build/portable-check/20261226-040735-958655/)通过 18 项场景检查，解压文件与包内 187 项逐字节一致。开发版五图与三个分层场景已在 Windows 清晰画质、Android 14 x86_64 模拟器标准画质检查。构建 17 的 Windows 便携版复测八个点位的运动轨迹和第 12、300 步画面。
+- **Android**　修复 SDL 读取解包后实景图的路径。[Android 14 x86_64 临时模拟器](../build-emulator/suite-20261226-040755-073330/summary.json)通过 14 项，版本页和画质开关的实景对照已复查。[覆盖升级专项](../build/acceptance/20261226-040809-965580/)从 Beta 12 构建 15 同签名模拟器包升级至构建 17，旧资料保留、资源自动与手动修复、异常档案保护、失败重试及前后台重启通过。旧模拟器包从 Beta 12 源码复建，资源与原 ARM64 包一致。交付的 ARM64 包另核对版本码、签名、16 KB 对齐和证书延续性，使用本机预览签名。
+- **跨平台**　用 `python -B -X utf8 scripts/deliver.py --check --unpack` 核对 108 项共享资源、56 个着色器槽和许可文本。iOS 提供源码与资源，已做 Metal 转换和绑定检查。本轮未在 Android 真机、iOS 设备或 Xcode 运行，未验证实体手柄。
+
 # FORZERO 2 · 0.1.0-beta.12 · 已本地打包
 
 2026-12-26，构建 15。包含自由探索、保速挑战、好友房结算、档案保护、分时通勤和六项默认关闭的画面选项。详见[更新日志](../CHANGELOG.md)。
-
-> **打包后的开发版验证**　2026-12-26，[地图阶段 5](MAP_STREETS.md)在 Windows 清晰画质和 Android 14 x86_64 模拟器标准画质各跑五图与三个分层场景。1280 × 720，脚本输入，检查 12、300 步的画面和中间运动。Windows 另过 44 项自动检查。未测 iOS 运行、真机、触控与手柄。以下构建 15 记录保持原状。
 
 - [四包清单](../build/delivery/FORZERO-2-v0.1.0-beta.12-SHA256SUMS.txt)和 Windows 解压版在 `build/delivery`。Windows 版本输出与文件属性均为 Beta 12、构建 15。Android ARM64 版本名和版本码已核对，签名证书与 Beta 11 一致。iOS 仅源码和资源。完整源码归档包含新版本清单和更新日志。
 - 本次按要求只构建和打包，未重跑游戏、模拟器或自动化测试。打包时用 `python -B -X utf8 scripts/deliver.py --check --unpack` 核对内容、生成清单和解压目录。记录见 [打包日志](../build/scratch/beta12-package/deliver.log)。未对外发布。
