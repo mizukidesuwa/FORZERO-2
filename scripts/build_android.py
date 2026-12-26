@@ -107,9 +107,6 @@ def pack(build: Path, ndk: Path, sdl: Path, platform: Path, bt: Path, out: Path,
     files = content(build)
     if soakcheck and "assets/maps/tai-tam-tuk/scene.fztr" not in files:
         raise RuntimeError("Soak package requires the paired Tai Tam transfer cache")
-    if ABI == "x86_64" and not soakcheck:
-        for name in ("tools/playback/friend.ghost.json","tools/playback/workshop.ghost.json"):
-            files[name]=checked(ROOT/name)
     binary_licenses = common_binary_license_files(ROOT)
     generated_licenses = common_generated_licenses(ROOT)
     with ZipFile(apk, "a", compression=ZIP_DEFLATED, compresslevel=5) as z:

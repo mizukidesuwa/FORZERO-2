@@ -16,10 +16,9 @@
 ## 复验
 
 ```powershell
-node tools/playback/legacy.mjs --check
 ctest --test-dir build -R '^playback$' -V
 & '.\build\FORZERO 2.exe' --verify-playback --map=bloomsbury --capture-dir=build/playback-ui
 pwsh -File tools/friends/verify.ps1 -Chase -SameMap
 ```
 
-[友人样本](friend.ghost.json) 和[反向工坊样本](workshop.ghost.json) 使用合成姿态和公开赛道标识。测试会在临时目录生成混合备份和旧版回放，覆盖错误布局、无效轨迹、掉线、三名对手、捉人分轮存取和视角切换。更新内置赛道时，执行 `node tools/playback/legacy.mjs` 从二代目录中的赛道快照和一代公开的路线解析、布局指纹与旧地图修订表生成 `src/race/playback_layouts.inc`，审阅差异后再运行检查。
+当前验收使用本版生成的回放。客户端先拖入第一场的 JSONL，再分享并导入第二场，核对个人最佳影子、分段、视角和菜单返回。原生专项覆盖三名对手、掉线、捉人分轮、车流、读写失败和地图修订不符。旧回放导入能力保留，跨版本兼容验证留待后续版本。

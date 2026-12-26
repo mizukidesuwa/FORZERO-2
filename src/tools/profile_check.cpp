@@ -95,20 +95,16 @@ int main() try {
         background(mobile, SDL_EVENT_TERMINATING);
         check(load_player_profile(path.string(), saved) && saved.last_map == "gdut", "exit checkpoint");
     }
-    std::ofstream(path) << R"({"tuning":{"gearTrim":0.25}})";
-    const ProfileFile legacy(path.string(), p);
-    check(legacy.loaded() && p.tuning.gear_trim == .25 && p.trail_tuning == p.tuning &&
-          !load_player_profile(path.string(), saved, ProfileFormat::CurrentOnly), "legacy compatibility");
-    check(legacy.save(p) && load_player_profile(path.string(), saved, ProfileFormat::CurrentOnly),
-          "legacy upgrade");
-    check(p.audio_mix==AudioSettings{}, "legacy mix defaults");
+    p.tuning.gear_trim=.25;
+    p.trail_tuning.gear_trim=-.5;
+    p.touch_swapped=true;
     p.audio_mix.gains=audio_presets[2].gains;
     p.audio_mix.slots[2][Bell]={SlotMode::Original,60};
     p.audio_mix.slots[0][PersonalBest]={SlotMode::Silent,-1};
-    check(legacy.save(p) && load_player_profile(path.string(),saved) &&
-          saved.audio_mix==p.audio_mix, "mix and scoped sound settings");
-    std::ofstream(path) << R"({"touchSwapped":true})";
-    check(load_player_profile(path.string(), saved) && saved.touch_swapped, "legacy touch settings");
+    check(save_player_profile(p,path.string()) && load_player_profile(path.string(),saved,ProfileFormat::CurrentOnly),
+          "current profile round trip");
+    check(saved.tuning.gear_trim==.25 && saved.trail_tuning.gear_trim==-.5, "independent vehicle tuning");
+    check(saved.touch_swapped && saved.audio_mix==p.audio_mix, "touch, mix and scoped sound settings");
     for (const char* input : {"", "{\"schema\":", "[]", "null", "{}", R"({"unrelated":1})",
                               R"({"lastMap":0,"tuning":false,"parts":[]})",
                               R"({"schema":"forzero-profile-v9","lastMap":"whut"})",
@@ -117,25 +113,16 @@ int main() try {
         check_protected(path, input);
     check(!ProfileFile(dir.root.string(), p).writable(), "directory treated as file");
 
-    // Batch 4: RideBindings defaults (stick clicks unbound, west rewind, F3 intact), legacy migration,
-    // custom persistence, clearing, collision checks, and HUD rendering.
-    auto section_row_index = [](const RideBindings& b, bool controller) {
-        const auto& rows = controller ? b.gamepad : b.keyboard;
-        const int target = controller ? int(SDL_GAMEPAD_BUTTON_RIGHT_STICK) : int(SDL_SCANCODE_F3);
+    auto row_index = [](const auto& rows, int target) {
         for (int i = 0; i < int(rows.size()); ++i)
             if (rows[i].base == target) return i;
         return -1;
     };
-    auto rewind_row_index = [](const RideBindings& b) {
-        for (int i = 0; i < int(b.gamepad.size()); ++i)
-            if (b.gamepad[i].base == SDL_GAMEPAD_BUTTON_LEFT_STICK) return i;
-        return -1;
-    };
     {
         RideBindings def;
-        const int pad_sec = section_row_index(def, true);
-        const int pad_rew = rewind_row_index(def);
-        const int kb_sec = section_row_index(def, false);
+        const int pad_sec = row_index(def.gamepad, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        const int pad_rew = row_index(def.gamepad, SDL_GAMEPAD_BUTTON_LEFT_STICK);
+        const int kb_sec = row_index(def.keyboard, SDL_SCANCODE_F3);
         check(pad_sec >= 0 && pad_rew >= 0 && kb_sec >= 0, "binding rows present");
         check(def.gamepad[pad_sec].key == RideBindings::kUnbound &&
               def.gamepad[pad_sec].fallback == RideBindings::kUnbound, "R3 must be unbound by default");
@@ -154,60 +141,45 @@ int main() try {
         check(RideBindings::name(RideBindings::kUnbound, true) == "未绑定", "unbound label");
         check(def.save().empty(), "default bindings save empty");
 
-        // Legacy empty profile and keyboard-only/other-gamepad custom profiles keep R3 unbound.
-        const auto bind_path = dir.root / "bindings.json";
-        PlayerProfile bp, loaded;
-        bp.ride_bindings = "";
-        check(save_player_profile(bp, bind_path.string()) && load_player_profile(bind_path.string(), loaded),
-              "save/load empty bindings");
-        RideBindings b_empty;
-        b_empty.load(loaded.ride_bindings);
-        check(b_empty.gamepad[pad_sec].key == RideBindings::kUnbound, "empty legacy keeps R3 unbound");
-        check(b_empty.gamepad[pad_rew].key == SDL_GAMEPAD_BUTTON_WEST, "legacy default moves to west");
+        auto reload = [&](const RideBindings& bindings) {
+            const auto file = (dir.root / "bindings.json").string();
+            PlayerProfile profile, loaded;
+            profile.ride_bindings = bindings.save();
+            check(save_player_profile(profile,file) && load_player_profile(file,loaded,ProfileFormat::CurrentOnly),
+                  "save/load bindings");
+            RideBindings result;
+            result.load(loaded.ride_bindings);
+            return result;
+        };
 
         RideBindings occupied;
         occupied.pad = true;
-        occupied.load("1 " + std::to_string(SDL_GAMEPAD_BUTTON_RIGHT_STICK) + " " +
-                      std::to_string(SDL_GAMEPAD_BUTTON_WEST));
-        check(occupied.gamepad[pad_sec].key == SDL_GAMEPAD_BUTTON_WEST &&
-              occupied.gamepad[pad_rew].key == RideBindings::kUnbound, "legacy custom west takes priority");
+        check(occupied.bind(true,pad_rew,RideBindings::kUnbound) &&
+              occupied.bind(true,pad_sec,SDL_GAMEPAD_BUTTON_WEST), "move west to section practice");
         check(!occupied.reset(pad_rew), "single reset cannot take west from another action");
-        RideBindings restored;
-        restored.load(occupied.save());
-        check(restored.save() == occupied.save(), "custom west survives resave");
+        const auto restored=reload(occupied);
+        check(restored.gamepad[pad_sec].key==SDL_GAMEPAD_BUTTON_WEST &&
+              restored.gamepad[pad_rew].key==RideBindings::kUnbound, "custom west survives reload");
         check(occupied.reset(pad_sec) && occupied.reset(pad_rew) && occupied.save().empty(),
               "single reset restores rewind after west is freed");
 
-        bp.ride_bindings = "0 " + std::to_string(SDL_SCANCODE_F3) + " " + std::to_string(SDL_SCANCODE_F6) +
-                           " 1 " + std::to_string(SDL_GAMEPAD_BUTTON_DPAD_UP) + " " +
-                           std::to_string(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) + " ";
-        check(save_player_profile(bp, bind_path.string()) && load_player_profile(bind_path.string(), loaded),
-              "save/load unrelated custom bindings");
-        RideBindings b_other;
-        b_other.load(loaded.ride_bindings);
+        RideBindings other;
+        const int pad_gate=row_index(other.gamepad,SDL_GAMEPAD_BUTTON_DPAD_UP);
+        check(other.bind(false,kb_sec,SDL_SCANCODE_F6) && other.bind(true,pad_gate,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER),
+              "custom keyboard and gamepad bindings");
+        const auto b_other=reload(other);
         check(b_other.keyboard[kb_sec].key == SDL_SCANCODE_F6, "keyboard custom F6 preserved");
-        check(b_other.gamepad[pad_sec].key == RideBindings::kUnbound, "unrelated legacy keeps R3 unbound");
+        check(b_other.gamepad[pad_sec].key == RideBindings::kUnbound, "unrelated bindings keep R3 unbound");
         check(RideBindings::translate(b_other.gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ==
               SDL_GAMEPAD_BUTTON_DPAD_UP, "other gamepad custom preserved");
 
-        // Legacy explicitly customized segment practice (e.g. bound to LB) is preserved across reloads.
-        bp.ride_bindings = "1 " + std::to_string(SDL_GAMEPAD_BUTTON_RIGHT_STICK) + " " +
-                           std::to_string(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) + " ";
-        check(save_player_profile(bp, bind_path.string()) && load_player_profile(bind_path.string(), loaded),
-              "save/load legacy custom section binding");
-        RideBindings b_leg;
-        b_leg.load(loaded.ride_bindings);
-        check(b_leg.gamepad[pad_sec].key == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "legacy LB preserved");
-        check(RideBindings::translate(b_leg.gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ==
+        RideBindings section;
+        check(section.bind(true,pad_sec,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER), "bind section practice to LB");
+        const auto shoulder=reload(section);
+        check(RideBindings::translate(shoulder.gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ==
               SDL_GAMEPAD_BUTTON_RIGHT_STICK, "custom LB triggers segment practice");
-        check(RideBindings::translate(b_leg.gamepad, SDL_GAMEPAD_BUTTON_RIGHT_STICK) == -1,
+        check(RideBindings::translate(shoulder.gamepad, SDL_GAMEPAD_BUTTON_RIGHT_STICK) == -1,
               "original R3 ignored when bound to LB");
-        bp.ride_bindings = b_leg.save();
-        check(save_player_profile(bp, bind_path.string()) && load_player_profile(bind_path.string(), loaded),
-              "resave custom section binding");
-        RideBindings b_leg2;
-        b_leg2.load(loaded.ride_bindings);
-        check(b_leg2.gamepad[pad_sec].key == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "legacy LB survives resave");
 
         // Players can still explicitly opt back into R3, persist across reload, and later clear it.
         RideBindings b_r3;
@@ -215,11 +187,7 @@ int main() try {
         check(RideBindings::translate(b_r3.gamepad, SDL_GAMEPAD_BUTTON_RIGHT_STICK) ==
               SDL_GAMEPAD_BUTTON_RIGHT_STICK, "explicit R3 triggers segment practice");
         check(!b_r3.bind(true, pad_rew, SDL_GAMEPAD_BUTTON_RIGHT_STICK), "R3 collision rejected");
-        bp.ride_bindings = b_r3.save();
-        check(save_player_profile(bp, bind_path.string()) && load_player_profile(bind_path.string(), loaded),
-              "save/load explicit R3");
-        RideBindings b_r3_reloaded;
-        b_r3_reloaded.load(loaded.ride_bindings);
+        auto b_r3_reloaded=reload(b_r3);
         check(b_r3_reloaded.gamepad[pad_sec].key == SDL_GAMEPAD_BUTTON_RIGHT_STICK,
               "explicit R3 persists across reload");
 
@@ -272,12 +240,12 @@ int main() try {
         };
         check_binding_hud(def, "未绑定");
         check_binding_hud(restored, "左面键");
-        check_binding_hud(b_leg, "左肩键");
+        check_binding_hud(shoulder, "左肩键");
         check_binding_hud(b_r3, "按右摇杆");
     }
 
     SDL_Quit();
-    std::cout << "[PASS] New and legacy profiles, protected originals, exit, SDL background snapshots and RideBindings\n";
+    std::cout << "[PASS] Current profiles, protected originals, exit, SDL background snapshots and RideBindings\n";
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

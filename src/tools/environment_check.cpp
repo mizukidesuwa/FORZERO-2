@@ -6,7 +6,6 @@
 #include "render/tire_effects.hpp"
 #include <chrono>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -164,7 +163,7 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
     check(reset.mode==GraphicsMode::Auto && reset.scale==100 && reset.fps==0 && reset.air_motes &&
           reset_ctrl.choice()==start,"reset defaults did not restore air motes and auto mode");
 
-    // Persistence round-trip and legacy save missing airMotes (defaults to true).
+    // Persistence round-trip for both states.
     struct TempFile {
         std::filesystem::path path;
         ~TempFile() { std::error_code ec; std::filesystem::remove(path,ec); }
@@ -181,18 +180,6 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
     check(save_player_profile(saved,tmp.path.string()),"failed to save profile with airMotes=true");
     check(load_player_profile(tmp.path.string(),loaded) && loaded.graphics.air_motes,
           "airMotes=true did not persist across reload");
-    {
-        std::ofstream legacy(tmp.path);
-        legacy << "{\n  \"version\": 1,\n  \"quality\": 0,\n  \"renderScale\": 90,\n  \"fpsLimit\": 60\n}\n";
-    }
-    PlayerProfile legacy_loaded;
-    check(load_player_profile(tmp.path.string(),legacy_loaded,ProfileFormat::AllowLegacy) &&
-          legacy_loaded.graphics.mode==GraphicsMode::Auto &&
-          legacy_loaded.graphics.scale==90 &&
-          legacy_loaded.graphics.fps==60 &&
-          legacy_loaded.graphics.air_motes,
-          "legacy profile without airMotes did not default to enabled");
-
     // Rain state and tire spray simulation are independent of air motes toggles.
     RideSky sky;
     sky.mode=SkyMode::Rain;

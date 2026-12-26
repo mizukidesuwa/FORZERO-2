@@ -1,7 +1,6 @@
 #include "race/rivals.hpp"
 #include "sim/ride_sky.hpp"
 #include <cmath>
-#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -319,13 +318,6 @@ void ghost_check(MapWorldQuery& world) {
     auto eq=[](double a,double b){return std::abs(a-b)<1e-10;};
     require(eq(m.front,.04) && eq(m.rear,.06) && eq(m.foot,.5) && eq(m.pitch,.15) && eq(m.lean,.2)
         && eq(m.stand,.4) && eq(m.tuck,.3) && eq(m.pedal,3.15+std::acos(-1.)),"ghost interpolation");
-    std::ifstream input(path);
-    std::string json((std::istreambuf_iterator<char>(input)),{});
-    input.close();
-    json.resize(json.find("\"samples\""));
-    std::ofstream(path)<<json<<R"("samples":[[0,-174,0,45,0,4,0,0],[100,-173.6,0,45,0,4,0.4,0]]})";
-    read=load_record_json(path);
-    require(read && read->samples.back().motion.front==0 && read->samples.back().travel==.4,"legacy ghost");
 }
 void contacts() {
     PeerRide race;

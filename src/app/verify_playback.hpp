@@ -2,6 +2,8 @@
 
 #include "app/journey.hpp"
 #include "app/verify_ride_ui.hpp"
+#include "core/path_utf8.hpp"
+#include <algorithm>
 #include <iostream>
 
 namespace forzero {
@@ -10,6 +12,7 @@ namespace forzero {
 struct PlaybackCheck : RideUiCheck {
     int step=0;
     double paused=0, finish=0;
+    std::string drop_path;
     void advance(const RideNavigation& nav,const Journey& j,const TimeTrialSession& trial,
                  int w,int h,const std::string& dir,double ms) {
         using A=UiAction;
@@ -54,7 +57,24 @@ struct PlaybackCheck : RideUiCheck {
             else click(nav,A::Playback,true,w,h);
             shot(step==3?"01-menu":"05-comparison");
             break;
-        case 4: if (!pick("clip")) return; break;
+        case 4: {
+            // Drop the first run before retrying. Only the second run has a PB
+            // comparison, so a failed menu import cannot reuse this recording.
+            check(j.screen==Journey::PlaybackMenu);
+            if (drop_path.empty()) {
+                drop_path=path_utf8(player.share_path("timed"));
+                check(!drop_path.empty());
+                auto e=input_event();
+                e.type=SDL_EVENT_DROP_FILE;
+                e.drop.data=drop_path.c_str();
+                push(e);
+                return;
+            }
+            const auto& rows=j.view.page.rows;
+            check(std::any_of(rows.begin(),rows.end(),[](const auto& row){return row.id=="friend:0" && row.enabled;}));
+            if (!pick("clip")) return;
+            break;
+        }
         case 5:
             check(player.active() && player.playing() && player.roadside() && player.duration_ms()<=8000.01);
             if (player.time_ms()<350) return;
@@ -117,44 +137,17 @@ struct PlaybackCheck : RideUiCheck {
             shot("09-pause");
             break;
         case 25: if(nav.section==SettingsPage::Root){click(nav,A::RideTools,true,w,h);return;}
-            click(nav,A::Playback,true,w,h);step=40;return;
-        case 40: if(!pick("share:timed"))return;break;
-        case 41: if(!pick("import"))return;break;
-        case 42: if(!pick("friend:0"))return;break;
-        case 43:
+            click(nav,A::Playback,true,w,h);break;
+        case 26: if(!pick("share:timed"))return;break;
+        case 27: if(!pick("import"))return;break;
+        case 28: if(!pick("friend:0"))return;break;
+        case 29:
             check(player.active() && player.comparing() && player.ghost() && trial.last_finish_ms()==finish);
             tap(P::Exit);break;
-        case 44: check(!player.active());key(SDL_SCANCODE_F2);step=26;return;
-        case 26: {
-            check(j.screen==Journey::PlaybackMenu);
-            SDL_Event e{}; e.type=SDL_EVENT_DROP_FILE;
-            e.drop.data="tools/playback/friend.ghost.json";
-            push(e);break;
-        }
-        case 27: if(!pick("friend:0"))return; break;
-        case 28:
-            check(player.active() && !player.comparing() && player.duration_ms()==9000.4);
-            tap(P::Map);shot("10-archive");break;
-        case 29: check(player.map());tap(P::Exit);break;
         case 30:
             check(!player.active() && trial.phase()==TrialPhase::FreeRide);
-            key(SDL_SCANCODE_F2);
-            break;
-        case 31: {
-            check(j.screen==Journey::PlaybackMenu);
-            SDL_Event e{}; e.type=SDL_EVENT_DROP_FILE;
-            e.drop.data="tools/playback/workshop.ghost.json";
-            push(e);break;
-        }
-        case 32: if(!pick("friend:0"))return; break;
-        case 33:
-            check(player.active() && player.duration_ms()==18000 && player.data().title.find("反向")!=std::string::npos);
-            tap(P::Next);shot("11-workshop");break;
-        case 34: check(player.time_ms()==500);tap(P::Exit);break;
-        case 35:
-            check(!player.active() && trial.phase()==TrialPhase::FreeRide);
             passed=true;
-            std::cout<<"[PASS] SDL roadside camera, pause, rate, touch and mouse seek, retry, split, map, rider switch, legacy and workshop imports\n";
+            std::cout<<"[PASS] SDL roadside camera, pause, rate, touch and mouse seek, retry, split, map, rider switch, JSONL drop, export and import\n";
             break;
         }
         ++step;

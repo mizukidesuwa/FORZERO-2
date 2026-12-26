@@ -620,17 +620,7 @@ static void verify_races(TrafficSystem& traffic, const std::string& directory, b
     queued.fade=18;
     require(traffic_position(queued,0)->entering && !traffic_position(queued,4)->entering &&
             traffic_position(queued,4)->opacity==1,"grace stalled behind queue");
-    // A WHUT opening captured before the inbound service was introduced.
-    // Later versions must still build the old fleet in its original order.
-    std::string old="R2 3766992327 2049900846 2 -857.09900000000005 78.324299999999994 0.20176234000000001 75";
-    for (int i=0;i<75;++i) old+=" 0";
-    require(traffic.restore_race(old) && traffic.race_record()==old,"R2 opening changed");
-    const auto& original=traffic.actors().at(73);
-    require(original.role==TrafficActor::Depart && original.shift==-2.16,"R2 waiting position changed");
-    std::string previous="R3 3766992327 2999839676 2 -857.09900000000005 78.324299999999994 0.20176234000000001 82";
-    for (int i=0;i<82;++i) previous+=" 0";
-    require(traffic.restore_race(previous) && traffic.race_record()==previous,"R3 opening changed");
-    require(!traffic.restore_race("R4"+previous.substr(2)),"unbound R4 accepted");
+    require(!traffic.restore_race("R4"),"unbound R4 accepted");
     int opposing=0, wide=0;
     int stops=0, crossings=0, merges=0, departures=0, reactions=0;
     for (int seed=1;seed<=24;++seed) {

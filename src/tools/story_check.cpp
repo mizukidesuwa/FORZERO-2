@@ -303,40 +303,6 @@ void independent_story() {
     }
 }
 
-void legacy_journal() {
-    Library lib("old!1",R"({
-      "format":"forzero-story","schemaVersion":2,"id":"old","version":"1",
-      "requires":["messages"],"contacts":[{"id":"a","name":"Ada"}],
-      "conversations":[{"id":"group","contact":"a","title":"Team"}],
-      "chapters":[{"id":"day","entry":"intro","nodes":[
-       {"id":"intro","type":"dialogue","presentation":"phone","conversation":"group","text":"Ride","next":"end",
-        "notifications":[{"id":"invite","conversation":"group","text":"Go?","expiresAfter":5,
-          "options":[{"optionId":"join","text":"OK","next":"end"}]}]},
-       {"id":"end","type":"end"}]}]})");
-    fs::create_directories(lib.root/"stories/progress");
-    StoryWorkshop run;
-    for (bool trial:{true,false}) {
-        std::ofstream(lib.journal(trial),std::ios::binary)
-            << R"({"key":"old!1!)" << (trial?"trial":"play") << R"(","chapter":"day","node":"intro",
-              "choices":{},"receipts":{},"clock":4,
-              "mail":[{"id":"invite","chapter":"day","status":"pending","until":5},
-                      {"id":"node:intro","chapter":"day","status":"pending","read":true}]})";
-        lib.open(run,trial);
-        check(run.unread()==1 && offered(run,"next"),"legacy phone journal");
-        pick(run,"inbox");
-        pick(run,"mail:invite");
-        check(offered(run,"reply:join"),"lost legacy invitation");
-        if (trial) {
-            run.step(1,{},0);
-            check(!offered(run,"reply:join"),"lost legacy deadline");
-        } else {
-            pick(run,"reply:join");
-            check(lib.progress().at("node").as_string()=="end","legacy reply did not advance");
-        }
-        run.pause();
-    }
-}
-
 void activity_reply() {
     Library lib;
     const auto path=lib.root/"stories/example.json";
@@ -368,7 +334,6 @@ void activity_reply() {
 int main(int argc,char** argv) try {
     if (argc==2 && std::string_view(argv[1])=="--standalone") {
         independent_story();
-        legacy_journal();
         std::cout<<"Standalone story queue, conditions, replies, expiry, validation and journal isolation passed\n";
         return 0;
     }

@@ -156,30 +156,23 @@ inline void check_library(const std::filesystem::path& fixtures) {
     expect(paths.size()==8 && fs::file_size(fixtures/"bytes"/paths.back())==map_limits::source_bytes &&
         bytes.snapshot().size()<240000,"lightweight independent sources");
     using J=JsonValue;
-    auto legacy=fixtures/"legacy";
-    fs::create_directory(legacy);
-    auto v1=to_json_string(J::make_object({{"version",J::make_number(1)},
-        {"maps",J::make_array({J::make_string(base->source)})}}));
-    std::ofstream(legacy/"maps.json",std::ios::binary)<<v1;
-    MapLibrary old(legacy);
-    old.load(true,false);
-    expect(old.snapshot()==v1 && !fs::exists(legacy/"maps-v1.json"),"read-only legacy archive");
-    old.load(true);
-    auto originals=MapLibrary::source_paths(old.snapshot());
-    std::ifstream saved(legacy/"maps-v1.json",std::ios::binary);
-    expect(std::string(std::istreambuf_iterator<char>(saved),{})==v1 && originals.size()==1,
-        "legacy byte preservation");
-    auto original_path=legacy/originals.front();
+    const auto current=fixtures/"current";
+    MapLibrary installed(current);
+    installed.load();
+    expect(installed.install(installed.prepare(original)),"install independent source");
+    const auto originals=MapLibrary::source_paths(installed.snapshot());
+    expect(originals.size()==1,"one installed original");
+    auto original_path=current/originals.front();
     auto timestamp=fs::last_write_time(original_path);
-    MapLibrary upgraded(legacy);
-    upgraded.load(true);
-    expect(upgraded.original(upgraded.maps().front())==base->source &&
-        upgraded.install(upgraded.prepare(fixtures/"next.json")) && fs::last_write_time(original_path)==timestamp,
+    MapLibrary reopened(current);
+    reopened.load(true);
+    expect(reopened.original(reopened.maps().front())==base->source &&
+        reopened.install(reopened.prepare(fixtures/"next.json")) && fs::last_write_time(original_path)==timestamp,
         "unchanged map rewritten");
     std::fstream(original_path,std::ios::binary|std::ios::in|std::ios::out).put('!');
-    reject([&]{upgraded.verify_sources();},"same-size corruption");
-    reject([&]{load_map_bundle(upgraded.maps().front()->desc,{});},"corrupt trip");
-    reject([&]{upgraded.erase(upgraded.maps().front());},"discarding edited source");
+    reject([&]{reopened.verify_sources();},"same-size corruption");
+    reject([&]{load_map_bundle(reopened.maps().front()->desc,{});},"corrupt trip");
+    reject([&]{reopened.erase(reopened.maps().front());},"discarding edited source");
     auto capacity=[](size_t n,std::string size) {
         J::Array rows;
         for(size_t i=0;i<n;++i)

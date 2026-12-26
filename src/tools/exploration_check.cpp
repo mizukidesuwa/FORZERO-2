@@ -161,8 +161,8 @@ void archive(const fs::path& root,ActivityProgress progress) {
     ActivitySaveSession session;
     check(session.open(file.string(),empty) && !fs::exists(file),"first activity profile");
     session.changed();
-    check(session.flush(empty) && restored.load(file.string()) && restored==empty,"legacy profile");
-    progress.discovered["whut"].insert("legacy-marker");
+    check(session.flush(empty) && restored.load(file.string()) && restored==empty,"empty activity profile");
+    progress.discovered["whut"].insert("unknown-marker");
     ++progress.attempts;
     ++progress.wins;
     ++progress.total_deliveries;
