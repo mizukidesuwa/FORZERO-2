@@ -19,6 +19,7 @@ from check_client_launch import check_launch
 WINDOWS_EXTRAS = {
     "开始骑行.txt": ROOT / "docs/PLAY.txt",
     "摩托车改装说明.txt": ROOT / "docs/TRAIL_WORKSHOP.md",
+    "tools/story/economy.json": ROOT / "tools/story/economy.json",
 }
 
 
@@ -104,6 +105,7 @@ def package(build: Path, output: Path, jobs: int, visible=False):
         run_game(exe,report,"motorcycle","--verify-trail-lab","--map=bloomsbury")
         run_game(exe,report,"trail-assembly","--verify-trail-assembly","--map=bloomsbury")
         run_game(exe,report,"story","--verify-story","--map=whut")
+        run_game(exe,report,"story-economy","--verify-story-economy","--map=whut")
         run_game(exe,report,"skin","--verify-skin","--map=bloomsbury")
         run_game(exe,report,"workshop","--verify-workshop","--map=bloomsbury")
         saved=workshop_save(report/"workshop.log",report/"workshop/profile")
