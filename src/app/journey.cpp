@@ -51,7 +51,7 @@ void Journey::refresh(const BudgetContext& ctx, const Rider& rider) {
         p = friends.page(ctx);
         break;
     case PlaybackMenu:
-        p = playback.menu();
+        p = playback.menu(manual_available);
         p.format = JourneyPage::Directory;
         break;
     case Skins:
@@ -381,6 +381,17 @@ void Journey::pick_studio_into(const std::string& id, const PickInput& in, Journ
         return;
     }
     if (screen == PlaybackMenu) {
+        if (id=="record" && manual_available) {
+            if (playback.manual()) {
+                intent.toast=playback.end_manual()?"已保存独立回放":"录制未能保存，请检查存储或录制时长";
+                refresh(in.budget,in.rider);
+            } else if (playback.begin_manual()) {
+                transition(Closed,in.budget,in.rider,intent);
+                intent.unpause=true;
+                intent.toast="正在录制自由骑行，在骑行回放中结束并保存";
+            }
+            return;
+        }
         if (id == "import") {
             intent.file_op = {JourneyIntent::FileOp::OpenPlayback, {}};
             return;

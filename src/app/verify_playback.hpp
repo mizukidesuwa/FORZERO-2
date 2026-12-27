@@ -11,7 +11,8 @@ namespace forzero {
 // Uses the staged Bedford course twice so the previous best has a known map revision.
 struct PlaybackCheck : RideUiCheck {
     int step=0;
-    double paused=0, finish=0;
+    bool steering=false;
+    double paused=0, finish=0, recording_start=0;
     std::string drop_path;
     void advance(const RideNavigation& nav,const Journey& j,const TimeTrialSession& trial,
                  int w,int h,const std::string& dir,double ms) {
@@ -72,14 +73,14 @@ struct PlaybackCheck : RideUiCheck {
             }
             const auto& rows=j.view.page.rows;
             check(std::any_of(rows.begin(),rows.end(),[](const auto& row){return row.id=="friend:0" && row.enabled;}));
-            if (!pick("clip")) return;
+            if (!pick("friend:0")) return;
             break;
         }
         case 5:
-            check(player.active() && player.playing() && player.roadside() && player.duration_ms()<=8000.01);
+            check(player.active() && player.playing() && !player.roadside() && std::abs(player.duration_ms()-finish)<.01);
             if (player.time_ms()<350) return;
             tap(P::Toggle);
-            shot("02-roadside");
+            shot("02-follow");
             break;
         case 6:
             check(!player.playing());
@@ -94,16 +95,16 @@ struct PlaybackCheck : RideUiCheck {
         case 8:
             check(!player.playing() && std::abs(player.time_ms()/player.duration_ms()-.5)<.015);
             tap(P::Camera);
-            shot("04-follow");
+            shot("04-roadside");
             break;
-        case 9: check(!player.roadside()); tap(P::Exit); break;
+        case 9: check(player.roadside()); tap(P::Exit); break;
         case 10:
             check(!player.active() && trial.last_finish_ms()==finish);
             if (j.open()) key(SDL_SCANCODE_ESCAPE);
             break;
         case 11: if (j.open()) {key(SDL_SCANCODE_ESCAPE); return;} break;
         case 12: click(nav,A::Retry,true,w,h); break;
-        case 15: if (!pick("timed")) return; break;
+        case 15: check(player.active() && !j.open() && player.time_ms()<200); break;
         case 16:
             check(player.active() && player.comparing() && player.ghost() && player.gap_ms());
             tap(P::Next);
@@ -146,8 +147,44 @@ struct PlaybackCheck : RideUiCheck {
             tap(P::Exit);break;
         case 30:
             check(!player.active() && trial.phase()==TrialPhase::FreeRide);
+            key(SDL_SCANCODE_F2);break;
+        case 31:
+            if (!pick("record")) return;
+            recording_start=ms;
+            break;
+        case 32:
+            check(player.manual() && !player.active());
+            if (!steering) {
+                key(SDL_SCANCODE_A,true);
+                steering=true;
+            }
+            if (ms-recording_start<1000) return;
+            key(SDL_SCANCODE_A);
+            key(SDL_SCANCODE_F2);
+            break;
+        case 33:
+            if (!pick("record")) return;
+            break;
+        case 34: {
+            check(!player.manual());
+            const auto& rows=j.view.page.rows;
+            auto it=std::find_if(rows.begin(),rows.end(),[](const auto& row){return row.id.starts_with("ride-");});
+            check(it!=rows.end() && std::filesystem::exists(player.share_path(it->id)));
+            shot("10-recorded");
+            if (!pick(it->id)) return;
+            break;
+        }
+        case 35:
+            check(player.active() && player.duration_ms()>500 && !player.comparing());
+            if (player.time_ms()<450) return;
+            check(std::abs(player.rider().lean)>.05);
+            shot("11-lean");
+            tap(P::Toggle);break;
+        case 36: tap(P::Exit); break;
+        case 37:
+            check(!player.active());
             passed=true;
-            std::cout<<"[PASS] SDL roadside camera, pause, rate, touch and mouse seek, retry, split, map, rider switch, JSONL drop, export and import\n";
+            std::cout<<"[PASS] SDL manual recording, result playback, roadside camera, pause, rate, touch and mouse seek, retry, split, map, rider switch, JSONL drop, export and import\n";
             break;
         }
         ++step;

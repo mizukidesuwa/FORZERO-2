@@ -140,7 +140,7 @@ void advance(WorkState& state,TrafficResponses& history,const std::vector<Traffi
                 auto [subject,from,to,c,h,kg,radius,collide]=sweep;
                 if (!collide) continue;
                 auto& r=*subject;
-                const double range=2+std::sqrt(norm2(to-from));
+                const double range=2+std::sqrt(norm2(to-from))+std::abs(r.lean)*1.6;
                 const bool split=g.broken;
                 for (int slot=0;slot<=(split?1:0);++slot) {
                     auto& body=g.bodies[slot];
@@ -150,15 +150,18 @@ void advance(WorkState& state,TrafficResponses& history,const std::vector<Traffi
                     for (int i:{0,1}) {
                         if (split && i!=slot) continue;
                         auto b=piece(g,i,s);
-                        for (int low:{0,1}) {
+                        auto probe=[&](Vec3 dy,double width) {
                             light::Hit test;
-                            Vec3 dy{0,-.4*low,0};
-                            if (light::sweep(s.part[i],b,from+dy,to+dy-b.velocity*dt,radius-.2*low,test)
+                            if (light::sweep(s.part[i],b,from+dy,to+dy-b.velocity*dt,width,test)
                                 && (hit<0 || test.fraction<best.fraction)) {
                                 hit=i;
                                 best=test;
                             }
-                        }
+                        };
+                        probe({},radius);
+                        probe({0,-.4,0},radius-.2);
+                        if (std::abs(r.lean)>.01) for (const auto& part:rider_sections(r))
+                            probe(part.offset-Vec3{c*.5,radius+.20,h*.5},part.radius);
                     }
                     if (hit<0) continue;
                     if (!live && state.groups.size()>=WorkState::capacity) {

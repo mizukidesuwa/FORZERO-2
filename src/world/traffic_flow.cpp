@@ -558,6 +558,7 @@ void TrafficSystem::share_riders(std::span<const TrafficVisitor> peers) {
         }
         r.position=p.position;
         r.heading=p.heading;
+        r.lean=p.lean; r.stand=p.stand; r.tuck=p.tuck;
         r.speed=p.speed;
         r.lateral_speed=r.yaw_rate=0;
         r.vehicle=p.moto?VehicleId::Trail:VehicleId::Bike;

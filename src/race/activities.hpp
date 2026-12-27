@@ -86,6 +86,8 @@ public:
     bool new_best() const { return new_best_; }
     double best_ms() const { return best_ms_; }
     std::optional<GhostPose> visible_runner() const;
+    // For the settled replay only. Live pursuit still uses visible_runner().
+    const auto& replay_runner() const { return runner_; }
     std::optional<ChasePing> ping() const;
     const RoadsideLandmark* target() const { return target_; }
     const auto& orders() const { return orders_; }

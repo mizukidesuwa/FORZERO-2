@@ -8,7 +8,7 @@
 #include "sim/ride_sky.hpp"
 
 #include <array>
-#include <deque>
+#include <set>
 #include <memory>
 
 namespace forzero {
@@ -25,8 +25,22 @@ struct PlaybackFrame {
     bool disconnected = false;
     double foot=0;
     std::optional<SkySample> sky{};
+    double crash=0,roll=0,impact=0,air_pitch=0,air_yaw=0,lift=0;
+    std::optional<Vec3> target{};
 };
 
+// A nearby vehicle, moving cone or barrier part. Model numbers below zero
+// encode the four work-zone parts, never a GPU resource or a live body.
+struct PlaybackObject {
+    int id,model;
+    Vec3 position;
+    rigid::Frame axes;
+    double opacity;
+};
+struct PlaybackStreet {
+    double ms;
+    std::vector<PlaybackObject> objects;
+};
 struct PlaybackTrack {
     std::vector<PlaybackFrame> frames;
     std::vector<double> splits;
@@ -55,6 +69,7 @@ struct PlaybackRecord {
     std::optional<SkySample> sky;
     std::shared_ptr<const TrafficSystem> traffic;
     PlaybackTrack main, reference;
+    std::vector<PlaybackStreet> street;
     std::vector<PlaybackPeer> peers;
     double duration() const { return std::max(main.duration(),reference.duration()); }
 };
@@ -64,6 +79,7 @@ struct PlaybackFile {
     PlaybackRecord record;
     // Only the bound map may turn this optional extension into a scene.
     std::string traffic_plan,map_hash;
+    int version=4;
 };
 // Decode personal, shared and backup copies with the same bounded reader.
 PlaybackFile read_playback(const std::filesystem::path& path);
@@ -80,8 +96,12 @@ public:
                 BikeStyle look={},const BikeParts& parts={},std::span<const RivalPose> peers={},bool chasing=false,const DrivingTuning& tuning={},
                 std::optional<SkySample> sky={});
     void finish_chase(int round,int hunter,int me,const std::array<int,4>& results,const std::string& caption={});
-    void clear_clip();
-    JourneyPage menu() const;
+    bool begin_manual();
+    bool end_manual();
+    bool manual() const { return manual_; }
+    bool open_result();
+    const auto& target() const { return target_; }
+    JourneyPage menu(bool allow_manual=false) const;
     bool open(const std::string& id);
     void stop() { current_=nullptr; playing_=false; }
     bool active() const { return current_!=nullptr; }
@@ -93,6 +113,7 @@ public:
     const std::vector<RivalPose>& opponents() const { return opponents_; }
     const PlaybackTrack& comparison() const;
     const std::string& peer_name() const;
+    const auto& street() const { return street_; }
     bool roadside() const { return roadside_; }
     // Live camera continuity only. Never stored in a recording.
     unsigned view_generation() const { return view_generation_; }
@@ -120,14 +141,17 @@ public:
     std::optional<double> gap_ms() const;
     const PlaybackRecord& data() const { return *current_; }
 private:
-    enum class Kind { None, Timed, Delivery, Chase };
+    enum class Kind { None, Timed, Delivery, Courier, Pursuit, Chase, Manual };
     std::string root_, campus_, revision_, warning_;
-    std::deque<PlaybackFrame> ring_;
+    std::set<std::string> protected_,unsaved_,versioned_;
+    std::string result_,manual_file_;
+    std::vector<std::string> rides_;
+    bool manual_=false;
+    std::optional<Vec3> target_;
     std::optional<SkySample> shown_sky_;
-    double clip_clock_=0, due_=0;
-    PlaybackRecord clip_, timed_, delivery_, attempt_;
+    PlaybackRecord timed_, delivery_, courier_, pursuit_, manual_ride_, attempt_;
     std::array<PlaybackRecord,5> chases_;
-    PlaybackFrame chase_tail_{};
+    PlaybackFrame tail_{};
     std::vector<PlaybackRecord> imported_;
     Kind recording_=Kind::None;
     double last_ms_=0, interval_=112;
@@ -135,6 +159,7 @@ private:
     std::array<bool,3> missing_{};
     std::array<std::optional<PlaybackFrame>,3> last_peer_{};
     std::vector<RivalPose> opponents_;
+    std::vector<PlaybackObject> street_;
     std::size_t focus_=0;
     std::size_t shown_focus_=0;
     int shown_shot_=-1;
@@ -149,8 +174,7 @@ private:
     Rider rider_, anchor_;
     std::optional<GhostPose> ghost_;
     void refresh(bool discontinuity=false);
-    double clip_duration() const;
-    void save(const PlaybackRecord& record, const char* type);
+    bool save(const PlaybackRecord& record, const char* type);
     void load(PlaybackRecord& result, const char* type);
 };
 

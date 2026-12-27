@@ -209,8 +209,11 @@ void validate_entry(const fs::path& p,const string& name) {
         validate_archived_story(p);
     } else if(name.starts_with("playback/")) {
         auto ride=read_playback(p);
-        require(name=="playback/"+ride.campus+"_"+ride.kind+".jsonl" ||
-                name=="playback/"+local_stem(ride.campus,ride.record.revision)+"_"+ride.kind+".jsonl","回放与地图不匹配");
+        const auto matches=[&](const string& stem) {
+            const auto base="playback/"+stem+"_"+ride.kind;
+            return name==base+".jsonl" || (ride.version==4 && name==base+"_v4.jsonl");
+        };
+        require(matches(ride.campus) || matches(local_stem(ride.campus,ride.record.revision)),"回放与地图不匹配");
     } else if(name.starts_with("records/")) {
         require(load_record_json(p.string()).has_value(),"备份中的计时纪录无效");
     } else if(name.ends_with(".json")) {

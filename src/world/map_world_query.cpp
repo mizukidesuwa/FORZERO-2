@@ -1030,6 +1030,18 @@ std::optional<Vec2> MapWorldQuery::obstacle_normal(
     const Vec3& from, const Vec3& to, double fx, double fz,
     double rear, double front, bool use_deck, bool flying,
     const TrunkEnvelope* env) const {
+    return indexed_normal(from,to,fx,fz,rear,front,use_deck,flying,env,0);
+}
+
+std::optional<Vec2> MapWorldQuery::section_normal(const Vec3& from,const Vec3& to,double ground,
+                                                   double radius,bool on_deck) const {
+    const TrunkEnvelope probe{to.y-ground,radius};
+    return indexed_normal(from,to,1,0,0,0,on_deck,false,&probe,radius);
+}
+
+std::optional<Vec2> MapWorldQuery::indexed_normal(
+    const Vec3& from,const Vec3& to,double fx,double fz,double rear,double front,
+    bool use_deck,bool flying,const TrunkEnvelope* env,double section_radius) const {
     auto normalize_vec = [](double nx, double nz) -> std::optional<Vec2> {
         const double len = std::hypot(nx, nz);
         if (len <= 1e-8) return std::nullopt;
@@ -1105,9 +1117,10 @@ std::optional<Vec2> MapWorldQuery::obstacle_normal(
     }
 
     // 2. Check standing trunks using the same geometry as safe_to_ride.
-    const double margin = map_collider_margin_;
-    const double y = use_deck && !tunnels_.empty() ? to.y : ride_elevation_inside(to.x, to.z);
-    if (!features_.round_trunks() && !trees_.empty()) {
+    // Elevated sections query the same indexed solids at their actual height.
+    const double margin = section_radius>0 ? section_radius : map_collider_margin_;
+    const double y = section_radius>0 || (use_deck && !tunnels_.empty()) ? to.y : ride_elevation_inside(to.x, to.z);
+    if (section_radius==0 && !features_.round_trunks() && !trees_.empty()) {
         for (std::size_t idx : tree_grid_.at(street_cell(to.x, to.z))) {
             const auto& t = trees_[idx];
             const double dx = to.x - t.x, dz = to.z - t.z;

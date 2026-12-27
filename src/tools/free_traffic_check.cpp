@@ -409,6 +409,36 @@ void shared_flow(Road& road) {
     std::cout<<"remote queue, late arrival and reconnect bytes="<<resumed.size()<<std::endl;
 }
 
+void banked_contact(Road& road) {
+    auto params=contact_params();
+    params.traction.collision_speed=11.7;
+    params.traction.recovery=.5;
+    params.clock.physics_step=1./hz;
+    for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
+        for (double lean:{-.4,0.,.4}) {
+            auto traffic=fixture(1.6,{{-4,4}});
+            Rider r;
+            r.vehicle=vehicle;
+            r.position={0,kRoadY,-1.52};
+            r.lean=lean;
+            r.speed=4;
+            double x=0,z=r.position.z;
+            traffic.resolve(r,x,z,1,road,params,[](double,double){return true;});
+            require((r.traffic.contacts>0)==(lean>0) && !r.crash_time,"banked car clearance");
+        }
+        for (double speed:{6.,22.}) {
+            auto traffic=fixture(1.6,{{-4,4}});
+            Rider r;
+            r.vehicle=vehicle;
+            r.position={-2.55,kRoadY,0};
+            r.speed=speed;
+            double x=-2.43,z=0;
+            traffic.resolve(r,x,z,1,road,params,[](double,double){return true;});
+            require(r.traffic.contacts==1 && (r.crash_time>0)==(speed>20),"traffic impact severity");
+        }
+    }
+}
+
 void shared_impact(Road& road) {
     const auto params=contact_params();
     for (bool moto:{false,true}) {
@@ -575,6 +605,7 @@ int main(int argc,char** argv) try {
     work_zone(road);
     if (braking) return 0;
     shared_flow(road);
+    banked_contact(road);
     shared_impact(road);
     packet_cadence(road);
     shared_site(road);

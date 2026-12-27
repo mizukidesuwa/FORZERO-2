@@ -461,6 +461,17 @@ void check_preview(const std::string& folder, bool deck_fixture) {
         check(world.safe_to_ride(rider.position.x,rider.position.z,true,false),"unsafe preview reset");
     }
     if (deck_fixture) {
+        const auto ground=world.ride_elevation(0,0);
+        world.add_obstacle_footprint(.39,.59,.04,.10,0,ground+2);
+        for (double lean:{-.4,0.,.4}) {
+            relocate_rider(rider,{0,ground+kRoadY,0},0,params);
+            rider.speed=8;
+            rider.lean=lean;
+            move_cyclist(rider,{},params.clock.physics_step,false,0,0,params.weather_for("day"),
+                         RideMode::Standard,true,world,params);
+            check((rider.speed==0)==(lean>0),"authored solid and banked shoulder");
+        }
+        world.clear_dynamic_obstacles();
         const auto deck=world.flyover_at(0,0);
         check(deck && *deck>world.ride_elevation(0,0)+2,"missing deck clearance");
         check(world.surface_kind_at(0,0,true,false)=="gravel" &&

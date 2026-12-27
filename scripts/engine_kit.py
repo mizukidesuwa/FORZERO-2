@@ -27,7 +27,7 @@ MODULES = {
         "src/core/read_only_file.hpp", "src/core/read_only_file.cpp", "src/core/staged_load.hpp",
         "src/engine/segments.hpp", "src/engine/world_events.hpp", "src/engine/view_history.hpp",
         "src/engine/lighting.hpp", "src/engine/transfer.hpp",
-        "src/sim/planar_contact.hpp", "src/sim/swept_box.hpp", "src/sim/rigid_contact.hpp",
+        "src/sim/traffic_clearance.hpp", "src/sim/planar_contact.hpp", "src/sim/swept_box.hpp", "src/sim/rigid_contact.hpp",
         "src/sim/light_body.hpp", "src/sim/breakable.hpp",
     ),
     "terrain": ("src/sim/terrain_contact.hpp", "src/sim/terrain_contact.cpp"),
@@ -41,7 +41,7 @@ MODULES = {
         "src/tools/atomic_file_check.cpp", "src/tools/binary_reader_check.cpp",
         "src/tools/staged_load_check.cpp", "src/tools/segments_check.cpp", "src/tools/world_events_check.cpp",
         "src/tools/view_history_check.cpp", "src/tools/lighting_check.cpp", "src/tools/transfer_check.cpp",
-        "src/tools/planar_contact_check.cpp", "src/tools/light_body_check.cpp", "src/tools/breakable_check.cpp",
+        "src/tools/traffic_clearance_check.cpp", "src/tools/planar_contact_check.cpp", "src/tools/light_body_check.cpp", "src/tools/breakable_check.cpp",
     ),
     "terrain checks": ("src/tools/engine_check.cpp",),
     "motion checks": ("src/tools/motion_check.cpp",),
@@ -62,7 +62,7 @@ def check_dependency(name: str, dependency: str) -> str | None:
 CORE_TESTS = {
     "atomic_file", "binary_reader",
     "staged_load", "segments", "world_events", "view_history_check", "lighting_check", "transfer_check",
-    "planar_contact", "light_body", "breakable", "kit_example",
+    "planar_contact", "traffic_clearance", "light_body", "breakable", "kit_example",
 }
 
 

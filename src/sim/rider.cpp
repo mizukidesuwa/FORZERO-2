@@ -112,6 +112,7 @@ Vec3 integrate_rider(
     const Vec3 p = rider.position;
     const TerrainContact* contact = rider.has_terrain_contact ? &rider.terrain_contact : nullptr;
     const double previous_speed = rider.speed;
+    const auto old_sections = rider_sections(rider);
     if (!contact) {
         rider.has_wheel_materials = false;
         rider.wheel_materials.clear();
@@ -577,7 +578,11 @@ Vec3 integrate_rider(
         true,
     };
 
+    const auto sections = rider_sections(rider);
+    std::optional<Vec2> body_normal;
+    Vec2 body_shift{};
     auto movement_at = [&](double px, double pz, const SupportPoint& support) -> std::string {
+        body_normal.reset();
         if (!query.in_bounds(px, pz)) return "boundary";
         const double dx = px - p.x;
         const double dz = pz - p.z;
@@ -600,6 +605,22 @@ Vec3 integrate_rider(
         }
         if (needs_deck && !support.deck.has_value()) return "blocked";
         if (support.use_deck && query.deck_blocked(px, pz, support.height)) return "blocked";
+        // Compare both poses, including an increasing bank on a parallel
+        // approach. Allow a rider already overlapping to move back out.
+        // Upright clearance is already accounted for by the existing
+        // frame/trunk and map margins. Only test protruding sections.
+        for (size_t i=0;i<sections.size() && std::abs(rider.lean)>.01;++i) {
+            const auto& [offset,radius]=sections[i];
+            const auto& prior=old_sections[i].offset;
+            const Vec3 from{p.x+prior.x,p.y+prior.y,p.z+prior.z};
+            const Vec3 to{px+offset.x,(flying?p.y:support.height)+offset.y,pz+offset.z};
+            const auto normal=query.section_normal(from,to,support.height,radius,support.use_deck);
+            if (normal && (to.x-from.x)*normal->x+(to.z-from.z)*normal->z < -1e-9) {
+                body_normal=normal;
+                body_shift={offset.x-prior.x,offset.z-prior.z};
+                return "blocked";
+            }
+        }
         if (needs_deck && support.use_deck) return "clear";
         if (!follows_deck && support.clearance > params.flyover_clearance.access_height &&
             support.clearance < params.flyover_clearance.obstruction_height) {
@@ -647,13 +668,15 @@ Vec3 integrate_rider(
                 return true;
             };
             const bool flying_target = !needs_deck && (p.y - target_support.height > max_step_up || (contact && contact->awaiting_landing));
-            const auto analytical_n = query.obstacle_normal(
+            const bool body_hit=body_normal.has_value();
+            const auto analytical_n = body_hit ? body_normal : query.obstacle_normal(
                 p, {x, target_support.height, z}, cosine, sine,
                 trunk_rear, trunk_front, target_support.use_deck, flying_target, &trunk_env);
             if (analytical_n.has_value()) {
                 const double nx = analytical_n->x;
                 const double nz_v = analytical_n->z;
-                const double dot_into = -(step_x * nx + step_z * nz_v);
+                const double dot_into = -(step_x * nx + step_z * nz_v)
+                    - (body_hit ? body_shift.x*nx+body_shift.z*nz_v : 0.);
                 const double impact = dot_into / step_len;
                 if (impact > 0.0 && impact < params.wall_slide.dead_stop_impact) {
                     const double tx = step_x + dot_into * nx;

@@ -155,6 +155,23 @@ int main(int argc, char** argv) try {
     const bool reference=argc==2 && std::string(argv[1])=="--reference";
     test_draft(VehicleId::Bike);
     test_draft(VehicleId::Trail);
+    for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
+        RivalPose other;
+        other.position={.06,0,.84};
+        other.vehicle=vehicle;
+        other.seat=1;
+        PeerRide peers;
+        peers.poses={&other,1};
+        for (double lean:{0.,-.4,.4}) {
+            Rider rider;
+            rider.vehicle=vehicle;
+            rider.lean=lean;
+            rider.position.x=-.5;
+            double x=0,z=0;
+            peers.resolve(rider,x,z,0,[](double,double){return true;});
+            check((z<0)==(lean>0),"banked peer contact");
+        }
+    }
     int runs=0;
     for (std::string campus:{"bloomsbury","tai-tam-tuk","shunde","shunde2","gdut","whut","zzu","yuehai"}) {
         const auto root="assets/maps/"+campus+"/";

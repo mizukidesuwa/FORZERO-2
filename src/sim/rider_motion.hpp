@@ -130,6 +130,26 @@ struct RiderMotion {
     double traffic_radius() const { return vehicle == VehicleId::Trail ? .52 : .46; }
 };
 
+// Two coarse cross sections above the tyre contact. Offsets are in world
+// axes, relative to the chassis origin. Skins and animation never set them.
+struct RiderSection { Vec3 offset; double radius; };
+inline std::array<RiderSection,2> rider_sections(VehicleId vehicle,double heading,double lean,
+                                                  double stand,double tuck,double pitch=0) {
+    const bool trail=vehicle==VehicleId::Trail;
+    const double c=std::cos(heading),s=std::sin(heading),bank=std::sin(lean),up=std::cos(lean);
+    const double cp=std::cos(pitch),sp=std::sin(pitch);
+    auto section=[&](double height,double reach,double radius) {
+        const double along=reach*cp-height*sp, vertical=height*cp+reach*sp;
+        return RiderSection{{c*along-s*bank*vertical,up*vertical,s*along+c*bank*vertical},radius};
+    };
+    return {section(trail?.95:.91,.25,trail?.21:.18),
+            section((trail?1.49:1.43)+.10*stand-.21*tuck,.16+.14*tuck,trail?.20:.18)};
+}
+inline auto rider_sections(const RiderMotion& r) {
+    return rider_sections(r.vehicle,r.heading+r.air_yaw,r.lean,r.stand,r.tuck,
+                          (r.has_terrain_contact?r.terrain_contact.pitch:0)+r.air_pitch+r.front_lift-r.rear_lift);
+}
+
 struct DraftEffect {
     double limit = 1, drag = 1, thrust = 0;
 };

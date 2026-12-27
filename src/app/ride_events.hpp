@@ -110,7 +110,7 @@ struct RideEvents {
             }
         }
     }
-    StreetActors actors(MapWorldQuery& world, const Rider& rider, WakePair& wake, double clock,
+    StreetActors actors(const Rider& rider, WakePair& wake, double clock,
                         const std::vector<RivalPose>& peers={}, bool playback=false) const {
         StreetActors result;
         result.hide_player=!playback && bus.onboard();
@@ -132,8 +132,7 @@ struct RideEvents {
             const double shake=pose.contact_shake*std::sin(clock*42)*(pose.vehicle==VehicleId::Bike?.16:.14);
             if (!playback && pose.seat<0) {
                 // AI opponents supply a path, not a measured body pose.
-                p.motion.lean=p.steering*clamp(std::abs(p.speed)*.026,0,.216)+shake;
-                p.motion.pitch=std::atan(world.rider_grade(p.position,p.heading));
+                p.motion.lean+=shake;
             }
             if (paint) {
                 p.paint[0]=paint->r; p.paint[1]=paint->g; p.paint[2]=paint->b;

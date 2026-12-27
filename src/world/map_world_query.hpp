@@ -72,6 +72,8 @@ public:
         const Vec3& from, const Vec3& to, double fx, double fz,
         double rear, double front, bool use_deck, bool flying,
         const TrunkEnvelope* env = nullptr) const override;
+    std::optional<Vec2> section_normal(const Vec3& from,const Vec3& to,double ground,
+                                       double radius,bool on_deck) const override;
     struct TreeCircle {
         double x = 0.0;
         double z = 0.0;
@@ -99,6 +101,8 @@ public:
         return margin>=0 && margin<=7.5 && !on_road(x,z,margin,true);
     }
 private:
+    std::optional<Vec2> indexed_normal(const Vec3&,const Vec3&,double,double,double,double,
+                                       bool,bool,const TrunkEnvelope*,double) const;
     struct Box2D {
         double min_x = 0.0;
         double max_x = 0.0;

@@ -1422,7 +1422,6 @@ int main(int argc, char** argv) {
             }
             if(lifecycle.trim()) {
                 renderer.trim_transfer_jobs();
-                if(!pb.active()) pb.clear_clip();
                 if(!trim.open && practice.phase()==PracticePhase::Off) practice.clear_history();
             }
             if(lifecycle.failed()) show_toast("后台保存失败，请检查设备存储");
@@ -2141,6 +2140,7 @@ int main(int argc, char** argv) {
             };
             auto journey_screen = [&](Journey::Screen screen) {
                 if(journey.screen==Journey::Music && screen!=Journey::Music) while(music.back()) {}
+                if (screen==Journey::PlaybackMenu) journey.manual_available=free_ride() && !journey.story.running();
                 journey.show(screen);
                 if(screen==Journey::Music) music.page(journey.view);
                 journey.refresh(budget_context(),rider);
@@ -2699,8 +2699,15 @@ int main(int argc, char** argv) {
                 case A::Playback:
                     if (map_loader.state()==AsyncLoadState::Loading) break;
                     if (free_ride() || events.ended() || time_trial.phase()==TrialPhase::Finished) {
-                        open_from_menu();
-                        journey_screen(Journey::PlaybackMenu);
+                        if (index==0 && !free_ride()) {
+                            if (!pb.open_result()) { show_toast("本局没有可用的完整回放"); break; }
+                            actions.release_all();
+                            nav.invalidate();
+                            camera.reset();
+                        } else {
+                            open_from_menu();
+                            journey_screen(Journey::PlaybackMenu);
+                        }
                     }
                     break;
                 case A::Friends:
@@ -4374,7 +4381,7 @@ int main(int argc, char** argv) {
                 if (!drawer() && !nav.settings && (free_ride() || journey.online_race || events.ended() ||
                                   time_trial.phase()==TrialPhase::Finished)) {
                     if (sc==SDL_SCANCODE_F4) { activate(A::Friends); continue; }
-                    if (sc==SDL_SCANCODE_F2) { activate(A::Playback); continue; }
+                    if (sc==SDL_SCANCODE_F2) { activate(A::Playback,1); continue; }
                     if (shift && sc==SDL_SCANCODE_K) { activate(A::Skins); continue; }
                 }
                 if (sc == SDL_SCANCODE_ESCAPE) {
@@ -4996,6 +5003,8 @@ int main(int argc, char** argv) {
                     if (online.collision && time_trial.phase()==TrialPhase::Racing && !room.locked())
                         online.impulse(rider,seat,impulse,sim_ticks*params.clock.step_ms);
             } else online.poses={};
+            if (pb.manual() && (!free_ride() || journey.friends.active() || story.running()))
+                show_toast(pb.end_manual()?"已保存自由骑行回放":"录制未能保存");
             const bool frozen = practice.phase()==PracticePhase::SectionFinished || (!journey.online_race && (paused || modal())) || events.ended() || time_trial.phase()==TrialPhase::Finished;
             if (frozen || modal()) actions.release_all();
             else actions.check_pad_neutral(params);
@@ -5254,7 +5263,7 @@ int main(int argc, char** argv) {
                                 store_day();
                             }
                         }
-                        if (interactive_profile && !events.bus.active() && story.task()!="courier") {
+                        if (interactive_profile && !events.bus.active()) {
                             const double tick_time=(sim_ticks+1)*params.clock.physics_step;
                             const auto& peers=journey.online_race?journey.friends.replay_poses():events.pack.poses();
                             pb.record(params.clock.physics_step,rider,tick_time,traffic_racing?race_traffic_time():free_traffic_time(sim_ticks+1),
@@ -5429,6 +5438,21 @@ int main(int argc, char** argv) {
                 if(pb.active()) listener.riders(pb.opponents());
                 else if(!events.pack.poses().empty()) listener.riders(events.pack.poses());
                 else listener.riders(journey.friends.poses());
+            }
+            if (pb.active() && !pb.traffic() && traffic_pack) {
+                for (const auto& item:pb.street()) {
+                    if (item.model>=0 && size_t(item.model)>=barrier_base) continue;
+                    const auto mesh=item.model<0 ? barrier_base+size_t(-item.model-1) : size_t(item.model);
+                    auto matrix=mat4_placement(item.position);
+                    int k=0;
+                    for (auto axis:{item.axes.x,item.axes.y,item.axes.z}) {
+                        matrix.m[k++]=float(axis.x);
+                        matrix.m[k++]=float(axis.y);
+                        matrix.m[k++]=float(axis.z);
+                        ++k;
+                    }
+                    traffic_draws.push_back({mesh,matrix,float(item.opacity)});
+                }
             }
             if (!pb.active() || pb.traffic())
                 traffic_draws=prepare_traffic(pb.active()?*pb.traffic():traffic,
@@ -5788,7 +5812,7 @@ int main(int argc, char** argv) {
                 ? (static_cast<double>(sim_ticks) * params.clock.physics_step)
                 : (elapsed_ms * 0.001);
             WakePair wake;
-            const auto street=events.actors(*world,shown,wake,pb.active()?pb.scene_time():sim_ticks*params.clock.physics_step,
+            const auto street=events.actors(shown,wake,pb.active()?pb.scene_time():sim_ticks*params.clock.physics_step,
                 pb.active()?pb.opponents():journey.friends.poses(),pb.active());
             if (journey.online_race && online.draft.leader>=0) {
                 const auto p=rider.position;
@@ -5817,6 +5841,7 @@ int main(int argc, char** argv) {
                 if (!destination) destination=journey.phone.target();
                 if (!destination) destination=story.target();
             }
+            if (pb.active() && pb.target()) markers.append(traffic_draws,*world,shown.position,pb.target(),false,pb.scene_time());
             if (!pb.active()) markers.append(traffic_draws,*world,rider.position,destination,free_ride(),sim_ticks*params.clock.physics_step);
             if (verify_street && !traffic_draws.empty()) ++traffic_frames;
             const FrameGpuStats st = renderer.render_frame({
@@ -6012,6 +6037,7 @@ int main(int argc, char** argv) {
             }
         }
 
+        if (pb.manual()) pb.end_manual();
         lifecycle.detach();
         journey.story.pause();
         if (journey.phone.active()) journey.save();

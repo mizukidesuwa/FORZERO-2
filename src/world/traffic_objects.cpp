@@ -142,7 +142,7 @@ void TrafficSystem::step_objects(Rider& rider,double x,double z,double time,Worl
         auto step=[&](const works::Sweep& sweep) {
             auto [subject,from,to,c,h,kg,radius,collide]=sweep;
             auto& rider=*subject;
-            const double range=radius+s.radius+std::sqrt(norm2(to-from));
+            const double range=radius+s.radius+std::sqrt(norm2(to-from))+std::abs(rider.lean)*1.6;
             if (!collide || (live && live->hidden)) return;
             auto p=traffic_route_pose(a,time,live ? nullptr : &to);
             if (!p || p->opacity<=0) return;
@@ -162,8 +162,14 @@ void TrafficSystem::step_objects(Rider& rider,double x,double z,double time,Worl
             const auto relative=to-body.velocity*dt;
             bool front=light::sweep(s,body,from,relative,radius,hit);
             if (light::sweep(s,body,from+low,relative+low,radius-.20,tyre) && (!front || tyre.fraction<hit.fraction))
-                hit=tyre;
-            else if (!front) return;
+                { hit=tyre; front=true; }
+            if (std::abs(rider.lean)>.01) for (const auto& part:rider_sections(rider)) {
+                const Vec3 shift=part.offset-Vec3{c*.5,radius+.20,h*.5};
+                light::Hit test;
+                if (light::sweep(s,body,from+shift,relative+shift,part.radius,test) &&
+                    (!front || test.fraction<hit.fraction)) { hit=test; front=true; }
+            }
+            if (!front) return;
             const auto center=rider.position+(relative-from)*hit.fraction;
             contact::Body bike{{center.x,center.z},
                 {c*rider.speed-h*rider.lateral_speed,h*rider.speed+c*rider.lateral_speed},

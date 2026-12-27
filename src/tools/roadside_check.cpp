@@ -379,6 +379,28 @@ void check_shunde_ellipses(MapWorldQuery& world) {
 
 void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
     MapWorldQuery world((root / map.id / "world.fzwq").string());
+    const auto params=load_sim_params("assets/physics/ride.json");
+    for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
+        auto start=world.default_start().spawn;
+        start.y=world.ride_elevation(start.x,start.z)+kRoadY;
+        for (double sign:{-1.,1.}) for (bool tall:{false,true}) {
+            world.add_obstacle_footprint(start.x+.39,start.z+sign*.59,.04,.10,0,start.y+(tall?2:.34));
+            for (double lean:{0.,-.4*sign,.4*sign}) {
+                auto rider=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),world);
+                relocate_rider(rider,start,0,params);
+                rider.speed=8;
+                rider.lean=lean;
+                move_cyclist(rider,{},params.clock.physics_step,false,0,0,params.weather_for("day"),
+                             RideMode::Standard,true,world,params);
+                if ((rider.speed==0)!=(tall && lean*sign>0)) {
+                    std::cerr<<map.id<<" vehicle="<<int(vehicle)<<" lean="<<lean<<" sign="<<sign
+                             <<" tall="<<tall<<" speed="<<rider.speed<<" y="<<start.y<<'\n';
+                    throw std::runtime_error("banked shoulder clearance");
+                }
+            }
+            world.clear_dynamic_obstacles();
+        }
+    }
     check_props(load_prop_pack((root / map.id / "props.fzpr").string()), map, world);
     struct TreeSample { const char* map; double x,z; };
     for (const auto& site:std::initializer_list<TreeSample>{

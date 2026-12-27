@@ -1,4 +1,5 @@
 #include "race/activities.hpp"
+#include "race/playback.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -58,8 +59,16 @@ void settlement(MapWorldQuery& world, const OfficialCourse& course, const Worksh
           id + " unranked");
     start();
     rider.position.y += 100;
+    Playback playback;
+    TimeTrialSession trial;
+    playback.bind("",world);
+    playback.record(dt,rider,0,0,trial,s,world);
     const auto elapsed = (course.loop ? 2 : 1) * course.bike.gold_ms / 1000 + 20;
     const auto event = step(elapsed);
+    playback.record(elapsed,rider,elapsed,elapsed,trial,s,world);
+    check(playback.open_result() && playback.data().finish=="已逃脱" && playback.comparing(),
+          id+" pursuit replay lost runner or outcome");
+    near(playback.duration_ms(),s.elapsed_ms(),id+" pursuit duration");
     check(event.finished && event.save && s.phase()==Phase::Escaped && progress.wins==2 && progress.attempts==3,
           id + " escape");
 }

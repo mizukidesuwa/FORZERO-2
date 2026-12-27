@@ -109,7 +109,7 @@ struct RoomGroup {
 };
 
 std::pair<std::string, std::uint16_t> parse_invite_addr(const std::string& invite, std::string& code) {
-    check(invite.starts_with("FZ2-2 "), "invite prefix");
+    check(invite.starts_with("FZ2-3 "), "invite prefix");
     const auto colon = invite.find(':', 6);
     const auto hash = invite.find('#', colon);
     check(colon != std::string::npos && hash != std::string::npos, "invite shape");
@@ -141,7 +141,7 @@ void test_wire_motion_validation(const BudgetContext& ctx) {
     auto open_raw_peer = [&]() -> std::unique_ptr<FriendsConnection> {
         auto conn = raw_transport->dial(ip, port);
         check(conn != nullptr, "raw dial");
-        send_all(*conn, "HELLO5 " + code + " " + ctx.world.campus() + " " + ctx.world.map_revision() + " -\n");
+        send_all(*conn, "HELLO6 " + code + " " + ctx.world.campus() + " " + ctx.world.map_revision() + " -\n");
         for (int i = 0; i < 8; ++i) {
             host.room.update(ctx, host.rider, host.trial);
             char buf[4096];
@@ -153,16 +153,8 @@ void test_wire_motion_validation(const BudgetContext& ctx) {
         throw std::runtime_error("raw peer handshake");
     };
 
-    // Legacy RIDE without 8-field motion suffix must default motion to zero.
     {
         auto conn = open_raw_peer();
-        send_all(*conn, "RIDE 1 1 0 0 1 2 3 0 5 10 0 0\n");
-        host.room.update(ctx, host.rider, host.trial);
-        check(host.room.poses().size() == 1, "legacy pose accepted");
-        const auto& m = host.room.poses().front().motion;
-        check(m.lean == 0 && m.pitch == 0 && m.stand == 0 && m.tuck == 0 &&
-              m.pedal == 0 && m.front == 0 && m.rear == 0 && m.foot == 0, "legacy pose defaults");
-
         // Full valid motion extension must round-trip cleanly.
         env.clock->advance_ms(100);
         send_all(*conn, "RIDE 1 1 0 0 1 2 3 0 5 10 0 0 0.5 -0.25 0.1 0.2 1.5 0.05 -0.05 0.4\n");
@@ -176,7 +168,7 @@ void test_wire_motion_validation(const BudgetContext& ctx) {
     }
 
     // Malformed or out-of-range motion extensions must be rejected and drop the peer.
-    for (const char* bad : {"0 0", "0 0 0 0 0 0 0 0 0", "0 0 2 0 0 0 0 0", "0 0 0 0 999 0 0 0"}) {
+    for (const char* bad : {"", "0 0", "0 0 0 0 0 0 0 0 0", "0 0 2 0 0 0 0 0", "0 0 0 0 999 0 0 0"}) {
         auto conn = open_raw_peer();
         send_all(*conn, std::string("RIDE 1 1 0 0 1 2 3 0 5 10 0 0 ") + bad + "\n");
         host.room.update(ctx, host.rider, host.trial);
@@ -393,7 +385,7 @@ void test_four_player_bo3_and_rematch(MapWorldQuery& world,
 
     host.select("host", ctx);
     const auto invitation = host.invite();
-    check(invitation.starts_with("FZ2-2 127.0.0.1:"), "default listener must be loopback");
+    check(invitation.starts_with("FZ2-3 127.0.0.1:"), "default listener must be loopback");
     g[1].room.select("join", ctx, "invalid invitation");
     check(!g[1].room.active(), "invalid invitation");
     auto wrong = invitation;
@@ -685,10 +677,12 @@ void test_speed_invites(const BudgetContext& ctx) {
         g.pump_until(ctx_for,[&]{return !guest.active();},"wrong invitation accepted");
         check(!host.speed_round() && !guest.take_speed_result(),"wrong invitation credited");
     };
-    reject("FZ2-C2");
-    host.select("speed",ctx);
-    check(host.invite().starts_with("FZ2-C2 "),"challenge invitation");
+    reject("FZ2-C3");
     reject("FZ2-2");
+    host.select("speed",ctx);
+    check(host.invite().starts_with("FZ2-C3 "),"challenge invitation");
+    reject("FZ2-3");
+    reject("FZ2-C2");
     reject("FZ2-C1");
     reject("FZ2-1");
     guest.select("join",ctx,host.invite());
@@ -1192,7 +1186,7 @@ void test_real_tcp_loopback_smoke(const BudgetContext& ctx, const SkinPtr& skin)
 
     host.room.select("host", ctx);
     const auto invite = host.room.invite();
-    check(invite.starts_with("FZ2-2 127.0.0.1:"), "real TCP default listener loopback");
+    check(invite.starts_with("FZ2-3 127.0.0.1:"), "real TCP default listener loopback");
     guest.room.select("join", ctx, invite);
     spin([&] { return guest.enabled(ctx, "ready"); }, "join over TCP");
 
@@ -1254,7 +1248,7 @@ void test_room_maps(const std::filesystem::path& fixtures,const std::filesystem:
         Client client(env.hub->make_transport(),env.clock);
         auto& room=client.room;
         room.bind_maps(visitor);
-        room.select("join",a,"FZ2-2 127.0.0.1:"+std::to_string(port)+"#ABCDEFGH");
+        room.select("join",a,"FZ2-3 127.0.0.1:"+std::to_string(port)+"#ABCDEFGH");
         auto socket=server->accept();
         check(room.active() && socket,"test room connection");
         send_all(*socket,"TICKET 1 "+std::string(32,'A')+"\n"+frame+"\n");
@@ -1302,7 +1296,7 @@ void test_room_maps(const std::filesystem::path& fixtures,const std::filesystem:
         std::string code;
         const auto [ip,port]=parse_invite_addr(host->room.invite(),code);
         auto socket=env.hub->make_transport()->dial(ip,port);
-        send_all(*socket,"HELLO5 "+code+" whut 1 -\nPING\n");
+        send_all(*socket,"HELLO6 "+code+" whut 1 -\nPING\n");
         host->room.update(a,host->rider,host->trial);
         char buffer[1024];
         size_t received=0;

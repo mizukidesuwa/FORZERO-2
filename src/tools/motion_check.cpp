@@ -98,6 +98,21 @@ int main() try {
         !(coast.position.x > 1.9 && coast.position.x < 2.1) || coast.position.z != 0 ||
         !std::isfinite(coast.grip_load)) throw std::runtime_error("coast integration");
 
+    struct Rail : Road {
+        std::optional<Vec2> section_normal(const Vec3&,const Vec3& to,double,double radius,bool) const override {
+            if (radius>0 && to.x+radius>.35 && to.z+radius>.58 && to.y>1.1) return Vec2{-1,0};
+            return {};
+        }
+    } rail;
+    for (double lean:{-.4,0.,.4}) {
+        RiderMotion test;
+        test.bike=coast.bike;
+        test.speed=4;
+        test.lean=lean;
+        integrate_rider(test,{},dt,false,0,0,{},RideMode::Standard,true,rail,params);
+        if ((test.speed==0)!=(lean>0)) throw std::runtime_error("banked upper body only");
+    }
+
     Crossing crossing;
     for (bool upper : {true, false}) {
         RiderMotion test;

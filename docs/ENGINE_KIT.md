@@ -42,6 +42,8 @@ ctest --test-dir build-core --output-on-failure --no-tests=error
 | terrain | `TerrainContactStepInput`、`TerrainSettings` 接收支撑高度、材质回调和前一拍状态，`step_terrain_contact` 返回双轴接地及历史 | 调用者持有快照，游戏骑手和运动扩展使用 |
 | motion | `integrate_rider` 接收 `RiderMotion`、`DriveInput`、`RoadQuery`、固定步长、参数、天气和可选 `MotionContacts`，就地推进运动并返回前一位置 | 调用者拥有运动快照、世界及接触回调，游戏在固定步入口安排接触次序、赛局、交通、回放 |
 
+骑行时由运动扩展的 `rider_sections` 根据车型和模拟姿态计算上部中心偏移与半径。调用方可以实现 `RoadQuery::section_normal`，输入前后两步的世界坐标、地面高度、半径及桥面标志，返回实体外法线。未提供高处碰撞数据时默认无命中。原有车轮、路面和障碍查询签名不变。游戏的地图查询、车流及对手接触复用同一姿态，皮肤和回放属于游戏层。更新后重新编译消费方。
+
 **接口范围**　调用方可直接构造 `SimParams`，也可用 `load_sim_params` 读取符合 `forzero-motion-v1` 的参数文件。运动扩展接收单步 `DriveInput`。设备事件与脚本文件由游戏层转换，地图、赛局、网络、车库、官方配置和渲染资源均由使用方提供。使用 0.1.0 候选源码的调用方需移除对车型预设、固定地图起点和设备事件转换的依赖，重新编译。
 
 ## 来源与许可材料

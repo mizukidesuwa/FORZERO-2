@@ -214,6 +214,7 @@ struct TrafficVisitor {
     bool moto;
     std::int64_t sample=0;
     int impacts=0;
+    double lean=0, stand=0, tuck=0;
 };
 struct NearTraffic;
 class TrafficSystem {

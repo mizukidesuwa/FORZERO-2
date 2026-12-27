@@ -14,6 +14,7 @@ struct Rider : RiderMotion {
     double draft_charge = 0, draft_burst = 0;
     Vec3 rival_drift;
     int rival_impacts = 0;
+    double rival_approach = 0;
     TrafficContact traffic;
 };
 

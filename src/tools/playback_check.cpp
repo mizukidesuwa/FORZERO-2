@@ -1,4 +1,6 @@
 #include "race/playback.hpp"
+#include "race/profile_archive.hpp"
+#include "race/player_profile.hpp"
 #include "engine/view_history.hpp"
 #include "race/route_store.hpp"
 #include "sim/bike_build.hpp"
@@ -92,66 +94,49 @@ void check_menu() {
           rows[2].action==UiAction::Leave,"online menu");
     check_hud(s,UiAction::Friends);
 }
-void check_clip(MapWorldQuery& world,Playback& player,const JsonValue& source) {
+void check_manual(MapWorldQuery& world,Playback& player,const fs::path& dir) {
     TimeTrialSession trial;
     ActivitySession event;
     Rider rider;
-    for (int i=1;i<=1440;++i) {
-        rider.position={std::min(1200,i)/20.,3,8};
-        rider.speed=i<1200?6:0;
-        rider.lean=i<1200?.31:std::max(0.,.31-(i-1200)*.01);
-        rider.crash_time=rider.lean>=.005 && i>=1200?.1:0;
-        rider.heading=i<800?3.13:-3.13;
-        rider.travel=i/20.;
-        rider.steering=.12;
-        rider.pedal_phase=std::fmod(i*.04,2*kPi);
-        rider.stand=.2;
-        rider.tuck=.3;
-        player.record(1./120,rider,i/120.,5+i/120.,trial,event,world,"classic",{},.08);
-        if (i%120!=0) continue;
-        const auto& row=source.at("samples").as_array().at(i/120-1).as_array();
-        auto at=[&](int n){return row.at(n).as_number();};
-        const auto label="clip tick "+std::to_string(i);
-        check(i==at(0) && player.open("clip")==(at(1)>=1),label+" availability");
-        if (!player.active()) continue;
-        near(player.duration_ms()/1000,at(1),label+" duration");
-        player.seek(.55);
-        near(player.rider().position.x,at(2),label+" x");
-        near(std::remainder(player.rider().heading-at(3),2*kPi),0,label+" heading");
-        near(std::remainder(player.rider().pedal_phase-at(4),2*kPi),0,label+" pedal");
-        near(player.scene_time(),at(5),label+" scene");
-        near(player.traffic_time(),at(6),label+" traffic");
-        near(player.brake_pitch(),.08,label+" brake");
-        if (i>=1080) {
-            check(player.side()==-1 && player.data().main.frames.size()==121,"shot change and ring capacity");
-            RideCamera camera;
-            for (double aspect:{.58,1.6}) {
-                const auto& cam=camera.roadside(player.anchor(),player.rider(),player.side(),world,aspect);
-                near(cam.near_z,.08,"camera near");
-                near(cam.tan_half_fov_y,std::tan((aspect<1?.83:.69)/2),"camera vertical FOV");
-            }
-        }
-        player.seek(1);
-        near(player.rider().lean,at(7),label+" settled lean");
-        player.stop();
-    }
     rider.speed=6;
-    rider.position.z+=80;
-    for (int i=0;i<12;++i) player.record(1./120,rider,0,0,trial,event,world);
-    check(!player.open("clip"),"teleport reset");
-    rider.vehicle=VehicleId::Trail;
-    for (int i=0;i<168;++i) player.record(1./120,rider,0,0,trial,event,world);
-    check(player.open("clip") && player.rider().vehicle==VehicleId::Trail,"motorcycle clip");
-    player.stop();
-    player.clear_clip();
-    for (int i=0;i<180;++i) {
-        rider.position.x=i*.6;
-        player.record(.1,rider,0,0,trial,event,world);
+    for (int i=0;i<1200;++i) player.record(1./120,rider,i/120.,0,trial,event,world);
+    check(!player.open("clip") && !player.open_result(),"free ride implicitly recorded");
+    check(player.begin_manual(),"start manual recording");
+    for (int i=1;i<=1440;++i) {
+        rider.position={i/20.,3,8};
+        rider.lean=.31;
+        rider.crash_time=i>=600 && i<660?.3:0;
+        rider.fall_roll=rider.crash_time?.7:0;
+        rider.contact_impulse=i==600?1:0;
+        player.record(1./120,rider,i/120.,5+i/120.,trial,event,world,"classic",{},.08);
     }
-    check(player.open("clip"),"slow clock");
-    near(player.rider().position.x,59.4,"rolling clip boundary");
-    player.seek(7.95/8);
-    near(player.rider().position.x,107.1,"rolling clip tail");
+    check(player.end_manual() && !player.manual(),"end manual recording");
+    auto latest=[&] {
+        for (const auto& row:player.menu().rows) if (row.id.starts_with("ride-")) return row.id;
+        return std::string{};
+    };
+    const auto id=latest();
+    check(!id.empty() && fs::exists(player.share_path(id)),"manual file missing");
+    check(player.begin_manual(),"second manual recording");
+    player.record(.1,rider,0,0,trial,event,world);
+    check(player.end_manual() && id!=latest(),"manual recording was overwritten");
+    player.bind(dir.string(),world);
+    check(player.open(id),"manual reload");
+    near(player.duration_ms(),12000,"full ride beyond eight seconds");
+    player.seek(5./12);
+    near(player.rider().position.x,30,"manual midpoint");
+    near(player.rider().fall_roll,.7,"fall roll");
+    near(player.rider().crash_time,.3,"recovery");
+    player.command(PlaybackCommand::Camera);
+    player.seek(.55);
+    for(double aspect:{.58,1.6}) {
+        RideCamera camera;
+        const auto& cam=camera.roadside(player.anchor(),player.rider(),player.side(),world,aspect);
+        near(cam.near_z,.08,"camera near");
+        near(cam.tan_half_fov_y,std::tan((aspect<1?.83:.69)/2),"camera vertical FOV");
+    }
+    player.seek(1);
+    near(player.rider().position.x,72,"exact last sample");
     player.stop();
 }
 
@@ -257,6 +242,27 @@ void traffic_recording(const fs::path& root,const std::string& campus) {
         guest.import_file(edited,world);
         check(guest.open("friend:0") && !guest.traffic(),"invalid traffic should preserve ride only");
         near(guest.duration_ms(),8000,"ride duration without traffic");
+        guest.stop();
+    }
+    traffic.reset("rush",{0,0,500},false,0,"course",3,11,3,"day",0,720,true);
+    trial.enter_free_ride();
+    check(player.begin_manual(),"traffic recording");
+    for (int tick=0;tick<20;++tick) {
+        const double t=20+tick*.1;
+        for (const auto& car:traffic.actors()) {
+            auto pose=traffic_position(car,t);
+            if (pose && pose->opacity>0) {
+                rider.position=pose->point;
+                rider.position.y=traffic_elevation(world,*pose);
+                break;
+            }
+        }
+        player.record(.1,rider,t,t,trial,event,world,"classic",{},0,&traffic);
+    }
+    check(player.end_manual(),"save traffic observations");
+    for (const auto& row:player.menu().rows) if (row.id.starts_with("ride-")) {
+        guest.import_file(player.share_path(row.id),world);
+        check(guest.open("friend:0") && !guest.street().empty(),"nearby traffic lost on disk");
         guest.stop();
     }
     std::cout<<"[PASS] "<<campus<<" retry, traffic replay, seek, reload, import and malformed traffic isolation\n";
@@ -419,6 +425,7 @@ void check_personal_best(MapWorldQuery& world,const fs::path& root) {
         run(world,p,root.string(),8);
         check(bytes()==previous && fs::equivalent(replay,pending),"temporary alias truncated timed replay");
         check(!p.menu().body.empty(),"missing replay write warning");
+        check(p.share_path("timed").empty(),"failed write exported previous ride");
         fs::remove(pending);
         run(world,p,root.string(),8);
         check(bytes()!=previous && !fs::exists(pending),"replay retry after blocked write");
@@ -556,6 +563,20 @@ void delivery(MapWorldQuery& world,Playback& player) {
     near(player.time_ms(),event.elapsed_ms(),"delivery time");
     near(player.rider().position.x,r.position.x,"delivery last sample");
     player.stop();
+    for (bool fixed:{true,false}) {
+        event.stop();
+        r.position.x=site.x+100;
+        check(event.start_courier(world,r,progress,nullptr,fixed?site.id:std::string_view{}),"timeout start");
+        for (int i=0;i<2400 && event.running();++i) {
+            event.step(.1,r,world,progress,nullptr);
+            player.record(.1,r,i*.1,i*.1,trial,event,world);
+        }
+        check(event.phase()==ActivityPhase::Timeout && player.open_result(),"timeout result");
+        near(player.duration_ms(),event.elapsed_ms(),"timeout duration");
+        check(player.data().finish=="已超时" && player.target().has_value(),"timeout marker");
+        player.stop();
+        check(read_playback(player.share_path(fixed?"delivery":"courier")).record.finish=="已超时","timeout file");
+    }
 }
 } // namespace
 
@@ -633,6 +654,48 @@ int main() try {
         check(!imported.open("timed") && !fs::exists(root/"records"),"archive entered PB history");
         std::cout<<"[PASS] archived fixed and workshop ghosts, no ranking writes\n";
     }
+    // Legacy records contain presentation samples only. Publishing a new
+    // run must not reinterpret or overwrite their original bytes.
+    for (int version:{1,2,3}) {
+        const auto root=dir/("legacy-"+std::to_string(version));
+        Playback recorder;
+        recorder.bind(root.string(),world);
+        run(world,recorder,root.string(),10);
+        const auto original=recorder.share_path("timed");
+        std::ifstream in(original);
+        std::string line;
+        std::getline(in,line);
+        auto header=parse_json(line);
+        in.close();
+        header.set("version",JsonValue::make_number(version));
+        std::ostringstream legacy;
+        legacy<<to_json_string(header)<<"\n[2,800]\n";
+        for (int ms:{0,800}) {
+            legacy<<'['<<ms;
+            for (int k=1;k<(version==1?21:22);++k) legacy<<','<<(k==3?ms:0);
+            legacy<<"]\n";
+        }
+        legacy<<"[0]\n";
+        std::ofstream(original,std::ios::binary)<<legacy.str();
+        recorder.bind(root.string(),world);
+        check(recorder.open("timed") && recorder.share_path("timed")==original,"legacy playback");
+        recorder.seek(1);
+        near(recorder.rider().position.x,800,"legacy motion altered");
+        recorder.stop();
+        run(world,recorder,root.string(),8);
+        check(recorder.share_path("timed")!=original && read_playback(original).version==version,"legacy overwritten");
+        recorder.bind(root.string(),world);
+        check(recorder.open("timed") && read_playback(recorder.share_path("timed")).version==4,"new recording displaced");
+        check(save_player_profile({},(root/"profile.json").string()),"legacy profile");
+        ProfileArchive profiles(root);
+        const auto zip=dir/("compat-"+std::to_string(version)+".zip");
+        profiles.backup(zip);
+        profiles.restore(zip);
+        const auto restored=ProfileArchive(root).active();
+        check(restored!=root && read_playback(restored/"playback"/original.filename()).version==version &&
+              read_playback(restored/"playback"/recorder.share_path("timed").filename()).version==4,
+              "archive lost one of two replay generations");
+    }
     check_personal_best(world,dir/"pb");
     trail_recording(world,dir/"trail");
     traffic_recording(dir/"traffic","whut");
@@ -640,7 +703,7 @@ int main() try {
     Playback p;
     p.bind(dir.string(),world);
     check_chase(world,p,dir.string());
-    check_clip(world,p,fixture);
+    check_manual(world,p,dir);
     check_timed(world,p,dir.string(),fixture);
     delivery(world,p);
     p.bind(dir.string(),world);

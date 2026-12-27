@@ -125,11 +125,13 @@ public:
         }
         const int impacts = rider.traffic.impacts;
         const auto rival_impacts = rider.rival_impacts;
+        rider.rival_approach=0;
         if (traffic) traffic->resolve(rider, x, z, time, query, params, clear);
         if (target.x == x && target.z == z && impacts == rider.traffic.impacts) {
             if (peers && peers->collision) peers->resolve(rider, x, z, now_ms, clear);
             else if (rivals) rivals->resolve(rider, x, z, std::isfinite(time) ? time * 1000 : now_ms, clear);
         }
+        if (rider.rival_approach>params.traction.collision_speed) recover_impact(rider,.25,params);
         return {{x, z}, rider.traffic.constraint.id >= 0 || rider.rival_impacts != rival_impacts};
     }
 

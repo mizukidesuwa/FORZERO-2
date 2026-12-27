@@ -127,6 +127,7 @@ struct Journey {
     SkinStudio skins;
     FriendsRoom friends;
     Playback playback;
+    bool manual_available=false;
     bool online_race = false, seeking = false;
     RideMode online_prior_mode = RideMode::Standard;
     int64_t seek_id = 0;
