@@ -28,7 +28,7 @@ CONTRACTS={"atomic_file","binary_reader","engine_standalone","motion_standalone"
            "archive","profile","playback","map_package","scenery","environment","client_launch",
            "baked_scenes","baked_paints","font","style","roadside","skin","support_motion","career","career_runtime",
            "phone","story","story_standalone","package","venues","rivals","activities","city_map","traffic","planar_contact",
-           "light_body","traffic_objects","frame_prepare","breakable","barrier"}
+           "light_body","traffic_objects","traffic_clearance","free_traffic","frame_prepare","breakable","barrier"}
 FLAGS=getattr(subprocess,"CREATE_NO_WINDOW",0)
 
 

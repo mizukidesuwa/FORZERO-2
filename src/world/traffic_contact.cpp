@@ -467,7 +467,8 @@ void TrafficSystem::resolve(Rider& rider, double& x, double& z, double time, Wor
                         if (a.grace && a.fade>0) continue;
                     } else {
                         auto& b=a.path->bounds[std::size_t(d/TrafficPath::block)];
-                        const double guard=38+std::abs(a.offset)+std::abs(a.shift)+a.speed*.2;
+                        const double extra=a.motion ? std::abs(a.motion->shift(time)) : 0;
+                        const double guard=38+std::abs(a.offset)+std::abs(a.shift)+a.speed*.2+extra;
                         if (x<b.left-guard || x>b.right+guard || z<b.top-guard || z>b.bottom+guard) continue;
                     }
                 }

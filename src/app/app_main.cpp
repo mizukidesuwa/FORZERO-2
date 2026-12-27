@@ -973,7 +973,7 @@ int main(int argc, char** argv) {
                           repeatable ? std::optional<std::uint32_t>(1234) : std::nullopt,
                           fixed ? 0 : racing && repeatable ? 3 : -1,fixed ? journey.budget.traffic_suffix() : suffix,free_clock,
                           racing ? std::nullopt : std::optional<double>(journey.friends.active() ? journey.friends.environment().minute :
-                              journey.phone.active() ? journey.phone.exact_minute() : sky_locked() ? standard_sky(is_rain).minute : ride_sky.minute));
+                              journey.phone.active() ? journey.phone.exact_minute() : sky_locked() ? standard_sky(is_rain).minute : ride_sky.minute),!journey.friends.active());
             if (!racing) time_trial.set_traffic_density(traffic.density());
             rider.traffic={};
             practice.clear_history();

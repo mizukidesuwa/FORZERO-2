@@ -50,8 +50,8 @@ bool outside_draw_range(const TrafficActor& a,double time,Vec3 eye,double range)
     if(block>=path.bounds.size()) return false;
     const auto& b=path.bounds[block];
     // The indexed block contains both endpoints and all intervening knots.
-    // The largest lateral displacement is bounded by offset + role shift.
-    const double margin=range+std::abs(a.offset)+std::abs(a.shift)+1;
+    const double extra=a.motion ? std::abs(a.motion->shift(time)) : 0;
+    const double margin=range+std::abs(a.offset)+std::abs(a.shift)+extra+1;
     return eye.x<b.left-margin || eye.x>b.right+margin ||
            eye.z<b.top-margin || eye.z>b.bottom+margin;
 }

@@ -115,23 +115,54 @@ static void run(std::string id,VehicleId vehicle,const SimParams& params) {
         }
         require(n==1,"ghost");
     }
-    auto visit=[&](Vec3 p,int k){
+    auto visit=[&](Vec3 p,double time){
         relocate_rider(r,traffic_ground(world,{p.x-2,0,p.z}).point,0,params);
         r.speed=6;
-        t.step_objects(r,p.x,p.z,clock(k),world,params,true);
+        t.step_objects(r,p.x,p.z,time,world,params,true);
     };
     int hits=w.strikes;
-    visit(home.point+Vec3{300,0,0},1081);
-    visit(home.point,1082);
+    visit(home.point+Vec3{300,0,0},clock(1081));
+    visit(home.point,clock(1082));
     require(w.strikes==hits,"home blocked");
-    visit(g.bodies[1].center,1083);
+    const double end=a.schedule->duration()-a.start;
+    const double period=a.schedule->period;
+    const double next=clock(0)+period;
+    const auto saved_group=w.groups.at(0);
+    for (double time:{end-.25,end+.25,end+40,period-a.start+.1,next}) {
+        t.step_objects(r,r.position.x,r.position.z,time,world,params,false);
+        auto pieces=works::sample(a,time);
+        require(pieces && pieces->broken && pieces->sleeping && !pieces->hidden &&
+                w.groups.size()==1 && w.groups.front().cycle==saved_group.cycle,"lost sleeping fragments");
+        auto visible=prepare_traffic(t,time,world,cam,r,false,nullptr,0,base);
+        int counts[2]{};
+        for (auto& draw:visible) if (draw.mesh>=base) {
+            require(draw.mesh<base+2,"premature ballast preset");
+            auto index=draw.mesh-base;
+            auto& b=saved_group.bodies[index];
+            require(norm2(pieces->centers[index]-b.center)<1e-18 &&
+                    norm2(mat4_transform_point(draw.model,{})-b.center)<1e-7 &&
+                    norm2(mat4_transform_point(draw.model,{0,1,0})-b.center-b.frame.y)<1e-7,
+                    "fragment transform changed on expiry or next cycle");
+            ++counts[index];
+        }
+        require(counts[0]==1 && counts[1]==1,"missing or duplicate retained fragments");
+    }
+    visit(saved_group.bodies[1].center,next+params.clock.physics_step);
     require(w.strikes>hits && w.wakes && w.breaks==1,"wake");
-    double end=a.schedule->duration()-a.start+.1;
-    t.step_objects(r,0,0,end,world,params,false);
-    require(w.groups.empty() && w.retired==1,"expiry");
+    r.position=home.point+Vec3{1000,0,0};
+    t.step_objects(r,r.position.x,r.position.z,next+1,world,params,false);
+    require(w.groups.empty() && w.retired==1 && !works::sample(a,next+1),"vacated fragment retirement");
     relocate_rider(r,traffic_ground(world,home.point).point,0,params);
-    t.step_objects(r,home.point.x,home.point.z,a.schedule->period-a.start+.01,world,params,true);
-    auto pose=works::sample(a,clock(0)+a.schedule->period);
+    t.step_objects(r,home.point.x,home.point.z,next+2,world,params,false);
+    auto current=prepare_traffic(t,next+2,world,cam,r,false,nullptr,0,base);
+    require(std::count_if(current.begin(),current.end(),[&](auto& d){
+        return d.mesh==base+2 || d.mesh==base+3;
+    })==2,"current preset missing on re-entry");
+    r.position.x+=1000;
+    t.step_objects(r,r.position.x,r.position.z,end+period+1,world,params,false);
+    relocate_rider(r,traffic_ground(world,home.point).point,0,params);
+    t.step_objects(r,home.point.x,home.point.z,2*period-a.start+.01,world,params,true);
+    auto pose=works::sample(a,clock(0)+2*period);
     require(pose && pose->hidden,"spawn protection");
     t.load("assets/traffic","tai-tam-tuk");
     step(r,0,&t);
@@ -190,6 +221,9 @@ static void cycles(std::string id,VehicleId vehicle,const SimParams& params) {
                  <<" travel="<<std::sqrt(norm2(g.bodies[0].center-startBody.center))
                  <<" up="<<g.bodies[0].frame.y.y<<std::endl;
         t.step_objects(r,from.x,from.z,time+13,world,params,false);
+        require(state.groups.size()==1 && works::sample(a,time+13),"early cycle retirement");
+        r.position.x+=1000;
+        t.step_objects(r,r.position.x,r.position.z,time+14,world,params,false);
         require(state.groups.empty() && state.retired==k+1,"cycle retire");
     }
     require(dv[1]>dv[0] && dv[0]>0,"ballast response");

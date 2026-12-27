@@ -1,6 +1,7 @@
 #pragma once
 
 #include "world/traffic.hpp"
+#include "sim/traffic_clearance.hpp"
 
 namespace forzero {
 
@@ -15,9 +16,23 @@ struct TrafficResponses {
         rigid::Frame orientation;
         bool sleeping, hidden;
     };
+    // Keep the pose immediately before the rewind window, even when it
+    // was the last sample before a long sleep. Only inactive tracks expire.
+    template<class P> static void trim(std::vector<P>& h,int tick,bool alive,int& last) {
+        while (!h.empty() && h.back().tick>=tick) h.pop_back();
+        if (alive) last=tick;
+        const int cutoff=tick-32*hz;
+        if (!alive && (h.empty() || last<cutoff)) {
+            if (h.capacity()) std::vector<P>().swap(h);
+        } else if (h.size()>hz && h[hz].tick<cutoff) {
+            auto it=std::lower_bound(h.begin(),h.end(),cutoff,[](const auto& p,int t){return p.tick<t;});
+            h.erase(h.begin(),it-1);
+        }
+    }
     struct Track {
         int id;
         std::vector<Pose> poses;
+        int last=0;
     };
     struct WorkPose {
         int tick,cycle;
@@ -29,6 +44,7 @@ struct TrafficResponses {
         int id;
         std::vector<WorkPose> poses;
         WorkType first=WorkType::Panel;
+        int last=0;
         WorkType type(int cycle) const {
             return cycle%2==0 ? first : first==WorkType::Panel ? WorkType::Ballast : WorkType::Panel;
         }
@@ -68,6 +84,16 @@ struct TrafficMotion {
     bool turning_signal = false;
     int waiting_for = -2; // -1 rider, -2 none, otherwise fleet index
     const char* reason = "cruise";
+    // Live same-lane observations. Only the resulting speeds go into a race record.
+    struct Occupancy { int first,last; };
+    std::vector<Occupancy> rider_ahead;
+    // Local-only steering and junction memory. Never serialized in race plans.
+    struct Steering { int tick,until; double from,to,stop; };
+    std::vector<Steering> steering;
+    double shift(double time) const;
+    void steer(int tick,double target);
+    void truncate(int tick);
+    double global(double local) const;
     double local(double time) const;
     void change(int tick, int rate);
     int rate() const { return changes.empty() ? cruise : changes.back().rate; }
@@ -87,6 +113,16 @@ struct RaceFlow {
         double progress, elevation, distance;
     };
     std::vector<Agent> nearby;
+};
+
+struct FreeTraffic {
+    RaceFlow decisions{};
+    int last_step=std::numeric_limits<int>::min();
+    std::vector<clearance::Obstacle> obstacles;
+    struct Block { Vec3 center,half; rigid::Frame axes; int id; };
+    std::vector<Block> blocks;
+    std::vector<int> gates;
+    std::vector<Vec3> admitted;
 };
 
 } // namespace forzero

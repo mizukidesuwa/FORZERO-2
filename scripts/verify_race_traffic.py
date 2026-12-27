@@ -91,7 +91,11 @@ def summarize(path, capture):
         trial = re.search(r"same-course reselection first=(\d+) retry=(\d+) next=(\d+)", text)
         if not trial or starts != list(map(int, trial.groups())) or starts[0] != starts[1] or starts[0] == starts[2]:
             raise ValueError("Actual fleet seeds must match the ordinary draw, retry and reselection")
-    if name in ("yield", "cross-clear", "turn", "turn-late", "left-pass", "inbound", "wide-right", "wide-brake", "meet-late"):
+    # The shuttle now takes its own turn. Entering immediately conflicts
+    # with it, delaying the same start by 1.5 seconds clears the junction.
+    if name == "turn" and (not entry["contact"] or not entry["impacts"]):
+        raise ValueError("Missing impact on the occupied shuttle turn")
+    if name in ("yield", "cross-clear", "turn-late", "left-pass", "inbound", "wide-right", "wide-brake", "meet-late"):
         if entry["contact"]:
             raise ValueError("Unexpected contact, including a light separation")
     if name == "station-pass" and not entry["contact"]:

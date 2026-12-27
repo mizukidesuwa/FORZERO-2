@@ -20,6 +20,7 @@ struct Rider;
 struct SimParams;
 struct TrafficMotion;
 struct RaceFlow;
+struct FreeTraffic;
 struct TrafficResponses;
 
 struct TrafficSiteEvent {
@@ -27,17 +28,26 @@ struct TrafficSiteEvent {
     world_events::Preset preset;
     double epoch;
     world_events::Lease lease{};
+    struct Visit { double from, until; int cycle; };
+    std::vector<Visit> visits{};
+    bool works=false;
+    const Visit* retained(double time) const {
+        for (auto i=visits.rbegin();i!=visits.rend();++i)
+            if (i->from<=time) return time<i->until ? &*i : nullptr;
+        return nullptr;
+    }
     world_events::Lease sample(double time) const {
-        if (lease.occupied(time)) return lease;
+        if (auto v=retained(time)) return {area,epoch+v->cycle*preset.period,v->until};
         return world_events::evaluate(true,preset,epoch,time,area,lease,{}).lease;
     }
+    void observe(double time,bool nearby);
 };
 // Only band transitions need recording. A vehicle keeps the band in which
 // its trip departed, even while a rider rewinds over a clock adjustment.
 struct TrafficCalendar {
     std::vector<world_events::Clock> changes;
     std::vector<TrafficSiteEvent> sites;
-    bool truncated=false;
+    bool truncated=false,local=false;
     static int band(double minute);
     int at(double seconds) const {
         if (truncated && (changes.empty() || seconds<changes.front().seconds)) return -1;
@@ -202,9 +212,9 @@ class TrafficSystem {
     void reset(const std::string& mode, Vec3 spawn, bool racing, double heading = 0,
                const std::string& course_id = "course", double countdown = 3, std::optional<std::uint32_t> nonce = {},
                int tide = -1, const std::string& suffix = "forward:1:day:none", double free_clock = 0,
-               std::optional<double> day_minute = {});
+               std::optional<double> day_minute = {},bool local_ride=true);
     void sync_events(double time,double day_minute);
-    int commute_band(double time) const { return calendar_ ? calendar_->at(time) : -1; }
+    int commute_band(double time) const { return calendar_ && !calendar_->changes.empty() ? calendar_->at(time) : -1; }
     std::span<const TrafficSiteEvent> site_events() const {
         if (calendar_) return calendar_->sites;
         return {};
@@ -212,6 +222,7 @@ class TrafficSystem {
     void reset_race(int density, Vec3 spawn, double heading, const std::string& course,
                     const std::string& suffix, std::uint32_t nonce);
     void advance(double race_seconds, const Rider&, WorldQuery&);
+    void advance_free(double seconds,const Rider&,WorldQuery&) const;
     std::string race_record() const;
     bool restore_race(const std::string& data);
     void fork_contacts();
@@ -233,6 +244,7 @@ class TrafficSystem {
     std::shared_ptr<TrafficCalendar> calendar_;
     void form_race(int density, Vec3 spawn, double heading, std::uint32_t seed, int version);
     std::shared_ptr<RaceFlow> flow_;
+    std::shared_ptr<FreeTraffic> free_;
     std::vector<TrafficActor> actors_;
     int density_=0;
     bool pitch_ = false;

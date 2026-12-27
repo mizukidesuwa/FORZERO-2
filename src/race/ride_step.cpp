@@ -77,7 +77,10 @@ public:
                  double dt, bool collision)
         : rider(r), traffic(traffic), rivals(rivals), peers(peers), query(query), params(params),
           time(time), now_ms(now_ms), dt(dt), collision(collision) {
-        if (traffic) rider.traffic.bind(traffic->generation());
+        if (traffic) {
+            rider.traffic.bind(traffic->generation());
+            traffic->advance_free(time-dt,rider,query);
+        }
     }
 
     DraftEffect draft(bool eligible) override {

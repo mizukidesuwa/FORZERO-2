@@ -20,6 +20,8 @@ inline const joint::Stack& preset(WorkType type) {
     throw std::invalid_argument("Unsupported work facility");
 }
 inline int cycle(const TrafficActor& a,double time) {
+    if (a.work_site>=0)
+        if (auto v=a.calendar->sites[a.work_site].retained(time)) return v->cycle;
     return int(std::floor((time+a.start)/a.schedule->period));
 }
 inline TrafficPose anchor(const TrafficActor& a,TrafficPose p) {

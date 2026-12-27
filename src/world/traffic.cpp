@@ -44,12 +44,12 @@ double traffic_distance(const TrafficActor& a, double time) {
         // Historical samples never mutate the live lease.
         return a.calendar->sites[a.work_site].sample(time).occupied(time) ? a.at : INFINITY;
     }
+    if (a.motion) time = a.motion->local(time);
     if (a.departure_band>=0) {
         const auto& table=*a.schedule;
         const auto trip=world_events::active({table.period,table.duration()},-a.start,time);
-        if (!trip || a.calendar->at(trip->begin)!=a.departure_band) return INFINITY;
+        if (!trip || a.calendar->at(a.motion ? a.motion->global(trip->begin) : trip->begin)!=a.departure_band) return INFINITY;
     }
-    if (a.motion) time = a.motion->local(time);
     return a.schedule ? a.schedule->distance(a.start + a.direction * time)
                       : wrap(a.start + a.direction * a.speed * time, a.path->length + a.reentry);
 }
@@ -71,12 +71,7 @@ static double entry_age(const TrafficActor& a, double time, double distance_in) 
         elapsed = a.direction > 0 ? t : s.duration()-t;
     }
     if (elapsed >= 6) return 5.5; // max rate 109%
-    double entry = (local-elapsed)*TrafficMotion::hz*100;
-    auto it = std::lower_bound(m.changes.begin(),m.changes.end(),entry,
-                               [](const auto& k,double at) {return k.phase < at;});
-    if (it == m.changes.begin()) return time-entry/(m.cruise*TrafficMotion::hz);
-    const auto& k = *--it;
-    return time-(k.tick+(entry-k.phase)/std::max(1,k.rate))/TrafficMotion::hz;
+    return time-m.global(local-elapsed);
 }
 
 // Mirrors world/traffic.js locateTraffic and campus-events.js eventMotion.
@@ -86,7 +81,7 @@ std::optional<TrafficPose> traffic_route_pose(const TrafficActor& a, double time
     if (d >= path.length) return {};
     if (nearby && !path.bounds.empty()) {
         const auto& b = path.bounds[std::size_t(d / TrafficPath::block)];
-        double margin = 10 + std::abs(a.offset) + std::abs(a.shift);
+        double margin = 10 + std::abs(a.offset) + std::abs(a.shift) + (a.motion ? std::abs(a.motion->shift(time)) : 0);
         if (nearby->x < b.left - margin || nearby->x > b.right + margin ||
             nearby->z < b.top - margin || nearby->z > b.bottom + margin) return {};
     }
@@ -98,7 +93,9 @@ std::optional<TrafficPose> traffic_route_pose(const TrafficActor& a, double time
         signal = f.x*aim.x+f.z*aim.z < .84 && std::sin(time*kTau*1.35)>0;
     } else if (a.role == TrafficActor::Cone) {
         double age = wrap(time + a.start, a.schedule->period);
-        opacity = ease(std::min(age, a.schedule->duration() - age) / 1.2);
+        const auto* visit=a.work_site>=0 ? a.calendar->sites[a.work_site].retained(time) : nullptr;
+        if (visit) age=time+a.start-visit->cycle*a.schedule->period;
+        opacity = ease((visit ? age : std::min(age,a.schedule->duration()-age))/1.2);
         entering = age + 1e-9 < a.advance;
     } else if (a.role != TrafficActor::None) {
         double gap = (a.at - d) * a.direction;
@@ -113,6 +110,15 @@ std::optional<TrafficPose> traffic_route_pose(const TrafficActor& a, double time
         signal = a.signal >= 0 && a.role != TrafficActor::Through && gap < a.speed * a.advance &&
                  gap > (a.role==TrafficActor::Depart ? -12 : -25) &&
                  std::sin(time * kTau * 1.35) > 0;
+    }
+    if (a.motion && !a.motion->steering.empty()) {
+        const double shift=a.motion->shift(time);
+        offset+=a.direction*shift;
+        // The last decision interval supplies a continuous heading on
+        // takeover too. Reserve part of the lateral margin for the nose.
+        const double lateral=(shift-a.motion->shift(time-1./TrafficMotion::hz))*TrafficMotion::hz;
+        const double limit=.16/std::max(.5,a.half_l);
+        slope+=clamp(lateral/std::max(1.,a.speed),-limit,limit);
     }
     p = {p.x - f.z * offset, .042, p.z + f.x * offset};
     if (slope) {
@@ -204,6 +210,10 @@ void TrafficSystem::fork_contacts() {
     auto saved=responses_;
     enable_contacts();
     *responses_=*saved;
+    if (free_) {
+        free_=std::make_shared<FreeTraffic>(*free_);
+        for (auto& a:actors_) if (a.motion) a.motion=std::make_shared<TrafficMotion>(*a.motion);
+    }
     if (calendar_) {
         calendar_=std::make_shared<TrafficCalendar>(*calendar_);
         for (auto& a:actors_) if (a.calendar) a.calendar=calendar_;
@@ -396,7 +406,7 @@ struct District {
     bool authored=false;
 
     void populate(Fleet& major, int tier, int tide, const std::string& seed, int race_version = 0,
-                  const std::shared_ptr<TrafficCalendar>& calendar={}) const {
+                  const std::shared_ptr<TrafficCalendar>& calendar={},bool timed=false) const {
         if (rules.is_null()) return;
         const auto& sites = race_version==2 || race_version==3 ? history : live;
         Fleet events;
@@ -486,7 +496,7 @@ struct District {
             pilot->period = period;
             if (calendar) {
                 const auto center=path.along(stop.distance);
-                calendar->sites.push_back({{{center.x,center.z},works?18.:8.},{period,dwell},phase});
+                calendar->sites.push_back({{{center.x,center.z},works?18.:8.},{period,dwell},phase,{},{},works});
             }
         }
         auto wave = [&](const JsonValue& group, bool trip,int band=-1) {
@@ -526,7 +536,7 @@ struct District {
             }
         };
         if (auto trips=rules.find("trips"); trips && !trips->as_array().empty()) {
-            if (calendar) {
+            if (timed) {
                 const auto& groups=trips->as_array();
                 if (groups.size()!=7) throw std::runtime_error("Invalid commute timetable");
                 for (int i=0;i<7;++i) wave(groups[i],true,i);
@@ -760,6 +770,7 @@ void TrafficSystem::load(const std::string& directory, const std::string& map_id
     calendar_.reset();
     responses_.reset();
     flow_.reset();
+    free_.reset();
     actors_.clear();
     ++generation_;
 }
@@ -845,10 +856,11 @@ void TrafficSystem::form_race(int density, Vec3 spawn, double heading, std::uint
 
 void TrafficSystem::reset(const std::string& mode, Vec3 spawn, bool racing, double heading,
                           const std::string& course_id, double countdown, std::optional<std::uint32_t> nonce,
-                          int tide, const std::string& suffix, double free_clock,std::optional<double> day_minute) {
+                          int tide, const std::string& suffix, double free_clock,std::optional<double> day_minute,bool local_ride) {
     calendar_.reset();
     responses_.reset();
     flow_.reset();
+    free_.reset();
     actors_.clear();
     ++generation_;
     density_=0;
@@ -886,9 +898,23 @@ void TrafficSystem::reset(const std::string& mode, Vec3 spawn, bool racing, doub
             }
         }
     }
-    if (day_minute && std::isfinite(*day_minute) && density_) calendar_=std::make_shared<TrafficCalendar>();
-    scene_->district.populate(actors_,tier,tide,seed,0,calendar_);
-    if (calendar_) sync_events(free_clock,*day_minute);
+    const bool timed=day_minute && std::isfinite(*day_minute) && density_;
+    if (timed || (local_ride && density_)) {
+        calendar_=std::make_shared<TrafficCalendar>();
+        calendar_->local=local_ride;
+    }
+    scene_->district.populate(actors_,tier,tide,seed,0,calendar_,timed);
+    if (timed) sync_events(free_clock,*day_minute);
+    if (timed && local_ride) {
+        free_=std::make_shared<FreeTraffic>();
+        auto& flow=*free_;
+        flow.decisions.nearby.reserve(actors_.size());
+        flow.obstacles.reserve(actors_.size()+8);
+        for (auto& a:actors_) if (a.role!=TrafficActor::Cone) {
+            a.motion=std::make_shared<TrafficMotion>();
+            a.motion->headway=1.25;
+        }
+    }
     enable_contacts();
     for (auto& a : actors_) {
         auto p = traffic_position(a, free_clock);

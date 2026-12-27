@@ -7,10 +7,9 @@ namespace forzero::works {
 using namespace rigid;
 namespace {
 using Pose=TrafficResponses::WorkPose;
-void record(std::vector<Pose>& h,int tick,int period,WorkAssembly* g,bool hidden,const joint::Stack& s) {
-    while (!h.empty() && h.back().tick>=tick) h.pop_back();
-    if ((!h.empty() && h.back().tick<tick-32*TrafficResponses::hz) || (h.empty() && !g && !hidden))
-        std::vector<Pose>().swap(h);
+void record(TrafficResponses::WorkTrack& track,int tick,int period,WorkAssembly* g,bool hidden,const joint::Stack& s) {
+    auto& h=track.poses;
+    TrafficResponses::trim(h,tick,g || hidden,track.last);
     if (!g && !hidden) return;
     bool asleep=hidden || (g->bodies[0].sleeping && (!g->broken || g->bodies[1].sleeping));
     if (asleep && !h.empty() && h.back().cycle==period && h.back().sleeping) return;
@@ -246,7 +245,7 @@ void advance(WorkState& state,TrafficResponses& history,const std::vector<Traffi
             awake+=!b[0].sleeping;
         };
         step();
-        if (!r.traffic.replaying) record(track.poses,int(std::lround(time*TrafficResponses::hz)),period,live,hidden,s);
+        if (!r.traffic.replaying) record(track,int(std::lround(time*TrafficResponses::hz)),period,live,hidden,s);
     }
     state.peak=std::max(state.peak,awake);
 }

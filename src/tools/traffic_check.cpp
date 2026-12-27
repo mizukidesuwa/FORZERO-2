@@ -509,23 +509,29 @@ static void benchmark(TrafficSystem& traffic, MapWorldQuery& world, const SimPar
     // Synthetic out-and-back load. Time the traffic subsystem alone, excluding
     // scene loading, rider integration, UI, driver and GPU work.
     using Clock=std::chrono::steady_clock;
-    for (int rep=0;rep<3;++rep) for (int mode:{0,-1,2,3}) {
+    for (int rep=0;rep<3;++rep) for (int mode:{0,-1,2,3,-2}) {
         Rider r;
         r.position=start;
         auto now=Clock::now();
-        if (mode<0) traffic.reset("standard",start,true,heading,course);
+        const bool free=mode==-2;
+        if (free) traffic.reset("rush",start,false,heading,course,3,seed,3,"day",0,720);
+        else if (mode<0) traffic.reset("standard",start,true,heading,course);
         else traffic.reset_race(mode,start,heading,course,"forward:1:day:none",seed);
         auto us=[&] { return std::chrono::duration<double,std::micro>(Clock::now()-now).count(); };
         double form=us();
         std::vector<double> times;
         for (int tick=0;tick<120*120;++tick) {
-            double t=tick/120., d=150-std::abs(std::fmod(10*t,300.)-150);
-            r.heading=heading+(std::fmod(t,30.)>15?kPi:0);
+            const double speed=free?32.:10.;
+            double t=tick/120., phase=std::fmod(speed*t,300.),d=150-std::abs(phase-150);
+            r.heading=heading+(phase>150?kPi:0);
             r.position={start.x+d*std::cos(heading),.041,start.z+d*std::sin(heading)};
-            r.speed=10;
+            r.speed=speed;
             auto [x,y,z]=r.position;
             now=Clock::now();
-            traffic.advance(t,r,world);
+            if (free) {
+                traffic.sync_events(t,720);
+                traffic.advance_free(t,r,world);
+            } else traffic.advance(t,r,world);
             traffic.resolve(r,x,z,t,world,params,[](double,double){return true;});
             times.push_back(us());
         }
@@ -534,7 +540,8 @@ static void benchmark(TrafficSystem& traffic, MapWorldQuery& world, const SimPar
                  <<" p50_us="<<times[times.size()/2]<<" p95_us="<<times[times.size()*95/100]
                  <<" p99_us="<<times[times.size()*99/100]<<" max_us="<<times.back()
                  <<" course="<<course<<" record_bytes="<<traffic.race_record().size()
-                 <<" peak_active="<<r.traffic.peak<<" retired="<<r.traffic.retired<<'\n';
+                 <<" peak_active="<<r.traffic.peak<<" peak_cones="<<r.traffic.objects.peak
+                 <<" peak_parts="<<r.traffic.work.peak<<" retired="<<r.traffic.retired<<'\n';
     }
 }
 
@@ -689,13 +696,30 @@ static void verify_races(TrafficSystem& traffic, const std::string& directory, b
         }
         if (target>=0) {
             reset(seed);
-            const auto& bike=traffic.actors()[target];
-            auto at=traffic_position(bike,0).value();
-            rider.position={at.point.x+6*at.forward.x,.041,at.point.z+6*at.forward.z};
+            // Compare the very same departure and player position. Only
+            // sustained alignment after the merge should slow this vehicle.
+            const auto& bike=live.actors()[target];
+            auto at=traffic_position(bike,8).value();
+            rider.position={at.point.x,kRoadY,at.point.z};
+            rider.heading=std::atan2(at.forward.z*bike.direction,at.forward.x*bike.direction);
             simulate();
-            auto free=traffic_position(live.actors()[target],10).value();
-            auto held=traffic_position(bike,10).value();
-            if (free.point.x>held.point.x+3) ++reactions;
+            auto free=traffic_position(bike,10).value();
+            auto held=traffic_position(traffic.actors()[target],10).value();
+            if (free.point.x>held.point.x+3) {
+                ++reactions;
+                const auto record=traffic.race_record();
+                require(traffic.restore_race(record) &&
+                    traffic_position(traffic.actors()[target],10)->point.x==held.point.x,"leader replay drift");
+            }
+            reset(seed);
+            rider.heading+=1.5707963267948966;
+            rider.speed=4;
+            simulate();
+            const auto crossing=traffic.race_record();
+            reset(seed);
+            rider.position.y+=8;
+            simulate();
+            require(traffic.race_record()==crossing,"race yielded to a crossing rider");
         }
         stops+=station; crossings+=cross; merges+=merge; departures+=depart; opposing+=inbound;
         std::cout<<"WHUT seed="<<seed<<" count="<<count<<" stop="<<station<<" depart="<<depart

@@ -8,18 +8,9 @@ namespace forzero {
 namespace {
 using namespace rigid;
 
-int cycle_at(const TrafficActor& a,double time) {
-    return int(std::floor((time+a.start)/a.schedule->period));
-}
-
 void record(TrafficResponses::Track& track,int tick,const light::Instance* object,double duration) {
     auto& history=track.poses;
-    while (!history.empty() && history.back().tick>=tick) history.pop_back();
-    // A 19 s event plus the rewind window fits inside one period. Release
-    // whole tracks outside the window instead of allocating on each tick.
-    if ((history.empty() && !object && history.capacity()) ||
-        (!history.empty() && history.back().tick<tick-32*TrafficResponses::hz))
-        std::vector<TrafficResponses::Pose>().swap(history);
+    TrafficResponses::trim(history,tick,object!=nullptr,track.last);
     if (!object) return;
     if (history.empty()) history.reserve(std::size_t(duration*TrafficResponses::hz)+1);
     const auto& b=object->body;
@@ -48,7 +39,7 @@ void neighbours(light::State& state,const light::Shape& shape,const std::vector<
             if (!p || p->entering || p->opacity<actor.collision_opacity ||
                 std::abs(a.center.x-p->point.x)>2*shape.radius || std::abs(a.center.z-p->point.z)>2*shape.radius) continue;
             auto b=light::place(shape,traffic_ground(world,p->point),p->forward);
-            if (light::pair(a,shape,b,shape) && state.add(track.id,cycle_at(actor,time),b))
+            if (light::pair(a,shape,b,shape) && state.add(track.id,works::cycle(actor,time),b))
                 state.slots[k].body=a;
         }
     }
@@ -66,10 +57,23 @@ const TrafficResponses::Pose* TrafficResponses::object_at(const TrafficActor& a,
         const auto& history=track.poses;
         int tick=int(std::lround(time*hz));
         auto it=std::upper_bound(history.begin(),history.end(),tick,[](int t,const Pose& p){return t<p.tick;});
-        if (it!=history.begin() && (--it)->cycle==cycle_at(a,time)) return &*it;
+        if (it!=history.begin() && (--it)->cycle==works::cycle(a,time)) return &*it;
         break;
     }
     return nullptr;
+}
+
+// Site visits are sparse calendar intervals. During a lead-in we only
+// sample them. On takeover, discard any later arrival or departure.
+void TrafficSiteEvent::observe(double time,bool nearby) {
+    while (!visits.empty() && visits.back().from>=time) visits.pop_back();
+    if (!visits.empty() && visits.back().until>=time) {
+        visits.back().until=nearby ? INFINITY : time;
+    } else if (nearby && world_events::active(preset,epoch,time)) {
+        visits.push_back({time,INFINITY,int(std::floor((time-epoch)/preset.period))});
+    }
+    while (!visits.empty() && visits.front().until<time-32) visits.erase(visits.begin());
+    lease=sample(time);
 }
 
 void TrafficSystem::step_objects(Rider& rider,double x,double z,double time,WorldQuery& world,
@@ -78,12 +82,32 @@ void TrafficSystem::step_objects(Rider& rider,double x,double z,double time,Worl
     rider.traffic.bind(generation_);
     if (!responses_ || responses_->objects.empty()) return;
     auto& state=rider.traffic.objects;
+    if (calendar_ && calendar_->local && !rider.traffic.replaying) {
+        // 280 m encloses the largest draw range (232 m), chase camera
+        // and the straight approach. Test detached parts independently.
+        auto near=[&](Vec3 p) {
+            double dx=p.x-rider.position.x,dz=p.z-rider.position.z;
+            return dx*dx+dz*dz<=280*280;
+        };
+        for (std::size_t i=0;i<calendar_->sites.size();++i) {
+            auto& site=calendar_->sites[i];
+            if (!site.works) continue;
+            auto belongs=[&](int id) {return actors_[id].work_site==int(i);};
+            bool occupied=near({site.area.center.x,0,site.area.center.z});
+            if (!occupied) for (const auto& obj:state.slots)
+                if (!obj.hidden && belongs(obj.id) && near(obj.body.center)) {occupied=true;break;}
+            if (!occupied) for (const auto& group:rider.traffic.work.groups)
+                if (belongs(group.id) && (near(group.bodies[0].center) ||
+                    (group.broken && near(group.bodies[1].center)))) {occupied=true;break;}
+            site.observe(time,occupied);
+        }
+    }
     const auto& s=light::marker();
     const double dt=params.clock.physics_step;
     const int tick=int(std::lround(time*TrafficResponses::hz));
     auto expired=[&](const light::Instance& i){
         const auto& a=actors_[i.id];
-        return i.cycle!=cycle_at(a,time) || !std::isfinite(traffic_distance(a,time));
+        return i.cycle!=works::cycle(a,time) || !std::isfinite(traffic_distance(a,time));
     };
     state.retire(expired);
     const double c=std::cos(rider.heading),h=std::sin(rider.heading);
@@ -109,7 +133,7 @@ void TrafficSystem::step_objects(Rider& rider,double x,double z,double time,Worl
             if (p->entering || p->opacity<a.collision_opacity) {
                 // A new work period cannot put a base underneath a parked wheel.
                 if (!live && p->entering && p->opacity<.02 && norm2(body.center-rider.position)<1.2*1.2) {
-                    live=state.add(a.index,cycle_at(a,time),body);
+                    live=state.add(a.index,works::cycle(a,time),body);
                     if (live) live->hidden=true;
                 }
                 return;
@@ -128,7 +152,7 @@ void TrafficSystem::step_objects(Rider& rider,double x,double z,double time,Worl
             const auto j=strike(bike,body,s.material,hit.point,hit.normal,fresh?.06:0,.21,hit.rise);
             if (j.normal<1e-8) return;
             if (!live) {
-                live=state.add(a.index,cycle_at(a,time),body);
+                live=state.add(a.index,works::cycle(a,time),body);
                 if (!live) return; // Saturation: discard both halves of the trial.
                 remaining=dt*(1-hit.fraction);
             } else if (live->body.sleeping) ++state.wakes;
@@ -169,7 +193,7 @@ void TrafficSystem::step_objects(Rider& rider,double x,double z,double time,Worl
                     if (!live && state.slots.size()>=light::State::capacity) { ++state.rejected; continue; }
                     if (!cars->strike(car,trial,s.material,best,height,live?0:.06,.21)) continue;
                     if (!live) {
-                        live=state.add(a.index,cycle_at(a,time),trial);
+                        live=state.add(a.index,works::cycle(a,time),trial);
                         remaining=dt*(1-best.fraction);
                     } else if (live->body.sleeping) ++state.wakes;
                     live->body=trial;
