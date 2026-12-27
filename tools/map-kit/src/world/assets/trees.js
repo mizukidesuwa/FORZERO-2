@@ -104,18 +104,58 @@ export function emitLowTree({ x, z, size, crown }, { scenery, foliage, trunkFoot
     [.68 * size, .55 * size, .64 * size], crown, 7, 3);
 }
 
+/** @typedef {Pick<PropFoliageSink, 'ellipsoid'> & Partial<Pick<import('../../core/shape.js').Shape,'vertex'|'indices'>>} CrownMesh */
+
+/** Stagger the lower sprays and the sunlit shoulders around each limb. The
+ * narrow, shallow underside leaves the fork visible from a rider's height.
+ * @param {CrownMesh} mesh @param {number[]} centre @param {number} width
+ * @param {number} rise @param {number} yaw @param {string} leaf @param {number} sides
+ */
+function avenueCrown(mesh, [x,y,z], width, rise, yaw, leaf, sides) {
+  if (!mesh.vertex || !mesh.indices) {
+    mesh.ellipsoid([x,y,z], [width,rise,width*.85], leaf, sides, 3, 0, yaw);
+    return;
+  }
+  const lean = width * .22, c = Math.cos(yaw), s = Math.sin(yaw);
+  const bottom = mesh.vertex([x,y-rise,z], [0,-1,0], tint(leaf,.63));
+  const top = mesh.vertex([x+c*lean,y+rise,z+s*lean], [0,1,0], tint(leaf,1.18));
+  const step = TAU / sides;
+  for (let i=0; i<sides; i++) {
+    const a = yaw + step*i, b = a + .43*step;
+    const u = Math.cos(a), v = Math.sin(a), p = Math.cos(b), q = Math.sin(b);
+    const spread = width * (.89 + .13*Math.cos(2*a+yaw));
+    const dip = .49 + .18*Math.sin(2*a-yaw);
+    mesh.vertex([x+spread*u,y-dip*rise,z+spread*v],
+      [.86*u,-.51,.86*v], tint(leaf,.78+.06*v));
+    const shoulder = width * (.77 + .11*Math.sin(2*b+yaw));
+    mesh.vertex([x+c*lean*.65+shoulder*p,y+rise*(.45+.21*Math.cos(2*b)),z+s*lean*.65+shoulder*q],
+      [.8*p,.6,.8*q], tint(leaf,1+.09*p));
+    const l = bottom + 2 + i*2, r = bottom + 2 + ((i+1)%sides)*2;
+    mesh.indices.push(bottom,l,r, l,l+1,r, r,l+1,r+1, top,r+1,l+1);
+  }
+}
+
 /**
  * Emit a lightweight hillside tree silhouette with optional LOD trunk detail.
- * @param {{ x: number, y: number, z: number, height: number, roadside?: boolean, compactBranches?: boolean, canopyClearance?: number, withTrunk?: boolean, habitat?: 'grove' | 'ridge' | 'bank' }} spec
- * @param {{ scenery: Pick<PropScenerySink, 'tube'>, foliage: Pick<PropFoliageSink, 'ellipsoid'> & Partial<Pick<import('../../core/shape.js').Shape,'vertex'|'indices'>>, trunkFootprint?: TreeTrunkSink }} sinks
+ * @param {{ x: number, y: number, z: number, height: number, roadside?: boolean, compactBranches?: boolean, canopyClearance?: number, canopyCeiling?: number, withTrunk?: boolean, habitat?: 'grove' | 'ridge' | 'bank' }} spec
+ * @param {{ scenery: Pick<PropScenerySink, 'tube'>, foliage: CrownMesh, trunkFootprint?: TreeTrunkSink }} sinks
  */
-export function emitMountainTree({ x, y, z, height, roadside = false, compactBranches = false, canopyClearance = 0, withTrunk = true, habitat }, { scenery, foliage, trunkFootprint }) {
+export function emitMountainTree({ x, y, z, height, roadside = false, compactBranches = false, canopyClearance = 0, canopyCeiling = Infinity, withTrunk = true, habitat }, { scenery, foliage, trunkFootprint }) {
   // Keep each stand related, with individual changes in height and lean.
   const stand = habitat ? Math.sin(x * .069 + z * .047) + .8 * Math.cos(z * .115 - x * .038) : 0;
   if (!roadside || !withTrunk || height < 1.6) {
     if (habitat && !withTrunk) {
       foliage.ellipsoid([x, y + height * .29, z], [height * .83, height * .48, height * .64],
         stand > .25 ? '#819247' : '#50784c', 5, 3, .08 * stand, x + z);
+    } else if (compactBranches) {
+      // The smaller trees need one fewer pair of leaves. Spend the saved
+      // triangles on exposed limbs where avenues are pruned for visibility.
+      const yaw = x + z, h = height;
+      const low = Math.max(canopyClearance, Math.min(h*.46,canopyCeiling*.65));
+      const high = Math.min(canopyCeiling,h*(1.13+.09*Math.sin(3*yaw)));
+      const width = Math.min(h*(.41+.062*Math.cos(2*yaw)),(high-low)*.98);
+      const leaf = stand > .38 ? '#789449' : stand < -.83 ? '#4b7956' : '#5d8648';
+      avenueCrown(foliage,[x,y+(low+high)/2,z],width,(high-low)/2,yaw,leaf,width<3?4:5);
     } else if (habitat && foliage.vertex && foliage.indices) {
       // Two staggered whorls. The high pine skirt and low, spreading broadleaf
       // canopy use the same twelve vertices, with individual lean and colour.
@@ -147,9 +187,15 @@ export function emitMountainTree({ x, y, z, height, roadside = false, compactBra
         height > 5 ? '#4f7245' : '#668248', 6, 3);
     }
     if (withTrunk) {
-      const root = [x, y - .13, z], top = [x, y + height * .73, z], radius = .15;
+      const root = [x, y - .13, z], top = [x, y + Math.min(height * .73, canopyCeiling - .25), z], radius = .15;
       scenery.tube(root, top, radius, .07, '#756750', habitat && !roadside ? 3 : 4, false);
       trunkFootprint?.(root, top, radius);
+      if (compactBranches && canopyClearance) for (const side of [-1,1]) {
+        const a = x + z + side*1.36, span = (top[1]-y-canopyClearance)*(.57+.06*side);
+        const start = [x,y+canopyClearance-.85+side*.18,z];
+        const tip = [x+span*Math.cos(a),top[1]-.19,z+span*Math.sin(a)];
+        scenery.tube(start,tip,.109,.042,'#756750',3,false);
+      }
     }
     return;
   }
@@ -167,17 +213,66 @@ export function emitMountainTree({ x, y, z, height, roadside = false, compactBra
   const root = point(0, -.026, 0), fork = point(.035, .43, -.018), radius = height * .045;
   scenery.tube(root, fork, radius, height * .030, bark, 5, false);
   trunkFootprint?.(root, fork, radius);
+  // Full-size hillside broadleaves. Keep the measured trunk intact, bend
+  // the leader above it and let the lower limb sweep out before turning up.
+  if (!habitat && !compactBranches && !canopyClearance) {
+    const lean = Math.sin(3 * yaw), reach = Math.cos(7 * yaw), lift = Math.sin(5 * yaw);
+    const elbow = point(.088 + .079 * lean, .55 + .052 * lift, -.054 * reach);
+    const peak = point(.15 + .134 * lean, (wide ? .87 : .98) + .067 * reach, .082 * lift);
+    const foot = lerpPoint(root, fork, .9 + .086 * reach);
+    const knee = point(-.17 + .052 * lift, .48 + .061 * reach, .081 + .063 * lean);
+    const low = point((wide ? -.36 : -.25) + .061 * lift, .68 + .086 * reach, .16 + .089 * lean);
+    const high = point(.10 - .15 * reach, .81 - .079 * lift, wide ? -.37 : -.26);
+    // Overlap the open tube ends at bends. Five tapered limbs and four
+    // overlapping crowns share the old 92-triangle budget above the trunk.
+    /** @param {number[]} a @param {number[]} b @param {number} r @param {number} tip */
+    function limb(a, b, r, tip) {
+      const overlap = .83 * height / Math.hypot(b[0]-a[0], b[1]-a[1], b[2]-a[2]);
+      scenery.tube(lerpPoint(a,b,-r*overlap), lerpPoint(a,b,1+tip*overlap),
+        r * height, tip * height, bark, 3, false);
+    }
+    limb(fork, elbow, .031, .026);
+    limb(elbow, peak, .026, .011);
+    limb(foot, knee, .024, .018);
+    limb(knee, low, .019, .009);
+    limb(elbow, high, .021, .009);
+    // The foliage sculptor treats five-sided, three-ring masses as boughs.
+    // A six-sided primary would be split again as a standalone tree.
+    const span = (wide ? .47 : .34) + .045 * lift;
+    foliage.ellipsoid(peak, scale([span, wide ? .264 : .348, span * .85], height),
+      palette[0], 5, 3, .21 * lean, -yaw);
+    foliage.ellipsoid(low, scale([wide ? .37 : .29, .185 + .04 * lift, .258], height),
+      palette[1], 5, 3, -.18 - .154 * reach, .37 - yaw);
+    foliage.ellipsoid(high, scale([.35, .232, .293], height), palette[2], 5, 2, .27 * lift, 1.2 - yaw);
+    const spray = lerpPoint(low, peak, .47);
+    spray[1] += height * (.133 + .066 * lean);
+    foliage.ellipsoid(spray, scale([.295, .20, .232], height), palette[2], 6, 2, .22 * reach, -yaw);
+    return;
+  }
+  let leader = fork;
   /** @param {number} u @param {number} h @param {number} v @param {number} width @param {number} rise
    * @param {number} hue @param {number} sides */
   function branch(u, h, v, width, rise, hue, sides) {
     const end = point(u, h, v);
+    if (compactBranches) {
+      // Use the same 44 triangles as the three original crowns. Vary the
+      // height and attachment of each spray without moving the measured stem.
+      const phase = yaw*(hue+2) + 2.4*hue;
+      const floor = Math.max(canopyClearance, Math.min(height*.46,canopyCeiling*.65));
+      const size = Math.min(height*rise, (canopyCeiling-floor)/2);
+      end[1] = y + Math.max(floor+size,Math.min(canopyCeiling-size,
+        height*(h+.056*Math.sin(phase))));
+      const reach = Math.min(height*width*(1+.12*Math.cos(phase)),size*1.92);
+      if (hue===0) leader = end;
+      const start = hue===2 ? lerpPoint(fork,leader,.24) : fork;
+      scenery.tube(start,end,height*.028,height*.013,bark,3,false);
+      const small = hue===2 || (hue===1 && habitat==='bank' && wide);
+      avenueCrown(foliage,end,reach,size,phase,palette[hue],small?3:4);
+      return;
+    }
     if (canopyClearance) end[1] = Math.max(end[1], y + canopyClearance + height * rise);
-    // The secondary crowns overlap the main crown. A single equator is
-    // enough for their small lobes. Keep the trunk and fork anchors intact.
-    const small = compactBranches && hue !== 0;
-    scenery.tube(fork, end, height * .028, height * .013, bark, compactBranches ? 3 : 4, false);
-    foliage.ellipsoid(end, [height * width, height * rise, height * width * .87], palette[hue],
-      compactBranches ? Math.min(6, sides) : sides, small ? 2 : 3, .055*s, yaw+u);
+    scenery.tube(fork, end, height * .028, height * .013, bark, 4, false);
+    foliage.ellipsoid(end, [height * width, height * rise, height * width * .87], palette[hue], sides, 3, .055*s, yaw+u);
   }
   if (habitat === 'bank' && wide) {
     // Banyans overhang the lake. Hanging aerial roots stop well above
@@ -190,7 +285,13 @@ export function emitMountainTree({ x, y, z, height, roadside = false, compactBra
       for (let i = 0; i < 5; i++) {
         const u = i < 3 ? -.41 + i * .063 : .34 + (i - 3) * .071;
         const v = i < 3 ? .05 : .24;
-        scenery.tube(point(u, .63, v), point(u - .012, .34 + .045 * (i % 3), v), .031, .008, bark, 3, false);
+        const top = point(u, .63, v), tip = point(u - .012, .34 + .045 * (i % 3), v);
+        if (compactBranches) {
+          top[1] = Math.min(top[1], y + canopyCeiling - .28);
+          tip[1] = Math.max(tip[1], y + canopyClearance + .02);
+          if (top[1] - tip[1] < .25) continue;
+        }
+        scenery.tube(top, tip, .031, .008, bark, 3, false);
       }
     }
   } else if (habitat === 'ridge') {
@@ -279,6 +380,64 @@ export function emitWoodlandFloor({ x, y, z, yaw, size }, { foliage }) {
     const right = [x + span * (.54*c + .14*s), y + h * .84, z + span * (.54*s - .14*c)];
     foliage.triangle(root, left, right, '#527a45');
     foliage.triangle(right, left, [x + span*c, y + h * .68, z + span*s], i % 2 ? '#759646' : '#97a754');
+  }
+}
+
+/** Forked plane tree, broad high crowns preserve views underneath.
+ * @param {{index:number}} spec @param {{scenery:Pick<PropScenerySink,'tube'|'ellipsoid'>}} sinks */
+export function emitPlaneTree({index},{scenery:mesh}) {
+  const lean=.27*(index-1);
+  const stem=[lean,3.5,0],wood=['#938e7d','#9e9684','#827b6d'][index];
+  // The trunk exporter and collision sampler share these two tubes, in order.
+  mesh.tube([0,-.14,0],stem,.41,.26,wood,7,false);
+  mesh.tube([0,.1,0],[lean*.31,1.08,0],.415,.37,'#d4cfc1',7,false);
+  const leaf=[['#3a6f52','#568450','#6c9650'],['#557841','#779045','#91a950'],['#3b6d57','#508557','#719653']][index];
+
+  // Stagger the first fork and the upper leader. The existing rotations turn
+  // each opening in the crown independently along both sides of the street.
+  const fork=[stem,[-.24,5.08,.28],[.79,4.32,-.14]][index];
+  const leader=[[-.85,5.07,.16],[.26,6.42,-.17],[.56,5.77,-.81]][index];
+  const peak=[[-1.6,9.13,.78],[.75,10.03,-.66],[1.19,9.8,-1.68]][index];
+  /** Overlap the open ends in proportion to the local branch radius.
+   * @param {number[]} a @param {number[]} b @param {number} r @param {number} tip */
+  function limb(a,b,r,tip) {
+    const overlap=.72/Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
+    mesh.tube(lerpPoint(a,b,-r*overlap),lerpPoint(a,b,1+tip*overlap),r,tip,wood,r>.22?6:r>.12?5:4,false);
+  }
+  if(fork!==stem)limb(stem,fork,.254,.24);
+  limb(fork,leader,.235,.183);
+  limb(leader,peak,.185,.06);
+  mesh.ellipsoid(peak,[3.74,2.94,3.28],leaf[2],7,4,-.12,index);
+
+  /** Round the knee before the outer limbs open into two sprays.
+   * @param {number[]} root @param {number[]} knee @param {number[]} bend
+   * @param {number[]} tip @param {number[]} side @param {number} spread */
+  function bough(root,knee,bend,tip,side,spread) {
+    const lower=lerpPoint(knee,root,.28),upper=lerpPoint(knee,bend,.28);
+    limb(root,lower,.183,.164);
+    limb(lower,upper,.165,.146);
+    limb(upper,bend,.147,.118);
+    limb(bend,tip,.12,.045);
+    limb(bend,side,.088,.033);
+    const yaw=Math.atan2(tip[2]-side[2],side[0]-tip[0]);
+    mesh.ellipsoid(tip,[spread,2.18,spread*.88],leaf[0],7,4,-.27,yaw);
+    mesh.ellipsoid(side,[2.12,1.43,1.75],leaf[1],6,3,.19,yaw);
+  }
+  if(index===0) {
+    // Low, sweeping limbs with more weight on one side.
+    bough(fork,[.55,4.68,.18],[2.2,5.35,.45],[3.24,7.15,1.17],[4.76,6.28,-.19],3.28);
+    bough(fork,[-.73,4.58,-1.03],[-1.84,5.12,-2.44],[-1.86,7.3,-3.56],[-3.86,6.54,-3.04],3.32);
+    bough(leader,[-1.94,5.72,.81],[-2.73,6.01,2.75],[-2.61,7.81,3.48],[-4.61,6.85,2.21],3.17);
+  } else if(index===1) {
+    // High and narrow, letting sky through between neighbouring trees.
+    bough(fork,[-1.26,5.57,.05],[-2.23,6.2,-1.12],[-3.1,8.46,-1.5],[-4.13,7.08,.21],2.74);
+    bough(fork,[.37,5.53,1.33],[.29,6.65,2.35],[1.29,8.74,3.33],[-1.42,7.68,3.91],2.82);
+    bough(leader,[1.72,6.9,-.42],[2.41,7.35,-1.73],[2.92,9.12,-2.21],[4.21,8.04,-.68],2.64);
+  } else {
+    // The trunk bends back towards the light above a one-sided lower crown.
+    bough(fork,[1.53,4.81,.57],[1.94,5.64,1.89],[3.49,7.63,2.44],[.84,6.75,3.79],3.16);
+    bough(fork,[-.07,5.28,.27],[-1.86,5.68,.68],[-2.93,7.99,.45],[-3.53,6.69,2.18],2.93);
+    bough(leader,[.16,6.19,-2.13],[1.11,6.84,-3.18],[2.02,8.93,-3.76],[-.86,7.42,-4.61],3.04);
   }
 }
 

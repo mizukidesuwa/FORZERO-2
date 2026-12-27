@@ -129,6 +129,7 @@ enum class TrialPhase {
     Countdown,
     Racing,
     Finished,
+    ResultPractice,  // Local only. The completed run remains read-only.
 };
 
 struct TrialStepEvent {
@@ -172,6 +173,7 @@ struct RouteLibraryEntry {
     std::string pb_build_summary;
     std::optional<BikeParts> best_parts;
     std::optional<DrivingTuning> best_tuning{};
+    bool pb_ranked = false; // A legacy time can still be shown without awarding a current medal.
 };
 
 class TimeTrialSession {
@@ -186,6 +188,17 @@ public:
     const std::string& save_root() const { return save_root_; }
 
     TrialPhase phase() const { return phase_; }
+    bool can_practice_result() const {
+        return phase_==TrialPhase::Finished && !team_ && !isolated_ && last_record_.has_value();
+    }
+    void practice_result() {
+        if(can_practice_result()) phase_=TrialPhase::ResultPractice;
+    }
+    bool return_to_result() {
+        if(phase_!=TrialPhase::ResultPractice) return false;
+        phase_=TrialPhase::Finished;
+        return true;
+    }
     const CustomRoute& active_route() const { return route_; }
     std::uint64_t attempt_serial() const { return attempt_serial_; }
     const std::vector<RouteGate>& workshop_gates() const { return workshop_gates_; }

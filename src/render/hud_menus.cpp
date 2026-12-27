@@ -174,8 +174,11 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
                 rows.push_back({Action::Garage, "改车再试", "Tab"});
             }
             rows.push_back({Action::Retry, "重新开始", "R"});
+            if(s.race.phase==TrialPhase::Finished && s.practice.from_result)
+                rows.push_back({Action::Section,"练习本局",s.shortcut("F3")});
         }
-        rows.push_back({Action::Leave, s.practice.is_section ? "结束练习，返回骑行" :
+        rows.push_back({Action::Leave, s.race.phase==TrialPhase::ResultPractice ? "结束练习，返回结算" :
+            s.practice.is_section ? "结束练习，返回骑行" :
             s.menu.discard_gates ? "确认放弃已设的检查门" : "退出到自由骑行", ""});
     }
     rows.push_back({Action::Options, "骑行设置", ""});
@@ -278,10 +281,17 @@ void race_poster(Canvas& c, const HudState& s, float x, float y, float w, float 
                Face::Bold, 0, maxW);
         string distance = r->length_m > 0 ? fmt("%.2f km    ", r->length_m * .001) : "";
         auto stats = distance + fmt("%d 道门", r->timed_gate_count());
-        if (!short_card && s.menu.home_best) stats += "    最佳  " + format_race_time(*s.menu.home_best);
+        if(s.menu.home_best) {
+            const auto best="最佳  "+format_race_time(*s.menu.home_best);
+            const auto gap=s.menu.home_medals?medal_gap(*s.menu.home_medals,*s.menu.home_best,false):string{};
+            if(short_card && h>159) {
+                c.text(x+pad,head+35,14,best,white,Face::Bold,0,maxW);
+                if(!gap.empty()) stats=gap;
+            } else if(short_card) stats=gap.empty()?best:gap;
+            else if(!gap.empty()) stats=best+"    "+gap;
+            else stats+="    "+best;
+        }
         c.text(x + pad, base, short_card ? 14.f : 17.f, stats, {1, .815f, .67f, 1}, Face::Bold, 0, maxW);
-        if (short_card && s.menu.home_best && h > 159)
-            c.text(x + pad, head + 35, 13, "最佳  " + format_race_time(*s.menu.home_best), white, Face::Body, 0, maxW);
     } else {
         c.text(x + pad, base, 17, "选择路线", white, Face::Bold);
     }
@@ -464,9 +474,14 @@ void ride_home(Canvas& c, const HudState& s, const std::vector<MenuEntry>& rows)
 
     frame(1, X, top, posterW, posterH, 13);
     race_poster(c, s, X, top, posterW, posterH, tall, s.menu.focus == 1, keys ? rows[1].detail : "");
-    const string captions[] = {
+    string captions[] = {
         s.ride.vehicle == VehicleId::Bike ? "自行车改装与调校" : "摩托车改装与调校", "切换地图与导航",
         "选段、倒回与回放", "路线、地图与作品"};
+    if(const auto* journal=s.menu.journal) {
+        const auto it=journal->maps.find(journal->current);
+        if(it!=journal->maps.end() && it->second.found>0 && it->second.total>0)
+            captions[1]=fmt("已发现 %d 段，共 %d 段",it->second.found,it->second.total);
+    }
     const float colTop = top + (tall ? posterH + gap : 0);
     const float gutter = tall ? gap : 10.f, tileH = (bot - colTop + gutter) / (tall ? 2 : 4) - gutter;
     for (int k = 0; k < 4; ++k) {

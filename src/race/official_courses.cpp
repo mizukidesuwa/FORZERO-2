@@ -47,13 +47,23 @@ void read_gates(CustomRoute& route, MapWorldQuery& world, const JsonValue::Array
 
 } // namespace
 
+bool MedalTargets::accepts(double ms) const {
+    return eligible && std::isfinite(ms) && ms>4000;
+}
+
 std::string MedalTargets::medal(double ms) const {
-    // record-settlement.js accepts medals only on standard courses with valid result timing.
-    if (!eligible || !std::isfinite(ms) || ms <= 4000) return {};
+    if (!accepts(ms)) return {};
     if (ms <= author_ms) return "紫牌";
     if (ms <= gold_ms) return "金牌";
     if (ms <= silver_ms) return "银牌";
     if (ms <= bronze_ms) return "铜牌";
+    return {};
+}
+
+std::optional<double> MedalTargets::next_medal_ms(double ms) const {
+    if (!accepts(ms)) return {};
+    for(double target : {bronze_ms, silver_ms, gold_ms, author_ms})
+        if(ms>target) return target;
     return {};
 }
 

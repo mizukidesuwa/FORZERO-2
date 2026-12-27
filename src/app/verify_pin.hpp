@@ -42,7 +42,7 @@ struct PinCheck : RideUiCheck {
                     return std::abs(p.x-c.x)<=c.half_width+3 && std::abs(p.y-c.y)<=13;
                 })) continue;
                 if (std::any_of(map.labels.begin(),map.labels.end(),[&](const auto& l) {
-                    if (l.kind>CityLabel::Landmark || !map.visible(l)) return false;
+                    if (!l.has_pin() || !map.visible(l)) return false;
                     auto q=view.pixel(CityMap::at(l));
                     return std::hypot(q.x-p.x,q.y-p.y)<26;
                 })) continue;
@@ -114,8 +114,55 @@ struct PinCheck : RideUiCheck {
             expect(map.destination && map.destination_index==named && map.destination_name==map.labels[named].name);
             shot("08-named"); break;
         case 13:
+            key(SDL_SCANCODE_Y);
+            break;
+        case 14:
+            expect(e.map_open && map.destination && map.destination_index==named);
+            click(nav,A::CityFilters,true,w,h);
+            shot("09-filters");
+            break;
+        case 15:
+            expect(map.popup==CityMap::Popup::Categories);
+            click(nav,A::CityFilterPick,true,w,h,CityLabel::Viewpoint+1);
+            shot("10-viewpoint");
+            break;
+        case 16:
+            expect(map.selected>=0 && map.labels[map.selected].kind==CityLabel::Viewpoint &&
+                   !map.labels[map.selected].category.empty() && map.destination_index==named && !map.last_tap_ns);
+            expect(e.links.count && !e.links.open);
+            click(nav,A::ShowRideLinks,true,w,h);
+            shot("11-scenic-links");
+            break;
+        case 17:
+            expect(e.links.open && map.selected>=0 && e.links.title==map.labels[map.selected].name &&
+                   map.destination_index==named);
+            key(SDL_SCANCODE_ESCAPE);
+            break;
+        case 18:
+            expect(!e.links.open && map.destination_index==named);
+            click(nav,A::CityMapCommand,true,w,h,CityMap::Next);
+            break;
+        case 19:
+            expect(e.map_open && map.selected>=0 && map.labels[map.selected].kind==CityLabel::Viewpoint);
+            named=map.selected;
+            click(nav,A::CityMapCommand,true,w,h,CityMap::Navigate);
+            shot("12-ride");
+            break;
+        case 20: {
+            expect(!e.map_open && map.destination && map.destination_index==named && map.destination_name==map.labels[named].name);
+            const auto& line=e.navigation.guide().line;
+            expect(line.size()>=2 && std::hypot(line.back().x-map.destination->x,line.back().z-map.destination->z)<.01);
+            key(SDL_SCANCODE_Y);
+            break;
+        }
+        case 21:
+            expect(e.map_open && map.cancel_selected());
+            click(nav,A::CityMapCommand,true,w,h,CityMap::Navigate);
+            break;
+        case 22:
+            expect(!e.map_open && !map.destination && e.navigation.guide().line.empty());
             passed=true;
-            std::cout<<"[PASS] Map pin from mouse, route, touch replacement, cancellation and place name\n";
+            std::cout<<"[PASS] Map pin, place name, scenery preview, explicit reroute and cancellation\n";
             break;
         }
         ++step;

@@ -8,7 +8,8 @@ namespace forzero {
 // All subsequent actions go through the same SDL events as a human ride.
 struct EventCheck : RideUiCheck {
     int step=0, start=0, browse=0;
-    bool bus=false, delivery=false, team=false, pursuit=false, explore=false;
+    int entrance=-1, guide_step=0;
+    bool bus=false, delivery=false, delivery_road=false, team=false, pursuit=false, explore=false;
     static std::pair<Vec3,double> approach(MapWorldQuery& world, const RoadsideLandmark& goal) {
         // Find an unobstructed approach to this entrance, outside the arrival radius.
         for (int i=0;i<72;++i) {
@@ -35,7 +36,91 @@ struct EventCheck : RideUiCheck {
         auto leave=[&] { tap(A::Leave); };
         capture.clear();
         expect(ms<45000);
-        if (explore) {
+        if (delivery_road) {
+            switch(step) {
+            case 0: key(SDL_SCANCODE_M); break;
+            case 1: expect(e.map_open); tap(A::CityMapCommand,CityMap::Next); break;
+            case 2: {
+                expect(e.map_open && e.city.selected>=0);
+                const auto& p=e.city.labels[e.city.selected];
+                if(p.kind!=CityLabel::Landmark || std::hypot(p.x-rider.position.x,p.z-rider.position.z)<100) {
+                    expect(++browse<int(e.city.labels.size()));
+                    tap(A::CityMapCommand,CityMap::Next);
+                    return;
+                }
+                tap(A::ShowRideLinks);
+                shot("01-choices");
+                break;
+            }
+            case 3: {
+                expect(e.links.open);
+                int i=0;
+                while(i<e.links.count && e.links.rows[i].kind!=RideLinks::Delivery) ++i;
+                expect(i<e.links.count);
+                tap(A::PickRideLink,i);
+                break;
+            }
+            case 4: expect(e.panel && e.tab==2 && e.site>0); tap(A::EventStart); break;
+            case 5:
+                expect(e.session.phase()==ActivityPhase::Delivering && !e.from_map && !e.discoveries);
+                origin=rider.position;
+                key(SDL_SCANCODE_W,true); key(SDL_SCANCODE_LSHIFT,true);
+                break;
+            case 6:
+                expect(e.session.running());
+                if(!e.discoveries) return;
+                expect(std::hypot(rider.position.x-origin.x,rider.position.z-origin.z)>16);
+                shot("02-ride");
+                break;
+            case 7: key(SDL_SCANCODE_ESCAPE); break;
+            case 8: {
+                expect(nav.root && !e.discoveries_pending);
+                ActivityProgress saved;
+                expect(saved.load(e.progress_file.path()) && saved==e.progress && !saved.total_deliveries);
+                if(nav.reveal<1) return;
+                leave();
+                break;
+            }
+            case 9: expect(!e.busy() && !e.map_open); key(SDL_SCANCODE_M); break;
+            case 10: expect(e.map_open); key(SDL_SCANCODE_X); break;
+            case 11:
+                expect(e.city.exploring && e.survey.found==e.discoveries && e.survey.found>0);
+                shot("03-kept");
+                break;
+            case 12:
+                // A passed check exits before drawing the frame.
+                std::cout<<"[PASS] Courier exploration kept on exit, roads="<<e.survey.found<<'\n';
+                passed=true;
+                break;
+            }
+        } else if (explore) {
+            if(step==0 && guide_step<5) {
+                switch(guide_step) {
+                case 0: key(SDL_SCANCODE_M); break;
+                case 1: expect(e.map_open); key(SDL_SCANCODE_X); break;
+                case 2:
+                    expect(e.city.exploring && !e.survey.found);
+                    tap(A::ExploreFilter,ExplorationMap::All);
+                    break;
+                case 3:
+                    expect(e.survey.filter==ExplorationMap::All && e.survey.current());
+                    if(e.survey.choice()!=entrance) {
+                        expect(e.survey.cursor+1<int(e.survey.matches.size()));
+                        tap(A::ExploreStep,1);
+                        return;
+                    }
+                    tap(A::ExploreGuide);
+                    break;
+                case 4:
+                    expect(!e.overlay() && e.city.entry_target && e.city.destination &&
+                           e.road.index==entrance && !e.road.riding && !e.road.path.line.empty());
+                    origin=*e.city.destination;
+                    shot("00-entry");
+                    break;
+                }
+                ++guide_step;
+                return;
+            }
             if(step==3 && browse<38) {
                 auto back=[] { key(SDL_SCANCODE_ESCAPE); };
                 switch(browse) {
@@ -98,9 +183,16 @@ struct EventCheck : RideUiCheck {
             }
             switch(step) {
             case 0: key(SDL_SCANCODE_W,true); key(SDL_SCANCODE_LSHIFT,true); break;
-            case 1: if (ticks<120) return; shot("01-free"); break;
+            case 1:
+                expect(e.city.entry_target && e.city.destination && e.progress.discovered.empty());
+                if(!e.road.riding) return;
+                expect(std::hypot(e.city.destination->x-origin.x,e.city.destination->z-origin.z)>10 &&
+                       std::abs(wrap_angle(e.road.path.heading-rider.heading))<.25 && e.road.path.distance>5);
+                shot("01-free"); break;
             case 2:
-                if (e.progress.discovered.empty()) return;
+                if (e.city.destination) return;
+                expect(!e.city.entry_target && e.road.index<0 && !e.progress.discovered.empty() && rider.speed>1.15);
+                std::cout<<"[PASS] Guided road crossed at "<<rider.speed<<" m/s, navigation cleared\n";
                 key(SDL_SCANCODE_W,false); key(SDL_SCANCODE_LSHIFT,false); shot("02-found"); break;
             case 3: key(SDL_SCANCODE_J); break;
             case 4: pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT); shot("03-collection"); break;
@@ -112,14 +204,15 @@ struct EventCheck : RideUiCheck {
             case 8: {
                 if (trial.phase()!=TrialPhase::Finished) return;
                 ActivityProgress saved;
-                expect(trial.speed_result() && trial.speed_result()->verdict==SpeedVerdict::Passed &&
+                expect(e.discoveries>0 && !e.discoveries_pending &&
+                       trial.speed_result() && trial.speed_result()->verdict==SpeedVerdict::Passed &&
                        saved.load(e.progress_file.path()) && saved==e.progress && saved.discovered.contains("@explore:1:solo"));
                 shot("06-result");
                 break;
             }
             case 9: key(SDL_SCANCODE_R); break;
             case 10:
-                expect(trial.phase()==TrialPhase::Countdown && trial.speed_result() &&
+                expect(!e.discoveries && trial.phase()==TrialPhase::Countdown && trial.speed_result() &&
                        trial.speed_result()->verdict==SpeedVerdict::Pending);
                 passed=true; break;
             }
@@ -139,7 +232,23 @@ struct EventCheck : RideUiCheck {
                 break;
             }
             case 6: tap(A::Retry); break;
-            case 7: expect(e.session.strong() && e.session.countdown()); passed=true; break;
+            case 7:
+                expect(e.session.strong() && e.session.countdown() && !e.discoveries);
+                key(SDL_SCANCODE_W,true); key(SDL_SCANCODE_LSHIFT,true);
+                break;
+            case 8:
+                if(e.session.running() && !e.discoveries) return;
+                expect(e.discoveries>0);
+                shot("03-retry");
+                break;
+            case 9: key(SDL_SCANCODE_ESCAPE); break;
+            case 10: {
+                ActivityProgress saved;
+                expect(!e.discoveries_pending && saved.load(e.progress_file.path()) && saved==e.progress);
+                std::cout<<"[PASS] Pursuit retry, roads="<<e.discoveries<<'\n';
+                passed=true;
+                break;
+            }
             }
         } else if (team) {
             switch(step) {
@@ -156,6 +265,9 @@ struct EventCheck : RideUiCheck {
             case 6: {
                 if (trial.phase()!=TrialPhase::Finished) return;
                 expect(!trial.last_was_new_pb() && !trial.pb_record() && trial.last_record());
+                ActivityProgress saved;
+                expect(e.discoveries>0 && !e.discoveries_pending &&
+                       saved.load(e.progress_file.path()) && saved==e.progress);
                 PlayerProfile local;
                 expect(load_player_profile(trial.save_root()+"/profile.json",local));
                 int rank=e.pack.rank(rider,trial.next_gate(),true,trial.elapsed_ms());
@@ -168,7 +280,7 @@ struct EventCheck : RideUiCheck {
                 break;
             }
             case 7: tap(A::Retry); break;
-            case 8: expect(trial.team() && trial.phase()==TrialPhase::Countdown); passed=true; break;
+            case 8: expect(!e.discoveries && trial.team() && trial.phase()==TrialPhase::Countdown); passed=true; break;
             }
         } else if (bus) {
             switch(step) {
@@ -191,7 +303,7 @@ struct EventCheck : RideUiCheck {
             case 6: tap(A::Menu); start=ticks; break;
             case 7: expect(nav.root && ticks==start); key(SDL_SCANCODE_ESCAPE); break;
             case 8: expect(e.bus.onboard()); tap(A::BusCommand,BusRide::Action); shot("04-arrived"); break;
-            case 9: expect(!e.bus.active() && !e.bus.choosing()); passed=true; break;
+            case 9: expect(!e.bus.active() && !e.bus.choosing() && e.progress.discovered.empty()); passed=true; break;
             }
         } else if (delivery) {
             switch(step) {
@@ -268,7 +380,7 @@ struct EventCheck : RideUiCheck {
         case 29: leave(); break;
         case 30: expect(!e.busy() && !e.overlay()); passed=true; break;
         }
-        if (passed) std::cout<<"[PASS] SDL "<<(explore?"free discovery, collection, speed challenge and retry":pursuit?"chase result":team?"team finish":bus?"bus trip":delivery?"delivery save and retry":"navigation, team race, chase and courier")<<"\n";
+        if (passed) std::cout<<"[PASS] SDL "<<(explore?"free discovery, collection, speed challenge and retry":pursuit?"chase result":team?"team finish":bus?"bus trip":delivery?"delivery save and retry":delivery_road?"map to courier":"navigation, team race, chase and courier")<<"\n";
         ++step;
     }
 };

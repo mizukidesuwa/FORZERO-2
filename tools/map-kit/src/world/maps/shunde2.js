@@ -1,15 +1,16 @@
 // shunde2 · 栖霭湖山道
-import { ROAD_Y, TAU, WATER_Y, clamp, mix, normalize, random, randomSource, range, rgb, tint } from '../../core/math.js';
+import { ROAD_Y, TAU, WATER_Y, clamp, lerpPoint, mix, normalize, random, randomSource, range, rgb, tint } from '../../core/math.js';
 import { SceneShape, Shape } from '../../core/shape.js';
 import { resetChart } from '../../core/canvas-size.js';
 import { borrowChannels, createChannelStream, packChannels } from '../../core/mesh-channels.js';
 import { isSurfaceWorker, requestSurfaceMeshes } from './shunde2/surface-worker.js';
 import { emitShallows, shoreline } from './shunde2/shore.js';
+import { gateMeadow } from './shunde2-meadow.js';
 import { worldState } from '../../core/state.js';
 import { shunde2English, shunde2Names as names } from '../../data/shunde2-places.js';
 import { shunde2Road, shunde2SeedRoutes } from '../../data/shunde2-road.js';
 import {
-  emitAzaleaBed, emitCanalBridge, emitDeciduous, emitLakeGarden, emitLeapingCarp, emitLowTree, emitMergeHatching,
+  emitAzaleaBed, emitCanalBridge, emitDeciduous, emitLakeGarden, emitLeapingCarp, emitMergeHatching,
   emitMountainTree, emitPagoda, emitPagodaBase,
   emitParkBackdropBuilding, emitParkBackdropHill, emitParkBackdropHouse, emitParkBench, emitParkDirectionSign, emitParkGate, emitRailFence,
   emitSedgeBank, emitTrailPost, emitWoodlandFloor, pagodaPalettes,
@@ -1127,7 +1128,9 @@ function park2TreeSinks(planting, x, z, trunkFootprint) {
     scenery: {
       box: (p, ...args) => scenery.box(lift(p), ...args),
       ellipsoid: (p, ...args) => scenery.ellipsoid(lift(p), ...args),
-      tube: (a, b, ...args) => scenery.tube(lift(a), lift(b), ...args),
+      // Roots enter the ground, and the leader overlaps the fork and
+      // crown. Keep both measured radii but skip the hidden end caps.
+      tube: (a, b, r, tip, color, sides) => scenery.tube(lift(a), lift(b), r, tip, color, sides, false),
     },
     foliage: {
       ellipsoid: (p, ...args) => foliage.ellipsoid(lift(p), ...args),
@@ -1174,9 +1177,43 @@ function plantPark2Shrub(planting, x, z, height) {
 function plantPark2Canopy(planting, x, z, size, trunkFootprint, roadside = false) {
   const y = planting.groundAt(x, z);
   const habitat = y > 15 ? 'ridge' : park2LakeDist(x, z) < 55 ? 'bank' : 'grove';
-  emitMountainTree({ x, y, z, height: size * 1.85, roadside, withTrunk: true, habitat },
+  const compactBranches = roadside && habitat === 'grove';
+  emitMountainTree({ x, y, z, height: size * 1.85, roadside, compactBranches, withTrunk: true, habitat },
     { scenery, foliage, trunkFootprint });
   treeSites.push({ x, z, r: size * .82, color: 0 });
+}
+
+// Spread the gate grove below the high leaders. Keep the ornamental tree's
+// original measured stem and use its size draw to orient the two lower limbs.
+function plantGardenTree(planting, x, z, size, crown, trunkFootprint) {
+  const tree = park2TreeSinks(planting, x, z, trunkFootprint);
+  const root = [x,.02,z], top = [x,2.45*size,z], wood = '#6d5d45';
+  tree.scenery.tube(root, top, .13*size, .07*size, wood, 6, false);
+  tree.trunkFootprint(root, top, .13*size);
+  const yaw = size * 13, lean = Math.sin(yaw * 3);
+  const point = (a,r,h) => [x + r*size*Math.cos(a),h*size,z + r*size*Math.sin(a)];
+  tree.foliage.ellipsoid(point(yaw,.14,2.68),[.93*size,.8*size,.81*size],
+    crown, 5, 3, .19*lean, yaw);
+  for (const side of [-1,1]) {
+    const angle = yaw + side*1.74;
+    const elbow = point(angle,.42,1.65 + side*.13);
+    const tip = point(angle+.19*lean,.89,2.15 + side*.21 + .12*lean);
+    const fork = point(angle,0,1.23 + side*.09);
+    tree.scenery.tube(fork,lerpPoint(fork,elbow,1.08),.092*size,.07*size,wood,4,false);
+    tree.scenery.tube(lerpPoint(elbow,tip,-.08),tip,.073*size,.038*size,wood,4,false);
+    tree.foliage.ellipsoid(tip,[.81*size,.51*size,.69*size],
+      side < 0 ? '#48704a' : '#63854c', 5, 3, side*.21, -angle);
+  }
+  const y = planting.groundAt(x,z);
+  for (let k=0;k<3;k++) {
+    const [u,,v] = point(yaw + k*TAU/3,.38+.06*k,0);
+    scenery.tube([u,planting.groundAt(u,v)-.07,v],[x,y+.26*size,z],.04*size,.113*size,wood,3,false);
+  }
+  const [u,,v] = point(yaw+.8,.56,0);
+  const patch = { x:u, y:planting.groundAt(u,v), z:v, yaw, size:size*.41 };
+  if (!planting.treePlantable(u,v,2.4*patch.size)) return;
+  if (lean > .3) emitAzaleaBed({...patch,flowering:lean>.86},{foliage});
+  else emitWoodlandFloor(patch,{foliage});
 }
 
 // 草甸在潮湿的浅湾连片，林下蕨丛疏密随坡向变化。两条局部随机流不影响树干位置。
@@ -1206,6 +1243,20 @@ function plantPark2Understory(planting) {
   for (let d = bedSpacing; d < park2Path.length; d += bedSpacing) {
     const { p, f, side } = courseFrame(park2Path, d);
     const phase = Math.sin(d * .043) + .7 * Math.sin(d * .075);
+    // The approach lawn opens towards the arch. Leave the central sightline
+    // and the existing wayfinding clear, with low groups outside the verge.
+    if (Math.hypot(p[0]-park2Gate[0],p[2]-park2Gate[1]) < 90) {
+      for (const sign of [-1,1]) {
+        const wave = Math.cos(d*.19 + sign*1.31);
+        if (wave < -.46) continue;
+        const offset = sign * (park2WidthAt(d)*.5 + 4.5 + wave*1.74);
+        const x = p[0]+side[0]*offset, z = p[2]+side[2]*offset;
+        const size = 1.02 + .32*wave;
+        if (!planting.treePlantable(x,z,2.4*size)) continue;
+        const yaw = Math.atan2(f[2],f[0]) + .28*phase;
+        emitAzaleaBed({x,y:planting.groundAt(x,z),z,size,yaw,flowering:wave>.65},{foliage});
+      }
+    }
     if (Math.abs(phase) < .54) continue;
     const dist = Math.sign(phase) * (park2WidthAt(d) * .5 + 2.6 + Math.abs(phase) * 1.34);
     const x = p[0] + side[0] * dist, z = p[2] + side[2] * dist;
@@ -1313,7 +1364,7 @@ export function buildShunde2World() {
     if (park2InWater(x, z)) continue;
     if (!planting.treePlantable(x, z, 3.4)) continue;
     if (random() < .34) skipRetiredPalmPlacement();
-    else if (random() < .5) emitLowTree({ x, z, size: 2.0 + random() * 1.3, crown: random() < .5 ? '#6f8a4e' : '#7d9455' }, park2TreeSinks(planting, x, z, trunkFootprint));
+    else if (random() < .5) plantGardenTree(planting, x, z, 2 + random() * 1.3, random() < .5 ? '#6f8a4e' : '#7d9455', trunkFootprint);
     else plantPark2Canopy(planting, x, z, 2.2 + random() * 2.4, trunkFootprint, true);
   }
 
@@ -1364,6 +1415,13 @@ export function buildShunde2World() {
   const gateBase = park2Height(park2Gate[0], park2Gate[1]);
   emitParkGate({ x: park2Gate[0], z: park2Gate[1], yaw: 0, base: gateBase }, { masonry, campusFixtures, lamp: addLampSite });
   placeTravelSign(park2Gate[0] + 10, park2Gate[1] - 8.5, names.station, names.map, Math.PI / 2);
+  // Check the final road and trunk layout. These low, traversable flowers
+  // do not reserve tree sites or participate in collision placement.
+  gateMeadow({
+    groundAt: planting.groundAt,
+    clear: (x,z,r) => !park2InWater(x,z) && !park2Paved(x,z,-r-.9) &&
+      !park2Fixture(x,z,r+.32,park2Height(x,z)),
+  }, foliage);
 }
 
 // ---- 导览图 ----

@@ -940,12 +940,16 @@ bool RouteStore::save_best(const CustomRoute& route, const RunRecord& record, Bu
 void RouteStore::refresh_best(RouteLibraryEntry& entry, BudgetClass budget, const std::string& weather,
                               VehicleId vehicle, int traffic_density) const {
     entry.pb_ms.reset();
+    entry.pb_ranked=false;
     entry.best_parts.reset();
     entry.best_tuning.reset();
     entry.pb_build_summary.clear();
     if (const auto rec = load_best(entry.route, budget, weather, vehicle, traffic_density)) {
         entry.pb_ms = rec->time_ms;
         const auto cost = build_cost(vehicle, rec->parts, budget, rec->tuning);
+        entry.pb_ranked=!cost.illegal && cost.valid && rec->vehicle==vehicle &&
+            rec->campus==entry.route.campus && rec->map_revision==entry.route.map_revision &&
+            rec->route_id==entry.route.id && rec->budget_class==budget_class_name(budget) && rec->weather==weather;
         if (cost.valid && rec->vehicle == vehicle) {
             entry.best_parts = rec->parts;
             entry.best_tuning = rec->tuning;

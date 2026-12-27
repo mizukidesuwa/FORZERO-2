@@ -50,6 +50,75 @@ for(const {symbol} of internal) {
   const map=exampleMap('park-bench');
   assert.throws(()=>parseMapPackage(JSON.stringify({...map,assets:[{id:symbol,x:10,z:12}]})),/unknown public asset/);
 }
+// The street-life sample covers the bike rack. Check all three avenue trees
+// separately, including the two tubes read by the trunk and limewash exporters.
+for(const index of [0,1,2]) {
+  const tree=new Shape(), tubes=[];
+  tree.tube=(...args)=>{tubes.push(args);Shape.prototype.tube.apply(tree,args);};
+  withRandom(noSharedRandom,()=>emitters.emitCampusStreetLife({mode:'plane',index},{scenery:tree}));
+  const lean=.27*(index-1);
+  assert.deepEqual(tubes[0].slice(0,4),[[0,-.14,0],[lean,3.5,0],.41,.26]);
+  assert.deepEqual(tubes[1],[[0,.1,0],[lean*.31,1.08,0],.415,.37,'#d4cfc1',7,false]);
+  assert.deepEqual(tubes[0].slice(5),[7,false]);
+  // Original prototype budget before the limewash rebuild. Keep the space
+  // beside the trunk clear even on the smallest (0.64 scale) plantings.
+  assert.ok(tree.vertices.length<=485*11 && tree.indices.length<=452*3);
+  for(let i=32*11;i<tree.vertices.length;i+=11) {
+    const [x,y,z]=tree.vertices.slice(i,i+3);
+    assert.ok(y>=3.15 && (Math.hypot(x,z)<=1.2 || y>=4.25),'Low branch on plane '+index);
+  }
+}
+// The street trees share a planting site and lower stem with the hillside
+// version. The exporter measures the first upward tube at each site.
+for(const roadside of [true,false]) for(const habitat of ['grove','bank']) {
+  for(const height of [6.48,9.405]) for(const canopyCeiling of [Infinity,5.63,4.28]) {
+    const spec={x:3.5,y:1.31,z:-8,height,roadside,habitat,canopyClearance:3.57};
+    const scenery=new Shape(), foliage=new Shape(), stems=[], reference=[];
+    const tubes=[];
+    scenery.tube=(...args)=>{tubes.push(args); Shape.prototype.tube.apply(scenery,args);};
+    withRandom(noSharedRandom,()=>{
+      emitters.emitMountainTree(spec,{scenery:new Shape(),foliage:new Shape(),trunkFootprint:(...a)=>reference.push(a)});
+      emitters.emitMountainTree({...spec,compactBranches:true,canopyCeiling},
+        {scenery,foliage,trunkFootprint:(...a)=>stems.push(a)});
+    });
+    assert.deepEqual(stems,[tubes[0].slice(0,3)]);
+    assert.deepEqual(stems[0][0],reference[0][0]);
+    assert.equal(stems[0][2],reference[0][2]);
+    const budget=roadside?(habitat==='bank'?118:72):38;
+    assert.ok(foliage.indices.length && scenery.indices.length+foliage.indices.length<=budget*3);
+    for(const layer of [scenery,foliage]) {
+      assert.ok(layer.vertices.every(Number.isFinite));
+      for(let i=1;i<layer.vertices.length;i+=11) {
+        const y=layer.vertices[i]-spec.y;
+        if(layer===foliage) assert.ok(y>=spec.canopyClearance-1e-6,'Low avenue crown');
+        assert.ok(y<=canopyCeiling+1e-6,'Tree intersects a gate beam');
+      }
+    }
+  }
+}
+// One collision footprint covers both cars and scooters. At any orientation
+// the paint, lights and handlebars must stay inside the existing slab.
+for (const [yaw,scale] of [[0,1],[.83,.72],[-1.25,1.4]]) {
+  const scenery = new Shape(), footprints = [], wheels = [];
+  const spec = { x:3, y:1.5, z:-7, yaw, scale, mode:'parking', index:0, accent:'#147a78', collides:true };
+  scenery.tube = (...args) => {
+    const start = scenery.vertices.length;
+    Shape.prototype.tube.apply(scenery,args);
+    if (args[2] > .2 * scale) {
+      const ring = scenery.vertices.slice(start);
+      wheels.push(Math.min(...ring.filter((_,i) => i % 11 === 1)));
+    }
+  };
+  withRandom(noSharedRandom, () => emitters.emitTransitBay(spec,{scenery,footprint:(...a)=>footprints.push(a)}));
+  assert.deepEqual(footprints, [[spec.x,spec.z,11*scale,2.6*scale,yaw,spec.y+1.5*scale]]);
+  assert.equal(wheels.length,12);
+  for (const base of wheels) assert.ok(Math.abs(base - spec.y - .09*scale) < 1e-6, 'Parking tyre off the slab');
+  const c = Math.cos(yaw), s = Math.sin(yaw), v = scenery.vertices;
+  for (let i=0; i<v.length; i+=11) {
+    const dx = (v[i]-spec.x)/scale, dz = (v[i+2]-spec.z)/scale, y = (v[i+1]-spec.y)/scale;
+    assert.ok(Math.abs(c*dx-s*dz)<=5.5+1e-6 && Math.abs(s*dx+c*dz)<=1.3+1e-6 && y>=-1e-6 && y<=1.5+1e-6);
+  }
+}
 assert.deepEqual(layout(),before,'Independent previews must leave live geometry and sites untouched');
 for(const [query,want] of [['长椅','park-bench'],['public crane','portal-crane'],['双鲤','emitLeapingCarp'],['倒角','Shape.beveledBox'],
   ['智苑食堂','emitWhutCanteenFrontage'],['智园服务站','emitWhutServiceFrontage'],['智园二舍','emitWhutDormFrontage'],['智园 铺装','emitWhutZhiyuanGrounds']]) {

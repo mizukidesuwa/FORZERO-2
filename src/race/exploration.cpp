@@ -6,6 +6,37 @@ namespace {
 using namespace segments;
 
 double horizontal(Vec3 a,Vec3 b) { return std::hypot(b.x-a.x,b.z-a.z); }
+bool height_jump(Vec3 a,Vec3 b) { return std::abs(a.y-b.y)>horizontal(a,b)*.8+.4; }
+
+// Direction alone can miss the ramps when a deck turns through a right angle.
+// Only follow the physical surface from a known deck across an impossible
+// drop, and only if that continuous surface rejoins the sampled route.
+void connect_ramps(MapWorldQuery& world,std::vector<Vec3>& path) {
+    auto follow=[&](auto first,auto end) {
+        std::vector<double> heights;
+        for(auto it=first;it!=end && it+1!=end;++it) {
+            if(it->y<=(it+1)->y || !height_jump(*it,*(it+1)) ||
+               it->y-world.ride_elevation(it->x,it->z)<=.4) continue;
+            Vec3 previous=*it;
+            heights.clear();
+            for(auto j=it+1;j!=end;++j) {
+                const auto deck=world.flyover_at(j->x,j->z);
+                if(!deck) break;
+                Vec3 p{j->x,*deck+kRoadY-kCityAsphalt,j->z};
+                if(p.y<j->y-.4 || height_jump(previous,p)) break;
+                heights.push_back(p.y);
+                if(std::abs(p.y-j->y)<=.4) {
+                    auto dst=it+1;
+                    for(double y:heights) { dst->y=std::max(dst->y,y); ++dst; }
+                    break;
+                }
+                previous=p;
+            }
+        }
+    };
+    follow(path.begin(),path.end());
+    follow(path.rbegin(),path.rend());
+}
 std::uint64_t cell(double x,double z) {
     const auto coord=[](double v) { return std::uint32_t(std::int32_t(std::floor(v/32))); };
     return (std::uint64_t(coord(x))<<32) | coord(z);
@@ -35,6 +66,33 @@ bool on_span(const RouteGate& a,const RouteGate& b,Vec3 p) {
     const double side_x=x-dx*t,side_z=z-dz*t;
     return side_x*side_x+side_z*side_z<=width*width &&
            std::abs(p.y-mix(a.pos.y,b.pos.y,t))<1.05;
+}
+bool advance_section(const Exploration::Section& road,std::size_t& next,Vec3 from,Vec3 to) {
+    // A dense authored preview can place multiple stations inside one step.
+    // Accept only those actually swept in increasing time order.
+    double last=-1;
+    while(next<road.gates.size()) {
+        const auto& gate=road.gates[next];
+        const auto hit=pass(gate,from,to);
+        if(!hit) {
+            if(!next) return false;
+            const auto& previous=road.gates[next-1];
+            return on_span(previous,gate,to) && !pass(previous,to,from) && !pass(gate,to,from);
+        }
+        if(*hit<=last) return false;
+        last=*hit;
+        ++next;
+    }
+    return true;
+}
+Vec3 road_position(MapWorldQuery& world,Vec3 p,Vec3 forward,bool elevated) {
+    p.y=world.ride_elevation(p.x,p.z)+kRoadY;
+    if(elevated)
+        if(auto h=world.course_deck_at(p.x,p.z,forward)) p.y=std::max(p.y,*h+kRoadY-kCityAsphalt);
+    return p;
+}
+bool raised_course(const CustomRoute& r) {
+    return r.package_deck || std::any_of(r.gates.begin(),r.gates.end(),[](const auto& g){return g.rise>.4;});
 }
 } // namespace
 
@@ -112,6 +170,33 @@ void SpeedChallenge::step(const CustomRoute& route,VehicleId vehicle,Vec3 before
     else if (interval.metrics.min_speed*3.6<speed_target(vehicle)) result.verdict=SpeedVerdict::Slow;
 }
 
+bool Exploration::follows(MapWorldQuery& world,const CustomRoute& r,const Section& road) {
+    if(r.campus!=world.campus() || r.map_revision!=world.map_revision() ||
+       r.preview.size()<2 || road.gates.size()<2) return false;
+    if(!road.course_id.empty()) return road.course_id==r.id;
+    const bool elevated=raised_course(r);
+    std::size_t next=0;
+    Vec3 prev{};
+    for(std::size_t j=1;j<r.preview.size();++j) {
+        const Vec3 a=r.preview[j-1],b=r.preview[j];
+        const Vec3 f{b.x-a.x,0,b.z-a.z};
+        // Skip geometry well before the entrance without querying any heights.
+        if(!next && !crosses_gate(road.gates.front(),a,b,0)) continue;
+        const double d=horizontal(a,b);
+        if(!(d<100000)) return false;
+        if(!next) prev=road_position(world,a,f,elevated);
+        const int n=int(std::ceil(d/2));
+        for(int k=1;k<=n;++k) {
+            const double t=double(k)/n;
+            const auto p=road_position(world,{mix(a.x,b.x,t),0,mix(a.z,b.z,t)},f,elevated);
+            if(!advance_section(road,next,prev,p)) next=0;
+            if(next==road.gates.size()) return true;
+            prev=p;
+        }
+    }
+    return false;
+}
+
 void Exploration::prepare(MapWorldQuery& world,const WorkshopNetwork* graph,const std::vector<OfficialCourse>& courses) {
     *this={};
     map_=destination(world);
@@ -121,10 +206,7 @@ void Exploration::prepare(MapWorldQuery& world,const WorkshopNetwork* graph,cons
     std::vector<Edge> edges;
     std::vector<std::size_t> starts;
     auto ground=[&](Vec3 p,Vec3 forward,bool elevated) {
-        p.y=world.ride_elevation(p.x,p.z)+kRoadY;
-        if (elevated)
-            if (auto h=world.course_deck_at(p.x,p.z,forward)) p.y=std::max(p.y,*h+kRoadY-kCityAsphalt);
-        return p;
+        return road_position(world,p,forward,elevated);
     };
     if (graph) {
         if (!graph->matches(world)) { status_=Status::Invalid; return; }
@@ -152,6 +234,7 @@ void Exploration::prepare(MapWorldQuery& world,const WorkshopNetwork* graph,cons
                 prev=p;
             }
             if (horizontal(edge.path.front(),edge.path.back())<1e-6 && n==1) continue;
+            if (e.elevated) connect_ramps(world,edge.path);
             if (reachable) starts.push_back(edges.size());
             edges.push_back(std::move(edge));
             meta.push_back({e.id,e.name,e.half_width});
@@ -165,7 +248,7 @@ void Exploration::prepare(MapWorldQuery& world,const WorkshopNetwork* graph,cons
             if (r.campus!=world.campus() || r.map_revision!=world.map_revision()) { status_=Status::Invalid; return; }
             if (horizontal(r.preview.front(),r.gates.front().pos)>r.gates.front().half_width+3) continue;
             Edge edge{2*edges.size(),2*edges.size()+1,{}};
-            const bool elevated=r.package_deck || std::any_of(r.gates.begin(),r.gates.end(),[](const auto& g){return g.rise>.4;});
+            const bool elevated=raised_course(r);
             edge.path.push_back(ground(r.preview.front(),r.gates.front().forward,elevated));
             for (std::size_t i=1;i<r.preview.size();++i) {
                 const auto a=r.preview[i-1],b=r.preview[i];
@@ -179,6 +262,7 @@ void Exploration::prepare(MapWorldQuery& world,const WorkshopNetwork* graph,cons
                 }
             }
             if (edge.path.size()<2) continue;
+            if (elevated) connect_ramps(world,edge.path);
             starts.push_back(edges.size());
             edges.push_back(std::move(edge));
             meta.push_back({r.id,r.name,r.gates.front().half_width});
@@ -208,12 +292,13 @@ void Exploration::prepare(MapWorldQuery& world,const WorkshopNetwork* graph,cons
                 if (!finite(p) || horizontal(prev,next)<.001 ||
                     (!deck && (!world.in_bounds(p.x,p.z) || world.water_hazard_at(p.x,p.z,{}) ||
                                 world.surface_kind_at(p.x,p.z,true,false)=="grass")) ||
-                    std::abs(p.y-prev.y)>horizontal(prev,p)*.8+.4) { safe=false; break; }
+                    height_jump(p,prev)) { safe=false; break; }
                 section.gates.push_back(make_gate_from_pose(p,std::atan2(next.z-prev.z,next.x-prev.x),half));
             }
             if (safe) {
                 const auto p=path[a];
                 section.id=m.id+'/'+std::to_string(a);
+                if(!graph) section.course_id=m.id;
                 section.features=network.edges[i];
                 section.features.length=length;
                 section.features.grade=(path[b].y-p.y)/length;
@@ -230,15 +315,16 @@ void Exploration::prepare(MapWorldQuery& world,const WorkshopNetwork* graph,cons
     active_.reserve(4);
 }
 
-const Exploration::Section* Exploration::step(Vec3 from,Vec3 to,std::uint64_t tick,ActivityProgress& progress) {
-    if (sections_.empty()) return nullptr;
+Exploration::Discovery Exploration::step(Vec3 from,Vec3 to,std::uint64_t tick,ActivityProgress& progress,
+                                       const Section* watched) {
+    if (sections_.empty()) return {};
     if (!finite(from) || !finite(to) || horizontal(from,to)>2 || std::abs(from.y-to.y)>1.5) {
-        reset(); return nullptr;
+        reset(); return {};
     }
     if (tick!=expected_ || horizontal(previous_,from)>.01 || std::abs(previous_.y-from.y)>.01) reset();
     previous_=to;
     expected_=tick+1;
-    const Section* discovered=nullptr;
+    Discovery discovered;
     if (auto it=entrances_.find(cell(to.x,to.z));it!=entrances_.end())
         for (const auto i:it->second)
             if (pass(sections_[i].gates.front(),from,to) &&
@@ -246,23 +332,14 @@ const Exploration::Section* Exploration::step(Vec3 from,Vec3 to,std::uint64_t ti
                 active_.push_back({i,0});
     std::erase_if(active_,[&](Active& active) {
         const auto& s=sections_[active.index];
-        // A dense authored preview can place multiple stations inside one
-        // step. Accept only those actually swept in increasing time order.
-        double last=-1;
-        while (active.next<s.gates.size()) {
-            const auto& gate=s.gates[active.next];
-            const auto hit=pass(gate,from,to);
-            if (!hit) {
-                if (!active.next) return true;
-                const auto& previous=s.gates[active.next-1];
-                return !on_span(previous,gate,to) || pass(previous,to,from).has_value() ||
-                       pass(gate,to,from).has_value();
-            }
-            if (*hit<=last) return true;
-            last=*hit;
-            ++active.next;
+        if(!advance_section(s,active.next,from,to)) return true;
+        if (&s==watched) discovered.next=active.next;
+        if(active.next<s.gates.size()) return false;
+        if (progress.discovered[key_].insert(s.id).second) {
+            if (&s==watched) discovered.first_visit=true;
+            discovered.last=&s;
+            ++discovered.added;
         }
-        if (progress.discovered[key_].insert(s.id).second) discovered=&s;
         return true;
     });
     return discovered;

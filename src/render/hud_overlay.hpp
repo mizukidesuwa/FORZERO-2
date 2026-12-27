@@ -37,6 +37,8 @@ struct MedalTargets;
 struct CityMap;
 class BusRide;
 class ActivitySession;
+struct CourierGuide;
+struct RideLinks;
 struct ActivityProgress;
 
 struct HudVertex {
@@ -85,6 +87,7 @@ enum class UiAction {
     Activities, EventTab, EventChoice, EventOption, EventStart, EventRecover,
     CityMapOpen, CityMapCommand, CityFilters, CityFilterPick, BusCommand,
     Explore, ExploreFilter, ExploreSelect, ExploreStep, ExploreGuide, ExploreFold,
+    ShowRideLinks, PickRideLink,
     Honors, HonorSelect, HonorStep, HonorVisit, HonorNotice, SpeedChallenge, RideLog, LogPage,
     Retry,
     Leave,
@@ -112,7 +115,7 @@ enum class UiAction {
     Fullscreen,
     Ghost,
     Rewind,
-    Section, SectionStart, SectionPlay, SectionTrack, SectionHandle, SectionNudge, Spawn,
+    Section, SectionSplit, SectionStart, SectionPlay, SectionTrack, SectionHandle, SectionNudge, Spawn,
     Place,
     Undo,
     Start,
@@ -284,6 +287,7 @@ struct HudMenu {
     float reveal = 1.0f;
     const CustomRoute* home_course = nullptr;
     std::optional<double> home_best;
+    const MedalTargets* home_medals = nullptr;
 
     bool maps_open = false;
     int map_cursor = 0;
@@ -385,6 +389,7 @@ struct HudRace {
     int gate_index = 1;
     int first_timed_gate = 1;
     int gate_total = 0;
+    int discoveries = 0;
     int workshop_gate_count = 0;
     int countdown_ticks = 0;
     double elapsed_ms = 0.0;
@@ -403,6 +408,8 @@ struct HudRace {
 struct HudPractice {
     const SectionEditor* trim = nullptr;
     const PracticeSession* history = nullptr;
+    bool from_result = false;
+    const SectionEditor* result_sections = nullptr;
     PracticePhase phase = PracticePhase::Off;
     bool is_section = false;
     bool testing_kit = false;
@@ -423,15 +430,18 @@ struct HudEvents {
     const class Exploration* exploration = nullptr;
     std::string collection,awards;
     const CityMap* city_map = nullptr;
+    const RideLinks* links = nullptr;
     const BusRide* bus = nullptr;
     const ActivitySession* active = nullptr;
-    const ActivitySession* navigation = nullptr;
+    const CourierGuide* navigation = nullptr;
+    std::string_view guide_status, guide_hint;
     const ActivityProgress* progress = nullptr;
     std::string destination_name;
     const std::vector<Vec3>* guide_path = nullptr;
     std::optional<Vec3> marker;
     std::vector<Vec3> peer_points;
     bool can_navigate = false;
+    bool record_roads = false;
     bool panel_open = false;
     bool team = false;
     bool team_unranked = false;

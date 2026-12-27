@@ -1,6 +1,7 @@
 #pragma once
 #include "app/verify_ride_ui.hpp"
 #include "app/journey.hpp"
+#include "app/ride_events.hpp"
 
 namespace forzero {
 struct StoryCheck : RideUiCheck {
@@ -10,7 +11,8 @@ struct StoryCheck : RideUiCheck {
     VehicleId vehicle{};
     double start_distance=0;
     void advance(const RideNavigation& nav,const Journey& j,const TimeTrialSession& trial,
-                 int w,int h,const std::string& dir,double ms,const Rider& rider,const BikeParts& parts) {
+                 int w,int h,const std::string& dir,double ms,const Rider& rider,const BikeParts& parts,
+                 const RideEvents& events) {
         using A=UiAction;
         auto expect=[&](bool ok) {
             if (!ok) throw std::runtime_error("Story UI failed at "+std::to_string(step)+" "+j.view.page.body);
@@ -95,7 +97,25 @@ struct StoryCheck : RideUiCheck {
             shot("06-ride");break;
         case 68:
             key(SDL_SCANCODE_W);
-            key(SDL_SCANCODE_I);break;
+            key(SDL_SCANCODE_M);step=80;return;
+        case 80:
+            expect(events.map_open && j.story.equipment() && !j.story.running());
+            click(nav,A::CityMapCommand,true,w,h,CityMap::Next);
+            break;
+        case 81:
+            expect(events.map_open && events.city.selected>=0);
+            if(events.city.labels[events.city.selected].kind!=CityLabel::Landmark) {
+                click(nav,A::CityMapCommand,true,w,h,CityMap::Next);
+                return;
+            }
+            key(SDL_SCANCODE_J);
+            break;
+        case 82:
+            expect(!events.links.open && !events.links.count && !events.panel && !events.from_map);
+            key(SDL_SCANCODE_M);break;
+        case 83:
+            expect(!events.map_open && !events.busy());
+            key(SDL_SCANCODE_I);step=69;return;
         case 69: if(!pick("story")) return;break;
         case 70: if(!pick("workshop")) return;break;
         case 71: if(!pick("exit")) return;break;

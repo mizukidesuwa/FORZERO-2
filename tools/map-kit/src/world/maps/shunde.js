@@ -1,14 +1,14 @@
 import { signCanvas } from '../../core/canvas.js';
 import {
-  ROAD_Y, TAU, UP, WATER_Y, rgb, clamp, cross, lerpPoint, mix, normalize, random, scale, subtract,
+  ROAD_Y, TAU, UP, WATER_Y, rgb, clamp, cross, lerpPoint, mix, normalize, random, range, scale, subtract,
 } from '../../core/math.js';
 import { Shape } from '../../core/shape.js';
 import { worldState } from '../../core/state.js';
 import { treeBlocks } from '../collision-index.js';
 import {
-  addLampSite, bench, campusFixtures, cityVehicles, closeToBlock, courseFrame, deciduous, emitTerrain, foliage,
+  addLampSite, bench, campusFixtures, cityVehicles, closeToBlock, courseFrame, emitTerrain, foliage,
   masonry, nearestPathSpot, offsetVertex, palm, pavement, placeTravelSign, plate, road,
-  scenery, signs, street, streetCell, streetGapSquared, water,
+  scenery, signs, street, streetCell, streetGapSquared, treeSites, water,
 } from '../geometry.js';
 import { registerCampus } from '../registry.js';
 import { cacheLastElevation } from '../query.js';
@@ -16,12 +16,13 @@ import { emitShundeGateDetails } from '../assets/campus-v220.js';
 import { emitTrailPost } from '../assets/street-furniture.js';
 import { emitParkShuttleVehicle } from '../assets/traffic-vehicles.js';
 import {
-  emitAzaleaBed, emitLakeGarden, emitMountainTree, emitPagoda, emitParkBackdropBuilding,
+  emitAzaleaBed, emitDeciduous, emitLakeGarden, emitMountainTree, emitPagoda, emitParkBackdropBuilding,
   emitReedClump, emitWaterBasin, pagodaPalettes,
 } from '../assets/index.js';
 import { shundeGateDetailStyle, shundeLakeStyle, shundeSummitStyle } from '../../data/map-assets.js';
 
 import { buildGuihaiGallery, buildOrchidIsland, islandTop, onGardenPath } from './shunde/gardens.js';
+import { lakeApproach } from './shunde-lotus.js';
 import { orchidIsland, orchidIslandRim } from './shunde/layout.js';
 import { buildSummitTerrace, onSummitTerrace, summitCenter, summitGroundWeight } from './shunde/overlook.js';
 import { createShundeCourses, parkStops } from './shunde/courses.js';
@@ -396,6 +397,48 @@ export const parkReflectionBounds = (() => {
   }));
 })();
 
+// The stone edging shares vertices with the walk, including the slopes of
+// the bridge. It uses part of the paving rather than a second raised kerb.
+function parkWalkSection(a, b) {
+  const al = lerpPoint(a.left, a.right, .037), ar = lerpPoint(a.right, a.left, .037);
+  const bl = lerpPoint(b.left, b.right, .037), br = lerpPoint(b.right, b.left, .037);
+  road.quad(a.left, b.left, bl, al, '#cbb99d');
+  road.quad(al, bl, br, ar, '#aa9580');
+  road.quad(ar, br, b.right, a.right, '#cbb99d');
+}
+
+// A buried skirt joins the meadow, with no underside to draw.
+// Tilt the shoulder so adjacent plants overlap without a row of pointed tips.
+function parkThicket(x, z, size, yaw) {
+  const sides = 5, width = size * 1.71, height = size * (1.02 + .32 * Math.cos(7 * yaw));
+  const top = foliage.vertex([x + .19 * width, height, z], UP, rgb('#809858'));
+  for (let i = 0; i < sides; ++i) {
+    const angle = i * TAU / sides + yaw, dx = Math.cos(angle), dz = Math.sin(angle);
+    const radius = width * (1 + .15 * Math.cos(2 * angle - 2 * yaw));
+    const rise = height * (.61 + .14 * dz);
+    foliage.vertex([x + radius * dx, -.35, z + radius * dz], [dx, 0, dz], rgb('#385d4b'));
+    foliage.vertex([x + .74 * radius * dx, rise, z + .74 * radius * dz],
+      [.8 * dx, .6, .8 * dz], rgb(i % 2 ? '#52794c' : '#72934d'));
+  }
+  for (let i = 0; i < sides; ++i) {
+    const a = top + 1 + 2*i, b = top + 1 + 2*((i+1)%sides);
+    foliage.indices.push(a, a+1, b, b, a+1, b+1, top, b+1, a+1);
+  }
+}
+
+// The smaller lobes overlap a full-size crown. Give them one equatorial
+// ring, retaining both tips, the leaf palette and each cluster's placement.
+// Leave the large crowns and the main silhouette at their original detail.
+const parkLeaves = {
+  ellipsoid(centre, radii, color, sides, bands, roll, yaw) {
+    const small = bands === 3 && radii[0] * radii[1] * radii[2] <= 3;
+    foliage.ellipsoid(centre, radii, color, sides, small ? 2 : bands, roll, yaw);
+  },
+};
+function lakeTree(x, z, size, variant = 0) {
+  emitDeciduous({ x, z, size, variant }, { scenery, foliage: parkLeaves, treeSites, range });
+}
+
 export function buildParkWorld() {
   emitTerrain(terrain => {
     terrain.quad([-850, -.18, -620], [850, -.18, -620], [850, -.18, 900], [-850, -.18, 900], '#96aa73');
@@ -406,7 +449,7 @@ export function buildParkWorld() {
   const lakeTint = rgb('#6caa99');
   for (let i = 1; i < parkFrames.length; i++) {
     const a = parkEdgesList[i - 1], b = parkEdgesList[i];
-    road.quad(a.left, b.left, b.right, a.right, '#a99a85');
+    parkWalkSection(a, b);
     const rim = (p) => [p[0], -.003, p[2]];
     if (a.crossing < .99 || b.crossing < .99) pavement.quad(rim(a.left), rim(b.left), b.bank, a.bank, '#849b6e');
     if (a.crossing > 0 || b.crossing > 0) {
@@ -451,9 +494,11 @@ export function buildParkWorld() {
     for (let k = 0; k < 54; k++) {
       const angle = random() * TAU, r = Math.sqrt(random()) * .98, w = 4 + random() * 3, hh = 3 + random() * 2;
       const ca = Math.cos(angle), sa = Math.sin(angle);
-      if (r > .28 && (ca * toParkX + sa * toParkZ) / toParkLen < -.18) continue;
+      // Thin the distant crowns after drawing their positions so the rest
+      // of the park keeps the original random sequence and tree colliders.
+      if (k % 3 === 2 || r > .28 && (ca * toParkX + sa * toParkZ) / toParkLen < -.18) continue;
       const cx = x + ca * r * rx, cz = z + sa * r * rz, cy = -3 + h * Math.sqrt(1 - r * r);
-      foliage.ellipsoid([cx, cy, cz], [w, hh, 5.4], k % 2 ? '#65855c' : '#779263', 6, 3);
+      foliage.ellipsoid([cx, cy, cz], [w, hh, 5.4], k % 2 ? '#65855c' : '#779263', 5, 3);
     }
   }
   for (let i = 0; i < 36; i++) {
@@ -467,7 +512,7 @@ export function buildParkWorld() {
     const s = 3 + random() * 3;
     const branch = mountainRoadAt(x, z);
     if (!branch || branch.gap > branch.lane.path.width + 7)
-      foliage.ellipsoid([x, s * .37, z], [s * 1.74, s*.97, s * 1.18], i % 3 ? '#537c49' : '#779644', 5, 3, 0, -a);
+      parkThicket(x, z, s, a);
   }
   buildGuihaiGallery({ pavement, scenery, masonry, campusFixtures, placeTravelSign });
   emitTerrain(terrain => buildOrchidIsland({ terrain, foliage, scenery, campusFixtures }), scenery);
@@ -478,12 +523,23 @@ export function buildParkWorld() {
     if (parkHeight(x, z) === 0) placeTravelSign(x, z, caption, '青云湖环线', Math.atan2(-f.f[0], -f.f[2]));
   }
   for (const [x, z, s] of [[151, 94, 2.2], [137.5, 88.5, 2.35], [136, 87.8, 2.5], [129, 82.6, 2.0]]) {
-    deciduous(x, z, s, 0, true);
+    lakeTree(x, z, s);
   }
   for (let d = 24; d < parkPath.length - 22; d += 7.8) {
     const f = courseFrame(parkPath, d), [x, , z] = f.p;
     if (Math.hypot(x, z) < 33 || onBridgeAxis(x, z) && Math.abs(bridgeAxis(x, z)) < 47) continue;
     const shaded = x < -88 || x > 35 && z < 104, gap = shaded ? 1 : 3;
+    // Keep the gaps between the palms open to the lake and put the beds
+    // behind the seating. The base is just above the lowered meadow.
+    if (!shaded && Math.round(d / 7.8) % 6 === 0) {
+      for (const shift of [-2.2, 1.9]) {
+        const frame = courseFrame(parkPath, d + shift);
+        const [px,,pz] = offsetVertex(frame, parkWidth(x,z) + 4.1 + .24*shift, 0);
+        if (shundeShortcutAt(px,pz,-3) || mountainRoadAt(px,pz) || onGardenPath(px,pz)) continue;
+        emitAzaleaBed({x:px,y:-.16,z:pz,size:1.27+.28*Math.cos(d+shift),
+          yaw:Math.atan2(frame.f[2],frame.f[0]),flowering:shift<0}, {foliage});
+      }
+    }
     if (shaded && Math.cos(d * .085) < .46) {
       const [px,,pz] = offsetVertex(f, parkWidth(x,z) + 1.6, 0);
       if (!shundeShortcutAt(px,pz,-2) && !mountainRoadAt(px,pz) && !onGardenPath(px,pz)) {
@@ -493,7 +549,7 @@ export function buildParkWorld() {
     if (Math.round(d / 7.8) % gap === 0) {
       const p = offsetVertex(f, parkWidth(x, z) + 2.6 + random() * 2, 0);
       if (Math.hypot(p[0] - tx, p[2] - tz) > 20 && !mountainRoadAt(p[0], p[2]) && !shundeShortcutAt(p[0], p[2], -2)) {
-        if (shaded) deciduous(p[0], p[2], 1.05 + random() * .35, 0, true);
+        if (shaded) lakeTree(p[0], p[2], 1.05 + random() * .35);
         else palm(p[0], p[2], 1.03, true);
       }
     }
@@ -503,11 +559,15 @@ export function buildParkWorld() {
     }
     if (shaded && Math.round(d / 7.8) % 2 === 0) {
       const p = offsetVertex(f, -parkWidth(x, z) - 1.24, 0);
-      if (!shundeShortcutAt(p[0], p[2], -2)) deciduous(p[0], p[2], .89, 2, true);
+      if (!shundeShortcutAt(p[0], p[2], -2)) lakeTree(p[0], p[2], .89, 2);
     }
   }
   buildMountainWorld();
   buildParkTraffic();
+  lakeApproach({scenery,bank(station,depth) {
+    const frame=courseFrame(parkPath,station), {bank}=parkEdges(frame);
+    return [bank[0]-frame.side[0]*depth,WATER_Y,bank[2]-frame.side[2]*depth];
+  }});
 }
 
 export function parkShuttleModel(paint) {

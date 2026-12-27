@@ -17,8 +17,11 @@ public:
         std::string id, name;
         segments::Features features;
         std::vector<RouteGate> gates;
+        std::string course_id; // Only when sampled from a specific course.
     };
     void prepare(MapWorldQuery&, const WorkshopNetwork*, const std::vector<OfficialCourse>&);
+    // Preview only. Uses the same directed stations without touching progress.
+    static bool follows(MapWorldQuery&, const CustomRoute&, const Section&);
     void disable(segments::Status status) { *this = {}; status_ = status; }
     segments::Status status() const { return status_; }
     const auto& sections() const { return sections_; }
@@ -32,8 +35,16 @@ public:
         return int(std::count_if(sections_.begin(),sections_.end(),[&](const auto& s){return discovered(p,s);}));
     }
     void reset() { active_.clear(); }
-    // Called once per free-ride physics step. Returns only first discoveries.
-    const Section* step(Vec3 from, Vec3 to, std::uint64_t tick, ActivityProgress&);
+    // More than one directed segment can end on the same physics step.
+    struct Discovery {
+        const Section* last = nullptr;
+        int added = 0;
+        // Navigation observes the very same traversal, including repeats.
+        // Zero until entry, gates.size() on the one step that crosses the exit.
+        std::size_t next = 0;
+        bool first_visit = false;
+    };
+    Discovery step(Vec3 from, Vec3 to, std::uint64_t tick, ActivityProgress&, const Section* watched=nullptr);
     std::string collection(const ActivityProgress&) const;
     std::string awards(const ActivityProgress&) const;
 private:

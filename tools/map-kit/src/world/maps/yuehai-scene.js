@@ -11,6 +11,7 @@ import { emitDistrictBlock } from './yuehai-district.js';
 import { emitGrove } from './yuehai-grove.js';
 import { emitSouthLibrary } from './yuehai-library.js';
 import { emitWenshan } from './yuehai-lakes.js';
+import { emitWenshanBay } from './yuehai-bay.js';
 import { emitCampusStreets } from './yuehai-streets.js';
 
 /** @typedef {import('./yuehai-layout.js').Layout} Layout */
@@ -58,6 +59,7 @@ export function* buildYuehai(layout) {
   emitSouthLibrary(layout);
   finishSolidModels();
   emitWenshan(layout);
+  emitWenshanBay();
   finishSolidModels();
   yield;
   const sites=emitYuehaiLife(layout);

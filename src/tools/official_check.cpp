@@ -1,4 +1,5 @@
 #include "core/json.hpp"
+#include "app/section_editor.hpp"
 #include "race/official_courses.hpp"
 #include "render/gate_mesh.hpp"
 
@@ -14,6 +15,60 @@ using namespace forzero;
 
 void check(bool ok, const std::string& label) {
     if (!ok) throw std::runtime_error(label);
+}
+
+void check_result_sections() {
+    SectionEditor edit;
+    PracticeSession history;
+    Rider rider;
+    for(int i=0;i<=1200;++i) {
+        rider.travel=i*.08;
+        history.record_pre_step(i,i/120.,i*1000./120,rider,{},"timed");
+    }
+    RunRecord run,previous;
+    run.splits_ms={1000,4000,6500,9500};
+    previous.splits_ms={900,3400,5850,9000};
+    std::vector<double> reference{1000,4000,5850,9100};
+    auto gates=[&] {
+        edit.crossing(0,120);
+        edit.crossing(1,480);
+        edit.crossing(2,780);
+        edit.crossing(3,1140);
+    };
+    edit.reset_course(&previous,&reference);
+    gates();
+    previous.splits_ms=run.splits_ms;
+    // Largest cumulative loss is gate 2. The largest individual loss is
+    // gate 0 to 1. Replacing a PB on the final step cannot erase this.
+    check(edit.personal && edit.suggested(history,run)==1 && edit.difference(run,1)==500 &&
+          edit.difference(run,2)==50 && edit.difference(run,3)==-150,"individual split selection");
+    CustomRoute route;
+    route.starts_before_gate=true;
+    route.gate_names={"A","B","C","D"};
+    check(edit.begin(history,1./120) && edit.choose(history,route,run,2) && edit.selected_split=="B → C" &&
+          edit.first==480 && edit.last==780 && edit.split_delta_ms==50,"manual split choice");
+    edit.set(edit.first+1);
+    check(!edit.split_delta_ms && edit.selected_split.empty(),"manual trim still claims exact gates");
+    edit.reset_course(nullptr,&reference);
+    gates();
+    check(!edit.personal && edit.suggested(history,run)==2,"official reference fallback");
+    edit.reset_course(nullptr,nullptr);
+    gates();
+    check(!edit.difference(run,1) && edit.suggested(history,run)==3,"no reference fallback");
+    for(int i=1201;i<=2100;++i)
+        history.record_pre_step(i,i/120.,i*1000./120,rider,{},"timed");
+    check(!history.has_ride_segment() && edit.has_result_section(history) && edit.suggested(history,run)==3,
+          "a stop close to the exit hid completed intervals");
+    check(edit.begin(history,1./120) && edit.distance(history)<1,"expected stopped tail");
+    edit.extend_to_ride(history);
+    check(edit.distance(history)>=1 && edit.first==edit.cursor,"stopped tail selected for practice");
+    history.clear_history();
+    check(!edit.has_result_section(history),"empty practice result");
+    for(int i=690;i<=1200;++i) {
+        rider.travel=i*.08;
+        history.record_pre_step(i,i/120.,i*1000./120,rider,{},"after recovery");
+    }
+    check(edit.suggested(history,run)<0,"expired section or insufficient lead-in suggested");
 }
 
 // Fixed samples from the FORZERO 6 route resolver and vehicleBenchmark, in milliseconds.
@@ -35,7 +90,8 @@ const Sample samples[] = {
 
 void check_medals(const MedalTargets& t, const CustomRoute& route) {
     if (route.reversed || route.laps > 1) {
-        check(t.medal(t.author_ms).empty() && t.medal(t.bronze_ms).empty(), route.route_code + " unranked medal");
+        check(t.medal(t.author_ms).empty() && t.medal(t.bronze_ms).empty() &&
+              !t.next_medal_ms(t.bronze_ms+1), route.route_code + " unranked medal");
         return;
     }
     check(t.medal(4000).empty() && t.medal(4000.001) == "紫牌"
@@ -44,6 +100,12 @@ void check_medals(const MedalTargets& t, const CustomRoute& route) {
         && t.medal(t.silver_ms) == "银牌" && t.medal(t.silver_ms + .001) == "铜牌"
         && t.medal(t.bronze_ms) == "铜牌" && t.medal(t.bronze_ms + .001).empty()
         && t.medal(std::numeric_limits<double>::quiet_NaN()).empty(), route.route_code + " medal boundaries");
+    check(!t.next_medal_ms(4000) && !t.next_medal_ms(t.author_ms)
+        && !t.next_medal_ms(std::numeric_limits<double>::infinity())
+        && !t.next_medal_ms(std::numeric_limits<double>::quiet_NaN())
+        && t.next_medal_ms(t.author_ms+.001)==t.author_ms && t.next_medal_ms(t.gold_ms)==t.author_ms
+        && t.next_medal_ms(t.silver_ms)==t.gold_ms && t.next_medal_ms(t.bronze_ms)==t.silver_ms
+        && t.next_medal_ms(t.bronze_ms+.001)==t.bronze_ms, route.route_code + " next medal boundaries");
 }
 
 // Supply synthetic poses immediately before and after each gate. This tests the
@@ -173,6 +235,7 @@ void check_map(const Sample& sample, std::set<std::string>& ids) {
 } // namespace
 
 int main() try {
+    check_result_sections();
     std::set<std::string> ids;
     for (const auto& sample : samples) check_map(sample, ids);
     std::cout << "Passed " << ids.size() << " variants on both vehicles with synthetic gate crossings\n";

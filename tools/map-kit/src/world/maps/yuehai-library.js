@@ -56,11 +56,12 @@ function curtain({p,box,direction,width,windows,normal},bottom,top,floors,bays,l
     strip(a,0,a,.45,'#275665',left);
     strip(b,.45,b,0,'#244e5a',right);
     strip(a,.45,b,.45,hue,normal);
-    if(louvres) for(let j=1;j<8;j++) {
-      const u=a+(b-a)*j/8;
-      strip(u-.018,.45,u-.018,.545,'#1f5b68',left);
-      strip(u-.018,.545,u+.018,.545,'#70b2b0',normal);
-      strip(u+.018,.545,u+.018,.45,'#478d95',right);
+    // Broad shallow fins stay legible when the long wing is seen obliquely.
+    if(louvres) for(let j=1;j<4;j++) {
+      const u=a+(b-a)*j/4;
+      strip(u-.04,.45,u-.04,.51,'#33777c',left);
+      strip(u-.04,.51,u+.04,.51,'#529f9c',normal);
+      strip(u+.04,.51,u+.04,.45,'#40868b',right);
     }
     for(const s of [-1,1]) {
       box([x+s*pitch*.27,mid,.24],[.15,h,.56],white);

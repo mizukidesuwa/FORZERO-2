@@ -1212,6 +1212,19 @@ void main() {
         shaded+=vec3(.67,.83,.59)*uFillHigh.rgb*.12*edge*edge*(1.-surfaceMix);
     }
 
+    // Untextured lamp glass uses a constant UV tag on each solid face.
+    // Keep it inside the fog and reflection paths. The lighthouse lens
+    // has a slow sweep and never goes black between passes.
+    if (matId == 0 && abs(vUv.x + 24.0) < .001 && vUv.y > 0.0 && vUv.y <= 5.01) {
+        float night = 1.0 - smoothstep(.08,.66,daylight);
+        float power = vUv.y;
+        if (power > 4.5) {
+            float sweep = smoothstep(.67,1.0,cos(timeSec * .89));
+            power = 1.35 + 4.2 * sweep;
+        }
+        shaded += night * power * mix(vec3(.76,.385,.11),color,.66);
+    }
+
 #ifndef OPAQUE_PASS
     // Lens emission only. Signals keep their authored meshes and colours.
     if (uParams.w == 13.0 && vUv.y >= 3.9 && vUv.y <= 5.1) {

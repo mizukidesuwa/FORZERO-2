@@ -8,7 +8,9 @@ struct MedalTargets {
     double benchmark_ms, author_ms, gold_ms, silver_ms, bronze_ms;
     std::vector<double> splits_ms; // Cumulative, including the initial run-up.
     bool eligible;
+    bool accepts(double ms) const;
     std::string medal(double ms) const;
+    std::optional<double> next_medal_ms(double ms) const;
 };
 
 struct OfficialCourse {

@@ -118,6 +118,19 @@ void main() {
         pos.xz += uWind.xy * (0.009 + 0.004 * sway);
         pos += vec3(0.028, 0.006, 0.018) * sway;
     }
+#ifndef LABEL_PASS
+    // Authored floating meshes. The integer part selects a phase, the
+    // fractional part weights the bob. Zero keeps glints at the waterline.
+    if (aUv.x == -25.0 && aUv.y >= 0.0 && aUv.y < 5.0 && uVertParams.y == 0.0) {
+        float t = uVertParams.x, phase = floor(aUv.y) * 2.4;
+        float weight = fract(aUv.y);
+        float bend = smoothstep(0.25, 0.719, weight);
+        pos.xz += vec2(0.098 * sin(t * 0.57 + phase), 0.077 * cos(t * 0.46 - phase));
+        pos.y += min(1.0, weight * 4.0) * 0.016 * sin(t * 2.1 + phase);
+        pos.xz += bend * vec2(0.035 * sin(t * 1.36 + phase), 0.022 * cos(t * 1.7 + phase));
+        vUv = vec2(0.0);
+    }
+#endif
     vec4 world = uModel * vec4(pos, 1.0);
     vec3 worldNorm = normalize(mat3(uModel) * aNorm);
 #if !defined(MAP_TABLE) && !defined(LABEL_PASS)

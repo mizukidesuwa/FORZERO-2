@@ -10,11 +10,12 @@
 namespace forzero {
 
 struct CityLabel {
-    enum Kind { Station, Venue, Landmark, Place, Road } kind;
+    enum Kind { Station, Venue, Landmark, Place, Road, Viewpoint, KindCount } kind;
     std::string_view id, name;
     double x, z;
     double y = 0, radius = 0;
     std::string_view category = {};
+    bool has_pin() const { return kind <= Landmark || kind == Viewpoint; }
 };
 std::span<const CityLabel> city_labels(const MapWorldQuery&);
 

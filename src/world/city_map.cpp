@@ -78,11 +78,14 @@ CityMap::View CityMap::canvas_view(float w, float h) const {
 }
 
 bool CityMap::arrived(Vec3 position, double speed) const {
-    return destination && std::abs(speed) <= venue_stop_speed &&
-        std::hypot(position.x-destination->x, position.z-destination->z) <= destination_radius &&
-        (entry_target ? std::abs(position.y-destination->y)<1.05 :
-         destination_index < 0 || labels[destination_index].kind != CityLabel::Landmark ||
-         std::abs(position.y-destination->y)<3);
+    if (!destination || !(std::abs(speed) <= venue_stop_speed &&
+        std::hypot(position.x-destination->x, position.z-destination->z) <= destination_radius)) return false;
+    const auto vertical = std::abs(position.y-destination->y);
+    if (entry_target) return vertical < 1.05;
+    if (destination_index < 0) return true;
+    const auto kind = labels[destination_index].kind;
+    if (kind == CityLabel::Viewpoint) return vertical < 1.05;
+    return kind != CityLabel::Landmark || vertical < 3;
 }
 
 void CityMap::clear_destination() {
@@ -97,6 +100,7 @@ void CityMap::clear_destination() {
 
 bool CityMap::visible(const CityLabel& l) const {
     if (filter) return int(l.kind) == filter - 1;
+    if (l.kind == CityLabel::Viewpoint) return zoom >= 2.2f;
     return zoom >= 2.2f || (l.kind != CityLabel::Road && l.category != "建筑");
 }
 
@@ -112,7 +116,7 @@ bool CityMap::has_filter(int kind) const {
     return kind==0 || std::any_of(labels.begin(),labels.end(),[kind](const auto& l){return int(l.kind)==kind-1;});
 }
 int CityMap::next_filter(int from,int direction) const {
-    constexpr int count=CityLabel::Road+2;
+    constexpr int count=CityLabel::KindCount+1;
     do from=(from+count+(direction<0?-1:1))%count;
     while(!has_filter(from));
     return from;
@@ -125,6 +129,9 @@ void CityMap::set_filter(int kind) {
     captions.clear();
     pin.reset();
     popup=Popup::None;
+    // The overlook might be outside a zoomed-in map. Preview it, but leave
+    // the existing route alone until the rider explicitly chooses Navigate.
+    if (kind == CityLabel::Viewpoint+1) command(Next);
 }
 
 void CityMap::command(int index, MapWorldQuery* world) {
@@ -176,7 +183,7 @@ void CityMap::command(int index, MapWorldQuery* world) {
         if (i < 0 && index == Previous) i = 0;
         for (int count = 0; count < n; ++count) {
             i = (i + (index == Previous ? n - 1 : 1)) % n;
-            if (!visible(labels[i]) || (!filter && labels[i].kind > CityLabel::Landmark)) continue;
+            if (!visible(labels[i]) || (!filter && !labels[i].has_pin())) continue;
             selected = i;
             center = at(labels[i]);
             zoom = std::max(4.f, zoom);
@@ -226,7 +233,7 @@ void CityMap::tap(const View& v, Point p, float radius, std::uint64_t time) {
     }
     int hit = -1;
     for (int i = 0; i < int(labels.size()); ++i) {
-        if (i != selected && (!visible(labels[i]) || labels[i].kind > CityLabel::Landmark)) continue;
+        if (i != selected && (!visible(labels[i]) || !labels[i].has_pin())) continue;
         auto a = v.pixel(at(labels[i]));
         float d = std::hypot(p.x - a.x, p.y - a.y);
         // map-controls.js uses a 16 px pick radius around venue entrances.

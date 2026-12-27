@@ -55,15 +55,17 @@ VISUAL_FLAGS=("--quality=standard","--sky-lighting","--surface-response","--tran
 
 
 def check_directions_evidence(name, report, args=()):
-    if name=="exploration-portrait":
-        path=report/"03-collection.bmp"
+    portraits={"exploration-portrait":"03-collection.bmp","return-ride":"06-compare.bmp",
+               "delivery-road":"03-kept.bmp"}
+    if name in portraits or name=="first-ride":
+        path=report/portraits.get(name,"18-choices.bmp")
         with path.open("rb") as image:
             header=image.read(26)
         if header[:2]!=b"BM":
-            raise RuntimeError("Missing exploration bitmap")
+            raise RuntimeError(f"Missing {name} bitmap")
         w,h=struct.unpack_from("<ii",header,18)
-        if w>=abs(h):
-            raise RuntimeError("Exploration did not render in portrait")
+        if w<=0 or not h or (w>=abs(h) if name in portraits else w<=abs(h)):
+            raise RuntimeError(f"Unexpected {name} orientation {w}x{h}")
     elif name in ("visual-street","visual-ride","visual-recovery","visual-endurance"):
         logs=(report/"android.log").read_text(encoding="utf-8",errors="replace")
         ready=re.findall(r"Transfer cache ready: ([a-zA-Z0-9_-]+)",logs)
@@ -261,7 +263,7 @@ def lifecycle(device:TestDevice):
     print("[PASS] touch, HOME, stop, reopen",moving,flush=True)
 
 
-def main(full,seconds,directions=False,apk=APK):
+def main(full,seconds,directions=False,apk=APK,rides=False):
     checked(apk)
     if full or directions: checked(ROOT/"build/FORZERO 2.exe")
     stamp=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
@@ -283,13 +285,20 @@ def main(full,seconds,directions=False,apk=APK):
         device.adb("install","-r",str(apk))
         if not device.shell("pm path "+PACKAGE).startswith(b"package:"):
             raise RuntimeError("APK did not install the expected "+PACKAGE+" application")
+        first_profile=None
         def check_case(name,*args,portrait=False,friends=False,shared_map=False,speed=False,timeout=180):
+            nonlocal first_profile
             row=dict(name=name,portrait=portrait,args=args,report=name,status="running")
             if friends:
                 row.update(friends=True,shared_map=shared_map,speed=speed)
             rows.append(row)
             try:
                 device=TestDevice(*connection,report/name)
+                if name=="return-ride":
+                    if not first_profile:
+                        raise RuntimeError("Missing isolated first ride profile")
+                    args=("--verify-return-ride="+first_profile,)
+                    row["args"]=args
                 rotation="0" if portrait else "1"
                 device.shell("wm user-rotation lock "+rotation)
                 # The launcher may force portrait until SDL takes focus.
@@ -298,6 +307,12 @@ def main(full,seconds,directions=False,apk=APK):
                 elif name=="protected-profile": protected_profile(device)
                 else: device.run(list(args),friends,timeout,shared_map=shared_map,speed=speed,
                                  stream_logs=name.startswith("visual-"))
+                if name=="first-ride":
+                    root=device.path+"/test"
+                    profiles=device.private("ls "+root).decode().splitlines()
+                    if len(profiles)!=1 or not re.fullmatch(r"verify-\d+(-\d+)?",profiles[0]):
+                        raise RuntimeError("Expected exactly one first ride profile")
+                    first_profile=device.private("pwd").decode().strip()+"/"+root+"/"+profiles[0]
                 check_directions_evidence(name,device.report,args)
                 row["status"]="ok"
             except Exception as error:
@@ -305,7 +320,12 @@ def main(full,seconds,directions=False,apk=APK):
                 print("FAIL",name,error,flush=True)
             finally:
                 (report/"summary.json").write_text(json.dumps(rows,indent=2),encoding="utf-8")
-        if not directions or full:
+        if full or rides:
+            check_case("first-ride","--verify-first-ride")
+            check_case("return-ride",portrait=True)
+            check_case("delivery-road","--verify-delivery-road","--map=bloomsbury",portrait=True)
+            check_case("pin-portrait","--verify-pin","--map=bloomsbury",portrait=True)
+        if not (directions or rides) or full:
             check_case("landscape","--verify-ride-ui")
             check_case("portrait","--verify-ride-ui",portrait=True)
             check_case("lifecycle")
@@ -334,8 +354,9 @@ def main(full,seconds,directions=False,apk=APK):
             check_case("skin","--verify-skin","--map=bloomsbury")
             check_case("playback","--verify-playback","--map=bloomsbury")
             check_case("friends","--verify-guest","--map=whut",friends=True)
-        if full or directions:
+        if full or directions or rides:
             check_case("exploration-portrait","--verify-explore","--map=bloomsbury",portrait=True)
+        if full or directions:
             check_case("friends-speed","--verify-guest","--map=whut",friends=True,speed=True)
             check_case("friends-speed-map","--verify-guest","--map=whut",friends=True,speed=True,shared_map=True)
             check_case("visual-street","--verify-street","--map=whut",*VISUAL_FLAGS,timeout=240)
@@ -351,7 +372,7 @@ def main(full,seconds,directions=False,apk=APK):
     print(len(rows)-len(failures),"passed,",len(failures),"failed",", ".join(failures))
     print(report/"summary.json")
     if not failures:
-        rotate(report, full=full, series="directions" if directions and not full else "")
+        rotate(report, full=full, series="" if full else "directions" if directions else "rides" if rides else "")
     return int(bool(failures))
 
 
@@ -360,8 +381,9 @@ if __name__=="__main__":
     parser.add_argument("--prepare",action="store_true",help="Download Windows emulator, platform tools and the API 34 image")
     parser.add_argument("--full",action="store_true")
     parser.add_argument("--directions",action="store_true",help="Only exploration, speed rooms and combined graphics checks")
+    parser.add_argument("--rides",action="store_true",help="First ride, return, courier discovery and guided road")
     parser.add_argument("--apk",type=Path,default=APK,help="APK to install in the disposable emulator")
     parser.add_argument("--endurance-seconds",type=int,default=0)
     args=parser.parse_args()
     if args.prepare: prepare()
-    raise SystemExit(main(args.full,args.endurance_seconds,args.directions,args.apk.resolve()))
+    raise SystemExit(main(args.full,args.endurance_seconds,args.directions,args.apk.resolve(),args.rides))

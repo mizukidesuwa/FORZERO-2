@@ -261,6 +261,55 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
     }
 }
 
+void timed_practice(const SimParams& params, MapWorldQuery& map) {
+    auto rider=make_vehicle_rider(VehicleId::Bike,build_tuned_vehicle(VehicleId::Bike,{},{}),map);
+    rider.speed=6.;
+    RideSky race;
+    race.set(1439,0,int(SkyMode::Changing),35);
+    race.wind={6,3,true};
+    const double dt=params.clock.physics_step, ms=params.clock.step_ms;
+    PracticeSession practice;
+    // A prior recovery added two seconds to the race clock only.
+    for(int i=0;i<=240;++i) {
+        const double elapsed=2000.+i*ms;
+        race.wind_clock=elapsed/1000.;
+        const auto sky=race.sample();
+        practice.record_pre_step(i,i*dt,i*ms,rider,{},"timed",sky,i*dt);
+        practice.set_timed_wind(race.wind,elapsed);
+        move_cyclist(rider,{},dt,false,i*dt,i*ms,sky.road(params),RideMode::Standard,true,map,params);
+    }
+    const auto dry=params.weather_for("day");
+    auto compare=[&](int tick) {
+        race.wind_clock=(2000.+tick*ms)/1000.;
+        const auto expected=race.sample();
+        const auto actual=practice.timed_sky();
+        check(actual && std::abs(actual->wind.x-expected.wind.x)<1e-11 &&
+              std::abs(actual->wind.z-expected.wind.z)<1e-11 &&
+              actual->cloud_wind.x==expected.cloud_wind.x && actual->cloud_wind.z==expected.cloud_wind.z &&
+              actual->minute==expected.minute && actual->wet==expected.wet && actual->rain==expected.rain,
+              "timed practice wind clock or frozen weather changed");
+    };
+    check(!practice.timed_sky() && practice.select_section(120,240,rider,map,dry,RideMode::Standard,params),
+          "select timed practice");
+    for(int tick=24;tick<120;++tick) {
+        compare(tick);
+        practice.step_lead_in(rider,map,dry,RideMode::Standard,params);
+    }
+    // Stay short of the exit until after the last recorded sample.
+    for(int tick=120;tick<300;++tick) {
+        compare(tick);
+        practice.step_active(rider.position,rider,ms);
+    }
+    const auto& gate=practice.practice_gates().front();
+    rider.position={gate.pos.x+gate.forward.x,gate.pos.y,gate.pos.z+gate.forward.z};
+    check(practice.step_active(gate.pos,rider,ms).section_finished,"timed section did not finish");
+    compare(300);
+    check(practice.restart_section(rider,map,dry,RideMode::Standard,params),"timed section restart");
+    compare(24);
+    practice.exit_practice();
+    check(!practice.timed_sky(),"timed sky persisted after practice");
+}
+
 void riding(const SimParams& params, MapWorldQuery& map, VehicleId vehicle) {
     auto rider=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{}), map);
     rider.speed=6.;
@@ -307,6 +356,7 @@ int main() try {
     MapWorldQuery map("assets/maps/tai-tam-tuk/world.fzwq",params.flyover_clearance);
     graphics(params,map);
     weather(params);
+    timed_practice(params,map);
     for(auto vehicle:{VehicleId::Bike,VehicleId::Trail}) riding(params,map,vehicle);
     std::cout<<"[PASS] night weather, wet road, wind, PB separation and double takeover on both vehicles\n";
 } catch(const std::exception& e) {

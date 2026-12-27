@@ -43,6 +43,26 @@ python -X utf8 scripts/verify.py --full --visible
 - 提交前可启用[版本化钩子](../.githooks/pre-commit)。按 [SUITES](../scripts/verify.py) 选组，摩托车自由组装见[专项复验](TRAIL_WORKSHOP.md#复验)。
 - 报告位于 `build/acceptance/<UTC>/summary.json`，定位失败直接复用其中命令；复验自建路线时以日志里的 `Save root` 定位测试档案。`--simulate-cutout` 仅在界面检查生效；SDL 虚拟手柄不能替代真实扳机行程与真人手感。
 
+### 新档首骑
+
+在 Windows 仓库根目录执行。复跑时用新的输出目录。`python -B -X utf8 scripts/verify.py --suite rides` 和 Windows 解压包都会运行此项。
+
+```powershell
+& '.\build\FORZERO 2.exe' --headless --no-audio --verify-first-ride --width=1280 --height=720 --save-dir=build/scratch/first-ride/profiles --capture-dir=build/scratch/first-ride/frames
+```
+
+[首骑检查](../src/app/verify_first_ride.hpp)在指定存档目录下创建独立的验证档，走正常输入和计时流程，不载入玩家档案。使用默认出生地、默认车和默认按键。不要同时指定脚本输入、限帧、其他验证项或预览地图。要核对窄屏，可另用 `--width=414 --height=896`。Windows 后台尺寸检查不代表触屏或真机验收。
+
+1. 看 `01-start` 到 `06-parts`。直接起步，打开本地地图和旅行列表后返回原图，车库内换车并切到零件。此处只检查地图入口，实际旅行由切图专项覆盖。
+2. 看 `07-list` 到 `10-short`。先按 L 进入列表，再从主菜单进入。第一次从菜单进入的路径另看 `--verify-ride-ui` 的 `03-menu` 和 `06-routes`。两条路径不强制选中同一项。
+3. 看 `11-countdown` 到 `16-riding`。脚本按预览线用鼠标摇杆跑完带里程和预览线的最短计时路线，核对新发现、活动档和骑行记录。先用 F3 选段并取消，再点分段用时，实际接管、结束练习、返回原成绩，最后改选另一条路线发车。自动选短线仅用于控制复验时长。
+4. 看 `17-place` 到 `23-pad`。退出第二趟后，从地图地标查闪送点、探索入口和对应方向的赛线。中途测试 F4 进入好友房再退出、探索图层切全图、手柄返回。核对骑手未移动，预览未开赛，返回原地点、缩放和之前的路线选择。最后手动选中有成绩的路线。
+5. `--suite rides` 在新进程运行 `--verify-return-ride=<首骑日志中 Save root 后面的验证档目录>`。此项复制首骑档案到新的隔离目录，检查主页与探索进度，再用正常输入提前减速，核对推荐分段、接管改善、原个人最佳和探索去重。直接复跑时另设新的 `--save-dir`、`--capture-dir`。
+
+另用 `python -B -X utf8 scripts/verify.py --suite activities` 复验保速、车队、追捕、闪送和乘车。单独的 `--verify-delivery-road --map=bloomsbury` 从地图选择远处送达点，真实通过探索段，暂停保存并退出。检查未完成的订单不计送达，已骑的道路仍在。
+
+未接触项目的玩家另按[首次试玩说明](../tools/playtest/README.md)观察，不向玩家展示这些步骤。观察表和汇总页可离线使用，不读取游戏存档。
+
 ### 采图与归档
 
 - 新留档用 [write_keep](../scripts/storage_policy.py)，注明用途和期限。通常只留报告与小图，像素基线、待真机试包等必须保留原件时才设 `keep_blobs=True`。长期截图按项目相对路径无损打包为 ZIP，逐文件校验并记录恢复方法后再删原件。
@@ -144,9 +164,12 @@ python -X utf8 scripts/source_kit.py --verify
 
 ```powershell
 python -X utf8 scripts/build_android.py --emulator
+python -X utf8 scripts/emulator_suite.py --rides
 python -X utf8 scripts/emulator_suite.py --prepare --full
 python -X utf8 scripts/emulator_suite.py --endurance-seconds=1801
 ```
+
+`--rides` 在独立模拟器中横屏首骑，再把该进程创建的独立档案交给竖屏回访检查。另测竖屏闪送中途退出后保留发现、查看沿途风景和切换导航，以及顺向骑过入口后导航到出口、再开始保速挑战。逐项检查实际采图方向。可用 `--apk` 指定刚构建的 x86_64 验证包。`--full` 包含这五项。
 
 先构建 Windows 客户端与 Android 工具链，需硬件虚拟化与 Vulkan。结果位于 `build-emulator/suite-*/summary.json`；手动指定已运行模拟器用 `scripts/verify_emulator.py`（`--port`、`--serial`）。跨进程联机经 ADB 反向端口，不衡量无线网络；系统文件选择器、ROM 限制、发热与听感须在真机复核。
 
@@ -212,7 +235,59 @@ python -B -X utf8 scripts/map_production.py --checks
 - 完整重建可省略 `--checks` 跳过附加检查。附加项覆盖香港源图、地图注册和修订、路线、校园、几何、远景分级、装饰回读、原生资源探测及碰撞。重建后会对相同产物运行原生车辆、坡度、两车全变体、AI、复位与交通检查。帧时另见[性能测量](#复现长帧与切图)。
 - [大潭笃装饰试骑](../tools/map-kit/lab/art/README.md)和[伦敦测绘处理](../tools/map-kit/src/world/maps/campus-plan/BLOOMSBURY-SURVEY.md)有独立入口。重建伦敦地图直接读取随库底图。只有重新提取该版底图才需要对应日期的原始 PBF。
 
-**本机地图**　常规构建使用内置转换器，玩家导入 JSON 时不需要 Node。修改作者套件中的场景、编辑器或原始自行车网格后，在仓库根目录运行以下命令。首次在 `tools/map-kit` 安装 npm 依赖。仅复验时跳过第一行，专项会检查生成文件是否同步。
+#### 骑行画面对照
+
+先在改动前的客户端留一组基线。更新正式内容并完成常规构建后，运行第二条命令比对。只看当前画面时运行第一条即可。每次使用新目录。
+
+```powershell
+python -B -X utf8 scripts/verify_scenery.py --out build/scratch/scenery-before
+python -B -X utf8 scripts/verify_scenery.py --out build/scratch/scenery-after --compare build/scratch/scenery-before
+```
+
+[采图脚本](../scripts/verify_scenery.py)后台运行正式客户端。12 组实骑分别保留命令、原图、光照记录及运动轨迹。缺帧或运动记录不同会失败。查看 `comparison.json` 核对差异，再人工检查同机位画面。自动档使用本机选档，雨夜极致档开启六项独立效果，其余组使用清晰档，各组开关见 `command.json`。
+
+对照旧解压包时，传 `--portable` 和同时含有 `FORZERO 2.exe` 与 `assets` 的目录。这会从包内读取场景，脚本输入仍来自检出目录。仅指定 `--build` 时只会换客户端，仍读取工作区的地图。先看两侧 `sources.json` 的程序哈希、运行目录与各图场景哈希，再判断画面差异。
+
+- 大潭笃先看坝顶到弯心，核对栏杆、石铺、路灯和转向牌。用 `joints` 的 12 张连续第一人称画面检查接缝，`bank` 另从水边起步检查浅水过渡。
+- 武理沿校道看树冠、车道上方净空和前方路口。伦敦先过同一处积水，再从书店外看橱窗与双门。
+- `python -B -X utf8 scripts/map_production.py --checks` 含资产试建、坝顶通行边界和相邻水块接缝检查。计时另跑 `python -B -X utf8 scripts/measure_performance.py --name scenery-low --adapter low --cases tai-tam-tuk avenue bloomsbury --repeat 3 --time 12:00 --sky-lighting --surface-response --place-dressing`。换显卡时改用 `--adapter high` 和新的记录名。
+
+加 `--riders` 切换到标准骑手和车辆对照。两次采图都要加此选项，分别使用改动前后的客户端和配套资源。
+
+```powershell
+python -B -X utf8 scripts/verify_scenery.py --riders --out build/scratch/riders-before
+python -B -X utf8 scripts/verify_scenery.py --riders --out build/scratch/riders-after --compare build/scratch/riders-before
+```
+
+共 12 组、40 张图、5,690 个运动采样。自行车和越野摩托在大潭笃各拍第三人称、第一人称、侧视、第二人称和雨夜第三人称，核对背肩轮廓、握把、踩踏或落脚及车身接缝。另用自行车看武理清晨树荫（`shade`）和大潭笃黄昏逆光（`dusk`）。自定义皮肤另按[三维车库](#雨后跟车与三维车库)复验。
+
+加 `--atlas` 做八张官方图的同机位对照。和 `--riders` 分开运行。先在基线版本采图，改动后在同一台机器上用相同设置再跑一次。
+
+```powershell
+python -B -X utf8 scripts/verify_scenery.py --atlas --out build/scratch/atlas-before
+python -B -X utf8 scripts/verify_scenery.py --atlas --out build/scratch/atlas-after --compare build/scratch/atlas-before
+```
+
+每图在正午用跟车视角拍 4 张，傍晚从第一条官方路线的预览起点按首段朝向用第一人称拍 3 张。共 16 组、56 张图、5,520 个运动采样。跟车看道路走向和远景层次，第一人称看窗格、路缘、树冠遮挡与草地衔接。用 `comparison.json` 核对每组运动轨迹，另看原图判断美术效果。固定输入在弯道可能驶上草地，完赛和通行检查另跑 `python -B -X utf8 scripts/map_production.py --checks`。
+
+沿岸、花径与街角另有 20 组局部机位，保留 71 张原图和 3,864 条运动采样。复拍前确认客户端与资源来自同一轮构建，尤其要避免用旧着色器检查新夜灯。
+
+```powershell
+python -B -X utf8 scripts/verify_scenery.py --landmarks --out build/scratch/landmarks-before
+python -B -X utf8 scripts/verify_scenery.py --landmarks --out build/scratch/landmarks-after --compare build/scratch/landmarks-before
+node --test tools/roadside/reservoir.test.mjs tools/roadside/shore.test.mjs tools/roadside/tai-tam-bay.test.mjs
+./build/forzero_frame_prepare_check.exe --flights
+```
+
+- 大潭笃的 `sunrise` 看白鹭掠过坝顶时的振翅与滑翔，`harbour` 和 `harbour-night` 对照帆、灯塔和水中反光，`bridge` 检查树冠是否挡住坡顶。飞行只读取地图修订、天空、机位与场景时钟，跳转和暂停没有额外的历史状态。旧资源缺少飞行配置时不绘制。
+- `lilies` 和 `boat-night` 核对荷叶、船舷和宫灯。小片花丛和弯心视线见 `--atlas` 的 `shunde2-day` 与 `shunde2-late`。武汉的 `stop` 看导览图与站牌是否重叠，`field` 看从行道树后露出的跑道护栏画。伦敦的 `gough-portrait` 和 `gough-night` 看穿过彩旗时的转角视线。
+- `dragon` 和 `oar` 从两个方向看广工龙舟，核对船头、船舷和弯道。文山湖的 `swan` 和 `cygnet` 核对亲鸟与雏鸟的水线、轮廓和倒影。浮动网格的 UV 横坐标为 −25，纵坐标整数部分区分运动相位，小数部分给出权重，水纹的高度固定。
+- 大地图用 `--verify-pin --map=bloomsbury` 检查先导航去一个地名，再预览书店，确认后才改道，最后取消。按本节的后台运行要求配置独立存档和采图目录。CTest 的 `city_map` 核对位置和高度、横竖屏筛选、点选与取消，`exploration` 核对到达后能打开附近玩法及缺少路网时不显示失效入口。
+- 夜间灯罩、舱窗和灯塔使用实体网格上相同三角面的固定 UV 标记。`nightGlass` 只写入新增表面的两个分量，横坐标为 −24，纵坐标是灯光强度，5 表示缓慢扫动的航标灯。复核日间原色、夜间亮度、雾和水中倒影。
+
+#### 本机地图
+
+常规构建使用内置转换器，玩家导入 JSON 时不需要 Node。修改作者套件中的场景、编辑器或原始自行车网格后，在仓库根目录运行以下命令。首次在 `tools/map-kit` 安装 npm 依赖。仅复验时跳过第一行，专项会检查生成文件是否同步。
 
 ```powershell
 node tools/map-kit/scripts/native/build-importer.mjs

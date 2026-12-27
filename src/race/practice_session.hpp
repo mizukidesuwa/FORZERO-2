@@ -57,8 +57,10 @@ struct RecordedTick {
     double force = 0.0;
     double high_force = 0.0;
 
+    int engaged = 0; // Bicycle sprocket teeth, independent of the trail gearbox.
     int gear = 0;
     double shift = 0;
+    DrivingTuning takeover_tuning(const RunRecord& run, const BikeParts& installed, DrivingTuning tuning) const;
     void restore_gear(Rider& rider) const {
         auto& bike=rider.bike;
         if(bike.trail.manual_start) {
@@ -142,9 +144,13 @@ public:
         const Rider& rider_before_step,
         const DriveInput& input,
         const std::string& context_key, std::optional<SkySample> sky = {},
-        std::optional<double> traffic_sec = {});
+        std::optional<double> traffic_sec = {}, int engaged = 0);
 
     double traffic_time(double live) const;
+    // Supply the pre-step trial clock after recording a timed tick. Penalties
+    // advance this clock without advancing traffic or the physics tick count.
+    void set_timed_wind(RideWind wind, double elapsed_ms) { timed_wind_ = TimedWind{wind, elapsed_ms}; }
+    std::optional<SkySample> timed_sky() const;
 
     bool start_quick_rewind(
         double rewind_sec,
@@ -204,6 +210,11 @@ private:
     std::deque<RecordedTick> ticks_;
     std::deque<RiderSnapshot> snaps_;
     int last_snap_tick_ = -1000000;
+    struct TimedWind {
+        RideWind wind;
+        double elapsed_ms;
+    };
+    std::optional<TimedWind> timed_wind_;
 
     // Active replay buffer (either copied from live history for rewind, or frozen for drill)
     std::vector<RecordedTick> anchored_ticks_;

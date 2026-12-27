@@ -47,11 +47,12 @@ export function emitTrailHead(mesh,center=trailRiderArt.headCenter) {
   function headPoint([x,y,z]) {
     return [center[0] + x * tiltCos - y * tiltSin, center[1] + x * tiltSin + y * tiltCos, center[2] + z];
   }
-  // The single warm plane between the temple and the squared jaw has no facial features.
+  // Wrap the lens around both temples, sharing the cheek and brow edges.
   cutBlock(mesh, [
     [.017,-.118,.067,.074,-.009], [.009,-.083,.099,.104,-.004],
-    [.005,.023,.107,.111,.006], [-.003,.065,.097,.103,.008],
-  ], kit.skin, headPoint);
+    [.008,-.049,.112,.111,-.006], [.005,.020,.118,.114,.006],
+    [-.003,.065,.097,.103,.008],
+  ], (j,i) => j === 2 && (i === 0 || i >= 6) ? kit.vent : kit.skin, headPoint);
 
   // Cross-sections run from the low nape to the brow. Two open slots interrupt the crown.
   const stations = [
@@ -73,12 +74,12 @@ export function emitTrailHead(mesh,center=trailRiderArt.headCenter) {
       if (j === 1) panel(mesh, a, b, floor[1], floor[0], kit.liner);
       if (j === 2) panel(mesh, d, floor[3], floor[2], c, kit.liner);
     } else {
-      const outerPanel = i < 2 || i > 5;
-      panel(mesh, a, b, c, d, outerPanel ? kit.shell : kit.crown);
+      const paint = i === 1 || i === 6 ? kit.stripe : i === 0 || i === 7 ? kit.shell : kit.crown;
+      panel(mesh, a, b, c, d, paint);
     }
   }
   // Closed end plates, fitted foam at the rim and a short two-plane peak.
-  lid(mesh, [...roof[0]].reverse(), kit.shell);
+  lid(mesh, [...roof[0]].reverse(), kit.inset);
   lid(mesh, roof[outer], kit.shell);
   const rim = [...roof.map(s => s[0]), ...roof.map(s => s[across]).reverse()];
   const lip = rim.map(p => [p[0],p[1] - .014,p[2] * .985]);

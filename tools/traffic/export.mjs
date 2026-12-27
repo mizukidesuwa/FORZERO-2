@@ -1,5 +1,8 @@
 // Run with Node 22 from FORZERO-2.
 import { compileStations } from './compile-stations.mjs';
+import { egretModels } from './egret.mjs';
+import { egretFlights } from '../roadside/tai-tam-bay.mjs';
+import { mapDefinition } from '../map-kit/src/data/maps.js';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -163,6 +166,8 @@ const markers = {shuttle:mesh(shuttleShape()),halfLength:commuteRules.shapes.shu
   beacon:mesh(makeCourierBeaconShape()),range:MAP_VENUE_RULES.visibleRange,venues:{}};
 for(const id of maps) markers.venues[id]=mapVenuesFor(id).map(({kind,entry})=>({
   mesh:mesh(makeVenueMarkerShape(VENUE_CATEGORY_META[kind].color)),x:entry[0],z:entry[1]}));
+assert.equal(mapDefinition(egretFlights.map).mapRevision,egretFlights.revision,'Review flight clearances after a map change');
+markers.egrets={...egretModels(mesh),flights:[egretFlights]};
 await writeFile(join(dest,'markers.json'),JSON.stringify(markers));
 const table = fleetTable();
 await mkdir(join(root,'src/world'),{recursive:true});

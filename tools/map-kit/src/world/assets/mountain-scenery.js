@@ -654,3 +654,48 @@ export function emitMountainPine(
   footprint?.(x, z, 0.44, 0.44, 0, trunkTop);
   treeSite?.(x, z, height * 0.34);
 }
+
+/** Low granite valve house. The base extends down into the dam apron.
+ * @param {{x:number, y:number, z:number, yaw:number}} spec
+ * @param {{scenery:ScenerySink}} sinks
+ */
+export function emitGraniteValveHouse({x,y:level,z,yaw}, {scenery:mesh}) {
+  const c = Math.cos(yaw), s = -Math.sin(yaw);
+  /** @param {number} u @param {number} y @param {number} v */
+  const point = (u,y,v) => [x + c*u - s*v, level + y, z + s*u + c*v];
+  /** @param {number} u @param {number} y @param {number} v @param {number} w @param {number} h @param {number} d @param {string} col */
+  const block = (u,y,v,w,h,d,col) => mesh.box(point(u,y,v),[w,h,d],col,yaw);
+  block(0,-1.25,0,7.28,3.6,4.28,'#837865');
+  block(0,.63,0,7.4,.16,4.4,'#ae9f82');
+  const stones = ['#b8a78c','#a89a84','#b5a38f','#ae9f87'];
+  for (let row=0; row<8; row++) {
+    const y = .71 + (row + .5)*.41;
+    block(0,y,0,7,.41,4,stones[row%4]);
+    for (const side of [-1,1]) for (const end of [-1,1]) {
+      const long = row%2 === 0;
+      block(side*(long ? 3.16 : 3.32),y,end*(long ? 1.82 : 1.66),
+            long ? .8 : .48,.405,long ? .48 : .8,'#cab999');
+    }
+  }
+  block(0,4.08,0,7.22,.18,4.22,'#87765e');
+  block(0,4.28,0,7.53,.22,4.53,'#dbc9a7');
+  block(0,4.46,0,7.17,.14,4.17,'#6a6555');
+  block(0,4.62,0,7.28,.18,4.28,'#b7ab92');
+  // Outward-facing local bases for both long walls and both end walls.
+  for (const [u,v] of [[0,1],[-1,0],[1,0],[0,-1]]) {
+    const n = [c*u-s*v,0,s*u+c*v];
+    for (const at of (v ? [-2.04,0,2.04] : [0])) {
+      /** @param {number} a @param {number} h @param {number} d */
+      const face = (a,h,d) => point(u*(3.5+d)+v*(at+a),2.86+h,v*(2+d)-u*(at+a));
+      /** @param {number} a @param {number} h @param {number} d @param {number} w @param {number} b @param {number} t @param {string} col */
+      const panel = (a,h,d,w,b,t,col) =>
+        mesh.box(face(a,h,d),v?[w,b,t]:[t,b,w],col,yaw);
+      emitFanlight(mesh,face,n,.51,.15,'#293f3c');
+      panel(0,-.79,.025,1.03,1.58,.055,'#203b39');
+      for (const side of [-1,1]) panel(.585*side,-.79,.041,.15,1.58,.14,'#d2c09e');
+      for (let i=0; i<8; ++i) panel(0,-.17-.18*i,.074,.96,.076,.065,'#46665c');
+      panel(0,-1.62,.075,1.46,.105,.25,'#d7c8af');
+      panel(0,-.03,.084,1.08,.083,.09,'#ab9061');
+    }
+  }
+}

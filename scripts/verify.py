@@ -176,11 +176,11 @@ def framing_captures(log: Path):
         seen.add(key)
 
 
-def workshop_save(log: Path, root: Path):
+def verification_save(log: Path, root: Path):
     text=log.read_text(encoding="utf-8",errors="replace")
     saved=next((line.split("Save root ",1)[1].strip() for line in text.splitlines() if "Save root " in line),"")
     if not saved or not Path(saved).resolve().is_relative_to(root.resolve()):
-        raise RuntimeError("Workshop did not report its isolated save directory")
+        raise RuntimeError(f"{log.name} did not report its isolated save directory")
     return saved
 
 
@@ -213,6 +213,9 @@ def run(suites,build=False,visible=False):
         game("storage","storage")
         game("storage-portrait","storage",size=portrait)
     if "rides" in suites:
+        if game("first-ride","first-ride"):
+            saved=verification_save(report.folder/"first-ride.log",report.folder/"first-ride/profiles")
+            game("return-ride","return-ride="+saved,size=portrait)
         for vehicle in ("bike","trail"):
             extra=["--trail"] if vehicle=="trail" else []
             report.run("courses-"+vehicle,BUILD/"forzero_official_bike_check.exe","--all",*extra,timeout=900)
@@ -272,13 +275,14 @@ def run(suites,build=False,visible=False):
         game("exploration","explore",london)
         game("events","events",whut)
         game("events-trail","events","--vehicle=trail","--weather=rain",size=(896,414))
-        for name in ("team","chase","delivery","pin"):
+        for name in ("team","chase","delivery","delivery-road","pin"):
             game(name,name,london,size=portrait if name=="delivery" else (1280,720))
+        game("pin-portrait","pin",london,size=portrait)
         for site in ("yuehai","whut","bloomsbury"): game("bus-"+site,"bus","--map="+site)
     if "workshops" in suites:
         for campus in WORKSHOP:
             if not game("workshop-"+campus,"workshop","--map="+campus): continue
-            saved=workshop_save(report.folder/("workshop-"+campus+".log"),report.folder)
+            saved=verification_save(report.folder/("workshop-"+campus+".log"),report.folder)
             game("reopen-"+campus,"workshop-reopen="+saved,"--map="+campus)
     if "friends" in suites:
         for name in ("Cruise","default","Custom","Chase","District","SharedMap","Speed","SpeedMap"):

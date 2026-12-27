@@ -9,6 +9,10 @@ import {buildEllipsePolyLot} from './roadside/rock-colliders.mjs';
 import { encodeProps } from './roadside/props.mjs';
 import { fixPalmTips } from './roadside/palms.mjs';
 import { expandPuddleOuterRing } from './roadside/puddles.mjs';
+import { dressReservoir } from './roadside/reservoir.mjs';
+import { intakeGallery, outerBay } from './roadside/tai-tam-bay.mjs';
+import { waterworksGarden } from './roadside/waterworks.mjs';
+import { buildShoreBank, buildShoreWater } from './roadside/shore.mjs';
 
 import './map-kit/src/world/bundled-maps.js';
 import { CITY_ASPHALT, ROAD_Y, clamp, lerpPoint, mix } from './map-kit/src/core/math.js';
@@ -549,6 +553,10 @@ async function exportMap(mapId, rig) {
     for (const sp of spawns) assert.ok(prov.safeToRide(sp.x, sp.z, false, false), `HK spawn ${sp.id} unsafe`);
     worldData = packageWorld(pack,scene,mapColliderMargin,spawns,
       rainPuddleSites('tai-tam-tuk').map(p => ({ x: p.x, z: p.z, r2: p.r2 })));
+    dressReservoir(scene, pack.assets, {scenery, masonry, foliage});
+    intakeGallery(masonry);
+    outerBay(scenery);
+    waterworksGarden(scene, pack.assets, {scenery, masonry, foliage});
   } else if (mapId === 'bloomsbury') {
     const layout = makeBloomsburyLayout();
     const { west, north, pitch, rows } = bTerrainGrid;
@@ -1019,6 +1027,13 @@ async function exportMap(mapId, rig) {
   }
 
   const entries = collectSceneSubmeshes(mapId, rig);
+  const lake = entries.find(e => e.name === 'water');
+  if (lake && worldData.terrainInterp === 0 && worldData.waterBoxes?.length) {
+    lake.shape = buildShoreWater(lake.shape, worldData);
+    const land = entries.find(e => e.name === 'terrain');
+    if (land && lake.shape !== water && entries.some(e => e.shape === scenery))
+      land.shape = buildShoreBank(land.shape, worldData, scenery);
+  }
   const leaves=entries.find(e=>e.name==='foliage');
   if(leaves)leaves.shape=pruneDecks(leaves.shape,worldData.flyoverDecks)??leaves.shape;
   if(leaves && mapId==='tai-tam-tuk')leaves.shape=fixPalmTips(leaves.shape)??leaves.shape;

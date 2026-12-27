@@ -1,5 +1,5 @@
 // @ts-check
-import { localFrame, localModel } from './local-model.js';
+import { faceNormal, localFrame, localModel } from './local-model.js';
 import { placement, transform } from '../../core/math.js';
 import { streetTreeBedStyle } from '../../data/map-authoring.js';
 import { speedBumpStyle } from '../../data/campus-survey.js';
@@ -217,12 +217,63 @@ export function emitCycleShelter(spec,sinks) {
 /** @type {Record<string,[number,number,number]>} */
 export const transitFootprints={stop:[8,2.6,3.5],parking:[11,2.6,1.5],shops:[22,9,6.25],fence:[12,.32,1.6]};
 
+/** @typedef {Pick<import('../../core/shape.js').Shape,'box'|'quad'|'tube'>} BayMesh */
+
+/** The parking slab is the only solid. Keep the wheels on its upper face
+ * and the full silhouette inside the bay, including the scooter handles.
+ * @param {ReturnType<typeof localModel>} frame @param {BayMesh} mesh @param {string} accent */
+function parkingBay({p,box,k},mesh,accent) {
+  const tyre='#2e3941', rim='#b4bdbe', window='#395966', pillar='#293e4a';
+  box([0,.045,0],[11,.09,2.6],'#939b96');
+  for (const u of [-5.32,-1.15,3.09,5.31]) box([u,.094,0],[.07,.012,2.23],'#e5dfc7');
+  for (const [i,paint] of [accent,'#eee6cf'].entries()) {
+    const x=-3.25+4.25*i;
+    box([x,.39,0],[3.76,.22,1.47],tyre);
+    box([x,.666,0],[3.85,.432,1.64],paint);
+    // Windshield and side windows share the sloping cabin edges.
+    const back=x-1.41, nose=x+1.19, tail=x-(i ? .86 : 1.14), front=x+.58;
+    const rings=[[back,tail],[x-.22,x-.22],[x-.11,x-.11],[nose,front]].map(([lo,hi])=>[
+      p(lo,.882,-.788),p(hi,1.377,-.656),p(hi,1.377,.656),p(lo,.882,.788)
+    ]);
+    for(let j=0;j<rings.length;j++){
+      const ring=rings[j];
+      if(j===0||j===rings.length-1) {
+        const [a,b,c,d]=j===0?[...ring].reverse():ring;
+        mesh.quad(a,b,c,d,window,faceNormal(a,b,c));
+      }
+      if(!j)continue;
+      const prev=rings[j-1];
+      for(const s of [0,2]){
+        const [a,b,c,d]=[prev[s],prev[s+1],ring[s+1],ring[s]];
+        mesh.quad(a,b,c,d,j===2?pillar:window,faceNormal(a,b,c));
+      }
+    }
+    box([(tail+front)/2,1.418,0],[front-tail+.08,.084,1.365],paint);
+    for(const side of [-1,1]) {
+      for(const axle of [x-1.19,x+1.19]) {
+        mesh.tube(p(axle,.373,side*.676),p(axle,.373,side*.85),.283*k,.283*k,tyre,8);
+        mesh.tube(p(axle,.373,side*.85),p(axle,.373,side*.87),.16*k,.15*k,rim,6);
+      }
+      box([x+1.913,.735,side*.591],[.065,.131,.36],'#fff1c5');
+      box([x-1.913,.719,side*.604],[.068,.165,.33],'#ba4839');
+    }
+    box([x+1.928,.622,0],[.032,.18,.64],pillar);
+  }
+  for(const u of [3.75,4.6]) {
+    for(const v of [-.59,.59]) mesh.tube(p(u-.084,.308,v),p(u+.084,.308,v),.218*k,.218*k,tyre,8);
+    box([u,.51,-.09],[.4,.239,1.24],u<4?accent:'#d2913f');
+    box([u,.84,.48],[.15,.79,.15],tyre);
+    box([u,1.24,.48],[.62,.09,.11],pillar);
+    box([u,.733,-.32],[.44,.21,.72],tyre);
+  }
+}
+
 /** Small street modules. The occupied pavement is one footprint per bay.
  * @param {import('./local-model.js').Site & {mode:string,accent:string,index:number}} spec
- * @param {{scenery:Pick<import('../../core/shape.js').Shape,'box'>,footprint?:import('./local-model.js').Footprint}} sinks
+ * @param {{scenery:BayMesh,footprint?:import('./local-model.js').Footprint}} sinks
  */
 export function emitTransitBay(spec,sinks) {
-  const {box,solid}=localModel(spec,sinks);
+  const frame=localModel(spec,sinks), {box,solid}=frame;
   const {accent,mode,index}=spec;
   if(transitFootprints[mode]) solid(0,0,...transitFootprints[mode]);
   const dark='#364958',light='#f6eacf',glass='#60929b',steel='#596467';
@@ -241,21 +292,7 @@ export function emitTransitBay(spec,sinks) {
     box([-3.6,1.71,-.81],[.14,1,.65],light);
     for(let i=0;i<4;i++) box([-3.6,1.41+.18*i,-.81],[.17,.06,.5],i%2?dark:accent);
   } else if(mode==='parking') {
-    box([0,.045,0],[11,.09,2.6],'#939b96');
-    for(let i=0;i<2;i++) {
-      const u=-3.25+4.25*i;
-      box([u,.27,0],[3,.36,1.47],dark);
-      box([u,.65,0],[3.85,.63,1.68],i?'#eee6cf':accent);
-      box([u-.11,1.18,0],[2.24,.54,1.46],glass);
-      box([u-.11,1.46,0],[2.26,.10,1.48],i?'#eee6cf':accent);
-    }
-    for(const u of [3.75,4.6]) {
-      for(const v of [-.59,.59]) box([u,.31,v],[.18,.5,.46],dark);
-      box([u,.62,0],[.47,.34,1.43],u<4?accent:'#d2913f');
-      box([u,1,.54],[.18,.65,.18],dark);
-      box([u,1.27,.54],[.62,.11,.14],steel);
-      box([u,.86,-.29],[.44,.19,.66],dark);
-    }
+    parkingBay(frame,sinks.scenery,accent);
   } else if(mode==='shops') {
     box([0,3,0],[22,6,9],'#c9b69a');
     box([0,6.1,0],[22.4,.24,9.5],light);

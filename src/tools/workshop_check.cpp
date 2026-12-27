@@ -433,6 +433,35 @@ void check_route_store_crud() {
         auto r3 = store.create_manual_route("whut", "whut-rev", {0, 0, 0}, 0, gates);
         if (!r3 || r3->id != "custom-3")
             throw std::runtime_error("Deleted manual route ID was reused despite existing PB");
+
+        // A visible PB and a reusable build do not imply eligibility for current medals.
+        RouteLibraryEntry entry;
+        entry.route = *r1;
+        auto best = orphan;
+        best.route_id = r1->id;
+        best.tuning.tyre_pressure = .25;
+        auto check_best = [&](BudgetClass budget, double ms, bool ranked, const char* label) {
+            best.budget_class = budget_class_name(budget);
+            best.time_ms = best.splits_ms.back() = best.samples.back().t_ms = ms;
+            if (!store.save_best(entry.route, best, budget, "day", VehicleId::Bike))
+                throw std::runtime_error("Cannot stage route library PB");
+            store.refresh_best(entry, budget, "day", VehicleId::Bike);
+            if (entry.pb_ms != ms || entry.pb_ranked != ranked || entry.best_parts != best.parts ||
+                entry.best_tuning != best.tuning || entry.pb_build_summary.empty())
+                throw std::runtime_error(label);
+        };
+        check_best(BudgetClass::Open, 6000, true, "Current legal PB lost ranking");
+        store.refresh_best(entry, BudgetClass::Open, "rain", VehicleId::Bike);
+        if (entry.pb_ms || entry.pb_ranked || entry.best_parts || entry.best_tuning || !entry.pb_build_summary.empty())
+            throw std::runtime_error("Empty weather slot retained the previous PB");
+        check_best(BudgetClass::Party, 5900, true, "Legal Party build lost ranking");
+        best.parts.tyres = "glue";
+        check_best(BudgetClass::Party, 5800, false, "Party tyre PB must remain visible without ranking");
+        best.parts = {};
+        best.map_revision = "earlier-revision";
+        check_best(BudgetClass::Open, 5700, false, "Earlier map PB must remain visible without ranking");
+        best.map_revision.clear();
+        check_best(BudgetClass::Open, 5600, false, "Unversioned PB must remain visible without ranking");
     } catch (...) {
         std::error_code ec;
         fs::remove_all(dir, ec);

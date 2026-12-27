@@ -2141,9 +2141,10 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     std::vector<float> gv;
     std::vector<std::uint32_t> gi;
     std::uint32_t gate_idx_count = 0;
-    if (gates != nullptr && !gates->empty()) {
+    // An explicitly guided road uses direction arrows without race arches.
+    if ((gates && !gates->empty()) || !arrows.empty()) {
         visible_gates_.clear();
-        const int count = static_cast<int>(gates->size());
+        const int count = gates ? static_cast<int>(gates->size()) : 0;
         int first=workshop_mode?0:std::max(0,active_gate_index);
         if(first>0 && first<=count) {
             // Timing advances at the rider. A trailing camera still needs

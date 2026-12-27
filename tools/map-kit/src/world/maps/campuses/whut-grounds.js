@@ -1,5 +1,6 @@
 import { campusEdges } from '../../../data/campus-survey.js';
 import { whutAvenues } from './whut-avenues.js';
+import { whutWestApproach } from './whut-west.js';
 import { mapVenuesFor } from '../../../data/map-venues.js';
 import { emitCampusArcade, emitWhutZhiyuanGrounds } from '../../assets/index.js';
 import { addLampSite, campusFootprint,courseFrame,foliage,lotPoint,namedSign,offsetVertex,pavement,plate,scenery,transitSites,treeSites } from '../../geometry.js';
@@ -137,6 +138,7 @@ export function whutGrounds(layout,{clear,indexSolid,put}) {
     }
   }
   emitWhutZhiyuanGrounds(layout,{clear,indexSolid,put},{pavement,scenery,foliage,transitSites,addLampSite});
+  whutWestApproach(survey);
 }
 
 // Towers share three prototypes in a separate, longer viewing range.

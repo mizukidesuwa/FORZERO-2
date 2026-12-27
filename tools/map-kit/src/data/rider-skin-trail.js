@@ -7,6 +7,7 @@ import everydayRider from './everyday-rider.cjs';
 export const trailKit = Object.freeze({
   shell: '#278bb8', crown: '#4aa4c4', liner: '#213c49', vent: '#183743',
   jersey: '#276eac', yoke: '#3589b9', flank: '#235d89', hem: '#224e68',
+  stripe: '#cdf2ea', inset: '#183e5b',
   shorts: '#454e54', glove: '#293b41',
   skin: '#e0a67e', sock: '#3e535a', shoe: '#cf9e43',
 });

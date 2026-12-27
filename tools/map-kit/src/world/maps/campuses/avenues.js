@@ -57,7 +57,7 @@ function seats({survey},put) {
   }
 }
 
-export function plantAvenues(layout,solids,layoutBounds) {
+export function plantAvenues(layout,solids,layoutBounds,lintels) {
   const {survey,wet,paved,deckAt}=layout;
   const south=Boolean(survey.nodes.cs);
   const index=new Map();
@@ -192,8 +192,12 @@ export function plantAvenues(layout,solids,layoutBounds) {
           const habitat=line.name.includes('湖')?'bank':'grove';
           // Interleave low-detail crowns along long boulevards, keeping every trunk.
           const roadside=featured ? i%style.groveDetailInterval!==2 : i%8===0;
-          const canopyClearance=pruned?3.57:0;
-          emitMountainTree({x,y:0,z,height:size*4.18,roadside,habitat,compactBranches:true,canopyClearance},{scenery,foliage});
+          const height=size*4.18, canopyClearance=pruned?3.57:0;
+          let canopyCeiling=Infinity;
+          for(const beam of lintels) {
+            if(closeToBlock(x,z,beam,height*.72))canopyCeiling=Math.min(canopyCeiling,beam.height-.22);
+          }
+          emitMountainTree({x,y:0,z,height,roadside,habitat,compactBranches:true,canopyClearance,canopyCeiling},{scenery,foliage});
           treeSites.push({x,z,r:size*1.93,color:i%3});
         }
         indexSolid(campusFootprint(x,z,.5,.5));

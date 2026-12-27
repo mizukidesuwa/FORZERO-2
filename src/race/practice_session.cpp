@@ -20,6 +20,26 @@ const std::string& PracticeSetup::key(const std::string& map,VehicleId vehicle,S
     return key_;
 }
 
+DrivingTuning RecordedTick::takeover_tuning(const RunRecord& run, const BikeParts& installed,
+                                           DrivingTuning tuning) const {
+    if (!engaged || run.vehicle != VehicleId::Bike || run.parts != installed ||
+        !run.tuning.assembly || !tuning.assembly || tuning.assembly->vehicle != VehicleId::Bike ||
+        tuning.assembly->engaged == engaged) return tuning;
+
+    // A shift between entry and finish is not a change of equipment. Compare
+    // every other setting, including the exact sprockets fitted in the garage.
+    auto& kit = *tuning.assembly;
+    const int installed_cog = kit.engaged;
+    kit.engaged = run.tuning.assembly->engaged;
+    const bool unchanged = tuning == run.tuning;
+    kit.engaged = installed_cog;
+    if (unchanged) {
+        const auto drive = resolve_assembly(kit);
+        if (drive.cogs.size() > 1 && std::binary_search(drive.cogs.begin(), drive.cogs.end(), engaged))
+            kit.engaged = engaged;
+    }
+    return tuning;
+}
 
 namespace {
 
@@ -40,6 +60,7 @@ void PracticeSession::clear_history() {
     ticks_.clear();
     snaps_.clear();
     last_snap_tick_ = -1000000;
+    timed_wind_.reset();
 }
 
 void PracticeSession::exit_practice() {
@@ -91,13 +112,36 @@ double PracticeSession::traffic_time(double live) const {
     return live;
 }
 
+std::optional<SkySample> PracticeSession::timed_sky() const {
+    if (phase_ == PracticePhase::LeadInReplay) {
+        if (const auto* tick = recorded_tick_at_cursor()) return tick->sky;
+        return {};
+    }
+    if (phase_ != PracticePhase::Active && phase_ != PracticePhase::SectionFinished) return {};
+    if (takeover_idx_ >= anchored_ticks_.size()) return {};
+    const auto steps = static_cast<std::size_t>(std::llround(elapsed_ms_ / step_ms_));
+    const auto remaining = anchored_ticks_.size() - 1 - takeover_idx_;
+    if (steps <= remaining) return anchored_ticks_[takeover_idx_ + steps].sky;
+
+    // Timed runs freeze sun and rain at the start. Only the gust clock keeps
+    // moving if the rider takes longer than the entire original recording.
+    auto sky = anchored_ticks_.back().sky;
+    if (sky && timed_wind_ && timed_wind_->wind.gusts && timed_wind_->wind.speed) {
+        const double past_end_ms = elapsed_ms_ - remaining * step_ms_;
+        const double seconds = (timed_wind_->elapsed_ms + past_end_ms) / 1000.;
+        sky->wind = timed_wind_->wind.sample(seconds, RideWind::seed_phase("0"));
+    }
+    return sky;
+}
+
 void PracticeSession::record_pre_step(
     int sim_tick,
     double clock_sec,
     double now_ms,
     const Rider& rider_before_step,
     const DriveInput& input,
-    const std::string& context_key, std::optional<SkySample> sky, std::optional<double> traffic_sec) {
+    const std::string& context_key, std::optional<SkySample> sky, std::optional<double> traffic_sec,
+    int engaged) {
     if (context_key != context_key_) {
         clear_history();
         context_key_ = context_key;
@@ -127,9 +171,11 @@ void PracticeSession::record_pre_step(
     rt.drive_ratio = rider_before_step.bike.drive_ratio;
     rt.force = rider_before_step.bike.force;
     rt.high_force = rider_before_step.bike.high_force;
+    rt.engaged = engaged;
     rt.gear = rider_before_step.gear;
     rt.shift = rider_before_step.shift;
     ticks_.push_back(rt);
+    timed_wind_.reset();
 
     while (ticks_.size() > kMaxHistoryTicks) {
         // Keep up to one partial snapshot interval for exact reconstruction.

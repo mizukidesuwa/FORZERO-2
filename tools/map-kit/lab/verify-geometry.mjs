@@ -8,7 +8,7 @@ import { buildRidingScene } from '../src/world/scene-builder.js';
 import { setActiveCampus } from '../src/core/state.js';
 import { frontageMaterial } from '../src/data/map-assets.js';
 import { mapDefinitions } from '../src/data/maps.js';
-import { IDENTITY } from '../src/core/math.js';
+import { IDENTITY, add, cross, dot, subtract } from '../src/core/math.js';
 import { Shape, SceneShape, PreparedShape, readShapeGeometry } from '../src/core/shape.js';
 import { packChannels, writeChannels } from '../src/core/mesh-channels.js';
 import { registerBundledMapPackage } from '../src/world/map-packages.js';
@@ -16,7 +16,7 @@ import { rainPuddleShape, rainPuddleSites } from '../src/world/environment.js';
 import { uploadRidingScene, disposeRidingScene } from '../src/render/scene-upload.js';
 import { packStaticMesh } from '../src/render/static-vertices.js';
 import { visibleStatic } from '../src/render/static-visibility.js';
-import { makeRider } from '../src/ride/models.js';
+import { makeRider, makeTrailBike, trailRiderBody } from '../src/ride/models.js';
 import { convert, subGeometry, streamPose } from './geometry.js';
 import { createRangeDrawer } from '../src/render/range-drawer.js';
 
@@ -296,6 +296,49 @@ function interruptedUpload(id) {
   return {id,created,released};
 }
 
+// Upload parity alone preserves an already inverted or collapsed panel.
+// Check the single-sided parts at the precision used by the FZMS exporters.
+function checkRigs(bike) {
+  function facing(label,{vertices,indices}) {
+    const v=Float32Array.from(vertices);
+    const xyz=(i,k=0)=>v.subarray(i*11+k,i*11+k+3);
+    assert.ok(indices.length,label+' empty mesh');
+    for(let i=0;i<indices.length;i+=3) {
+      const a=indices[i], b=indices[i+1], c=indices[i+2];
+      const face=cross(subtract(xyz(b),xyz(a)),subtract(xyz(c),xyz(a)));
+      const normal=add(add(xyz(a,3),xyz(b,3)),xyz(c,3));
+      if(!(dot(face,normal)>=1e-10)) fail(label,'inverted or degenerate triangle',i/3);
+    }
+  }
+  facing('bike frame',bike.frame);
+  for(const type of ['aero','agile']) facing('bike '+type,makeRider('classic',undefined,'stock',type,false).frame);
+  facing('bike rider',bike.body);
+  const trail=makeTrailBike();
+  facing('trail frame',trail.frame);
+  facing('trail steering',trail.steering);
+
+  // append_stock_body blends positions and normals by index, retaining the
+  // lower pose's colours and UVs. Also check each transition halfway through.
+  let previous;
+  for(let step=0;step<=5;step++) {
+    const {mesh,offset}=trailRiderBody(step/5);
+    const label='trail rider '+step, indices=mesh.indices;
+    const vertices=Float32Array.from(mesh.vertices,(x,i)=>i%11<3?x+offset[i%11]:x);
+    facing(label,{vertices,indices});
+    if(previous) {
+      sameValues(indices,previous.indices,label+' pose indices');
+      assert.equal(vertices.length,previous.vertices.length,label+' pose size');
+      const mid=vertices.map((x,i)=>{
+        const y=previous.vertices[i];
+        if(i%11>=6 && x!==y) fail(label,'changed colour or UV',i);
+        return (x+y)*.5;
+      });
+      facing(label+' midpoint',{vertices:mid,indices});
+    }
+    previous={vertices,indices};
+  }
+}
+
 function fixtures() {
   const stats=metrics();
   const simple=new Shape();
@@ -349,6 +392,7 @@ function fixtures() {
   assert.equal(surface.attributes.position.count,9,'coincident layer vertices must stay separate');
   surface.dispose();
   const bike=makeRider();
+  checkRigs(bike);
   const count=bike.steering.indices.length, indexBase=bike.steering.vertices.length/11;
   bike.steering.vertices.push(...bike.forkLower.vertices);
   for(const index of bike.forkLower.indices) bike.steering.indices.push(indexBase+index);

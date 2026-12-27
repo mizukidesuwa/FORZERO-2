@@ -9,6 +9,7 @@ constexpr CityLabel labels_shunde[] = {
     {CityLabel::Place, "", "上山 林荫折返", 322, 150},
     {CityLabel::Place, "", "下山 碎石连弯", 311, -28},
     {CityLabel::Place, "", "神步山观景台", 427.14526997707856, 115.7406839170239},
+    {CityLabel::Viewpoint, "view-lotus", "青云湖画舫", -50.8, 22, 0.041, 7.8, "白天看荷花，入夜看船灯"},
 };
 constexpr CityLabel labels_shunde2[] = {
     {CityLabel::Place, "", "雾楹门广场", 0, -14.3},
@@ -33,6 +34,7 @@ constexpr CityLabel labels_shunde2[] = {
     {CityLabel::Road, "", "铃穗田埂", -2.5433644826103197, 547.8500984104387},
     {CityLabel::Road, "", "松弦街", 413.0106651317047, 209.98149800644686},
     {CityLabel::Road, "", "松弦里巷", 399.9900958839288, 210.10418079670364},
+    {CityLabel::Viewpoint, "view-meadow", "林间连弯", -18.43, -14.3, 0.9410000000000001, 7.8, "在树影间寻找野花"},
 };
 constexpr CityLabel labels_gdut[] = {
     {CityLabel::Place, "", "生活西区", -733.52, -606.6591999999999},
@@ -200,6 +202,7 @@ constexpr CityLabel labels_gdut[] = {
     {CityLabel::Place, "", "南亭村 4", -387.96000000000004, 207.76000000000002, 0, 0, "建筑"},
     {CityLabel::Place, "", "南亭村 5", -315.88, 220.48000000000002, 0, 0, "建筑"},
     {CityLabel::Place, "", "南亭村 6", -243.8, 233.20000000000002, 0, 0, "建筑"},
+    {CityLabel::Viewpoint, "view-dragon", "团结湖水湾", 124, 135.5, 0.041, 7.8, "在桥边找一艘龙舟"},
 };
 constexpr CityLabel labels_zzu[] = {
     {CityLabel::Place, "", "钟楼", 122.85000000000001, 2.7},
@@ -662,6 +665,8 @@ constexpr CityLabel labels_whut[] = {
     {CityLabel::Place, "", "建安街店铺", -1335.5200000000002, 1175.0400000000002, 0, 0, "建筑"},
     {CityLabel::Place, "", "丁字桥南路街坊", -1395.3600000000001, 937.0400000000001, 0, 0, "建筑"},
     {CityLabel::Place, "", "文治街社区", -1123.3600000000001, 629.6800000000001, 0, 0, "建筑"},
+    {CityLabel::Viewpoint, "view-stop", "樱花站台", 591, -848, 0.041, 7.8, "傍晚看树下的站牌亮灯"},
+    {CityLabel::Viewpoint, "view-field", "跑道日出", 593, -730, 0.041, 7.8, "看操场边护栏上的画"},
 };
 constexpr CityLabel labels_yuehai[] = {
     {CityLabel::Station, "ligong", "立功门", 369.78049317953764, -691.7233139669371, 16.947390562353135, 10, "荔园小巴"},
@@ -733,6 +738,7 @@ constexpr CityLabel labels_yuehai[] = {
     {CityLabel::Place, "", "文山湖餐厅", -194, 261},
     {CityLabel::Place, "", "荔天餐厅", 262, -180},
     {CityLabel::Place, "", "致信楼", 193, 495},
+    {CityLabel::Viewpoint, "view-swans", "文山湖短堤", -171, 153.9, 14.041, 7.8, "湖边的黑天鹅一家"},
 };
 constexpr CityLabel labels_bloomsbury[] = {
     {CityLabel::Station, "euston-square", "尤斯顿广场", -172.2, -142.4, 0.041, 9, "旅行车站"},
@@ -1630,6 +1636,12 @@ constexpr CityLabel labels_bloomsbury[] = {
     {CityLabel::Road, "", "Boswell Street", 797.25, 324.6},
     {CityLabel::Road, "", "Colonnade", 584.2, 133.2},
     {CityLabel::Road, "", "Shropshire Place", -132.8, 136.1},
+    {CityLabel::Viewpoint, "view-books", "街角书店", 1311.4, -3.2, -7.337960000000002, 7.8, "沿着彩旗找金色招牌"},
+};
+constexpr CityLabel labels_tai_tam_tuk[] = {
+    {CityLabel::Viewpoint, "view-sails", "红帆湾", 60, 185, 6.684166666666669, 7.8, "沿海弯道望向灯塔"},
+    {CityLabel::Viewpoint, "view-dam", "坝上晨光", -54, 118, 8.041, 7.8, "晴天清晨看白鹭过坝"},
+    {CityLabel::Viewpoint, "view-cottages", "凤凰木下", 118.74, 149.19, 0.761, 7.8, "从天桥看花下的小屋"},
 };
 constexpr LabelSet label_sets[] = {
     {"shunde", "2.6.6", {-162, 460, -56, 306}, labels_shunde},
@@ -1639,5 +1651,5 @@ constexpr LabelSet label_sets[] = {
     {"whut", "whut-1", {-1470, 1510, -1160, 1400}, labels_whut},
     {"yuehai", "yuehai-p6", {-1000, 1300, -1050, 1100}, labels_yuehai},
     {"bloomsbury", "bloomsbury-p6", {-800, 1530, -905, 1080}, labels_bloomsbury},
-    {"tai-tam-tuk", "5", {-200, 200, -240, 240}, {}},
+    {"tai-tam-tuk", "5", {-200, 200, -240, 240}, labels_tai_tam_tuk},
 };

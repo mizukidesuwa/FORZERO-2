@@ -2,6 +2,7 @@
 #include "race/tuning_io.hpp"
 #include "app/race_prep.hpp"
 #include "app/exploration_map.hpp"
+#include "app/ride_links.hpp"
 #include "race/activities.hpp"
 #include "race/rivals.hpp"
 #include "render/gpu_renderer.hpp"
@@ -15,11 +16,22 @@ struct RideEvents {
     BusRide bus;
     CityMap city;
     ExplorationMap survey;
+    SectionGuide road;
+    RideLinks links;
+    struct MapPreview {
+        RideLinks::Kind kind;
+        std::string route;
+        bool reverse;
+        int laps,cursor,tab,site;
+    };
+    std::optional<MapPreview> from_map;
     bool explore_from_map=false;
     bool panel = false, map_open = false, strong = false;
     int pack_difficulty = 0;
     int tab = 0, site = 0;
     ActivitySaveSession progress_file;
+    int discoveries = 0;
+    bool discoveries_pending = false;
     bool busy() const { return session.active() || bus.active(); }
     bool overlay() const { return panel || map_open || bus.choosing(); }
     bool ended() const { return session.active() && !session.running(); }
@@ -27,6 +39,8 @@ struct RideEvents {
         pack.clear();
         session.stop();
         panel = map_open = false;
+        links={};
+        from_map.reset();
     }
 
     static std::string win_id(const CustomRoute& r, VehicleId v, int level) {
@@ -51,9 +65,15 @@ struct RideEvents {
         s.events.can_navigate=trial.phase()==TrialPhase::FreeRide && s.practice.phase==PracticePhase::Off && !busy();
         if (s.events.can_navigate && city.destination) {
             s.events.marker=city.destination;
-            s.events.guide_path=&navigation.guide().line;
             s.events.destination_name=city.destination_name;
-            s.events.navigation=&navigation;
+            s.events.navigation=&navigation.guide();
+            if(city.entry_target && road.index>=0) {
+                if(!road.path.line.empty()) s.events.navigation=&road.path;
+                if(!road.status.empty()) s.events.destination_name=road.arrows.name;
+                s.events.guide_status=road.status;
+                s.events.guide_hint=road.hint;
+            }
+            s.events.guide_path=&s.events.navigation->line;
         }
         if (trial.phase()==TrialPhase::FreeRide && s.practice.phase==PracticePhase::Off && !session.active())
             s.events.bus=&bus;

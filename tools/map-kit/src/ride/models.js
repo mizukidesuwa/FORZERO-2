@@ -1,5 +1,5 @@
 import {
-  TAU, add, clamp, mix, normalize, placement, scale, subtract, transform,
+  TAU, add, clamp, cross, mix, normalize, placement, scale, subtract, transform,
 } from '../core/math.js';
 import { Shape } from '../core/shape.js';
 import { TYRE_RADIUS, RIDER_SKIN_HIP, trailHip, trailSole } from '../data/vehicles.js';
@@ -76,6 +76,29 @@ function telescopicFork(upper, lower, pivot, front, paint) {
   }
 }
 
+// Sections run from tail to nose: x, bottom, shoulder, crown, half-width and optional rake.
+// Keep the original paint, panel and saddle materials for garage recolouring.
+function trailPanel(mesh, sections, paint, sides = [], place = p => p) {
+  const rings = sections.map(([x, low, shoulder, high, w, rake = 0]) => {
+    const edge = mix(low, shoulder, .24);
+    return [[low,-w*.65], [edge,-w], [shoulder,-w], [high,-w*.6],
+            [high,w*.6], [shoulder,w], [edge,w], [low,w*.65]]
+      .map(([y,z]) => place([x + rake * (high - y), y, z]));
+  });
+  const quad = (a,b,c,d,color) => mesh.quad(a,b,c,d,color,normalize(cross(subtract(c,a),subtract(d,b))));
+  for (let j = 1; j < rings.length; j++) {
+    const a = rings[j-1], b = rings[j];
+    for (let i = 0; i < 8; i++) {
+      const next = (i + 1) % 8;
+      const color = i === 1 || i === 5 ? sides[j-1] ?? paint : paint;
+      quad(a[i],a[next],b[next],b[i],color);
+    }
+  }
+  for (const end of [[...rings[0]].reverse(), rings[rings.length-1]]) {
+    for (let i = 0; i < 3; i++) quad(end[i],end[i+1],end[6-i],end[7-i],paint);
+  }
+}
+
 export function makeTrailBike() {
   const frame = new Shape(), steering = new Shape(), red = '#cf623a', light = '#e8e1cd', steel = '#808d8b';
   const forkLower = new Shape(), swing = new Shape(), swingPivot = [-.07,.453,0];
@@ -91,18 +114,30 @@ export function makeTrailBike() {
   }
   frame.tube([-.07, .453, 0], [.499, .690, 0], .054, .047, steel, 10);
   frame.tube(swingPivot, [-.36, .691, 0], .030, .035, red, 9);
-  frame.ellipsoid([.131, .698, 0], [.334, .113, .138], red, 15, 8, -.12);
-  frame.ellipsoid([-.340, .772, 0], [.289, .048, .106], '#37433c', 14, 7);
+  const saddle = '#37433c', graphite = '#263239';
+  trailPanel(frame, [
+    [-.876,.829,.853,.864,.070,.55], [-.626,.726,.784,.810,.110,.54],
+    [-.419,.664,.748,.771,.124], [-.159,.610,.737,.762,.092,-.58],
+    [.077,.617,.731,.848,.114,-.62], [.214,.566,.766,.878,.148,-.32],
+    [.357,.636,.794,.860,.136,-.35], [.449,.687,.763,.805,.078],
+  ], red, [red, light, light, graphite]);
+  trailPanel(frame, [
+    [-.645,.787,.810,.828,.082], [-.486,.753,.807,.835,.111],
+    [-.270,.742,.794,.820,.101], [-.114,.748,.799,.827,.094], [.081,.792,.822,.844,.054,-.35],
+  ], saddle);
+  frame.tube([.230,.869,0],[.230,.893,0],.044,.039,graphite,8);
   frame.box([-.056, .453, 0], [.243, .225, .210], '#53635e');
   for (let i = 0; i < 4; i++) frame.box([-.065, .439 + i * .027, 0], [.245, .010, .242], steel);
   frame.tube([.107, .483, .082], [-.651, .618, .131], .023, .034, '#7a8883', 10);
   frame.tube([-.588, .617, .131], [-.833, .624, .131], .047, .050, '#5b6861', 11);
   frame.tube([-.183, .391, -.177], [-.183, .391, .177], .021, .021, '#465550', 8);
-  frame.box([-.500, .662, 0], [.186, .126, .189], light);
   mudguard(swing, add(rear, [0, .086, 0]), .314, .128, red, .31, 2.9);
   mudguard(forkLower, fork(add(front, [0, .109, 0])), .321, .125, red, .19, 2.93);
   telescopicFork(steering, forkLower, pivot, front, red);
-  steering.box(fork([.539, .856, 0]), [.053, .195, .179], light, 0, -.12);
+  trailPanel(steering, [
+    [.406,.738,.880,.921,.053,.22], [.468,.709,.927,.967,.109,.22],
+    [.511,.745,.937,.971,.123,.22], [.544,.775,.862,.914,.085,.22],
+  ], light, [graphite, red, light], fork);
   steering.box(fork([.571, .822, 0]), [.032, .061, .093], '#e5ca84', 0, -.10);
   for (const s of [-1, 1]) {
     steering.tube(fork([.465, 1.008, 0]), fork([.429, 1.041, s * .292]), .023, .025, '#39453f', 9);
@@ -193,6 +228,42 @@ export function addBicycleAccessory(frame, steering, pivot, look, paint, forkLow
   }
 }
 
+// A broad side panel and narrow bevels taper into the head tube. Cut the
+// paint breaks into the same surface so the stripes stay flush in motion.
+function bicycleDownTube(frame, end, aero, light, paint) {
+  const run = subtract(end, CRANK), axis = normalize(run);
+  const up = [-axis[1], axis[0], 0];
+  const depth = aero ? .061 : light ? .034 : .048;
+  const width = aero ? .026 : light ? .028 : .038;
+  const section = [[1,-.48],[1,.48],[.58,1],[-.58,1],[-1,.48],[-1,-.48],[-.58,-1],[.58,-1]];
+  const ring = (t, size, skew = 0) => section.map(([h,z]) => {
+    const center = add(CRANK, scale(run, t + h * skew));
+    return add(add(center, scale(up, h * depth * size)), [0, 0, z * width * size]);
+  });
+  const start = ring(0, 1.06);
+  let last = start;
+  function panel(next, color) {
+    for (let i = 0; i < section.length; i++) {
+      const j = (i + 1) % section.length;
+      const [h,z] = section[i], [h2,z2] = section[j];
+      const normal = normalize(add(scale(up, width * (z2 - z)), [0,0,depth * (h - h2)]));
+      frame.quad(last[i], last[j], next[j], next[i], color, normal);
+    }
+    last = next;
+  }
+  panel(ring(.24, .97, .05), paint.shade);
+  panel(ring(.56, .92, .065), paint.color);
+  panel(ring(.628, .92, .065), '#e8e7d1');
+  panel(ring(.666, .92, .065), paint.shade);
+  panel(ring(.692, .92, .065), paint.highlight);
+  panel(ring(.89, .87), paint.color);
+  panel(ring(1, .96), paint.shade);
+  for (let i = 2; i < section.length; i++) {
+    frame.triangle(start[0], start[i], start[i-1], paint.shade, scale(axis, -1));
+    frame.triangle(last[0], last[i-1], last[i], paint.shade, axis);
+  }
+}
+
 export function makeRider(paint = 'classic', look = bicycleStyle(), tyres = 'stock', geometry = 'stock', includeBody = true) {
   const frame = new Shape(), wheels = new Shape(), steering = new Shape(), forkLower = new Shape(), body = new Shape();
   const { color: teal, shade: tealShaded, highlight } = bicyclePaints[paint];
@@ -204,11 +275,16 @@ export function makeRider(paint = 'classic', look = bicycleStyle(), tyres = 'sto
 
   frame.tube(CRANK, seatTube, .044, .031, teal, 11);
   frame.tube(seatTube, head, paint === 'shared' ? .035 : .028, .034, highlight, 10);
-  if (aero) frame.ellipsoid([.261, .545, 0], [.378, .047, .025], teal, 14, 7, .82);
-  else frame.tube(CRANK, fork, light ? .032 : .051, light ? .027 : .038, teal, 11);
-  frame.tube(head, fork, .044, .054, tealShaded, 12);
+  const headset = t => add(head, scale(subtract(fork, head), t));
+  bicycleDownTube(frame, headset(.86), aero, light, bicyclePaints[paint]);
+  frame.tube(headset(-.06), headset(.09), .037, .047, '#384447', 10);
+  frame.tube(headset(.09), headset(.19), .047, .044, highlight, 10, false);
+  frame.tube(headset(.19), fork, .044, .054, tealShaded, 10);
   frame.tube(seatTube, SEAT, .019, .019, chrome, 10);
-  frame.tube([seatTube[0], seatTube[1] - .015, 0], [seatTube[0], seatTube[1] + .022, 0], .035, .034, '#b8c3bb', 10);
+  const clampBase = add(seatTube, scale(normalize(subtract(SEAT, seatTube)), .033));
+  frame.tube(seatTube, clampBase, .036, .033, tealShaded, 9, false);
+  frame.tube(clampBase, add(clampBase, [-.005,.023,0]), .035, .033, '#384447', 9);
+  frame.tube(add(clampBase, [-.031,.010,-.025]), add(clampBase, [-.031,.010,.025]), .010, .010, '#b8c3bb', 6);
   frame.tube([-.362, .905, 0], [-.157, .905, 0], .013, .013, chrome, 8);
   frame.ellipsoid([-.244, .928, 0], [.179, .027, .084], trim, 14, 6);
   frame.ellipsoid([-.333, .929, 0], [.083, .026, .105], trim, 12, 5);

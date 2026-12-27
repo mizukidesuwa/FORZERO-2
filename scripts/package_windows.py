@@ -12,7 +12,7 @@ from prepare_content import prepare as restore_content
 from capture_retention import rotate
 from runtime_content import ROOT, content, checked, digest
 from third_party_licenses import common_binary_license_files, common_generated_licenses
-from verify import FLAGS, evidence_dir, pending_windows, profile_exit, workshop_save
+from verify import FLAGS, evidence_dir, pending_windows, profile_exit, verification_save
 from check_client_launch import check_launch
 
 
@@ -93,6 +93,12 @@ def package(build: Path, output: Path, jobs: int, visible=False):
         run_game(exe,report,"travel","--verify-eight-maps","--ride-frames=32","--weather=rain")
         run_game(exe,report,"settings","--verify-environment","--sky=showers","--time=20:00")
         run_game(exe,report,"ride","--verify-ride-ui")
+        run_game(exe,report,"first-ride","--verify-first-ride")
+        first=verification_save(report/"first-ride.log",report/"first-ride/profile")
+        run_game(exe,report,"return-ride","--verify-return-ride="+first)
+        run_game(exe,report,"exploration","--verify-explore","--map=bloomsbury")
+        run_game(exe,report,"scenery-map","--verify-pin","--map=bloomsbury")
+        run_game(exe,report,"delivery-road","--verify-delivery-road","--map=bloomsbury")
         run_game(exe,report,"controller","--verify-controller")
         run_game(exe,report,"storage","--verify-storage")
         run_game(exe,report,"scenery","--verify-scenery")
@@ -108,7 +114,7 @@ def package(build: Path, output: Path, jobs: int, visible=False):
         run_game(exe,report,"story-economy","--verify-story-economy","--map=whut")
         run_game(exe,report,"skin","--verify-skin","--map=bloomsbury")
         run_game(exe,report,"workshop","--verify-workshop","--map=bloomsbury")
-        saved=workshop_save(report/"workshop.log",report/"workshop/profile")
+        saved=verification_save(report/"workshop.log",report/"workshop/profile")
         run_game(exe,report,"reopen","--verify-workshop-reopen="+saved,"--map=bloomsbury")
         staged.replace(target)
     rotate(report)

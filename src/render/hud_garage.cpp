@@ -835,7 +835,9 @@ void vehicle_workspace(Canvas& c, const HudState& s, const G& g) {
     c.rect(x, y + 54, w, 1, hair);
     const bool editing = g.editing(s.garage.tuning);
     const float b = (left - 18) / 4;
-    button(c, 1, x, top, b, 40, bike ? "自行车  ›" : "摩托车  ›", s.garage.slot == 0 ? selected : slate, Action::Adjust);
+    const bool result_drill=s.race.phase==TrialPhase::ResultPractice;
+    button(c, 1, x, top, b, 40, result_drill ? (bike ? "本局自行车" : "本局摩托车") : (bike ? "自行车  ›" : "摩托车  ›"),
+           s.garage.slot == 0 ? selected : slate, result_drill ? Action::None : Action::Adjust);
     button(c, G::open_style, x + b + 6, top, b, 40, "外观与涂装", s.garage.slot == 6 ? selected : slate, Action::Style);
     button(c, G::asm_open, x + 3 * b + 18, top, b, 40, editing ? "自由组装" : t.assembly ? "继续组装" : "自由组装",
            editing ? selected : slate, editing || g.naming ? Action::None : Action::GarageCommand);
@@ -1097,13 +1099,18 @@ void vehicle_workspace(Canvas& c, const HudState& s, const G& g) {
                          : p.sprint != s.garage.parts.sprint ? "冲刺强度与体力消耗会一起变化" : "尚未装上，取消可放弃预选";
         if (bike || room) c.text(rx + rw, ty + 23, 14, why, dim, Face::Body, 1, rw - 166);
     }
-    if (!s.input.touch_ui && s.ride.toast_text.empty() && wide)
-        c.text(x, bottom + 25, 14,
-               s.input.controller ? "方向键选择     A 装上     按右摇杆查看整车     肩键切换页面     B 返回"
-               : g.in_library ? "方向键选方案     Ctrl+C 复制     Ctrl+V 收藏     Enter 装上"
-               : challenge ? "方向键选择零件     Enter 装上     Q 返回挑战     E 调整实车预算"
-                           : "方向键选择零件     Enter 装上     V 查看整车     Q 和 E 调整预算     T 试骑路段     Tab 返回",
-               dim);
+    if (!s.input.touch_ui && s.ride.toast_text.empty() && wide) {
+        const char* navigation = !g.in_library && s.garage.slot == 0 ?
+                                   (result_drill ? "练习沿用本局车型     上下选择项目" : "左右换车     上下选择项目")
+                               : s.input.controller ? "方向键选择"
+                               : g.in_library ? "方向键选方案" : "方向键选择零件";
+        const char* actions = s.input.controller ? "A 装上     按右摇杆查看整车     肩键切换页面     B 返回"
+                            : g.in_library ? "Ctrl+C 复制     Ctrl+V 收藏     Enter 装上"
+                            : challenge ? "Enter 装上     Q 返回挑战     E 调整实车预算"
+                                        : "Enter 装上     V 查看整车     Q 和 E 调整预算     T 试骑路段     Tab 返回";
+        c.text(x, bottom + 25, 14, navigation, dim);
+        c.text(x + c.measure(navigation, 14, Face::Body) + 20, bottom + 25, 14, actions, dim);
+    }
     c.w = old_w;
     c.h = old_h;
 }

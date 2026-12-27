@@ -2,6 +2,7 @@
 
 #include "app/journey.hpp"
 #include "app/verify_ride_ui.hpp"
+#include "app/verify_traffic_race.hpp"
 #include "core/path_utf8.hpp"
 #include <algorithm>
 #include <iostream>
@@ -15,14 +16,20 @@ struct PlaybackCheck : RideUiCheck {
     float press_x=0,press_y=0;
     double paused=0, finish=0, recording_start=0;
     std::string drop_path;
+    int drill=0;
+    std::uint32_t seed=0;
+    std::uint64_t attempt=0;
+    std::vector<double> grid,splits;
+    std::filesystem::file_time_type recorded;
     void advance(const RideNavigation& nav,const Journey& j,const TimeTrialSession& trial,
+                 const PracticeSession& practice,const TrafficSystem& traffic,bool editing,
                  int w,int h,const std::string& dir,double ms) {
         using A=UiAction;
         using P=PlaybackCommand;
         const auto& player=j.playback;
         auto check=[&](bool ok) {
             if (!ok) throw std::runtime_error("Playback UI failed at step "+std::to_string(step)+
-                " phase "+std::to_string(int(trial.phase()))+" "+j.view.page.body);
+                " drill "+std::to_string(drill)+" phase "+std::to_string(int(trial.phase()))+" "+j.view.page.body);
         };
         auto shot=[&](std::string name) {
             if (!dir.empty()) capture=(std::filesystem::path(dir)/(name+".bmp")).string();
@@ -48,6 +55,12 @@ struct PlaybackCheck : RideUiCheck {
         case 1: key(SDL_SCANCODE_RETURN); break;
         case 2: case 13:
             check(trial.phase()==TrialPhase::Countdown && trial.active_route().id=="team-bedford");
+            if(step==2) {
+                grid=TrafficRaceCheck::grid(traffic);
+                seed=trial.traffic_nonce();
+                attempt=trial.attempt_serial();
+            } else check(grid==TrafficRaceCheck::grid(traffic) && seed==trial.traffic_nonce() &&
+                         trial.attempt_serial()==attempt+1 && !practice.history_ticks());
             key(SDL_SCANCODE_W,true);
             if (step==2) key(SDL_SCANCODE_LSHIFT,true);
             break;
@@ -104,7 +117,65 @@ struct PlaybackCheck : RideUiCheck {
             if (j.open()) key(SDL_SCANCODE_ESCAPE);
             break;
         case 11: if (j.open()) {key(SDL_SCANCODE_ESCAPE); return;} break;
-        case 12: click(nav,A::Retry,true,w,h); break;
+        case 12: {
+            // Run two real takes against the recorded street. The first run,
+            // its file, and the next official traffic draw must all survive.
+            check(trial.last_record() && trial.last_finish_ms()==finish && trial.attempt_serial()==attempt);
+            switch(drill) {
+            case 0:
+                splits=trial.last_record()->splits_ms;
+                recorded=std::filesystem::last_write_time(player.share_path("timed"));
+                pad(SDL_GAMEPAD_BUTTON_START);
+                break;
+            case 1:
+                if(nav.root && !editing) {
+                    if(nav.reveal<1) return;
+                    check(nav.row==0);
+                    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+                    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+                    pad(SDL_GAMEPAD_BUTTON_SOUTH);
+                    shot("04a-section");
+                    return;
+                }
+                check(editing && trial.can_practice_result());
+                pad(SDL_GAMEPAD_BUTTON_SOUTH);
+                break;
+            case 2: case 4:
+                check(trial.phase()==TrialPhase::ResultPractice);
+                if(practice.phase()==PracticePhase::LeadInReplay) return;
+                check(practice.phase()==PracticePhase::Active);
+                key(SDL_SCANCODE_W,true);
+                key(SDL_SCANCODE_LSHIFT,true);
+                break;
+            case 3: case 5:
+                if(practice.phase()==PracticePhase::Active) {
+                    check(practice.elapsed_ms()<practice.entry_section_sec()*1000+4000);
+                    return;
+                }
+                check(practice.phase()==PracticePhase::SectionFinished && practice.stats().attempt_count==(drill-1)/2);
+                if(drill==3) click(nav,A::Retry,true,w,h);
+                else click(nav,A::Leave,true,w,h);
+                break;
+            case 6:
+                check(trial.can_practice_result() && practice.phase()==PracticePhase::Off &&
+                      trial.pb_record() && trial.pb_record()->splits_ms==splits && trial.last_record()->splits_ms==splits &&
+                      recorded==std::filesystem::last_write_time(player.share_path("timed")));
+                click(nav,A::Playback,true,w,h);
+                break;
+            case 7:
+                check(player.active() && player.playing() && std::abs(player.duration_ms()-finish)<.01);
+                tap(P::Exit);
+                break;
+            default:
+                check(!player.active() && trial.can_practice_result());
+                click(nav,A::Retry,true,w,h);
+                std::cout<<"[PASS] Two section attempts preserved result, timed recording and PB\n";
+                ++step;
+                return;
+            }
+            ++drill;
+            return;
+        }
         case 15: check(player.active() && !j.open() && player.time_ms()<200); break;
         case 16:
             check(player.active() && player.comparing() && player.ghost() && player.gap_ms());

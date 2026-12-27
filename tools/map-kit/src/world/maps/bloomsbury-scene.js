@@ -11,6 +11,7 @@ import { localModel } from '../assets/index.js';
 import { courseFrame, finishSolidModels, foliage, offsetVertex, road, scenery, treeSites, addLampSite, plate, namedSign } from '../geometry.js';
 import { buildEngineering } from './bloomsbury-engineering.js';
 import { drawBlocks } from './bloomsbury-facades.js';
+import { goughBunting } from './bloomsbury-gough.js';
 import { buildGround, elevation } from './bloomsbury-terrain.js';
 import { buildWilkins } from './bloomsbury-wilkins.js';
 
@@ -186,6 +187,7 @@ export function* buildLondon(layout) {
     !campusIds.has(id) && !stationBlocks.has(id)),layout.lines);
   yield;
   streets(layout);
+  goughBunting();
   campusApproaches();
   flagStops();
   plantTrees(layout);

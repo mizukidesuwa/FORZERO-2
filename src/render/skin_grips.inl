@@ -4,19 +4,58 @@ namespace {
 V rgb(int n) { return V{double(n >> 16), double((n >> 8) & 255), double(n & 255)} * (1.0 / 255.0); }
 
 constexpr V palm{-0.012, 0.009, 0.0};
+void stock_glove(RiderMeshEmitter& e, double side) {
+    // Cross-section around the bar. The knuckles rise at the index finger,
+    // then taper toward the outside of the hand. The stripe is part of the shell.
+    constexpr std::array<V, 9> profile{{
+        {-0.049, -0.009}, {0.008, -0.026}, {0.031, -0.011},
+        {0.031, 0.014}, {0.010, 0.035}, {-0.020, 0.044},
+        {-0.032, 0.040}, {-0.041, 0.032}, {-0.051, 0.014},
+    }};
+    const V grip = rgb(0x182b35), back = rgb(0x355663), trim = rgb(0x6bc6cb);
+    const std::array fabric{grip, grip, grip, kColGlove, back, back, trim, back, kColGlove};
+    auto section = [&](double z) {
+        auto ring = profile;
+        const bool outer = z * side > 0.0;
+        for (auto& p : ring) {
+            p = p * (outer ? 0.86 : 0.90) + V{outer ? -0.007 : 0.0, 0.0, z};
+        }
+        const auto start = e.index();
+        for (auto p : ring) e.vertex(p, {0, 0, signum(z)}, grip);
+        for (std::uint32_t i = 2; i < ring.size(); ++i) {
+            if (z < 0.0) e.tri(start, start + i, start + i - 1);
+            else e.tri(start, start + i - 1, start + i);
+        }
+        return ring;
+    };
+    const auto left = section(-0.035), right = section(0.035);
+    auto ridge = profile;
+    for (auto& p : ridge) p.z = -0.015 * side;
+    auto join = [&](const auto& a, const auto& b) {
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            const auto j = (i + 1) % a.size();
+            e.face({a[i], a[j], b[j], b[i]}, 4, unit(cross(a[j] - a[i], b[i] - a[i])), fabric[i]);
+        }
+    };
+    join(left, ridge);
+    join(ridge, right);
+    e.ellipsoid({-0.027, -0.001, -0.032 * side}, {0.027, 0.015, 0.015}, kColGlove, 7, 4, side * 0.59, -0.62);
+}
+
 void grip_arm(RiderLimbsMesh& out, const RiderSkin* skin, double side, const Mat4& hand, const Mat4& arm) {
     const V elbow{-0.21, -0.135, 0.14 * side};
     if (!skin) {
         const Part base;
         RiderMeshEmitter e(out, base);
         std::size_t first = out.vertices.size();
-        e.box(palm, {0.088, 0.060, 0.070}, kColGlove, true, 0.0, -0.13);
+        stock_glove(e, side);
         transform_mesh_vertices(out, first, hand);
         first = out.vertices.size();
         auto point = [&](double t) { return lerp(palm, elbow, t); };
-        e.tube(elbow, palm, 0.047, 0.032, kColSkin, 9);
+        // End the skin inside the cuff so throttle rotation cannot expose a wrist seam.
+        e.tube(elbow, point(0.2), 0.047, 0.035, kColSkin, 9);
         e.tube(elbow, point(2.65), 0.047, 0.062, kColSkin, 9);
-        e.tube(point(0.105), point(0.257), 0.037, 0.040, kColGlove, 10);
+        e.tube(palm, point(0.257), 0.031, 0.040, kColGlove, 10);
         e.tube(point(0.257), point(0.287), 0.040, 0.039, rgb(0x4aa4c4), 10);
         e.tube(point(0.291), point(0.308), 0.039, 0.039, rgb(0x213c49), 10);
         transform_mesh_vertices(out, first, arm);

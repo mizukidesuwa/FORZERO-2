@@ -9,8 +9,9 @@ import { campusLayout, fixedCourses } from './layout.js';
 import { buildCampusTraffic } from './grounds.js';
 import { buildCampusScene } from './scene.js';
 
-/** @param {string} id @param {import('../../../data/campus-survey.js').Survey} survey */
-export function installCampus(id,survey) {
+/** @param {string} id @param {import('../../../data/campus-survey.js').Survey} survey
+ * @param {(layout:import('./layout.js').CampusLayout)=>void} [dress] */
+export function installCampus(id,survey,dress) {
   const {display:{bounds},mapRevision}=mapDefinition(id);
   const layout=campusLayout(survey);
   const {paved,wet,deckAt,paths,nearest}=layout;
@@ -38,7 +39,10 @@ export function installCampus(id,survey) {
   }
   registerCampus(id,{
     visualSolids: true, visualRoads: true,
-    ...stagedScene(function*(){ solids=yield* buildCampusScene(layout,bounds); }),
+    ...stagedScene(function*(){
+      solids=yield* buildCampusScene(layout,bounds);
+      dress?.(layout);
+    }),
     buildNetwork:()=>({...layout.graph}),
     timingSpan:(_frame,_cityAccess,fallback,minimum)=>({half:Math.max(minimum,Math.min(campusGeometry.gateHalf,fallback))}),
     getBuildings:()=>solids,

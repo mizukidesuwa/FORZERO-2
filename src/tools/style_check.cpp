@@ -229,6 +229,56 @@ int main(int argc,char** argv) try {
     check(fs::remove(first),"remove last result");
     awards.refresh(root.string());
     check(!awards.gold && !awards.author,"removed record");
+
+    // Both catalogs belong to the same campus. Change only isolated copies of the tables.
+    const auto tables=fs::path("assets/maps")/run.campus;
+    fs::create_directories(root/tables);
+    fs::copy_file(tables/"official.json",root/tables/"official.json");
+    fs::copy_file(tables/"official.json",root/tables/"designed.json");
+    const auto design=parse_json_file((tables/"designed.json").string());
+    const auto& course=design.at("courses").as_array().front();
+    const auto& marks=course.at("variants").as_array().front().at("bike");
+    const auto author_ms=marks.at("author").as_number();
+    run.time_ms=targets.at("gold").as_number();
+    run.samples.back().t_ms=run.time_ms;
+    check(save_record_json(run,first),"official gold on shared campus");
+    auto designed_best=[&](const char* variant,const char* weather,double ms) {
+        run.route_id="designed-"+run.campus+"-"+course.at("id").as_string()+"-"+variant;
+        run.weather=weather;
+        run.time_ms=run.samples.back().t_ms=ms;
+        const auto path=root/"records"/(run.campus+"_"+run.route_id+"_open_"+weather+".json");
+        check(save_record_json(run,path.string()),"save designed best");
+        return path;
+    };
+    auto totals=[&](int gold,int author,const char* label) {
+        awards.refresh(root.string());
+        check(awards.gold==gold && awards.author==author &&
+              awards.allowed("obsidian")==bool(author) && awards.allowed("amethyst")==bool(author || gold>=6),label);
+    };
+    designed_best("reverse-1","day",author_ms);
+    designed_best("forward-2","day",author_ms);
+    designed_best("forward-1","day",4000);
+    run.map_revision="other-revision";
+    const auto rain=designed_best("forward-1","rain",author_ms);
+    totals(1,0,"designed medals require a valid forward single lap and matching revision");
+    run.map_revision=design.at("mapRevision").as_string();
+    const auto day=designed_best("forward-1","day",marks.at("gold").as_number());
+    totals(2,0,"official and designed golds are distinct");
+    run.map_revision.clear();
+    designed_best("forward-1","rain",author_ms);
+    totals(2,1,"legacy designed author upgrades the same route");
+    totals(2,1,"repeat scan retains both catalogs");
+    const auto cwd=fs::current_path();
+    fs::current_path(root);
+    totals(1,0,"changed designed table invalidates only its cached medals");
+    check(fs::remove(root/tables/"designed.json"),"remove isolated designed table");
+    totals(1,0,"missing designed table preserves official medals");
+    fs::current_path(cwd);
+    totals(2,1,"restored designed table");
+    check(fs::remove(rain),"remove designed author");
+    totals(2,0,"designed gold survives removal of author best");
+    check(fs::remove(day),"remove designed gold");
+    totals(1,0,"only official gold remains");
     fs::remove_all(root);
     std::cout<<"[PASS] "<<checked<<" bit-exact parts, "<<count
              <<" bike styles, grips, independent wheels and brakes, chain, cassette, skin export, cache, medal unlocks\n";

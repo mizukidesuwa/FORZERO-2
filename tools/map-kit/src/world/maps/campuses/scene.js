@@ -58,20 +58,20 @@ function layStreets(layout) {
 
 /** @param {import('./layout.js').CampusLayout} layout @param {import('../../../data/maps.cjs').MapBounds} bounds */
 export function* buildCampusScene(layout,bounds) {
-  const solids=[];
+  const solids=[],lintels=[];
   layStreets(layout);
   for (const bank of layout.survey.lakes) {
     emitWaterBasin({bank,...style},{water,opening:(x,z)=>layout.paved(x,z)?1:0});
   }
   for (const lot of layout.survey.lots) {
     finishSolidModels();
-    buildLandmark(lot,(x,z,w,d,yaw,top)=>solids.push({...campusFootprint(x,z,w,d,yaw,top),name:lot.name}));
+    buildLandmark(lot,(x,z,w,d,yaw,top)=>solids.push({...campusFootprint(x,z,w,d,yaw,top),name:lot.name}),lintels);
   }
   finishSolidModels();
   yield;
   landscape(layout,solids,bounds);
   finishSolidModels();
   markings(layout);
-  plantAvenues(layout,solids,bounds);
+  plantAvenues(layout,solids,bounds,lintels);
   return solids;
 }

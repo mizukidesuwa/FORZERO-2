@@ -17,10 +17,11 @@ STEPS = ["export-maps", "roadside/export", "traffic/export", "city-map/export",
          "official-courses/export", "route-workshop/export", "rivals/export",
          "activities/export", "venues/export", "export-vehicles"]
 SUPPORT = ["bake-content.mjs", "city-map/london.mjs", "official-courses/designed.mjs",
-           "traffic/compile-stations.mjs", "traffic/stations.mjs",
+           "traffic/compile-stations.mjs", "traffic/stations.mjs", "traffic/egret.mjs",
            "venues/marquee.json",
            *["roadside/"+name+".mjs" for name in
-             ("props","clearance","rock-colliders","trunks","whut-trees","palms","puddles")]]
+             ("props","clearance","rock-colliders","trunks","whut-trees","palms","puddles",
+              "reservoir","reservoir.test","shore","shore.test","tai-tam-bay","tai-tam-bay.test","waterworks")]]
 TABLES = ["world/roadside_landmarks", "world/city_map_labels", "world/map_traffic_fleet", "race/venues_data",
           "race/venue_beats", "race/course_layouts", "tools/arcade_reference", "render/arcade_kit"]
 
@@ -97,7 +98,10 @@ def check_rides(folder, report, baker):
 
 def check_tools(folder, report, baker):
     """Exercise generation and reference probes in the copied tree, never in the checkout."""
+    run(folder, report, "reservoir", ["node", "--test", "tools/roadside/reservoir.test.mjs",
+                                      "tools/roadside/shore.test.mjs","tools/roadside/tai-tam-bay.test.mjs"])
     tests = [
+        ("assets", "scripts/verify-asset-authoring.mjs"),
         ("hong-kong", "scripts/generate-tai-tam-tuk.mjs", "--check"),
         ("registration", "scripts/verify-map-registration.mjs"),
         ("routes", "scripts/verify-maps.mjs"),

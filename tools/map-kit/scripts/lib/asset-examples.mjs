@@ -60,6 +60,8 @@ export const recipes={
   emitUnderpass:()=>[underpass(whut.nodes.mouth,whut.nodes.exit,4.3),{lamp:()=>{}}],
   emitDilaCorner:()=>[{sign:[[2.015,0,.8]]}],
   emitDilaLights:()=>[{t:3,pose:arcadePose(3,false)}],
+  emitGraniteValveHouse:()=>[pose],
+  emitPlaneTree:()=>[{index:1}],
   emitAzaleaBed:()=>[{...plant,flowering:true}],
   emitSedgeBank:()=>[plant],
   emitWoodlandFloor:()=>[plant],

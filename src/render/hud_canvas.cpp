@@ -1,12 +1,22 @@
 #include "render/hud_canvas.hpp"
 
 #include "race/activities.hpp"
+#include "race/official_courses.hpp"
 #include "world/bus_ride.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace forzero::hud {
+
+std::string medal_gap(const MedalTargets& medals,double ms,bool show_time) {
+    const auto target=medals.next_medal_ms(ms);
+    if(!target) return {};
+    const auto gap=std::max(1LL,std::llround(ms-*target));
+    auto text="距"+medals.medal(*target)+fmt(" %.3f 秒",gap*.001);
+    if(show_time) text+="    目标 "+format_race_time(*target);
+    return text;
+}
 
 std::string route_title(const std::string& name) {
     if (name == "HK DAM SPRINT") return "大潭水坝冲刺";
