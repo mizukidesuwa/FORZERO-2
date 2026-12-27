@@ -1,4 +1,5 @@
 #include "world/map_library.hpp"
+#include "world/official_maps.hpp"
 #include "world/map_limits.hpp"
 #include "core/crc32.hpp"
 #include "world/map_import.hpp"
@@ -257,6 +258,7 @@ string local_stem(const string& id,const string& rev) {
     return key;
 }
 string map_stem(const string& id,const string& rev) {
+    if(const auto* map=official_map(id,rev); map && !map->storage_key.empty()) return local_stem(id,rev);
     return indexed_map(id,rev)?local_stem(id,rev):id;
 }
 string destination(const string& id,const string& rev) {

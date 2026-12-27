@@ -106,12 +106,12 @@ constexpr RoadsideLandmark sites_bloomsbury[] = {
     {"petrie", "皮特里博物馆", "Malet Place", 24, 0.041, 47},
     {"torrington-books", "街角书摊", "Torrington Place", 70, 0.041, 146},
     {"huntley", "亨特利街小馆", "Fitzrovia", -171, 0.041, 52},
-    {"senate", "伦敦大学议事大楼", "University of London", 291, 0.9726, 350},
+    {"senate", "伦敦大学议事大楼", "University of London", 291, 0.9725999999999999, 350},
     {"museum-court", "大英博物馆前场", "Great Russell Street", 468, 0.12460000000000007, 590},
     {"queens", "街角茶摊", "Queen Square", 728, -0.8969999999999999, 317},
-    {"library-yard", "大英图书馆前场", "Euston Road", 406, -6.2582, -618},
+    {"library-yard", "大英图书馆前场", "Euston Road", 406, -6.2581999999999995, -618},
     {"gordon-rest", "戈登广场花园", "Bloomsbury", 109, 0.041, -14},
-    {"russell-stand", "罗素广场报亭", "Bloomsbury", 448, -0.23380000000000076, 356},
+    {"russell-stand", "罗素广场报亭", "Bloomsbury", 448, -0.2338000000000007, 356},
 };
 
 constexpr RoadsideLandmark sites_tai_tam_tuk[] = {
@@ -132,6 +132,6 @@ constexpr LandmarkMap landmark_maps[] = {
     {"zzu", "zzu-1", sites_zzu},
     {"whut", "whut-1", sites_whut},
     {"yuehai", "yuehai-p6", sites_yuehai},
-    {"bloomsbury", "bloomsbury-p6", sites_bloomsbury},
+    {"bloomsbury", "bloomsbury-p8", sites_bloomsbury},
     {"tai-tam-tuk", "5", sites_tai_tam_tuk},
 };

@@ -3,6 +3,7 @@
 #include "race/player_profile.hpp"
 #include "engine/view_history.hpp"
 #include "race/route_store.hpp"
+#include "world/map_library.hpp"
 #include "sim/bike_build.hpp"
 #include "render/camera.hpp"
 #include "render/ride_pose.hpp"
@@ -674,8 +675,24 @@ int main() try {
             const auto count=run.at("splits").as_array().size();
             imported.import_file(file,world);
             check(imported.open("friend:0") && !imported.comparing(),"archive must be presentation only");
+            check(imported.data().title.find("bloomsbury-p6")!=std::string::npos,"lost source revision");
             near(imported.duration_ms(),run.at("time").as_number(),"archived duration");
             imported.stop();
+            auto changed=archived;
+            auto new_run=run;
+            auto samples=run.at("samples").as_array();
+            auto first=samples.front().as_array();
+            first[1]=JsonValue::make_number(325);
+            first[3]=JsonValue::make_number(112.5);
+            samples.front()=JsonValue::make_array(std::move(first));
+            new_run.set("samples",JsonValue::make_array(std::move(samples)));
+            changed.set("run",std::move(new_run));
+            const auto old_concourse=dir/"old-concourse.json";
+            std::ofstream(old_concourse)<<to_json_string(changed);
+            Playback refused;
+            refused.bind(root.string(),world);
+            refused.import_file(old_concourse,world);
+            check(!refused.open("friend:0"),"regraded ground replayed as old terrain");
             if(course.has("routeCode")) {
                 const auto route=RouteStore::resolve_route_code(
                     "R1.bloomsbury.n.bloomsbury-network-v1.forward.1.e1332r~1",world,{});
@@ -760,7 +777,10 @@ int main() try {
     check(p.opponents().size()==3 && p.opponents()[1].skin && p.opponents()[1].skin->id=="sunset","reloaded opponents");
     near(p.opponents()[0].motion.foot,.5,"reloaded foot");
     p.stop();
-    const auto file=dir/"playback"/"bloomsbury_timed.jsonl";
+    const auto file=dir/"playback"/(local_stem(world.campus(),world.map_revision())+"_timed.jsonl");
+    check(file!=dir/"playback"/"bloomsbury_timed.jsonl","old map recording would be overwritten");
+    check(file!=dir/"playback"/(local_stem("bloomsbury","bloomsbury-p7")+"_timed.jsonl"),
+          "previous university recording would be overwritten");
     check(p.share_path("timed")==file && p.share_path("../other").empty(),"shareable local rides");
     auto shared=dir/"friend.jsonl";
     fs::copy_file(file,shared);

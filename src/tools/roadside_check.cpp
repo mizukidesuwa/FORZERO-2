@@ -31,7 +31,7 @@ constexpr ExpectedMap maps[] = {
     {"zzu", "zzu-1", 14, 46, 27, 9239, 0},
     {"whut", "whut-1", 12, 107, 84, 16797, 4213},
     {"yuehai", "yuehai-p6", 23, 148, 131, 15660, 0},
-    {"bloomsbury", "bloomsbury-p6", 12, 1041, 66, 732, 0},
+    {"bloomsbury", "bloomsbury-p8", 12, 1113, 139, 736, 0},
     {"tai-tam-tuk", "5", 8, 0, 0, 336, 0},
 };
 
@@ -496,6 +496,22 @@ void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
                 "engineering sign or intersection misplaced");
     } else if (world.campus()=="bloomsbury") {
         require(!world.safe_to_ride(-229.72,-146.82,true,true),"missing UCLH ambulance");
+        for(const auto [x,z] : {std::pair{111.3,-21.1}, {220.9,66.5}, {213.7,188.6},
+                                {109.4,-48.9}, {206.7,41.1}, {250.8,81.2}})
+            require(!world.safe_to_ride(x,z,true,true),"missing garden furniture");
+        require(world.safe_to_ride(119.2,-9.6,true,true) && world.safe_to_ride(215.4,186.2,true,true) &&
+                world.safe_to_ride(484.5,259.2,true,true),"garden entrance or flush fountain blocked");
+        // From the west walkway up the IOE concourse, with the two
+        // street entrances separated by a closed building.
+        const auto west=world.ride_elevation(330.8,119.2);
+        const auto east=world.ride_elevation(359.6,99.3);
+        require(west-east>2.7 && west-east<3.4,"IOE levels 3 and 4");
+        require(!world.safe_to_ride(344,103,true,true),"IOE interior opened");
+        for(int i=0;i<=40;i++){
+            const double t=i/40.;
+            const double x=309.1+21.7*t,z=141.4-22.2*t;
+            require(world.safe_to_ride(x,z,true,true),"IOE concourse blocked");
+        }
         // Offset from the midpoint to miss the third trunk just beyond the pair.
         check_tree_gap(world,292.4877816,91.88778161,2.35619449);
         check_tree_ride(world,176.2252251553975,835.7992729817884,.31);

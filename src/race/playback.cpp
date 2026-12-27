@@ -1,6 +1,7 @@
 #include "race/playback.hpp"
 #include "core/atomic_file.hpp"
 #include "world/map_library.hpp"
+#include "world/official_maps.hpp"
 #include "world/work_barrier.hpp"
 #include "race/tuning_io.hpp"
 #include "race/route_store.hpp"

@@ -14,6 +14,8 @@ import { drawBlocks } from './bloomsbury-facades.js';
 import { goughBunting } from './bloomsbury-gough.js';
 import { buildGround, elevation } from './bloomsbury-terrain.js';
 import { buildWilkins } from './bloomsbury-wilkins.js';
+import { universityCourts } from './bloomsbury-university.js';
+import { gardenDetails } from './bloomsbury-gardens.js';
 
 /** @typedef {import('./bloomsbury-layout.js').Layout} Layout */
 
@@ -27,12 +29,14 @@ function plantTrees(layout){
     const central=Math.hypot(x,z)<360;
     scenery.tube([x,y-.12,z],[x,y+h,z],.235*s,.144*s,'#746452',5,false);
     treeSites.push({x,z});
-    foliage.ellipsoid([x,y+h+.65*s,z],[3.32*s,3.46*s,3.35*s],palette[i%5],6,4,0,i%6);
+    // Retain the large crown through the centre. Smaller lateral crowns
+    // intersect it, so a single pair of intermediate rings is sufficient.
+    foliage.ellipsoid([x,y+h+.65*s,z],[3.32*s,3.46*s,3.35*s],palette[i%5],central?6:5,4,0,i%6);
     if(!central)continue;
     for(const side of [-1,1]){
       const dx=side*Math.cos(i)*1.89*s,dz=side*Math.sin(i)*1.89*s;
       scenery.tube([x,y+h*.49,z],[x+dx,y+h*.92,z+dz],.17*s,.093*s,'#766047',5,false);
-      foliage.ellipsoid([x+dx,y+h,z+dz],[2.3*s,2.48*s,2.14*s],palette[(i+side+5)%5],6,4,0,i%3);
+      foliage.ellipsoid([x+dx,y+h,z+dz],[2.3*s,2.48*s,2.14*s],palette[(i+side+5)%5],5,3,0,i%3);
     }
   }
 }
@@ -40,10 +44,16 @@ function plantTrees(layout){
 /** @param {number} x @param {number} z @param {number} dir */
 function streetLight(x,z,dir) {
   const y=elevation(x,z), iron='#3a4547';
-  scenery.tube([x,y,z],[x,y+5.26,z],.092,.054,iron,6,false);
-  scenery.tube([x,y,z],[x,y+.84,z],.165,.132,iron,6,true);
+  // Joined rings: no buried end caps or overlapping cylinder inside the foot.
+  scenery.tube([x,y+.84,z],[x,y+5.26,z],.106,.054,iron,5,false);
+  scenery.tube([x,y-.04,z],[x,y+.84,z],.165,.106,iron,5,false);
   scenery.tube([x,y+5.21,z],[x,y+5.8,z],.165,.28,'#ffe4a6',6,false);
-  scenery.tube([x,y+5.8,z],[x,y+6.05,z],.36,.04,iron,6,true);
+  for(let i=0;i<6;i++){
+    const t=i*Math.PI/3;
+    const a=[x+.32*Math.cos(t),y+5.8,z-.32*Math.sin(t)];
+    const b=[x+.32*Math.cos(t+Math.PI/3),y+5.8,z-.32*Math.sin(t+Math.PI/3)];
+    scenery.triangle(a,b,[x,y+6.05,z],iron,[.6*Math.cos(t+.524),.8,-.6*Math.sin(t+.524)]);
+  }
   treeSites.push({x,z,kind:'streetlamp'});
   addLampSite([x,y+5.45,z]);
   if(dir) {
@@ -196,6 +206,8 @@ export function* buildLondon(layout) {
   finishSolidModels();
   buildEngineering();
   buildCampus(layout);
+  universityCourts();
+  gardenDetails();
   finishSolidModels();
   buildStations(layout);
 }

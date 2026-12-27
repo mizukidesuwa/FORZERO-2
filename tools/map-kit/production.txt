@@ -49,6 +49,7 @@ src/data/bloomsbury-rides.js
 src/data/bloomsbury-stations.js
 src/data/bloomsbury-survey.json
 src/data/bloomsbury-traffic.js
+src/data/bloomsbury-university.js
 src/data/bloomsbury-wilkins.js
 src/data/bloomsbury.js
 src/data/campus-english.js
@@ -110,8 +111,10 @@ src/world/map-packages.js
 src/world/night-glass.js
 src/world/maps/bloomsbury-approaches.js
 src/world/maps/bloomsbury-campus.js
+src/world/maps/bloomsbury-church.js
 src/world/maps/bloomsbury-engineering.js
 src/world/maps/bloomsbury-facades.js
+src/world/maps/bloomsbury-gardens.js
 src/world/maps/bloomsbury-gough.js
 src/world/maps/bloomsbury-hospital.js
 src/world/maps/bloomsbury-layout.js
@@ -121,6 +124,7 @@ src/world/maps/bloomsbury-shops.js
 src/world/maps/bloomsbury-stations.js
 src/world/maps/bloomsbury-terrain.js
 src/world/maps/bloomsbury-traffic.js
+src/world/maps/bloomsbury-university.js
 src/world/maps/bloomsbury-wilkins.js
 src/world/maps/bloomsbury.js
 src/world/maps/campus-plan/BLOOMSBURY-CAMPUS.md

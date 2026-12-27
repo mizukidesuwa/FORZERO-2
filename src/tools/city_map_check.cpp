@@ -224,6 +224,27 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
     CityMap map;
     map.open(world,{});
     check(!map.labels.empty() && !map.roads.empty(),"no labels or roads");
+    if (world.campus()=="bloomsbury") {
+        for (std::string_view name : {"UCL Main Quad", "Wilkins Building", "Church of Christ the King",
+                "UCL IOE 20 Bedford Way", "IOE Level 4", "26 Bedford Way", "IALS", "SOAS", "Birkbeck",
+                "Torrington Square", "Student Central", "Warburg Institute", "Stewart House",
+                "Darwin Building", "UCL Physics", "UCL Engineering", "Student Centre", "Senate House",
+                "Cruciform Building", "Lewis Building", "Philips Building", "Slade Research Centre",
+                "UCL School of Pharmacy", "Dilke House", "Passfield Hall", "Ian Baker House", "Ramsay Hall"}) {
+            const auto label=std::find_if(map.labels.begin(),map.labels.end(),[&](const CityLabel& l) {
+                return l.kind==CityLabel::Place && l.name==name;
+            });
+            check(label!=map.labels.end() && world.safe_to_ride(label->x,label->z,true,true) &&
+                  !world.is_tree_blocked(label->x,label->z,.4),"unreachable entrance "+std::string(name));
+            map.selected=int(label-map.labels.begin());
+            map.command(CityMap::Navigate,&world);
+            check(map.destination && map.destination_name==name &&
+                  std::abs(map.destination->y-world.ride_elevation(label->x,label->z)-kRoadY)<1e-6,
+                  "campus navigation "+std::string(name));
+            map.command(CityMap::Navigate);
+        }
+        map.selected=-1;
+    }
     std::set<std::string_view> names;
     for (const auto& l : map.labels) {
         check(!l.name.empty() && std::isfinite(l.x) && std::isfinite(l.z),"invalid label");

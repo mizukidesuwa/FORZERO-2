@@ -285,6 +285,16 @@ node --test tools/roadside/reservoir.test.mjs tools/roadside/shore.test.mjs tool
 - 大地图用 `--verify-pin --map=bloomsbury` 检查先导航去一个地名，再预览书店，确认后才改道，最后取消。按本节的后台运行要求配置独立存档和采图目录。CTest 的 `city_map` 核对位置和高度、横竖屏筛选、点选与取消，`exploration` 核对到达后能打开附近玩法及缺少路网时不显示失效入口。
 - 夜间灯罩、舱窗和灯塔使用实体网格上相同三角面的固定 UV 标记。`nightGlass` 只写入新增表面的两个分量，横坐标为 −24，纵坐标是灯光强度，5 表示缓慢扫动的航标灯。复核日间原色、夜间亮度、雾和水中倒影。
 
+#### 伦敦大学区
+
+```powershell
+python -B -X utf8 scripts/verify_scenery.py --university --out build/scratch/university-review
+```
+
+每次选一个新目录。39 个起点各骑晴天第一人称和雨晚第三人称，另有 16 组近景和通行检查，包括教堂、广场、大学入口、IOE 东门和西侧两档骑速、Senate House 两条穿廊，共 94 组、286 帧。按[大学区说明](../tools/map-kit/src/world/maps/campus-plan/BLOOMSBURY-CAMPUS.md#大学区连续外景)沿街复看转角、门牌和树冠遮挡。脚本检查运动采样完整、两档骑速都到达高处平台、常速全程接地、两条穿廊都从对侧驶出。仅同地图修订且输入相同时用 `--compare`。p6 到 p7 改了 IOE 地面，p8 增加花园设施碰撞。跨修订的旧帧仅在相同起点、时间、视角和天气下做目视对照。
+
+`ctest --test-dir build -R "city_map|roadside|playback|workshop" --output-on-failure` 检查 27 个大学区地点的通行与高程、两侧入口高差、楼内封闭、园内设施和跨版本记录隔离。全图导出与赛线复查沿用 `scripts/map_production.py --checks`。后台画面不覆盖真实窗口、全屏切换或移动设备实机触控。
+
 #### 本机地图
 
 常规构建使用内置转换器，玩家导入 JSON 时不需要 Node。修改作者套件中的场景、编辑器或原始自行车网格后，在仓库根目录运行以下命令。首次在 `tools/map-kit` 安装 npm 依赖。仅复验时跳过第一行，专项会检查生成文件是否同步。

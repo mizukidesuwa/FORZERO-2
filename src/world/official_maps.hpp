@@ -14,6 +14,13 @@ struct OfficialMap {
     std::string_view rolling_start{};
     double start_speed = 0;
     std::string_view music{}, ambient{};
+    // A new file namespace protects earlier official scenes, recordings
+    // and PBs when the same workshop edge IDs survive a terrain revision.
+    std::string_view storage_key{};
+    std::string_view previous_ghost_revision{};
+    // Relative-height presentation samples inside the regraded area
+    // cannot be projected onto the new terrain.
+    struct { double west{},north{},east{},south{}; } changed_ground{};
 };
 
 inline constexpr OfficialMap official_maps[] = {
@@ -24,13 +31,13 @@ inline constexpr OfficialMap official_maps[] = {
         { 24.92, 146.46, 0.4636},
         { 62.30, 183.11, 0.9000},
      }, "bend", 8.5, "reservoir", "ripples"},
-    {"bloomsbury", "bloomsbury-p6", "London UCL", "伦敦布卢姆斯伯里",
+    {"bloomsbury", "bloomsbury-p8", "London UCL", "伦敦布卢姆斯伯里",
      "ucl-quad-dash", "UCL QUAD DASH", 5.5, {
         { -40.00, -194.00, 2.6224},
         { -79.39, -171.49, 2.6224},
         {-123.45, -147.55, 2.6571},
         {-168.16, -118.59, 1.1278},
-     }},
+     }, {}, 0, {}, {}, "london@p08", "bloomsbury-p6", {287.5,87.5,362.5,162.5}},
     {"yuehai", "yuehai-p6", "SZU Yuehai", "深圳大学粤海校区",
      "wenshan-sprint", "WENSHAN SPRINT", 5.8, {
         {104.40, -0.20, 2.8548},

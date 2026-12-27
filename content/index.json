@@ -2,49 +2,49 @@
   "bloomsbury": {
     "files": {
       "assets/maps/bloomsbury/designed.json": [
-        27092,
-        "29f46b65b32c9246439a63686ee51c6dc1199372fc2ee76917883231aee0f485"
+        27096,
+        "9c11c891d103775c7ee363ab029a6764500077957d5f5eb1f7b5f580c1a3ecd7"
       ],
       "assets/maps/bloomsbury/official.json": [
-        200709,
-        "780d3a64f0d370ea933ecc06f346edbec1a8e1f20f26daeb67a64811155f3123"
+        200558,
+        "9dcc4519d13170e09de958ce6906119522d4f5879929acd788c4e5bd4e25bcd4"
       ],
       "assets/maps/bloomsbury/props.fzpr": [
-        47640,
-        "3090cfc806bd250d871e5ac37522d5966f0c190dd0f8560486963a907cb650fe"
+        47768,
+        "349770264c6bf4a7f02ac65b204b202a2de68a339ae8379fab5a7066f0e5da65"
       ],
       "assets/maps/bloomsbury/rejoin.fzsp": [
         365039,
-        "9ec9abd365dbd7a2ca3da87658e25f2df9cc6f8bf72315a33320d7def2329749"
+        "5187be8016f97577983dd434ab7885588c0fb8bc3c2b5f9616c641306dbe536f"
       ],
       "assets/maps/bloomsbury/rivals.fzrv": [
         4811818,
-        "fce5614c659f7c46c2e27809277e9b611966f5ba8b955ee45e2fae674fd2ea0a"
+        "c8c17fc844fe5f28cf9d117611921601daedace4f2f088213fcd744d1f93e369"
       ],
       "assets/maps/bloomsbury/scene.fzmesh": [
-        79750348,
-        "16081f3c71947e82573211ddb69658d3346770e4efad7134a844d5188d3f43cb"
+        81290812,
+        "3727472d2705dad5a86ebff121f4d50bef64196c852af192bfa769aacdfb0721"
       ],
       "assets/maps/bloomsbury/signs.fzsg": [
-        13359614,
-        "d0b2acef6993a0948c741d95806c01ac1de5e822347f7b10572b8b609b70bfa6"
+        18428670,
+        "057269d1d354554f0617c9c0cb8527cce881cef261796451fec99eb798f7d80d"
       ],
       "assets/maps/bloomsbury/workshop.json": [
         4155231,
-        "b9c3de8148df68e5ced1dfff1e34eddc8d0b3cc926303df2e6fa7f6d2e9fc6c5"
+        "1148e2959461d3db8ea664ef7191dce009c1b4c4fd9b86d4af6a68abc504ab83"
       ],
       "assets/maps/bloomsbury/world.fzwq": [
-        1586288,
-        "aa89846ea872ea9b2267ddf422013f05ee55f1b5e851b3672e1db73a5a698239"
+        1828104,
+        "419c84ef62f1ebb65b581c763e7201e9ed4535eadcc830fa1c43e472a2ecaa63"
       ]
     },
-    "sha256": "c724e35d31355533f9d780216d5f0dea1c63990f8d9cc89db309471f9986964b"
+    "sha256": "6d314a6a7215dc10185af2e434702c732d268a893159f473cebdc6b87a6d619f"
   },
   "common": {
     "files": {
       "assets/city-map/bloomsbury.json": [
         35992,
-        "d64084cba0d2c852e82e596f28bc69607db2a82d3c640b5554d6b662f525f0e4"
+        "c5bda272a6963c687295e2c3ddf240986cb3abc6345084a239c4c9eb0d093071"
       ],
       "assets/city-map/whut.json": [
         2414588,
@@ -167,7 +167,7 @@
         "1483cfcbe7e9ebd1df83e1e1f5fc31fa6e6ba3e896921158599492e585fb6f90"
       ]
     },
-    "sha256": "775b7b90d8a5e2528b2e979c827eb43dca2514a428ba8009e754ba7c8d8dc325"
+    "sha256": "7a2239d9a557fad83959f019463965ccb2994e069b5b493d01eb73e01277a187"
   },
   "gdut": {
     "files": {
@@ -218,7 +218,7 @@
       ],
       "build/drive-grades.json": [
         226708,
-        "476ed922d99ec8e6409fb6520687af4c3763cbdbc4bddae4cb0751e7adaa6d0a"
+        "1409ff622e4e1980623fb9e93f68826215653caeeaad043de4c954739d3704c8"
       ],
       "build/drive-physics.json": [
         1943902,
@@ -245,8 +245,8 @@
         "e40c7b08901b3128d78846b5899c5acffa8f8c404cdb4fce1b2bfe203cc1fd65"
       ],
       "build/route-workshop/bloomsbury.json": [
-        4495442,
-        "0eeced9f9d413f4e67d40a2429dab240512fdbc46f08d1a9ed5dd7b0bf4373e4"
+        4495441,
+        "9eea98ccddcecef9f3c6a0d02fd4122422da1e985d8a9dbae6ea56fd9806ee8b"
       ],
       "build/route-workshop/gdut.json": [
         193196,
@@ -305,7 +305,7 @@
         "2a4c18e1664efba74c99c3942b953aaec1d1b26ce022d310e84856a3729c439f"
       ]
     },
-    "sha256": "d1b529ee1b4fbd58e2a526e905aff2d466c033bb8293d2a802a4813d06fad90f"
+    "sha256": "a78774074f3ca066fb866bd557860124fd3a8e3c6dddc63998d127c1073558af"
   },
   "shunde": {
     "files": {

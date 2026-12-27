@@ -331,7 +331,7 @@ void check_network(const std::filesystem::path& file, bool demo, const std::stri
     const auto& campus = data.at("campus").as_string();
     const bool london = campus == "bloomsbury";
     std::cout << "Checking " << campus << " " << data.at("mapRevision").as_string() << '\n';
-    if ((!expected.empty() && campus != expected) || (london && data.at("mapRevision").as_string() != "bloomsbury-p6")
+    if ((!expected.empty() && campus != expected) || (london && data.at("mapRevision").as_string() != "bloomsbury-p8")
         || data.at("revision").as_string() != campus + "-network-v1")
         throw std::runtime_error("Unexpected workshop revision");
     const auto dir = "assets/maps/" + campus + "/";
@@ -534,7 +534,11 @@ void check_record_path_lengths() {
             RouteStore store((test.relative?leaf:root).string());
             const auto path=fs::absolute(store.record_path(route,BudgetClass::Cap400,"day",VehicleId::Bike,1));
             if(test.length) require(path.native().size()==std::size_t(test.length+66),"Record filename length changed");
-            require(path.filename()=="bloomsbury_network-1798194318825983_400_day_traffic1.json","Record filename changed");
+            require(path.filename()=="london@p08_network-1798194318825983_400_day_traffic1.json","Record filename changed");
+            auto previous=route;
+            previous.map_revision="bloomsbury-p6";
+            require(fs::path(store.record_path(previous,BudgetClass::Cap400,"day",VehicleId::Bike,1)).filename()==
+                    "bloomsbury_network-1798194318825983_400_day_traffic1.json","Old PB path reused");
             require(store.save_best(route,record,BudgetClass::Cap400,"day",VehicleId::Bike,1),"Cannot save record at path boundary");
             const auto loaded=store.load_best(route,BudgetClass::Cap400,"day",VehicleId::Bike,1);
             require(loaded && loaded->time_ms==record.time_ms && loaded->route_id==route.id,"Cannot reload record at path boundary");

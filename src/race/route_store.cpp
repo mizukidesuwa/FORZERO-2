@@ -461,6 +461,11 @@ std::optional<ArchivedCourseMatch> RouteStore::match_archived_course(const JsonV
         const auto& hash = course.at("layout").as_string();
         const auto& campus = course.at("campus").as_string();
         const auto* rev = course.find("mapRevision");
+        // Historical presentation tracks must still match the full current
+        // layout. The playback reader additionally checks the sampled area.
+        const auto* map = official_map(campus, world.map_revision());
+        const bool revision_matches = rev && (rev->as_string() == world.map_revision() ||
+            (map && !map->previous_ghost_revision.empty() && rev->as_string() == map->previous_ghost_revision));
         const auto code = course.has("routeCode") ? course.at("routeCode").as_string() : "";
         const auto* variant = course.find("variant");
         const auto direction = variant ? variant->at("direction").as_string() : "forward";
@@ -472,7 +477,7 @@ std::optional<ArchivedCourseMatch> RouteStore::match_archived_course(const JsonV
             return row.campus == campus && row.revision == world.map_revision() && row.course == id &&
                    row.layout == hash && row.gate_count == split_count && row.archived_code() == code &&
                    row.direction == direction && row.laps == laps &&
-                   (rev ? rev->as_string() == row.revision : row.unversioned_ghost);
+                   (rev ? revision_matches : row.unversioned_ghost);
         });
         if (layout != std::end(kCatalogLayouts)) {
             return ArchivedCourseMatch{std::string(layout->name)};
@@ -481,7 +486,7 @@ std::optional<ArchivedCourseMatch> RouteStore::match_archived_course(const JsonV
         // routes that have never been installed in the local workshop.
         const std::string prefix = "R1." + campus + ".n.";
         const bool revision_ok = rev
-            ? rev->as_string() == world.map_revision()
+            ? revision_matches
             : std::any_of(std::begin(kCatalogLayouts), std::end(kCatalogLayouts), [&](const auto& row) {
                   return row.unversioned_ghost && row.campus == campus && row.revision == world.map_revision();
               });
@@ -519,6 +524,8 @@ std::string RouteStore::record_path(const CustomRoute& route, BudgetClass budget
     const std::string vtag = (vehicle == VehicleId::Trail) ? "_trail_" : "_";
     // Local fixed IDs repeat the campus. Keep paths short and isolate revisions.
     auto prefix=route.campus+"_"+route.id;
+    if(const auto* map=official_map(route.campus,route.map_revision); map && !map->storage_key.empty())
+        prefix=std::string(map->storage_key)+"_"+route.id;
     if(!route.package_distances.empty()) {
         const auto base=route.id.substr(10+route.campus.size());
         std::uint64_t key=14695981039346656037ull;

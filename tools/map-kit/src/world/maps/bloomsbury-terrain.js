@@ -1,8 +1,8 @@
 // @ts-check
 import { clamp, lerpPoint, mix, ROAD_Y } from '../../core/math.js';
-import { terrainGrid } from '../../data/bloomsbury-altitude.js';
+import { terrainGrid, surveyGrid } from '../../data/bloomsbury-altitude.js';
 import { places, rides, survey } from '../../data/bloomsbury.js';
-import { faceNormal } from '../assets/index.js';
+import { faceNormal, localFrame } from '../assets/index.js';
 import { emitTerrain, indexStreets, road, streetCell, streetGapSquared, travelTable } from '../geometry.js';
 
 const {west, north, pitch, rows} = terrainGrid;
@@ -22,12 +22,12 @@ export function elevation(x,z) {
  * height above the road which follows the same cuts as the surveyed sheets.
  * @param {string} color @param {number} lift */
 function drape(color,lift) {
-  /** @param {number[][]} poly @param {number} [axis] */
-  function cut(poly,axis=0) {
+  /** @param {number[][]} poly @param {number} [axis] @param {number} [step] */
+  function cut(poly,axis=0,step=surveyGrid.pitch) {
     for (;axis<3;axis++) {
       const d=poly.map(([x,z])=>axis===0?x:axis===1?z:x-z);
       const lo=Math.min(...d),hi=Math.max(...d);
-      const mid=Math.round((hi+lo)*.5/pitch)*pitch;
+      const mid=Math.round((hi+lo)*.5/step)*step;
       if(mid<=lo+1e-6 || mid>=hi-1e-6) continue;
       const left=[],right=[];
       for(let i=0;i<poly.length;i++) {
@@ -41,8 +41,10 @@ function drape(color,lift) {
           left.push(p); right.push(p);
         }
       }
-      cut(left,axis); cut(right,axis); return;
+      cut(left,axis,step); cut(right,axis,step); return;
     }
+    if(step>pitch && poly.some(([x,z])=>x>=250&&x<=400&&z>=50&&z<=200))
+      return cut(poly,0,pitch);
     const p=poly.map(([x,z,rise=0])=>[x,elevation(x,z)+lift+rise,z]);
     for(let i=2;i<p.length;i++)road.triangle(p[0],p[i-1],p[i],color,faceNormal(p[0],p[i-1],p[i]));
   }
@@ -157,10 +159,14 @@ export function buildGround() {
     // instances and rebuilt terrain use exactly the same triangle heights.
     /** @param {number} i @param {number} j */
     const pt=(i,j)=>[west+i*pitch,Math.fround(rows[j][i]),north+j*pitch];
-    for(let j=0;j<lastZ;j++) for(let i=0;i<lastX;i++){
-      const a=pt(i,j),b=pt(i,j+1),c=pt(i+1,j+1),d=pt(i+1,j);
-      mesh.triangle(a,b,c,'#b5aea0',faceNormal(a,b,c));
-      mesh.triangle(a,c,d,'#b5aea0',faceNormal(a,c,d));
+    const n=surveyGrid.pitch/pitch;
+    for(let j=0;j<lastZ;j+=n) for(let i=0;i<lastX;i+=n){
+      const [x,,z]=pt(i,j),step=x>=250&&x<400&&z>=50&&z<200?1:n;
+      for(let u=i;u<i+n;u+=step)for(let v=j;v<j+n;v+=step){
+        const a=pt(u,v),b=pt(u,v+step),c=pt(u+step,v+step),d=pt(u+step,v);
+        mesh.triangle(a,b,c,'#b5aea0',faceNormal(a,b,c));
+        mesh.triangle(a,c,d,'#b5aea0',faceNormal(a,c,d));
+      }
     }
   },road);
   road.visualPrefix(paving);
@@ -171,4 +177,33 @@ function paving() {
   surface(survey.pavement,'#58616a',ROAD_Y);
   surface(survey.walk,'#d3c8b3',ROAD_Y);
   kerbs();
+  // Setts, joints and contrasting borders, clipped to the same sloping
+  // triangles as the tyres. Leave the carriages and tree lawns clear.
+  const {p}=localFrame({x:0,z:0,yaw:.596});
+  /** @param {number} u @param {number} v @param {number} w @param {number} d @param {string} color */
+  function course(u,v,w,d,color){
+    drape(color,ROAD_Y+.013)([[u,v],[u,v+d],[u+w,v+d],[u+w,v]].map(([a,b])=>{
+      const [x,,z]=p(a,0,b);
+      return [x,z];
+    }));
+  }
+  for(const u of [26,71]){
+    for(const v of [424,447])course(u,v,22,.38,'#947f6d');
+    for(let i=0;i<6;i++)course(u+i*4.1,424.38,.074,22.62,'#a99984');
+    course(u,435.5,22,.7,'#eadbc2');
+  }
+  for(let i=0;i<9;i++)course(43+i*3.75,120,.049,13,'#ab9c86');
+  for(const v of [124.3,129.4])course(43,v,31,.21,'#ab9379');
+  for(let i=0;i<10;i++)course(178+3.3*i,267,.063,34,'#a69886');
+  for(const v of [273,293.8,294.45])course(178,v,33,.19,'#e4d9c7');
+  // Flush paving at the Torrington promenade and along the stair cores.
+  for(const u of [49,56]){
+    course(u,260,.27,73,'#998d79');
+    course(u+.38,260,.074,73,'#e1d6bc');
+  }
+  for(let j=0;j<32;j++)course(49.35,260+j*2.32,6.6,.062,'#928879');
+  for(const v of [211,259,307]){
+    for(let i=-3;i<=3;i++)course(242.46,v+i*1.42,3.28,.064,'#a69b89');
+    course(245.46,v-4.43,.21,8.86,'#84786c');
+  }
 }

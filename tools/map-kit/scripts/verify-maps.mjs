@@ -6,6 +6,7 @@ import { Shape } from '../src/core/shape.js';
 import { setActiveCampus } from '../src/core/state.js';
 import { installHarbor } from './fixtures/harbor-map.mjs';
 import { shundeLakeStyle } from '../src/data/map-assets.js';
+import { colleges, houseNames, universityFurniture } from '../src/data/bloomsbury-university.js';
 import { guihaiWalk, orchidIsland } from '../src/world/maps/shunde/layout.js';
 import { summitCenter } from '../src/world/maps/shunde/overlook.js';
 import { parkEdgesList, parkWaterPoly, pointInPoly2D, mountainUp, mountainDown,
@@ -44,6 +45,29 @@ function mapSnapshot(campus) {
   setActiveCampus(campus);
   buildRidingScene(campus);
   const query = createWorldQuery(campus);
+  if (campus === 'bloomsbury') {
+    const provider = getCampusProvider(campus);
+    const ids = new Set(provider.getBuildings().map(({block}) => block.id));
+    for (const id of colleges.keys()) assert.ok(ids.has(id), 'University parcel missing: ' + id);
+    for (const id of houseNames.keys()) assert.equal(colleges.get(id)?.kind, 'row', 'House plaque: ' + id);
+    for (const {x,z,kind} of universityFurniture) {
+      assert.ok(!query.safeToRide(x,z,true,true), 'Missing furniture footprint: ' + kind);
+    }
+    // Check the public approach against the actual fascia position, even
+    // for combined parcels with more than one institutional entrance.
+    const labels = provider.getCampusPlan().labels;
+    for (const [name,x,z] of [
+      ['Cruciform Building',-122.53,-31.09],['Lewis Building',-154.42,-111.98],
+      ['Warburg Institute',190.19,60.68],['Slade Research Centre',205.39,78.30],
+      ['SOAS',267.17,229.77],['Philips Building',287.29,149.38],['Birkbeck',171.36,234.25],
+      ['UCL IOE · 20 Bedford Way',356.79,101.16],['IOE · Level 4',334.14,116.98],
+    ]) {
+      const matching = labels.filter(([title]) => title === name);
+      assert.equal(matching.length,1,name);
+      const [,u,v] = matching[0];
+      assert.ok(Math.hypot(u-x,v-z)<5 && query.safeToRide(u,v,true,true), 'Door approach: ' + name);
+    }
+  }
   if (campus === 'whut') {
     // One point on each road edge, directly over the two bores. Check
     // both the scene index and the fallback for an independently held scene.

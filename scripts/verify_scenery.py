@@ -11,7 +11,7 @@ from runtime_content import MAPS, ROOT, checked, digest
 from verify_rain import approach, controls
 
 
-def rides(build, dest, *, riders=False, atlas=False, landmarks=False, portable=False):
+def rides(build, dest, *, riders=False, atlas=False, landmarks=False, university=False, portable=False):
     dest.mkdir(parents=True, exist_ok=False)
     runtime = (ROOT / build).resolve() if portable else ROOT
     assets = runtime / 'assets'
@@ -34,6 +34,87 @@ def rides(build, dest, *, riders=False, atlas=False, landmarks=False, portable=F
             actual = [json.loads(row)['tick'] for row in trace]
         if actual != list(range(2, ticks[-1]+1, 2)):
             raise ValueError(f'Incomplete ride in {output}')
+
+    if university:
+        # Follow both street approaches and the reverse faces of the campus.
+        approaches = {
+            'quad': '-80,-52.1,-.595', 'anatomy': '-96.6,-7,.8193',
+            'darwin': '-49.7,60.3,.7893', 'roberts': '58.1,151.5,-.7058',
+            'engineering': '83.1,129.7,-2.2307', 'malet': '56.2,90,-2.1179',
+            'byng': '103.6,120.7,-1.2473', 'transept': '133.3,93.2,-2.3012',
+            'chapel': '153,50.9,-2.5476', 'gordon': '55.5,-98.1,.9754',
+            'square': '173.7,47.7,-.6339', 'woburn': '243.7,61.8,.8959',
+            'ioe-west': '289.6,141.9,-.7328', 'bedford': '306.8,3.4,1.0751',
+            'ioe-east': '363.7,85.6,-2.5637', 'ials': '423.3,176.9,-2.4418',
+            'senate': '234.7,353.1,-.383', 'passage': '267.8,334.3,-.5952',
+            'stewart': '335.6,307.7,2.5453', 'torrington': '255.2,246.2,-2.1781',
+            'student-central': '149.3,216.5,-1.9253', 'birkbeck': '220.7,230.9,-2.7399',
+            'physics': '23.3,-143.9,-2.7139',
+            'cruciform': '-124.2,-58.4,1.517',
+            'cruciform-door': '-115.5,-47.3,1.967',
+            'lewis': '-169.6,-125.4,.205',
+            'dilke': '116,164,2.56',
+            'west-halls': '-358,193,-2.34',
+            'pharmacy': '744.8,-95.5,-2.06',
+            'passfield': '153,-121.9,-1.35',
+            'gower-south': '188.5,402.6,.595',
+            'warburg': '212.8,73.2,-2.732',
+            'woburn-row': '241.5,62.1,.331',
+            'philips': '297,146,2.73',
+            'library': '272.4,107.7,1.788',
+            'gordon-garden': '112.4,-56.9,.74',
+            'torrington-garden': '199.1,170.6,1.21',
+            'russell': '462,267.8,-.38',
+            'russell-east': '479.2,238,1.34',
+        }
+        for name, start in approaches.items():
+            for suffix, camera, time, sky in [('', 'first', '11:00', 'clear'),
+                                              ('-wet', 'third', '20:15', 'rain')]:
+                ride(name+suffix, (10, 170, 300), site='bloomsbury', camera=camera,
+                     time=time, sky=sky, options=[*dressed, '--script-start='+start])
+        for name, start, ticks in (
+            ('ioe-ramp', '308.8,140.8,-.97909', (10, 300, 440, 570)),
+            ('ioe-door', '366.3,94.7,2.54317', (10, 160, 240)),
+            ('north-arch', '273.4,330,-.59582', (10, 300, 396, 520)),
+            ('south-arch', '314.5,324.7,2.54337', (10, 300, 396, 520)),
+            ('church', '147.5,94.5,-2.63036', (10, 210, 380)),
+            ('soas', '248.4,232.7,-1.82249', (10, 210, 380)),
+            ('slade', '214,72,2.48', (10, 160, 240)),
+            ('students-union', '-161,-100,-.65', (10, 160, 240)),
+            ('gordon-rail', '110,-10.6,-.88', (10, 160, 240)),
+            ('memorial', '122,-43,-2.71', (10, 160, 240)),
+            ('woburn-bench', '224,56,1.86', (10, 160, 240)),
+            ('torrington-walk', '194.3,195.6,.955', (10, 160, 240)),
+            ('fountain', '477,264,-.57', (10, 160, 240)),
+            ('birkbeck-entry', '159,238,-.31', (10, 160, 240)),
+            ('soas-entry', '269,243,-1.71', (10, 160, 240)),
+        ):
+            ride(name, ticks, site='bloomsbury', time='15:30', options=[*dressed, '--script-start='+start])
+        # Straight, partial throttle to the landing, in addition to the
+        # standard full-speed ride. Exercise the ordinary contact solver.
+        inputs = dest/'concourse.jsonl'
+        with (ROOT/'tools/render/ride.jsonl').open(encoding='utf8') as source:
+            start_input = json.loads(source.readline())
+        with inputs.open('x', encoding='utf8') as out:
+            for tick in range(1325):
+                row = dict(start_input, tick=tick, tMs=tick*1000/120, gasPressure=.385)
+                print(json.dumps(row), file=out)
+        ride('ioe-walkway', (10, 840, 1180, 1324), site='bloomsbury', time='09:15', camera='first',
+             inputs=inputs, options=[*dressed, '--script-start=308.8,140.8,-.97909'])
+        for name in ('ioe-ramp', 'ioe-walkway', 'north-arch', 'south-arch'):
+            path = dest/name/'motion.jsonl'
+            track = [json.loads(line) for line in path.read_text(encoding='utf8').splitlines()]
+            start, end = track[0]['position'], track[-1]['position']
+            if name.startswith('ioe-'):
+                if end[1]-start[1] < 2 or math.dist(end[::2], (328.5, 111.9)) > 2:
+                    raise ValueError(f'Missed IOE Level 4 landing in {path}')
+                if name == 'ioe-walkway' and any(not row['terrainContact']['groundedSupport'] for row in track):
+                    raise ValueError(f'Lost contact on the IOE approach in {path}')
+            else:
+                exit_point = (302.7, 310.5) if name == 'north-arch' else (285.4, 344.2)
+                if math.dist(start[::2], end[::2]) < 31 or math.dist(end[::2], exit_point) > 3:
+                    raise ValueError(f'Senate House passage blocked in {path}')
+        return
 
     if landmarks:
         def spot(name, site, start, ticks, time='12:00', sky='clear', camera='third', **kwargs):
@@ -145,11 +226,13 @@ if __name__ == '__main__':
     group.add_argument('--riders', action='store_true', help='Capture the rider on the bicycle and trail motorcycle')
     group.add_argument('--atlas', action='store_true', help='Compare all official maps in chase and first-person views')
     group.add_argument('--landmarks', action='store_true', help='Local approaches in daylight, dawn, dusk and rain')
+    group.add_argument('--university', action='store_true', help='Bloomsbury street and courtyard approaches')
     parser.add_argument('--out', required=True, type=Path, help='A new folder for the native captures')
     parser.add_argument('--compare', type=Path, help='Earlier capture directory to check for motion changes')
     args = parser.parse_args()
     out = args.out.resolve()
     rides(args.portable.resolve() if args.portable else args.build, out,
-          riders=args.riders, atlas=args.atlas, landmarks=args.landmarks, portable=bool(args.portable))
+          riders=args.riders, atlas=args.atlas, landmarks=args.landmarks,
+          university=args.university, portable=bool(args.portable))
     if args.compare:
         compare_views(args.compare.resolve(), out)
