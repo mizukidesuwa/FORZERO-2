@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from compare_performance import metrics, read, signature
-from measure_performance import measure_runs, RIDE_FRAMES, avenue_inputs, fast_ride, summarize, shader_digest
+from measure_performance import check_resolution, measure_runs, RIDE_FRAMES, avenue_inputs, fast_ride, summarize, shader_digest
 from perf_summary import low_fps
 
 
@@ -27,6 +27,16 @@ def trace(intervals):
 
 
 class FrameTailTest(unittest.TestCase):
+    def test_fsr_resolution(self):
+        row=dict(drawable="1600x900",render="1067x600",scale=67,quality="clear",
+                 fsr="quality",fsrActive=1,fsrSharpness=25)
+        check_resolution(row,"quality",100,25)
+        with self.assertRaises(ValueError):
+            check_resolution(dict(row,fsrActive=0),"quality",100,25)
+        with self.assertRaises(ValueError):
+            check_resolution(dict(row,render="1072x603"),"quality",100,25)
+        check_resolution(dict(row,render="1600x900",scale=100,fsr="custom",fsrActive=0),"custom",100,25)
+
     def test_input_to_submission(self):
         def scripted(last):
             lines = trace([14, 15]).splitlines()

@@ -10,10 +10,11 @@ namespace forzero::gpu {
 // Shaders and samplers are supplied by the host. Slots are numbered from zero.
 // The vertex shader generates a full-screen triangle from the vertex index.
 enum class PostStage : unsigned { Occlusion, Filter, Prefilter, Down, Up, Tone, Temporal,
-                                 Output, Motion, Capture, MotionCapture, Count };
+                                 Output, Motion, Capture, MotionCapture, Easu, EasuRGBA, Rcas, RcasRGBA, Count };
 struct PostShaders {
     SDL_GPUShader *vertex, *occlusion, *filter, *prefilter, *down, *up, *tone, *output, *motion;
     SDL_GPUShader* temporal = nullptr;
+    SDL_GPUShader *easu = nullptr, *rcas = nullptr;
 };
 
 struct PostSize {
@@ -50,6 +51,12 @@ public:
     const PostTargets& targets() const { return targets_; }
     bool supports_history() const { return pipelines_[unsigned(PostStage::Temporal)] != nullptr; }
     bool enable_history(bool enabled);
+    bool supports_fsr() const;
+    // After resize, request the output extent and linear RCAS strength [0,1].
+    // Zero strength skips RCAS. Disable on bypass to release both scratch images.
+    bool prepare_fsr(Uint32 width,Uint32 height,float strength);
+    void disable_fsr() noexcept;
+    bool fsr_active() const { return aa_!=nullptr; }
     void invalidate() noexcept { valid_=pending_=false; }
     bool reusable() const { return valid_ && !pending_; }
     using Matrix = std::array<float,16>;
@@ -65,6 +72,10 @@ public:
     // Returns an open pass for native-resolution overlays. End before readback.
     SDL_GPURenderPass* output(SDL_GPUCommandBuffer*,SDL_GPUTexture* target,
                               SDL_GPUTextureSamplerBinding source,PostUniform,bool motion,bool capture) const;
+    // Same source and uniform as output(), with the host's scaling filter disabled.
+    // The sampler must clamp to edge. Returns an open pass for the same overlays.
+    SDL_GPURenderPass* fsr_output(SDL_GPUCommandBuffer*,SDL_GPUTexture* target,
+                                  SDL_GPUTextureSamplerBinding source,PostUniform,bool motion,bool capture) const;
 private:
     SDL_GPURenderPass* begin(SDL_GPUCommandBuffer*,PostStage,SDL_GPUTexture*,
                              std::span<const SDL_GPUTextureSamplerBinding>,PostUniform) const;
@@ -74,6 +85,9 @@ private:
     PostSize size_{};
     PostTargets targets_{};
     SDL_GPUTexture* history_[2]{};
+    SDL_GPUTexture *aa_{}, *enlarged_{};
+    Uint32 output_width_{},output_height_{};
+    float strength_{};
     unsigned slot_{};
     bool pending_{},valid_{};
     Matrix previous_{},next_{};

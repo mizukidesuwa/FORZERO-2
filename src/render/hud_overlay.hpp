@@ -100,7 +100,7 @@ enum class UiAction {
     TouchStyle,
     TouchSide,
     Sizes, ButtonSize, StickSize, InstrumentSize, ResetSizes,
-    Graphics, Quality, RenderScale, FrameLimit, ResetGraphics,
+    Graphics, Quality, RenderScale, Fsr, FsrSharpness, FrameLimit, ResetGraphics,
     Fxaa, Shadows, Reflections, Occlusion, VolumeLight, Bloom, Scenery, AirMotes, ShowFps, Developer,
     SkyLighting, SurfaceResponse, Temporal, MotionFilter, PlaceDressing, TransferLighting,
     Library, MapCycle, MapImport, MapExport, MapEdit, MapNew, MapDelete, MapRide, MapPage, MapFocus,
@@ -157,7 +157,7 @@ constexpr bool menu_adjustable(UiAction action) {
     case A::Weather: case A::Hour: case A::Minute: case A::DayLength:
     case A::WindSpeed: case A::WindDirection: case A::Gusts: case A::Traffic:
     case A::WorkType: case A::WorkMap: case A::WorkPage:
-    case A::MapCycle: case A::ProfileCycle: case A::Quality: case A::RenderScale: case A::FrameLimit:
+    case A::MapCycle: case A::ProfileCycle: case A::Quality: case A::RenderScale: case A::Fsr: case A::FsrSharpness: case A::FrameLimit:
     case A::Fxaa: case A::Shadows: case A::Reflections: case A::Occlusion: case A::Bloom: case A::Scenery:
     case A::ButtonSize: case A::StickSize: case A::InstrumentSize: return true;
     default: return false;
@@ -303,7 +303,7 @@ struct HudMenu {
     int graphics_tab=0, controls_tab=0;
     UiAction pending_confirmation=UiAction::None;
     bool confirm_selected=false,compare_after=true;
-    bool temporal_available=false;
+    bool temporal_available=false, fsr_available=true;
     bool transfer_active=false;
     std::string_view transfer_reason,place_reason,temporal_reason;
     int world_width = 0;

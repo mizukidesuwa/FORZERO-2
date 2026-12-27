@@ -3385,7 +3385,12 @@ int main(int argc, char** argv) {
                 case A::SkyLighting: case A::SurfaceResponse:
                 case A::MotionFilter: case A::PlaceDressing: case A::Temporal:
                 case A::TransferLighting:
+                case A::Fsr: case A::FsrSharpness:
                 case A::Quality: case A::RenderScale: case A::FrameLimit: case A::ResetGraphics:
+                    if(action==A::Fsr && !renderer.fsr_available() && profile.graphics.fsr==FsrMode::Off) {
+                        show_toast("FSR 1 不可用，使用普通缩放");
+                        break;
+                    }
                     if(action==A::Temporal && !renderer.temporal_available() && !profile.graphics.temporal) {
                         show_toast(renderer.temporal_supported()?"历史画面资源不可用":"设备不支持时域稳定");
                         break;
@@ -5338,6 +5343,7 @@ int main(int argc, char** argv) {
                 hs.input.sizes = actions.sizes();
                 hs.menu.graphics=profile.graphics;
                 hs.menu.actual_graphics=renderer.choice();
+                hs.menu.fsr_available=renderer.fsr_available();
                 hs.menu.temporal_available=renderer.temporal_available();
                 hs.menu.transfer_active=renderer.transfer_ready();
                 if(nav.section==SettingsPage::Graphics) {
@@ -5814,6 +5820,8 @@ int main(int argc, char** argv) {
                   << " drawable=" << renderer.display_width() << "x" << renderer.display_height()
                   << " render=" << renderer.last_width() << "x" << renderer.last_height()
                   << " quality=" << graphics_names[int(renderer.choice().quality)] << " scale=" << renderer.choice().scale
+                  << " fsr=" << fsr_names[int(renderer.choice().fsr)] << " fsrActive=" << renderer.fsr_active()
+                  << " fsrSharpness=" << renderer.choice().sharpness
                   << " fxaaQuality=" << fxaa_names[int(renderer.choice().details().fxaa)]
                   << " weather=" << sky_names[int(ride_sky.mode)] << " time=" << ride_sky.time_label()
                   << " validFrames=" << valid_frames

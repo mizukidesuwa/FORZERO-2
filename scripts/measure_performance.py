@@ -108,7 +108,7 @@ def summarize(log,case,loops=2,*,include_frames=False):
                               'time','weather','ticks','validFrames','skippedFrames','ws','peak','priv')}
     out['priv']=float(out['priv'].removesuffix("MiB")) if isinstance(out['priv'],str) else out['priv']
     out['adapter']=re.search(r'adapter=\[([^\]]+)\]',meta)[1]
-    for key in ('fxaaQuality','shadowCache'):
+    for key in ('fxaaQuality','shadowCache','fsr','fsrActive','fsrSharpness'):
         if key in info:
             out[key]=info[key]
     traffic=[fields(s) for s in lines if s.startswith('[PERF-TRAFFIC] ')]
@@ -243,12 +243,30 @@ def avenue_inputs(base):
             f'--script-start={x},{z},{math.atan2(z1-z,x1-x)}']
 
 
+FSR_RATIOS={'ultra-quality':13,'quality':15,'balanced':17,'performance':20}
+
+
+def check_resolution(row, mode, scale, sharpness):
+    ratio=FSR_RATIOS.get(mode)
+    def edge(n):
+        return (n*10+ratio//2)//ratio if ratio else (n*scale+50)//100
+    expected=(1000+ratio//2)//ratio if ratio else scale
+    if (row['drawable']!='1600x900' or row['render']!=f'{edge(1600)}x{edge(900)}' or
+            row['quality']!='clear' or row['scale']!=expected):
+        raise ValueError("Unexpected graphics settings")
+    if (row.get('fsr','off')!=mode or row.get('fsrActive',0)!=int(mode!='off' and expected<100)
+            or (mode!='off' and row.get('fsrSharpness')!=sharpness)):
+        raise ValueError("FSR settings or active pipeline mismatch")
+
+
 def run(args,folder,case,index):
     exe=checked(ROOT/args.build/'FORZERO 2.exe')
     name=f'{case}-{args.adapter}-{args.gpu}-{index}'
     base=folder/name
-    cmd=[str(exe),'--no-audio','--width=1600','--height=900','--quality=clear','--render-scale=100',
+    cmd=[str(exe),'--no-audio','--width=1600','--height=900','--quality=clear',f'--render-scale={args.render_scale}',
          '--present-mode=immediate','--warmup-frames=120','--save-dir='+(base/'profiles').as_posix()]
+    if args.fsr!='off':
+        cmd.extend(['--fsr='+args.fsr,f'--fsr-sharpness={args.fsr_sharpness}'])
     if args.adapter=='low': cmd.append('--low-power')
     cmd.append('--visible' if args.visible else '--headless')
     visuals=[flag for flag in VISUAL_FLAGS if getattr(args,flag[2:].replace('-','_'))]
@@ -297,8 +315,10 @@ def run(args,folder,case,index):
     row['visuals']=visuals
     if args.time and row['time']!=args.time:
         raise ValueError('Unexpected time in '+str(path))
-    if row['drawable']!='1600x900' or row['render']!='1600x900' or row['quality']!='clear' or row['scale']!=100:
-        raise ValueError("Unexpected graphics settings in "+str(path))
+    try:
+        check_resolution(row,args.fsr,args.render_scale,args.fsr_sharpness)
+    except ValueError as e:
+        raise ValueError(f'{e} in {path}') from e
     row.update(case=case,log=path.name,command=cmd,sha256=digest(exe),capture=args.capture,gpu=args.gpu)
     row['shader_sha256']=shader_digest(exe.parent/'shaders')
     print(row['adapter'],{k:round(v,3) for k,v in row['wall'].items()},
@@ -345,6 +365,9 @@ def main():
     p.add_argument('--baseline-build',type=Path,
                    help='Interleave timing runs with a preserved client and write <name>-baseline alongside <name>')
     p.add_argument('--name',required=True)
+    p.add_argument('--fsr',choices=('off',*FSR_RATIOS,'custom'),default='off')
+    p.add_argument('--render-scale',type=int,choices=range(50,101,5),default=100)
+    p.add_argument('--fsr-sharpness',type=int,choices=range(101),metavar='0..100',default=25)
     p.add_argument('--adapter',choices=('low','high'),default='low')
     p.add_argument('--gpu',choices=('off','stages','stages-ao','frame'),default='off',
                    help='stages-ao adds a diagnostic fence between SSAO generation and filtering')
@@ -396,6 +419,8 @@ def main():
         key=[args.adapter,args.gpu,args.weather,args.time,sorted(args.cases)]
         if args.traffic_density is not None: key.append(args.traffic_density)
         if rows[0]['visuals']: key.append(rows[0]['visuals'])
+        if args.fsr!='off' or args.render_scale!=100:
+            key.extend([args.fsr,args.render_scale,args.fsr_sharpness])
         series=json.dumps(key)
         rotate(folder,series=series)
     return 0

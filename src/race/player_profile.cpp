@@ -270,6 +270,8 @@ bool ProfileFile::save(const PlayerProfile& p) const {
         << "  \"stickSize\": " << p.sizes.stick << ",\n"
         << "  \"quality\": " << int(p.graphics.mode) << ",\n"
         << "  \"renderScale\": " << p.graphics.scale << ",\n"
+        << "  \"fsr1Mode\": " << int(p.graphics.fsr) << ",\n"
+        << "  \"fsr1Sharpness\": " << p.graphics.sharpness << ",\n"
         << "  \"fpsLimit\": " << p.graphics.fps << ",\n"
         << "  \"showFps\": " << (p.graphics.show_fps?"true":"false") << ",\n"
         << "  \"developerHud\": " << (p.graphics.developer?"true":"false") << ",\n"
@@ -420,6 +422,8 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
             const double v=root.number_or(key,fallback);
             return v>=low && v<=high && v==std::floor(v)?int(v):fallback;
         };
+        p.graphics.fsr=FsrMode(level("fsr1Mode",0,int(FsrMode::Custom),0));
+        p.graphics.sharpness=level("fsr1Sharpness",0,100,25);
         auto& detail=p.graphics.custom;
         const auto legacy_aa=root.bool_or("fxaa",true)?FxaaQuality::Medium:FxaaQuality::Off;
         detail.fxaa=FxaaQuality(level("fxaaQuality",0,int(FxaaQuality::Ultra),int(legacy_aa)));

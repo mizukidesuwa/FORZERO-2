@@ -26,6 +26,8 @@ EXTENSIONS={
 def sources():
     yield from RIDE_AUDIO_SOURCES
     yield "src/gpu/CMakeLists.txt"
+    yield "src/gpu/fsr1/easu.frag.glsl"
+    yield "src/gpu/fsr1/rcas.frag.glsl"
     for shader in ("triangle.vert","triangle.frag","surface.vert","surface.frag","caster.vert",
                    "caster.frag","light_field.vert","light_field.frag","light_inject.frag","light_cached.frag"):
         yield f"src/gpu/example/{shader}.glsl"

@@ -13,10 +13,13 @@ static void run(Device& device,const std::filesystem::path& dir) {
     auto flat=device.load_shader(dir/"post.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,0);
     auto output=device.load_shader(dir/"post_output.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
     auto temporal=device.load_shader(dir/"post_temporal.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,3);
-    PostShaders shaders{vertex,flat,flat,flat,flat,flat,flat,output,output,temporal};
+    auto easu=device.load_shader(dir/"easu.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
+    auto rcas=device.load_shader(dir/"rcas.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
+    PostShaders shaders{vertex,flat,flat,flat,flat,flat,flat,output,output,temporal,easu,rcas};
     post.create(d,shaders,device.output_format(),device.output_format());
-    for (auto* p:{vertex,flat,output,temporal}) SDL_ReleaseGPUShader(d,p);
+    for (auto* p:{vertex,flat,output,temporal,easu,rcas}) SDL_ReleaseGPUShader(d,p);
     SDL_GPUSamplerCreateInfo info{};
+    info.address_mode_u=info.address_mode_v=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     auto* sampler=SDL_CreateGPUSampler(d,&info);
     require(sampler,"Create sampler");
     const auto& t=post.resize({17,11,2,true,true});
@@ -25,7 +28,8 @@ static void run(Device& device,const std::filesystem::path& dir) {
     bool rejected=false;
     try { post.resize({0,11,0,false,false}); } catch (const std::invalid_argument&) { rejected=true; }
     require(rejected && t.color==first && post.enable_history(true),"Keep targets on bad resize");
-    auto frame=[&](bool reuse,bool submit,bool mirror) {
+    require(post.supports_fsr() && !post.prepare_fsr(17,11,1) && !post.fsr_active(),"Native bypass");
+    auto frame=[&](bool reuse,bool submit,bool mirror,float sharp=-1.f) {
         SDL_GPUCommandBuffer* cmd=nullptr;
         SDL_GPUTexture* drawable=nullptr;
         Uint32 width=23,height=17;
@@ -53,7 +57,10 @@ static void run(Device& device,const std::filesystem::path& dir) {
         }
         Capture capture;
         auto* image=capture.prepare(d,drawable,23,17,!mirror);
-        SDL_EndGPURenderPass(post.output(cmd,image,{resolved,sampler},PostUniform(white),reuse,true));
+        if (sharp>=0) {
+            require(post.prepare_fsr(23,17,sharp) && post.fsr_active(),"FSR resources");
+            SDL_EndGPURenderPass(post.fsr_output(cmd,image,{resolved,sampler},PostUniform(white),reuse,true));
+        } else SDL_EndGPURenderPass(post.output(cmd,image,{resolved,sampler},PostUniform(white),reuse,true));
         capture.download(cmd);
         require(device.submit_and_wait(cmd),"Submit resolve");
         post.finish(true);
@@ -68,10 +75,15 @@ static void run(Device& device,const std::filesystem::path& dir) {
     frame(true,true,true);
     frame(false,false,false);
     frame(false,true,false);
+    frame(true,true,false,.5f);
+    frame(false,true,true,0);
     post.resize({19,9,0,false,false});
+    require(!post.fsr_active() && post.prepare_fsr(38,18,1),"Resize FSR");
+    post.disable_fsr();
+    require(!post.fsr_active(),"Release FSR");
     require(!post.reusable() && !t.occlusion && !t.near && post.enable_history(false),"Resize and disable");
     SDL_ReleaseGPUSampler(d,sampler);
-    std::puts("[PASS] Post targets, temporal seed, resolve, abort, resize, native output and capture");
+    std::puts("[PASS] Post targets, temporal seed, resolve, abort, resize, FSR EASU/RCAS, native output and capture");
 }
 int main(int argc,char** argv) {
     try {

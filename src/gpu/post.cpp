@@ -1,6 +1,7 @@
 #include "gpu/post.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -55,7 +56,7 @@ void PostProcess::create(SDL_GPUDevice* device,const PostShaders& s,SDL_GPUTextu
         info.target_info.num_color_targets=1;
         info.target_info.color_target_descriptions=&color;
         auto* p=SDL_CreateGPUGraphicsPipeline(device,&info);
-        if (!p && stage!=Stage::Temporal) fail("Post pipeline");
+        if (!p && stage!=Stage::Temporal && stage<Stage::Easu) fail("Post pipeline");
         next.pipelines_[unsigned(stage)]=p;
     };
     make(Stage::Occlusion,s.occlusion,mono);
@@ -70,6 +71,14 @@ void PostProcess::create(SDL_GPUDevice* device,const PostShaders& s,SDL_GPUTextu
         make(Stage::Capture,s.output,rgba);
         make(Stage::MotionCapture,s.motion,rgba);
     }
+    if (s.easu && s.rcas) {
+        make(Stage::Easu,s.easu,display);
+        make(Stage::Rcas,s.rcas,display);
+        if (display!=rgba) {
+            make(Stage::EasuRGBA,s.easu,rgba);
+            make(Stage::RcasRGBA,s.rcas,rgba);
+        }
+    }
     if (s.temporal && SDL_GPUTextureSupportsFormat(device,half,SDL_GPU_TEXTURETYPE_2D,
             SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER))
         make(Stage::Temporal,s.temporal,half);
@@ -81,6 +90,7 @@ void PostProcess::create(SDL_GPUDevice* device,const PostShaders& s,SDL_GPUTextu
 }
 
 void PostProcess::reset() noexcept {
+    disable_fsr();
     enable_history(false);
     release(device_,targets_);
     for (auto*& p:pipelines_) if (p) SDL_ReleaseGPUGraphicsPipeline(device_,std::exchange(p,nullptr));
@@ -127,9 +137,44 @@ const PostTargets& PostProcess::resize(PostSize size) {
     }
     enable_history(false);
     release(device_,targets_);
+    disable_fsr();
     size_=size;
     targets_=t;
     return targets_;
+}
+
+bool PostProcess::supports_fsr() const {
+    return pipelines_[unsigned(Stage::Easu)] && pipelines_[unsigned(Stage::Rcas)] &&
+        (display_==rgba || (pipelines_[unsigned(Stage::EasuRGBA)] && pipelines_[unsigned(Stage::RcasRGBA)]));
+}
+
+void PostProcess::disable_fsr() noexcept {
+    if (aa_) SDL_ReleaseGPUTexture(device_,std::exchange(aa_,nullptr));
+    if (enlarged_) SDL_ReleaseGPUTexture(device_,std::exchange(enlarged_,nullptr));
+    output_width_=output_height_=0;
+    strength_=0;
+}
+
+bool PostProcess::prepare_fsr(Uint32 width,Uint32 height,float strength) {
+    if (!size_.width || width<size_.width || height<size_.height ||
+        width>2ull*size_.width || height>2ull*size_.height || !(strength>=0 && strength<=1))
+        throw std::invalid_argument("Invalid FSR dimensions or sharpness");
+    if (!supports_fsr() || (width==size_.width && height==size_.height)) {
+        disable_fsr();
+        return false;
+    }
+    if (!aa_) aa_=texture(device_,rgba,size_.width,size_.height);
+    if (enlarged_ && (width!=output_width_ || height!=output_height_ || strength==0))
+        SDL_ReleaseGPUTexture(device_,std::exchange(enlarged_,nullptr));
+    if (strength>0 && !enlarged_) enlarged_=texture(device_,rgba,width,height);
+    if (!aa_ || (strength>0 && !enlarged_)) {
+        disable_fsr();
+        return false;
+    }
+    output_width_=width;
+    output_height_=height;
+    strength_=strength;
+    return true;
 }
 
 bool PostProcess::enable_history(bool enabled) {
@@ -198,6 +243,25 @@ SDL_GPURenderPass* PostProcess::output(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture*
     const auto stage=capture && display_!=rgba ? (motion?Stage::MotionCapture:Stage::Capture)
                                               : (motion?Stage::Motion:Stage::Output);
     return begin(cmd,stage,target,{&source,1},u);
+}
+
+SDL_GPURenderPass* PostProcess::fsr_output(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* target,
+                                          SDL_GPUTextureSamplerBinding source,PostUniform u,
+                                          bool motion,bool capture) const {
+    if (!aa_) throw std::logic_error("FSR targets not prepared");
+    // Reuse the capture-compatible output pipeline for AA at scene resolution.
+    SDL_EndGPURenderPass(output(cmd,aa_,source,u,motion,true));
+    const float w=float(output_width_), h=float(output_height_);
+    const float extent[]{float(size_.width),float(size_.height),w,h};
+    const bool convert=display_!=rgba;
+    const bool offscreen=capture && convert;
+    SDL_GPUTextureSamplerBinding tap{aa_,source.sampler};
+    if (!enlarged_)
+        return begin(cmd,offscreen?Stage::EasuRGBA:Stage::Easu,target,{&tap,1},PostUniform(extent));
+    record(cmd,convert?Stage::EasuRGBA:Stage::Easu,enlarged_,{&tap,1},PostUniform(extent));
+    tap.texture=enlarged_;
+    const float sharpen[]{1.f/w,1.f/h,-std::log2(strength_),0.f};
+    return begin(cmd,offscreen?Stage::RcasRGBA:Stage::Rcas,target,{&tap,1},PostUniform(sharpen));
 }
 
 Capture::~Capture() {

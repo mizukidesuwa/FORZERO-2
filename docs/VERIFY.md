@@ -153,6 +153,25 @@ python -X utf8 scripts/emulator_suite.py --endurance-seconds=1801
 
 ## 性能与影像
 
+### FSR 1 空间超分
+
+先运行独立样例，再用客户端。下列命令按 1600 × 900 输出，复测时更换报告名。计时组不采图。相同内部比例比较放大与锐化的开销，原生组用于观察降低内部比例的整体收益。
+
+```powershell
+python -B -X utf8 scripts/verify_gpu.py
+cmake --build build --target forzero_app forzero_environment_check --parallel 6
+ctest --test-dir build -R '^environment$' --output-on-failure
+$ride = @('--cases','yuehai','--weather','heavy','--traffic-density','3','--time','20:00','--repeat','1')
+python -B -X utf8 scripts/measure_performance.py --name fsr-native @ride
+python -B -X utf8 scripts/measure_performance.py --name fsr-plain --render-scale 75 @ride
+python -B -X utf8 scripts/measure_performance.py --name fsr-easu --render-scale 75 --fsr custom --fsr-sharpness 0 @ride
+python -B -X utf8 scripts/measure_performance.py --name fsr-rcas --render-scale 75 --fsr custom --fsr-sharpness 25 @ride
+python -B -X utf8 scripts/measure_performance.py --name fsr-motion --fsr quality --cases yuehai bloomsbury --traffic-density 3 --weather heavy --time 20:00 --temporal --motion-filter --repeat 1 --capture
+python -B -X utf8 scripts/measure_performance.py --name fsr-dam --fsr quality --cases tai-tam-tuk --weather heavy --time 20:00 --temporal --motion-filter --repeat 1 --capture
+```
+
+客户端参数为 `--fsr=off|ultra-quality|quality|balanced|performance|custom` 和 `--fsr-sharpness=0..100`。自定义档可搭配 `--render-scale=75`。检查退出日志中的 `render`、`fsrActive`、`fsrSharpness`，连续帧检查路面、窗格、护栏与轮辐。核对同图轨迹、高速 P99 和峰值工作集。后台 `--verify-environment` 覆盖横竖屏菜单切档和设置读写，尺寸分别传 1280 × 720、414 × 896。另测真实窗口、全屏切换、移动真机持续负载及功耗。
+
 ### 远处建筑闪烁
 
 先运行 `build/forzero_frame_prepare_check.exe --projection` 验证通用深度排序和距离还原，再从游戏入口连续采集武理「佰港城夜归」。需要 Pillow。检查每扇窗与窗框的对比度及相邻帧变化，结果写入 `build/scratch/scene-depth-*/report.json`。两条命令按可用显卡选择，实际设备见各场景的 `capture.log`。定位与数据见[渲染对照](RENDER_PROBES.md#专题二远景与实骑)。

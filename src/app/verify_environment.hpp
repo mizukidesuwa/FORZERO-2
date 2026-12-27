@@ -7,7 +7,7 @@
 namespace forzero {
 
 class EnvironmentCheck : public RideUiCheck {
-    int stage = 0, graphics_step = 0, auto_motes_step = 0, fxaa_step = 0;
+    int stage = 0, graphics_step = 0, auto_motes_step = 0, fxaa_step = 0, fsr_step = 0, sharpness_step = 0;
     bool opened=false,adjusted=false,compared=false,home_seen=false,reset_seen=false,dependency_seen=false;
     bool bloom_seen=false;
     unsigned full_generation=0;
@@ -207,9 +207,20 @@ public:
         case 19: tap(UiAction::FrameLimit); break;
         case 20: {
             PlayerProfile saved;
-            if(!load_player_profile(profile,saved) || saved.graphics!=GraphicsSettings{GraphicsMode::Standard,95,30})
-                throw std::runtime_error("Graphics preferences lost on disk");
-            save("graphics.bmp");
+            constexpr FsrMode cycle[]{FsrMode::Off,FsrMode::Off,FsrMode::UltraQuality,FsrMode::Quality,
+                FsrMode::Quality,FsrMode::Balanced,FsrMode::Performance,FsrMode::Custom,FsrMode::Off};
+            GraphicsSettings prefs{GraphicsMode::Standard,95,30};
+            prefs.fsr=cycle[fsr_step];
+            if(!load_player_profile(profile,saved) || saved.graphics!=prefs ||
+               active_render!=AutoGraphics(prefs).choice() || applied_render!=active_render)
+                throw std::runtime_error("FSR menu, renderer or profile mismatch at "+std::to_string(fsr_step));
+            if(fsr_step<int(std::size(cycle))-1) {
+                if(fsr_step==0) save("graphics.bmp");
+                else if(fsr_step==3) save("graphics-fsr.bmp");
+                else tap(UiAction::Fsr);
+                ++fsr_step;
+                return;
+            }
             break;
         }
         case 21: {
@@ -258,6 +269,18 @@ public:
                         ++fxaa_step;
                         return;
                     }
+                }
+                if(graphics_step==0 && sharpness_step<2) {
+                    if(sharpness_step++==0) tap(UiAction::FsrSharpness);
+                    else {
+                        PlayerProfile saved;
+                        if(!load_player_profile(profile,saved) || saved.graphics.sharpness!=30 ||
+                           active_render.sharpness!=30 || active_render!=applied_render)
+                            throw std::runtime_error("FSR sharpness did not reach renderer and profile");
+                        save("graphics-sharpness.bmp");
+                        key(SDL_SCANCODE_LEFT);
+                    }
+                    return;
                 }
                 if(graphics_step==5 && !bloom_seen) {
                     click(nav,UiAction::GraphicsFocus,true,width,height,5);

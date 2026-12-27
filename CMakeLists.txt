@@ -526,6 +526,8 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
         "post.vert.glsl:vert:post.vert.spv:"
         "tone.frag.glsl:frag:tone.frag.spv:"
         "temporal.frag.glsl:frag:temporal.frag.spv:"
+        "../src/gpu/fsr1/easu.frag.glsl:frag:easu.frag.spv:-O"
+        "../src/gpu/fsr1/rcas.frag.glsl:frag:rcas.frag.spv:-O"
         "fxaa.frag.glsl:frag:fxaa.frag.spv:"
         "fxaa.frag.glsl:frag:motion.frag.spv:-DMOTION_FILTER"
         "garage.vert.glsl:vert:garage.vert.spv:"
@@ -541,6 +543,10 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
         set(SRC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${SRC_NAME}")
         set(OUT_PATH "${SHADER_OUT_DIR}/${OUT_NAME}")
         set(SHADER_DEPS "${SRC_PATH}")
+        if(SRC_NAME MATCHES "/fsr1/")
+            list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/fsr1/ffx_a.h"
+                                    "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/fsr1/ffx_fsr1.h")
+        endif()
         if(SRC_NAME STREQUAL "world.vert.glsl" OR SRC_NAME STREQUAL "shadow.vert.glsl")
             list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/render/tyre_contact.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/render/crown_bend.h")
         endif()

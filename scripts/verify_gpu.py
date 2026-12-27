@@ -31,6 +31,7 @@ def main():
                      'include/gpu/upload.hpp', 'scene.cpp', 'include/gpu/scene.hpp',
                      'include/gpu/indexed_draw.hpp', 'example/indexed_draw.cpp',
                      'include/gpu/dynamic.hpp', 'dynamic.cpp', 'example/dynamic.cpp',
+                     'fsr1/easu.frag.glsl', 'fsr1/rcas.frag.glsl', 'fsr1/ffx_a.h', 'fsr1/ffx_fsr1.h',
                      'include/gpu/post.hpp', 'post.cpp', 'example/post.cpp',
                      'example/post.vert.glsl', 'example/post.frag.glsl',
                      'example/post_output.frag.glsl', 'example/post_temporal.frag.glsl',

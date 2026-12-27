@@ -25,6 +25,7 @@ COMMON_BINARY_LICENSES = frozenset({
     "quickjs-atomics.txt",
     "stb.txt",
     "fdlibm-v8.txt",
+    "fsr1.txt",
 })
 
 
@@ -117,6 +118,15 @@ def common_binary_license_files(root: Path) -> dict[str, Path]:
     }
 
 
+def extract_fsr1_notice(root: Path) -> bytes:
+    header = checked(root / "src/gpu/fsr1/ffx_a.h").read_text(encoding="utf-8")
+    notice, separator, _ = header.partition("// ABOUT")
+    if not separator:
+        raise ValueError("Missing FSR 1 notice boundary")
+    return _require_markers("FSR 1", notice, ("2021 Advanced Micro Devices", "2014 Michal Drobot",
+                                             "Permission is hereby granted", "THE SOFTWARE IS PROVIDED"))
+
+
 def common_generated_licenses(root: Path) -> dict[str, bytes]:
     return {
         "stb.txt": extract_stb_mit(root),
@@ -124,6 +134,7 @@ def common_generated_licenses(root: Path) -> dict[str, bytes]:
         "quickjs-unicode.txt": extract_quickjs_unicode_license(root),
         "quickjs-atomics.txt": extract_quickjs_atomics_notice(root),
         "fdlibm-v8.txt": extract_fdlibm_v8_notice(root),
+        "fsr1.txt": extract_fsr1_notice(root),
     }
 
 

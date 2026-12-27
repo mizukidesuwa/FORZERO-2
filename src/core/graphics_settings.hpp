@@ -14,6 +14,24 @@ inline constexpr std::array frame_limits{0,30,60,90,120,144};
 enum class FxaaQuality : int { Off, Low, Medium, High, Ultra };
 inline constexpr std::array fxaa_names{"off","low","medium","high","ultra"};
 
+enum class FsrMode : int { Off, UltraQuality, Quality, Balanced, Performance, Custom };
+inline constexpr std::array fsr_names{"off","ultra-quality","quality","balanced","performance","custom"};
+inline constexpr std::array fsr_labels{"关闭","超高质量","质量","均衡","性能","自定义"};
+// Fixed FSR 1 presets use the exact per-axis ratio, independent of the saved manual scale.
+constexpr int fsr_ratio(FsrMode mode) {
+    switch(mode) {
+    case FsrMode::UltraQuality: return 13;
+    case FsrMode::Quality: return 15;
+    case FsrMode::Balanced: return 17;
+    case FsrMode::Performance: return 20;
+    default: return 0;
+    }
+}
+constexpr int fsr_percent(FsrMode mode,int manual) {
+    const int ratio=fsr_ratio(mode);
+    return ratio ? (1000+ratio/2)/ratio : manual;
+}
+
 struct GraphicsDetail {
     GraphicsMode shadows=GraphicsMode::Clear, reflections=GraphicsMode::Clear, scenery=GraphicsMode::Clear;
     int ao=2, bloom=2; // off, reduced, full
@@ -31,6 +49,8 @@ struct GraphicsSettings {
     bool sky_lighting=false, surface_response=false;
     bool temporal=false, motion_filter=false, place_dressing=false;
     bool transfer_lighting=false;
+    FsrMode fsr=FsrMode::Off;
+    int sharpness=25;
     bool operator==(const GraphicsSettings&) const = default;
 
     void load(double tier,double percent,double limit) {

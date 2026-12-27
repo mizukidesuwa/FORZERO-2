@@ -74,6 +74,19 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
     for(auto [mode,level]:{std::pair{GraphicsMode::Economy,Q::Low}, {GraphicsMode::Standard,Q::Medium},
                           {GraphicsMode::Clear,Q::High}, {GraphicsMode::Ultra,Q::Ultra}})
         check(RenderChoice{mode}.details().fxaa==level,"incorrect preset FXAA");
+    for(auto [preset,pixels]:{std::pair{FsrMode::UltraQuality,1477u},{FsrMode::Quality,1280u},
+                             {FsrMode::Balanced,1129u},{FsrMode::Performance,960u}}) {
+        GraphicsSettings g;
+        g.fsr=preset;
+        g.scale=90;
+        AutoGraphics test(g);
+        drive(test,20,.033);
+        check(test.choice().scene_edge(1920)==pixels && test.choice().quality==GraphicsMode::Economy,
+              "Auto pressure changed fixed FSR dimensions");
+        drive(test,60,1./60.);
+        check(test.choice().scene_edge(1920)==pixels && test.choice().quality==GraphicsMode::Clear,
+              "Auto recovery changed fixed FSR dimensions");
+    }
     AutoGraphics pressure;
     drive(pressure,4,.033);
     check(pressure.choice().quality==GraphicsMode::Standard && pressure.choice().scale<100 &&
@@ -198,6 +211,10 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
         check(save_player_profile(saved,tmp.path.string()) && load_player_profile(tmp.path.string(),loaded) &&
               loaded.graphics==saved.graphics,"FXAA level did not survive profile reload");
     }
+    saved.graphics.fsr=FsrMode::Balanced;
+    saved.graphics.sharpness=0;
+    check(save_player_profile(saved,tmp.path.string()) && load_player_profile(tmp.path.string(),loaded) &&
+          loaded.graphics==saved.graphics,"FSR preferences lost on reload");
     auto read_aa=[&](const char* fields,Q expected) {
         std::ofstream out(tmp.path);
         out<<R"({"schema":"forzero-profile-v1","quality":5)"<<fields<<'}';
@@ -206,6 +223,9 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
               AutoGraphics(loaded.graphics).choice().details().fxaa==expected,"FXAA migration failed");
     };
     read_aa("",Q::Medium);
+    check(loaded.graphics.fsr==FsrMode::Off && loaded.graphics.sharpness==25,"Legacy FSR defaults");
+    read_aa(R"(,"fsr1Mode":6,"fsr1Sharpness":105)",Q::Medium);
+    check(loaded.graphics.fsr==FsrMode::Off && loaded.graphics.sharpness==25,"Invalid FSR options");
     read_aa(R"(,"fxaa":false)",Q::Off);
     read_aa(R"(,"fxaa":true)",Q::Medium);
     read_aa(R"(,"fxaa":false,"fxaaQuality":4)",Q::Ultra);

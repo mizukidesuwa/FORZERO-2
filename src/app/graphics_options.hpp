@@ -11,7 +11,7 @@ namespace forzero {
 
 // Apply only specified fields, leaving the other saved preferences intact.
 class GraphicsOptions {
-    int tier_=-1,scale_=-1,fps_=-1,fxaa_=-1;
+    int tier_=-1,scale_=-1,fps_=-1,fxaa_=-1,fsr_=-1,sharpness_=-1;
     bool sky_lighting_=false,surface_response_=false;
     bool temporal_=false,motion_filter_=false,place_dressing_=false;
     bool transfer_lighting_=false;
@@ -34,6 +34,13 @@ public:
             auto it=std::find(graphics_names.begin(),graphics_names.end(),arg.substr(10));
             if(it==graphics_names.end()) throw std::runtime_error("Use --quality=auto|economy|standard|clear|ultra|custom");
             tier_=int(it-graphics_names.begin());
+        } else if(arg.starts_with("--fsr=")) {
+            auto it=std::find(fsr_names.begin(),fsr_names.end(),arg.substr(6));
+            if(it==fsr_names.end()) throw std::runtime_error("Use --fsr=off|ultra-quality|quality|balanced|performance|custom");
+            fsr_=int(it-fsr_names.begin());
+        } else if(arg.starts_with("--fsr-sharpness=")) {
+            sharpness_=number(arg.substr(16));
+            if(sharpness_<0 || sharpness_>100) throw std::runtime_error("Use --fsr-sharpness=0..100");
         } else if(arg.starts_with("--fxaa=")) {
             auto it=std::find(fxaa_names.begin(),fxaa_names.end(),arg.substr(7));
             if(it==fxaa_names.end()) throw std::runtime_error("Use --fxaa=off|low|medium|high|ultra");
@@ -51,6 +58,8 @@ public:
     void apply(GraphicsSettings& s) const {
         if(tier_>=0) s.mode=GraphicsMode(tier_);
         if(scale_>=0) s.scale=scale_;
+        if(fsr_>=0) s.fsr=FsrMode(fsr_);
+        if(sharpness_>=0) s.sharpness=sharpness_;
         if(fps_>=0) s.fps=fps_;
         if(sky_lighting_) s.sky_lighting=true;
         if(surface_response_) s.surface_response=true;
@@ -72,7 +81,7 @@ inline void adjust_graphics(GraphicsSettings& s,UiAction action,int direction,co
     // The first edit freezes the actual auto-selected settings, including its current scale.
     if(action>=UiAction::Fxaa && action<=UiAction::Scenery && s.mode!=GraphicsMode::Custom) {
         d=current.details();
-        s.scale=current.scale;
+        if(!fsr_ratio(s.fsr)) s.scale=current.scale;
         s.mode=GraphicsMode::Custom;
     }
     switch(action) {
@@ -96,7 +105,19 @@ inline void adjust_graphics(GraphicsSettings& s,UiAction action,int direction,co
     case UiAction::Quality:
         s.mode=GraphicsMode((int(s.mode)+direction+int(graphics_names.size()))%int(graphics_names.size()));
         break;
+    case UiAction::Fsr: {
+        constexpr int count=int(fsr_names.size());
+        s.fsr=FsrMode((int(s.fsr)+direction+count)%count);
+        break;
+    }
+    case UiAction::FsrSharpness:
+        s.sharpness=std::clamp(s.sharpness+direction*5,0,100);
+        break;
     case UiAction::RenderScale:
+        if(fsr_ratio(s.fsr)) {
+            s.fsr=FsrMode::Custom;
+            s.scale=direction>0 ? current.scale/5*5 : (current.scale+4)/5*5;
+        }
         s.scale=std::clamp(s.scale+direction*5,50,100);
         break;
     case UiAction::FrameLimit: {

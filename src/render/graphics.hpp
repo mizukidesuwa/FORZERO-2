@@ -31,6 +31,12 @@ struct RenderChoice {
     bool sky_lighting=false, surface_response=false;
     bool temporal=false, motion_filter=false;
     bool transfer_lighting=false;
+    FsrMode fsr=FsrMode::Off;
+    int sharpness=25;
+    unsigned scene_edge(unsigned edge) const {
+        const unsigned ratio=fsr_ratio(fsr);
+        return std::max(1u,ratio ? (edge*10u+ratio/2)/ratio : (edge*unsigned(scale)+50u)/100u);
+    }
     GraphicsDetail details() const {
         if(quality==GraphicsMode::Custom) return custom;
         const auto b=render_budget(quality);
@@ -67,9 +73,10 @@ public:
     explicit AutoGraphics(GraphicsSettings settings={}) { configure(settings); }
     void configure(GraphicsSettings settings) {
         settings_=settings;
-        current_={settings.mode==GraphicsMode::Auto?GraphicsMode::Clear:settings.mode,settings.scale,
+        current_={settings.mode==GraphicsMode::Auto?GraphicsMode::Clear:settings.mode,
+                  fsr_percent(settings.fsr,settings.scale),
                   settings.custom,settings.air_motes,settings.sky_lighting,settings.surface_response,
-                  settings.temporal,settings.motion_filter,settings.transfer_lighting};
+                  settings.temporal,settings.motion_filter,settings.transfer_lighting,settings.fsr,settings.sharpness};
         slow_=spare_=0;
         cooldown_=1.;
     }
@@ -86,13 +93,13 @@ public:
         spare_=std::max(0.,spare_+interval*(!late && work<target*.7?1:-4));
         if(slow_>.7) {
             if(current_.quality==GraphicsMode::Clear) current_.quality=GraphicsMode::Standard;
-            else if(current_.scale>std::max(80,settings_.scale-15)) current_.scale-=5;
+            else if(!fsr_ratio(current_.fsr) && current_.scale>std::max(80,settings_.scale-15)) current_.scale-=5;
             else if(current_.quality==GraphicsMode::Standard) current_.quality=GraphicsMode::Economy;
-            else if(current_.scale>65) current_.scale-=5;
+            else if(!fsr_ratio(current_.fsr) && current_.scale>65) current_.scale-=5;
             else return;
             cooldown_=1.5;
         } else if(spare_>10.) {
-            if(current_.scale<settings_.scale) current_.scale+=5;
+            if(!fsr_ratio(current_.fsr) && current_.scale<settings_.scale) current_.scale+=5;
             else if(current_.quality==GraphicsMode::Economy) current_.quality=GraphicsMode::Standard;
             else if(current_.quality==GraphicsMode::Standard) current_.quality=GraphicsMode::Clear;
             else return;

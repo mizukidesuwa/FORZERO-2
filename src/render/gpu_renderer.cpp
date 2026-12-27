@@ -1198,8 +1198,17 @@ void GpuRenderer::init(
         }
     }
     auto* motion=load_shader(spv("motion.frag.spv"),SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
+    SDL_GPUShader *easu=nullptr,*rcas=nullptr;
+    fsr_failed_=false;
+    try {
+        easu=load_shader(spv("easu.frag.spv"),SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
+        rcas=load_shader(spv("rcas.frag.spv"),SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
+    } catch(const std::runtime_error& e) {
+        SDL_Log("FSR 1 shaders unavailable: %s",e.what());
+    }
     post_.create(device_,{post_vs,ssao_fs,ssao_blur_fs,bloom_pre_fs,bloom_down_fs,bloom_up_fs,
-                           tone_fs,fxaa_fs,motion,temporal},hdr_format_,sw_desc.format);
+                           tone_fs,fxaa_fs,motion,temporal,easu,rcas},hdr_format_,sw_desc.format);
+    if (easu && rcas && !post_.supports_fsr()) SDL_Log("FSR 1 pipelines unavailable: %s",SDL_GetError());
     if (temporal && !post_.supports_history()) history_pipeline_error_=SDL_GetError();
 
     // A depth-tested vehicle scene is composited by the HUD's image slot.
@@ -1770,6 +1779,7 @@ void GpuRenderer::configure(RenderChoice choice) {
         post_.invalidate();
     }
     if (!choice.temporal) post_.enable_history(false);
+    if (choice.fsr!=choice_.fsr || choice.scale!=choice_.scale) fsr_failed_=false;
     choice_=choice;
     if (transfer_changed) refresh_transfer();
 }
@@ -1939,8 +1949,13 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
 
     display_w_=sw_w;
     display_h_=sw_h;
-    const auto scaled=[&](unsigned edge) { return std::max(1u, (edge*unsigned(choice_.scale)+50u)/100u); };
-    ensure_targets(scaled(sw_w), scaled(sw_h));
+    ensure_targets(choice_.scene_edge(sw_w),choice_.scene_edge(sw_h));
+    if (choice_.fsr!=FsrMode::Off && fsr_available() && (target_w_!=sw_w || target_h_!=sw_h)) {
+        if (!post_.prepare_fsr(sw_w,sw_h,float(choice_.sharpness)/100.f)) {
+            fsr_failed_=true;
+            SDL_Log("FSR 1 textures unavailable, using ordinary scaling: %s",SDL_GetError());
+        }
+    } else if (post_.fsr_active()) post_.disable_fsr();
     const auto& post_targets=post_.targets();
     auto* hdr_target_=post_targets.color;
     auto* depth_target_=post_targets.depth;
@@ -3450,13 +3465,13 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     } // End outdoor frame
 
     // -------------------------------------------------------------------------
-    // Pass 4b: AA and native-resolution HUD.
+    // Pass 4b: AA, optional spatial upscale, then native-resolution HUD.
     if (per_stage) {
         if (!begin_output()) { post_.invalidate(); previous_frame_={}; return stats; }
         output_commands.reset(cmd);
     }
 
-    const float upscale=std::clamp(4.f*(1.f-float(target_w_)/float(sw_w)),0.f,1.f);
+    const float upscale=post_.fsr_active()?0.f:std::clamp(4.f*(1.f-float(target_w_)/float(sw_w)),0.f,1.f);
     // Ease the isolated-pixel filter in with road speed. A stopped rider
     // keeps fine spokes and window frames, with full coverage by 36 km/h.
     const float travel=std::clamp((float(std::abs(rider.speed))-1.f)/9.f,0.f,1.f);
@@ -3476,7 +3491,9 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     if (capture_requested) output=capture.prepare(device_,output,sw_w,sw_h,offscreen);
     {
         const SDL_GPUTextureSamplerBinding source{display_source,linear_sampler_};
-        auto* fpass=post_.output(cmd,output,source,gpu::PostUniform(fubo),motion,capture_requested);
+        auto* fpass=post_.fsr_active()
+            ? post_.fsr_output(cmd,output,source,gpu::PostUniform(fubo),motion,capture_requested)
+            : post_.output(cmd,output,source,gpu::PostUniform(fubo),motion,capture_requested);
         if (hud_vert_count > 0 && hud_vb_) {
             auto* image=garage_color_ ? garage_color_ : views_tex_;
             SDL_GPUTextureSamplerBinding images[]{{font_tex_,linear_sampler_},{image?image:default_zero_tex_,linear_sampler_}};

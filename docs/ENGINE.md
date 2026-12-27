@@ -53,6 +53,12 @@ cmake --build build/scratch/gpu-consumer
 
 接口只涉及绘制资源。游戏仍负责官方图与玩家图校验，保留原有存档、作品、回放和联机协议。光照策略、投射物选择、动态对象、特效、界面和后处理仍由客户端组织。
 
+### 可选 FSR 1 输出
+
+[PostProcess](../src/gpu/include/gpu/post.hpp) 的宿主可提供两个额外的片元着色器 [EASU](../src/gpu/fsr1/easu.frag.glsl) 和 [RCAS](../src/gpu/fsr1/rcas.frag.glsl)。两者使用 [AMD 官方源码](https://github.com/GPUOpen-Effects/FidelityFX-FSR/tree/a21ffb8f6c13233ba336352bdff293894c706575/ffx-fsr) 的 FP32 路径。每个着色器接收一个采样器和一个常量块。未提供时保留普通输出。
+
+场景尺寸由 `resize` 指定。用 `prepare_fsr` 传入目标宽高和 0 到 1 的线性锐化强度。输入是覆盖完整场景的色调映射颜色或时域结果，采样器须钳制到边缘。调用 `fsr_output` 时关闭原有缩放过滤，先在场景尺寸完成抗锯齿，再放大，返回可继续绘制原生界面的渲染通道。每个视图独占场景尺寸的 RGBA8 抗锯齿纹理，只有开启锐化时才申请输出尺寸的 RGBA8 中间纹理。尺寸改变、关闭或释放时由模块回收。二级 [GpuRenderer](../src/render/gpu_renderer.cpp) 管理档位、回退和 HUD。扩展不读取游戏设置、地图或运动矢量。
+
 ## 游戏接入
 
 游戏从 [ride.json](../assets/physics/ride.json) 读取运动参数。一级运动扩展只推进调用方持有的运动状态，按 [RoadQuery](../src/sim/road_query.hpp) 取样。客户端把设备事件或 [测试输入](../src/app/script_inputs.hpp) 转换成单步控制。二级 [ride_step.cpp](../src/race/ride_step.cpp) 使用车库配装和指定的起点创建骑手，未指定时采用当前地图首个出生点。旧整局参数文件不能当作运动配置使用。

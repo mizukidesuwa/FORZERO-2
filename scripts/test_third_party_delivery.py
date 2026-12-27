@@ -48,9 +48,11 @@ class ThirdPartyDeliveryTests(unittest.TestCase):
         gen = common_generated_licenses(ROOT)
         self.assertEqual(
             set(gen.keys()),
-            {"stb.txt", "miniz-zip.txt", "quickjs-unicode.txt", "quickjs-atomics.txt", "fdlibm-v8.txt"},
+            {"stb.txt", "miniz-zip.txt", "quickjs-unicode.txt", "quickjs-atomics.txt", "fdlibm-v8.txt", "fsr1.txt"},
         )
         self.assertEqual(set(files.keys()) | set(gen.keys()), COMMON_BINARY_LICENSES)
+        self.assertIn(b"Advanced Micro Devices", gen["fsr1.txt"])
+        self.assertIn(b"Michal Drobot", gen["fsr1.txt"])
         self.assertIn(b"Sean Barrett", gen["stb.txt"])
         self.assertIn(b"Martin Raiber", gen["miniz-zip.txt"])
         self.assertIn(b"UNICODE LICENSE V3", gen["quickjs-unicode.txt"])

@@ -31,6 +31,14 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND BUILD_TESTING AND NOT 
         set(shaders ${example}.vert ${example}.frag)
         if(example STREQUAL "post")
             list(APPEND shaders post_output.frag post_temporal.frag)
+            foreach(name easu rcas)
+                set(dir "${CMAKE_CURRENT_SOURCE_DIR}/fsr1")
+                set(out "${CMAKE_CURRENT_BINARY_DIR}/${name}.frag.spv")
+                add_custom_command(OUTPUT "${out}"
+                    COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=frag -O "${dir}/${name}.frag.glsl" -o "${out}"
+                    DEPENDS "${dir}/${name}.frag.glsl" "${dir}/ffx_a.h" "${dir}/ffx_fsr1.h" VERBATIM)
+                target_sources(forzero_gpu_post PRIVATE "${out}")
+            endforeach()
         elseif(example STREQUAL "light_field")
             list(APPEND shaders light_inject.frag light_cached.frag)
         endif()

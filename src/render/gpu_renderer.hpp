@@ -277,6 +277,8 @@ public:
     bool prepare_ui_views();
     void configure(RenderChoice choice);
     RenderChoice choice() const { return choice_; }
+    bool fsr_available() const { return post_.supports_fsr() && !fsr_failed_; }
+    bool fsr_active() const { return post_.fsr_active(); }
     bool temporal_available() const { return post_.supports_history() && !history_failed_; }
     bool temporal_supported() const { return post_.supports_history(); }
     void set_transfer_storage(const std::filesystem::path& root) { transfer_jobs_.set_storage(root); }
@@ -382,6 +384,7 @@ private:
     gpu::SurfacePipeline wake_pipeline_;
     gpu::SurfacePipeline glow_pipeline_;
     gpu::PostProcess post_;
+    bool fsr_failed_=false;
     bool history_failed_=false, history_reported_=false;
     std::string history_pipeline_error_;
     view_history::Frame previous_frame_{};

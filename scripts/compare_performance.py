@@ -57,6 +57,9 @@ def signature(case, row):
     for key in ("fxaaQuality", "shadowCache"):
         if key in row:
             settings[key] = row[key]
+    if row.get("fsr","off")!="off":
+        for key in ("fsr","fsrActive","fsrSharpness"):
+            settings[key]=row[key]
     if row.get("sky_override"):
         settings["sky_override"] = row["sky_override"]
     if "traffic" in row:
