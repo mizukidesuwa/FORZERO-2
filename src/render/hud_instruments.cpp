@@ -315,8 +315,9 @@ void touch_timer(Canvas& c, const HudState& s) {
     const Color surface{.021f, .05f, .076f, .82f};
     c.box(x, y, clock_w, h, surface, 10 * u);
     if (!practice && s.race.phase == TrialPhase::Workshop) {
-        c.text(x + w / 2, y + 28 * u, 16 * u, fmt("已放置 %d 道检查门", s.race.workshop_gate_count), white,
-               Face::Bold, .5f, w - 18 * u);
+        c.text(x + w / 2, y + 28 * u, 16 * u, fmt("%d 道门    放置与保存  ›",s.race.workshop_gate_count),ice,
+               Face::Bold,.5f,w-14*u);
+        c.hit(Action::Menu,0,x,y,w,h);
         return;
     }
     if (!practice && s.race.phase == TrialPhase::Countdown) {
@@ -676,7 +677,10 @@ void draw_race_info(Canvas& c, const HudState& s) {
     if (!practice && s.race.phase == TrialPhase::Workshop) {
         dial_panel(c, x, y, w, 74);
         c.text(mid, y + 29, 18, fmt("已放置 %d 道检查门", s.race.workshop_gate_count), ice, Face::Bold, .5f);
-        if(s.input.touch_ui) c.text(mid,y+56,14,"打开菜单放置、撤销或保存检查门",white,Face::Body,.5f,w-24);
+        if(s.input.touch_ui) {
+            c.text(mid,y+56,15,"放置、撤销或保存检查门  ›",white,Face::Bold,.5f,w-24);
+            c.hit(Action::Menu,0,x,y,w,74);
+        }
         else {
             const bool pad=s.input.controller;
             const string key[]={pad?s.shortcut("方向键上"):"C",pad?s.shortcut("方向键下"):"Shift+C",pad?"A":"Enter"};
@@ -686,6 +690,7 @@ void draw_race_info(Canvas& c, const HudState& s) {
                 const float end=x+7+cell*(i+1),label=std::clamp(14+c.measure(key[i],13,Face::Bold),25.f,80.f);
                 keycap(c,end-4,y+51,key[i],ice);
                 c.text(end-cell+3,y+56,14,name[i],white,Face::Body,0,cell-label-12);
+                c.hit(i==0?Action::Place:i==1?Action::Undo:Action::Start,0,end-cell,y+32,cell,42);
             }
         }
         return;

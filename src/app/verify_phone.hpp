@@ -158,6 +158,12 @@ struct PhoneCheck : RideUiCheck {
         case 6: {
             expect(j.screen==Journey::Places && j.offer_hidden && page.phone.offer.item.empty() &&
                    page.rows.size()==15 && j.venues.count("whut")==1 && !e.navigation.active());
+            // The bottom row still shows its name and navigation arrow at
+            // 414 x 896, even though its last 18 logical units are clipped.
+            if(w==414 && h==896) {
+                const auto last=nav.hit(.5f,j.view.scroll.bottom-20.f/j.view.scroll.canvas_height);
+                expect(last.action==A::JourneyPick && last.index==6);
+            }
             // A drag starting on a destination never navigates, even if the
             // finger initially stays within the row that was pressed.
             const auto b=std::find_if(nav.buttons.begin(),nav.buttons.end(),[&](const UiButton& b) {

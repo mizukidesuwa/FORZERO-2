@@ -1395,18 +1395,24 @@ void draw_drawer(Canvas& c, const HudState& s) {
     for (int i = 0; i < 5; ++i) {
         const float top = y + 156 + i * pitch;
         const bool sel = i == s.garage.tuning_row;
-        if (sel) c.box(20, top, w - 40, pitch - 3, {.09f, .21f, .44f, 1});
+        c.box(20,top,w-40,pitch-4,sel?garage_selected:garage_slate,8);
+        if(sel) c.box(20,top+8,3,pitch-20,accent,1.5f);
         const string val = i ? fmt("%+.0f%%", 100 * s.garage.tuning.param(i - 1)) : s.garage.tuning_preset_label;
         c.text(33, top + pitch * .5f + 5, 16, tuning[i], sel ? white : dim);
         c.text((w + 98) * .5f, top + pitch * .5f + 5, 16, val, white, Face::Bold, .5f, w - 215);
         c.hit(Action::Select, i, 20, top, w - 40, pitch - 3);
         for (int d : {-1, 1}) {
             float x = d == -1 ? 145 : edge - 10;
-            c.chevron(x, top + pitch * .5f - 1, float(d), sel ? white : dim);
+            c.box(x-17,top+pitch*.5f-18,34,33,ink,8);
+            c.chevron(x,top+pitch*.5f-1,float(d),sel?ice:white);
             c.hit(Action::Adjust, (i + 1) * d, x - 22, top, 44, pitch - 3);
         }
     }
     {
+        constexpr const char* help[]{"选择一组调校，单项调整后显示自定义",
+            "改变轮胎的抓地和滚动表现","调整制动力度，留意制动距离",
+            "改变转向输入的响应","微调传动，留意下方的速度变化"};
+        c.text(30,y+156+pitch*5+22,14,help[std::clamp(s.garage.tuning_row,0,4)],dim,Face::Body,0,w-60);
         const auto bt = build_tuned_vehicle(s.ride.vehicle, s.garage.parts, s.garage.tuning);
         c.text(30, c.h - 83, 15,
                fmt("公路 %.1f    %s %.1f km/h", bt.road_speed * 3.6, bike ? "冲刺" : "增压", bt.sprint_speed * 3.6), ice);

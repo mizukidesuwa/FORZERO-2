@@ -283,8 +283,8 @@ JourneyPage StoryWorkshop::page() const {
         p.rows.push_back({std::move(text),std::move(detail),std::move(id)});
     };
     if (screen_==Library) {
-        p.phone.app=HandsetContent::Workshop;
-        if (p.body.empty()) p.body="选择作品进入故事。试演和正式游玩分别保存进度。";
+        p.format=JourneyPage::StoryLibrary;
+        if (p.body.empty()) p.body="试演与正式游玩的进度分开保存。";
         for (int i=0;i<int(works_.size());++i) {
             row(path_utf8(works_[i].stem()),"file:"+std::to_string(i));
         }
@@ -294,7 +294,7 @@ JourneyPage StoryWorkshop::page() const {
     }
     p.subtitle=val(book_)+"    "+val(book_,"version");
     if (screen_==Modes) {
-        p.phone.app=HandsetContent::Workshop;
+        p.format=JourneyPage::StoryLibrary;
         if (p.body.empty()) p.body="作品校验通过";
         row("正式游玩","play","继续这个修订的进度");
         row("试演","trial","单独记录选择与奖励");

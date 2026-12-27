@@ -48,7 +48,7 @@ struct JourneyIntent {
         bool resume_bus = false;
     };
     struct FileOp {
-        enum Kind { None, OpenSkin, SaveSkin, SaveSkinText, OpenPlayback, SavePlayback,
+        enum Kind { None, OpenSkin, SaveSkin, SaveSkinText, OpenPlayback, OpenLegacyRide, SavePlayback,
                     OpenChallenge, SaveChallenge, ShareChallenge };
         Kind kind = None;
         std::filesystem::path source;

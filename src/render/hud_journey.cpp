@@ -989,7 +989,7 @@ void app(Canvas& c, const HudState& s, const JourneyView& view, JourneyLayout& l
         const float at = top + b.y - scroll.offset, end = at + b.height;
         const float a = std::max(at, top), z = std::min(end, bottom);
         const bool row = b.kind == Block::Row;
-        const bool tappable = z - a >= std::min(36.f, b.height) && end <= bottom + .01f;
+        const bool tappable = z - a >= std::min(36.f, b.height);
         if (row) {
             if (!tappable) layout.sheets[b.index] += end > bottom ? 1 : -1;
             else if (first_visible < 0 && p.rows[b.index].enabled) first_visible = b.index;
@@ -1276,152 +1276,7 @@ void playback_chart(Canvas& c, const HudState& s, float top, float bottom) {
     c.rect(24, bottom + 5, tick, 2, dim);
 }
 
-// The summary stays beside the controls on a wide display. On a phone the
-// same information precedes the controls, with page breaks at card boundaries.
-void draw_directory(Canvas& c,const HudState& s,const JourneyView& view,JourneyLayout& layout) {
-    const auto& p=view.page;
-    const bool room=p.format==JourneyPage::Lobby, budget=p.format==JourneyPage::Budget;
-    const bool wide=c.w>=780, small=c.h<600;
-    const float w=std::min(c.w-24,wide?1110.f:570.f), h=std::min(c.h-20,820.f);
-    const float x=(c.w-w)*.5f,y=(c.h-h)*.5f,pad=wide?26:16,l=x+pad,r=x+w-pad;
-    const bool skins=s.journey.skin_page && s.journey.skin_preview;
-    const float header=y+(small?62:76),bottom=y+h-63;
-    const float preview=skins ? (wide?std::clamp(bottom-header-156,128.f,462.f):std::min(252.f,(bottom-header)*.36f)) : 0;
-    const float top=header+(skins && !wide ? preview+10 : 0);
-    const float summary=wide?std::min(w*.41f,440.f):r-l;
-    const float column=wide?l+summary+24:l, width=r-column;
-    const auto color=budget?warning:ice;
-    c.rect(0,0,c.w,c.h,{.008f,.022f,.036f,.66f});
-    c.gradient(x,y,w,h,{.070f,.115f,.151f,1},{.032f,.052f,.076f,1},18);
-    c.chevron(l+5,y+33,-1,ice);
-    c.text(l+24,y+41,wide?25.f:21.f,p.title,white,Face::Bold,0,r-l-97);
-    c.hit(Action::Back,0,x,y,60,61);
-    c.text(r,y+39,16,"收起",ice,Face::Bold,1);
-    c.hit(Action::JourneyClose,0,r-53,y,53+pad,61);
-    c.rect(l,header-8,r-l,1,hair);
-    if(skins) draw_skin_preview(c,s,l,header,summary,preview);
-
-    struct Line { int sheet; float y; std::string_view text; int kind; };
-    struct Card { int sheet,row; float y,h; std::string_view group; std::vector<std::string_view> detail; };
-    std::vector<Line> lines;
-    std::vector<Card> cards;
-    int sheet=0;
-    const float summary_y=top+4+(skins && wide?preview+10:0);
-    float at=summary_y;
-    auto write=[&](std::string_view text,int kind) {
-        const float size=kind==1?18:kind==2?14:16;
-        const auto face=kind?Face::Bold:Face::Body;
-        for(auto line:letter_lines(text,summary-34,size,face,true)) {
-            const float dy=kind>=3?28:kind==1?26:22;
-            if(at+dy>bottom) { ++sheet;at=summary_y; }
-            lines.push_back({sheet,at,line,kind});
-            at+=dy;
-        }
-    };
-    if(!p.subtitle.empty()) {write(p.subtitle,1);at+=8;}
-    const auto body=std::string_view(p.body);
-    if(p.members!=string::npos) {
-        write("本轮规则",2);
-        write(body.substr(0,p.members),0);
-        at+=10;
-        write("房间成员",2);
-        auto members=body.substr(std::min(body.size(),p.members+1));
-        while(!members.empty()) {
-            const auto end=members.find('\n');
-            const auto rider=letter_lines(members.substr(0,end),summary-34,16,Face::Bold,true);
-            if(at+28*rider.size()>bottom) {++sheet;at=top+4;write("房间成员",2);}
-            for(size_t j=0;j<rider.size();++j) {
-                lines.push_back({sheet,at,rider[j],j?4:3});
-                at+=28;
-            }
-            if(end==string::npos) break;
-            members.remove_prefix(end+1);
-        }
-    } else write(body,0);
-    const int intro=sheet;
-    if(wide) at=top;
-    else if(!lines.empty()) at+=14;
-    layout.sheets.clear();
-    auto group=[&](int i)->std::string_view {
-        const auto& id=p.rows[i].id;
-        if(skins) {
-            if(id=="angle" || id=="freeze" || id=="sheet") return "三维预览";
-            if(id=="apply" || id=="cancel") return "试穿中";
-            if(id=="default" || id=="example" || id.starts_with("wear:")) return "我的衣橱";
-            if(id=="paste" || id=="import" || id=="template") return "导入与创作";
-            if(id=="delete" || id=="rename" || id=="export" || id=="pin" || id=="upgrade") return "管理模型";
-            return "原稿与部件";
-        }
-        if(room) {
-            if(id=="ask-leave" || id=="leave") return "结束连接";
-            if(p.rules>=0 && i>=p.rules) return "调整房间规则";
-            return p.members!=string::npos?"房间操作":"连接选项";
-        }
-        if(budget) {
-            if(id=="route" || id=="limit" || id=="issue") return "新建挑战单";
-            if(id.starts_with("pick:")) return "已有挑战";
-            if(id.starts_with("compare:") || id.starts_with("rank:")) return "独立成绩";
-            if(id=="begin" || id=="garage") return "实车与挑战";
-            if(id=="back") return "返回";
-            return "离线交换";
-        }
-        return "回放目录";
-    };
-    for(int i=0;i<int(p.rows.size());++i) {
-        const auto& row=p.rows[i];
-        auto detail=letter_lines(row.detail,width-46,14,Face::Body,true);
-        const float row_h=detail.empty()?49.f:42+19*float(detail.size());
-        const auto name=group(i);
-        bool header=i==0 || group(i-1)!=name;
-        if(at+row_h+(header?29:0)>bottom && at>top) {++sheet;at=top;header=true;}
-        if(header) at+=29;
-        cards.push_back({sheet,i,at,row_h,header?name:std::string_view{},std::move(detail)});
-        layout.sheets.push_back(sheet);
-        at+=row_h+6;
-    }
-    layout.pages=sheet+1;
-    layout.sheet=std::clamp(layout.sheet,0,sheet);
-    if(layout.reveal && layout.focus>=0 && layout.focus<int(layout.sheets.size()))
-        layout.sheet=layout.sheets[layout.focus];
-    layout.reveal=false;
-    for(const auto& line:lines) {
-        if(line.sheet!=(wide?std::min(intro,layout.sheet):layout.sheet)) continue;
-        if(line.kind>=3) {
-            c.box(l,line.y-2,summary,26,{.10f,.165f,.20f,1},6);
-            if(line.kind==3) c.disc(l+12,line.y+11,3,ice);
-            else c.rect(l+10,line.y-6,3,25,ice);
-        }
-        c.text(l+(line.kind>=3?23:2),line.y+17,line.kind==1?18:line.kind==2?14:16,line.text,
-               line.kind==1?color:line.kind==2?dim:white,line.kind?Face::Bold:Face::Body,0,summary-26);
-    }
-    if(wide) {
-        c.rect(column-12,top+7,1,bottom-top-13,hair);
-        if(!s.input.touch_ui && at>=top && (lines.empty() || lines.back().y<bottom-47))
-            c.text(l,bottom-8,14,s.input.controller?"方向键选择    A 确认    B 返回":"上下选择    左右翻页    Enter 确认",dim,Face::Body,0,summary);
-    }
-    for(const auto& card:cards) {
-        if(card.sheet!=layout.sheet) continue;
-        if(!card.group.empty()) c.text(column+2,card.y-9,15,card.group,dim,Face::Bold);
-        const auto& row=p.rows[card.row];
-        const bool focused=row.enabled && card.row==layout.focus;
-        const bool leave=row.id=="ask-leave" || row.id=="leave" || (skins && row.id=="delete");
-        c.box(column,card.y,width,card.h,focused?Color{.103f,.235f,.285f,1}:Color{.085f,.132f,.169f,1},9);
-        if(focused) c.box(column,card.y+10,3,card.h-20,color,1.5f);
-        c.text(column+14,card.y+(card.detail.empty()?31:25),17,row.title,!row.enabled?dim:leave?warning:white,
-               Face::Bold,0,width-45);
-        float ty=card.y+47;
-        for(auto line:card.detail) {c.text(column+14,ty,14,line,focused?white:dim,Face::Body);ty+=19;}
-        if(row.enabled) {
-            c.chevron(r-16,card.y+card.h*.5f,1,leave?warning:color);
-            c.hit(Action::JourneyPick,card.row,column,card.y,width,card.h);
-        }
-    }
-    if(layout.pages>1) {
-        if(layout.sheet>0) race_button(c,Action::JourneyTurn,-1,column,bottom+8,84,44,"上一页");
-        if(layout.sheet<sheet) race_button(c,Action::JourneyTurn,1,r-84,bottom+8,84,44,"下一页");
-        c.text(column+width*.5f,bottom+35,15,fmt("第 %d 页，共 %d 页",layout.sheet+1,layout.pages),dim,Face::Bold,.5f,width-174);
-    }
-}
+#include "render/hud_directory.inl"
 } // namespace
 
 void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
@@ -1439,7 +1294,8 @@ void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
     auto finish = [&] {
         if (out_layout) *out_layout = std::move(layout);
     };
-    if(page.format==JourneyPage::Lobby || page.format==JourneyPage::Budget || page.format==JourneyPage::Directory) {
+    if(page.format==JourneyPage::Lobby || page.format==JourneyPage::Budget ||
+       page.format==JourneyPage::StoryLibrary || page.format==JourneyPage::Directory) {
         draw_directory(c,s,view,layout);
         finish();
         return;
@@ -1466,20 +1322,35 @@ void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
         finish();
         return;
     }
-    float w = std::min(c.w - 20, scene ? 820.f : 510.f), h = std::min(c.h - 24, scene ? 405.f : 748.f);
-    float x = (c.w - w) / 2, y = scene ? c.h - h - 12 : (c.h - h) / 2;
-    if (!scene) c.rect(0, 0, c.w, c.h, {.01f, .025f, .05f, .52f});
-    c.box(x, y, w, h, ink, 21);
-    if (!scene) c.box(x + w / 2 - 28, y + 9, 56, 4, hair, 2);
-    const float l = x + 20, inner = w - 40;
-    c.chevron(l + 7, y + 43, -1, ice);
-    c.hit(Action::Back, 0, x, y + 16, 54, 56);
-    c.text(l + 30, y + 52, 25, page.title, white, Face::Bold, 0, inner - 94);
-    c.text(x + w - 20, y + 49, 16, "收起", ice, Face::Bold, 1);
-    c.hit(Action::JourneyClose, 0, x + w - 72, y + 16, 72, 54);
-    c.text(l, y + 84, 16, page.subtitle, ice, Face::Bold, 0, inner);
-    c.rect(l, y + 100, inner, 1, hair);
-    const float top = y + 115, bottom = y + h - 70;
+    // In-world prompts leave the street visible. Size to the actual text,
+    // reserving a footer only when keys or page controls need it.
+    const bool store=page.format==JourneyPage::Store;
+    const float w=std::min(c.w-24,scene?820.f:store?555.f:660.f),inner=w-36;
+    const auto body_lines=letter_lines(page.body,inner-(chat?40:4),17,Face::Body);
+    const float title_h=store?102:page.subtitle.empty()?65:91;
+    const float max_h=std::min(c.h-24,scene?462.f:715.f);
+    auto label_lines=[&](const auto& row) {
+        return letter_lines(row.title,inner-(store?145:47),17,Face::Bold);
+    };
+    auto row_height=[&](const auto& row,int lines) {
+        return (store || row.detail.empty()?30.f:44.f)+22*lines;
+    };
+    float need=title_h+26*body_lines.size()+(page.body.empty()?0:12);
+    for(const auto& row:page.rows) need+=row_height(row,int(label_lines(row).size()))+7;
+    const float foot=need+13<=max_h?13.f:60.f;
+    const float h=std::min(need+foot,max_h);
+    const float x=(c.w-w)/2,y=c.h-h-std::min(26.f,(c.h-h)/2),l=x+18;
+    if(!scene) c.rect(0,0,c.w,c.h,{.01f,.025f,.05f,.35f});
+    c.box(x,y,w,h,ink,14);
+    const float name_x=l+(store?103:25);
+    if(store) draw_work_art(c,11,l,y+14,89,66);
+    else c.chevron(l+5,y+31,-1,ice);
+    c.text(name_x,y+37,22,page.title,white,Face::Bold,0,x+w-88-name_x);
+    if(!store) c.hit(Action::Back,0,x,y,w-88,55);
+    race_button(c,Action::JourneyClose,0,x+w-80,y+10,65,42,store?"离开":"关闭",false,ice);
+    if(!page.subtitle.empty()) c.text(name_x,y+65,15,page.subtitle,ice,Face::Bold,0,x+w-name_x-20);
+    const float top=y+title_h,bottom=y+h-foot;
+    c.rect(l,top-10,inner,1,hair);
     float at = top;
     struct Block { int sheet, row; float top, height; std::vector<std::string_view> lines; };
     std::vector<Block> blocks;
@@ -1490,7 +1361,7 @@ void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
             at = top;
         }
     };
-    for (auto line : letter_lines(page.body, inner - (chat ? 40 : 4), 17, Face::Body)) {
+    for (auto line : body_lines) {
         space(26);
         blocks.push_back({sheet, -1, at, 26, {line}});
         at += 26;
@@ -1499,7 +1370,7 @@ void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
     layout.sheets.clear();
     for (int i = 0; i < int(page.rows.size()); ++i) {
         const auto& row = page.rows[i];
-        auto lines = letter_lines(row.title, inner - 47, 17, Face::Bold);
+        auto lines=label_lines(row);
         // Very long imported replies stay readable; only the last part is selectable.
         const auto max_lines = std::max(1, std::min(10, int((bottom - top - 44) / 22)));
         while (int(lines.size()) > max_lines) {
@@ -1508,7 +1379,7 @@ void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
             lines.erase(lines.begin());
             at += 25;
         }
-        float height = (row.detail.empty() ? 30 : 44) + 22 * float(lines.size());
+        float height=row_height(row,int(lines.size()));
         space(height);
         layout.sheets.push_back(sheet);
         blocks.push_back({sheet, i, at, height, std::move(lines)});
@@ -1533,13 +1404,15 @@ void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
         }
         const auto& row = page.rows[b.row];
         const bool focus = layout.focus == b.row && row.enabled;
-        c.box(l, b.top, inner, b.height, focus ? blue : Color{.088f, .135f, .202f, 1}, 9);
-        float ty = b.top + (row.detail.empty() ? 32 : 26);
+        c.box(l,b.top,inner,b.height,focus?garage_selected:garage_slate,9);
+        if(focus) c.box(l,b.top+8,3,b.height-16,accent,1.5f);
+        float ty=b.top+(store || row.detail.empty()?32:26);
         for (auto line : b.lines) {
             c.text(l + 15, ty, 17, line, row.enabled ? white : dim, Face::Bold);
             ty += 22;
         }
-        c.text(l + 15, ty, 14, row.detail, focus ? white : dim, Face::Body, 0, inner - 47);
+        if(store) c.text(l+inner-34,b.top+b.height*.5f+6,15,row.detail,ice,Face::Bold,1,106);
+        else c.text(l + 15, ty, 14, row.detail, focus ? white : dim, Face::Body, 0, inner - 47);
         if (row.enabled) {
             c.chevron(l + inner - 18, b.top + b.height * .5f, 1, focus ? white : ice);
             c.hit(Action::JourneyPick, b.row, l, b.top, inner, b.height);
@@ -1549,10 +1422,6 @@ void draw_journey(Canvas& c, const HudState& s, JourneyLayout* out_layout) {
         if (layout.sheet > 0) race_button(c, Action::JourneyTurn, -1, l, bottom + 10, 86, 44, "上一页");
         if (layout.sheet < sheet) race_button(c, Action::JourneyTurn, 1, l + inner - 86, bottom + 10, 86, 44, "下一页");
         c.text(x + w / 2, bottom + 37, 15, fmt("%d/%d", layout.sheet + 1, layout.pages), dim, Face::Bold, .5f);
-    } else {
-        c.box(x + w / 2 - 48, y + h - 14, 96, 4, hair, 2);
-        if (!s.input.touch_ui) c.text(x + w / 2, bottom + 34, 14,
-            s.input.controller ? "上下选择    A 确认    B 返回" : "上下选择    Enter 确认    Esc 返回", dim, Face::Body, .5f);
     }
     finish();
 }

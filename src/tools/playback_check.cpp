@@ -55,6 +55,42 @@ void check_hud(HudState state,UiAction required) {
         }
     }
 }
+void check_directory() {
+    JourneyView view;
+    view.page=Playback{}.menu();
+    view.page.format=JourneyPage::Directory;
+    HudState s;
+    s.journey.view=&view;
+    check_hud(s,UiAction::JourneyClose);
+    for(int i=0;i<12;++i) {
+        const auto id="ride-"+std::to_string(i);
+        view.page.rows.insert(view.page.rows.begin(),{{"自由骑行","观看完整录制",id},{"导出","记录","share:"+id}});
+    }
+    view.page.body.clear();
+    view.page.rows.insert(view.page.rows.begin(),JourneyRow{"旧地图","地图版本不同","timed",false});
+    view.focus=1;
+    check_hud(s,UiAction::JourneyTurn);
+    for(auto [w,h]:{std::pair{414,896},std::pair{1280,720},std::pair{320,490}}) {
+        view.scroll={};
+        std::vector<UiButton> buttons;
+        JourneyLayout layout;
+        for(int i:{1,23,3}) {
+            view.focus=i;
+            view.reveal=true;
+            build_game_hud(s,w,h,&buttons,{},&layout);
+            layout.apply_to(view);
+            auto pick=[&](int index) {
+                return std::find_if(buttons.begin(),buttons.end(),[&](const auto& b){
+                    return b.action==UiAction::JourneyPick && b.index==index;
+                });
+            };
+            const auto play=pick(i),share=pick(i+1);
+            check(play!=buttons.end() && share!=buttons.end() && play->x+play->w<=share->x &&
+                  play->y==share->y && play->h==share->h && pick(0)==buttons.end(),"replay and export hit regions");
+            check(view.sheets.at(i)==view.sheet && view.sheets.at(i+1)==view.sheet,"replay focus off screen");
+        }
+    }
+}
 void check_menu() {
     HudState s;
     s.menu.open=true;
@@ -621,6 +657,7 @@ int main() try {
         }
     }
     check_menu();
+    check_directory();
     const auto fixture=parse_json_file("tools/playback/reference.json");
     const auto dir=fs::temp_directory_path()/("forzero-playback-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));

@@ -405,8 +405,8 @@ void ride_home(Canvas& c, const HudState& s, const std::vector<MenuEntry>& rows)
     const float header = Y + (tall ? 35.f : top - Y > 114 ? 56.f : 42.f);
     const float logo = tall ? std::min(25.f, (W - 177) / 9.2f) : tight ? 25.f : 32.f;
     wordmark(c, X, header - logo * .5f, logo);
-    const float phone = tall ? 48.f : keys ? 115.f : low ? 111.f : 94.f,
-                resume = tall ? 107.f : keys ? 172.f : low ? 160.f : 141.f;
+    const float phone = tall ? 48.f : 115.f,
+                resume = tall ? 107.f : 172.f;
     const float phoneX = R - resume - phone - 10;
     const float quickW=tall?79.f:tight?82.f:low?105.f:94.f;
     const float quickX=(tall?R+10:phoneX)-2*(quickW+10);
@@ -628,6 +628,35 @@ void option_row(Canvas& c, const HudState& s, const MenuEntry& row, int i, float
 }
 
 namespace {
+void ride_tools(Canvas& c,const HudState& s,const std::vector<MenuEntry>& rows) {
+    const bool wide=c.w>=750;
+    const float gap=12, w=std::min(c.w-36,wide?1008.f:504.f);
+    const float cw=wide?(w-2*gap)/3:w;
+    const float ch=wide?std::min(360.f,cw*.96f):std::min(156.f,(c.h-150)/3);
+    const float x=(c.w-w)/2,y=(c.h-(wide?ch:3*ch+2*gap)-72)/2;
+    c.rect(0,0,c.w,c.h,{.008f,.022f,.036f,.61f});
+    c.box(x-12,y-6,w+24,(wide?ch:3*ch+2*gap)+90,ink,15);
+    c.chevron(x+11,y+30,-1,s.menu.focus==3?accent:ice);
+    c.text(x+32,y+38,24,"练习与回放",white,Face::Bold);
+    c.hit(Action::Back,3,x,y,182,60);
+    c.rect(x,y+60,w,1,hair);
+    constexpr const char* notes[]{"选一段刚骑过的路，反复练习","回到刚才的位置，重新过弯","录制骑行、观看与导出记录"};
+    for(int i=0;i<3;++i) {
+        const float a=x+(wide?i*(cw+gap):0),b=y+72+(wide?0:i*(ch+gap));
+        const float aw=wide?cw-8:std::min(cw*.39f,ch*1.25f),ah=wide?ch-100:ch-8;
+        const float left=wide?a+15:a+aw+16,base=wide?b+ch-54:b+ch*.5f-6;
+        const bool focus=i==s.menu.focus;
+        c.box(a,b,cw,ch,focus?garage_selected:garage_slate,11);
+        draw_work_art(c,6+i,a+4,b+4,aw,ah);
+        if(focus) c.box(a,base-19,4,49,accent,2);
+        c.text(left,base,20,rows[i].name,white,Face::Bold,0,a+cw-left-67);
+        if(!s.input.touch_ui && !s.input.controller) keycap(c,a+cw-13,base-7,rows[i].detail);
+        else c.chevron(a+cw-20,base-7,1,ice);
+        c.text(left,base+29,15,notes[i],focus?ice:dim,Face::Body,0,a+cw-left-10);
+        c.hit(rows[i].action,i,a,b,cw,ch);
+    }
+}
+
 void community(Canvas& c,const HudState& s,const std::vector<MenuEntry>& rows) {
     const bool wide=c.w>=702;
     const float gap=wide?18:12;
@@ -706,6 +735,10 @@ void draw_menu(Canvas& c, const HudState& s) {
         return;
     }
     const bool settings = s.menu.options_open && !s.journey.online_race;
+    if(s.menu.section==SettingsPage::RideTools && rows.size()==4 && rows[0].action==Action::Section) {
+        ride_tools(c,s,rows);
+        return;
+    }
     if(s.menu.section==SettingsPage::Community && rows.size()==3 && rows[0].action==Action::Friends) {
         community(c,s,rows);
         return;

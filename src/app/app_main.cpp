@@ -1774,6 +1774,9 @@ int main(int argc, char** argv) {
                 } else if (garage_tab == 1) {
                     if (tuning_row == 0) {
                         const int np = static_cast<int>(tun_presets.size());
+                        const auto current=detect_tuning_preset_label(driving_tuning);
+                        for(int i=0;i<np;++i)
+                            if(tun_presets[i].name==current) tuning_preset_idx=i;
                         tuning_preset_idx = (tuning_preset_idx + dir + np) % np;
                         auto preset=tun_presets[static_cast<std::size_t>(tuning_preset_idx)].tuning;
                         preset.drive_ratio=driving_tuning.drive_ratio;
@@ -2062,8 +2065,12 @@ int main(int argc, char** argv) {
                 }
             };
             auto start_event = [&] {
+                if(events.tab!=2 && route_entries.empty()) {
+                    show_toast("当前地图没有可用路线，请先在工坊创建路线");
+                    return false;
+                }
                 if (events.tab==3) {
-                    if (route_entries.empty() || !route_entries.at(route_cursor).route.starts_before_gate) {
+                    if (!route_entries.at(route_cursor).route.starts_before_gate) {
                         show_toast("请选择带起跑门的固定或工坊路线"); return false;
                     }
                     ui_start_selected_route();
@@ -2082,7 +2089,6 @@ int main(int argc, char** argv) {
                     if (prep.available) prep.load_editor(*world,rider.position);
                     const auto* graph=events.network(prep);
                     if (events.tab==1) {
-                        if (route_entries.empty()) return false;
                         const auto& selected=route_entries.at(route_cursor).route;
                         const auto* course=prep.official(selected);
                         const auto bud=active_cost(budget_class);
@@ -2274,8 +2280,12 @@ int main(int argc, char** argv) {
                 else if (intent.file_op.kind==JourneyIntent::FileOp::SaveSkin || intent.file_op.kind==JourneyIntent::FileOp::SaveSkinText)
                     files.save(intent.file_op.kind==JourneyIntent::FileOp::SaveSkin?DocumentTransfer::Type::Skin:DocumentTransfer::Type::Text,
                         [src=intent.file_op.source](const auto& path){fs::copy_file(src,path);},"已另存文件");
-                else if (intent.file_op.kind==JourneyIntent::FileOp::OpenPlayback)
-                    files.open(DocumentTransfer::Type::Playback,{},[&](const auto& path){pb.import_file(path,*world);});
+                else if (intent.file_op.kind==JourneyIntent::FileOp::OpenPlayback ||
+                         intent.file_op.kind==JourneyIntent::FileOp::OpenLegacyRide) {
+                    const auto type=intent.file_op.kind==JourneyIntent::FileOp::OpenPlayback ?
+                        DocumentTransfer::Type::Playback : DocumentTransfer::Type::LegacyRide;
+                    files.open(type,{},[&](const auto& path){pb.import_file(path,*world);});
+                }
                 else if (intent.file_op.kind==JourneyIntent::FileOp::SavePlayback)
                     files.save(DocumentTransfer::Type::Playback,[src=intent.file_op.source](const auto& path){fs::copy_file(src,path);},"已导出回放");
                 else if (intent.file_op.kind==JourneyIntent::FileOp::OpenChallenge)
@@ -2617,6 +2627,10 @@ int main(int argc, char** argv) {
                         journey.friends.retire();
                         close_for_action();
                         journey_screen(Journey::Room);
+                        return;
+                    }
+                    if(action==A::CityMapOpen || action==A::Detail) {
+                        show_toast("联机比赛中暂不可用");
                         return;
                     }
                     if (action!=A::Friends && action!=A::JourneyPick && action!=A::JourneyTurn &&
@@ -4103,11 +4117,6 @@ int main(int argc, char** argv) {
                     }
                     continue;
                 }
-                if(maps_open && !travel_pending && ev.type==SDL_EVENT_MOUSE_MOTION && ev.motion.which!=SDL_TOUCH_MOUSEID &&
-                   std::abs(ev.motion.xrel)+std::abs(ev.motion.yrel)>=4) {
-                    const auto b=nav.hit(ev.motion.x/win_w,ev.motion.y/win_h);
-                    if(b.action==A::MapFocus) activate(b.action,b.index);
-                }
                 if(nav.section==SettingsPage::Bindings && bindings.waiting>=0) {
                     const bool keyboard=ev.type==SDL_EVENT_KEY_DOWN && !ev.key.repeat;
                     const bool button=ev.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN;
@@ -4340,7 +4349,14 @@ int main(int argc, char** argv) {
                     }
                 }
                 if(studio.editing() && sc!=SDL_SCANCODE_F11) {
-                    if(ev.type==SDL_EVENT_DROP_FILE && ev.drop.data)
+                    if(pad && !studio.file_menu && (ev.gbutton.button==SDL_GAMEPAD_BUTTON_LEFT_SHOULDER ||
+                       ev.gbutton.button==SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) {
+                        const int count=int(Scenery::catalog.size());
+                        studio.catalog_cursor=(studio.catalog_cursor+count+
+                            (ev.gbutton.button==SDL_GAMEPAD_BUTTON_LEFT_SHOULDER?-1:1))%count;
+                    } else if(pad && !studio.file_menu && ev.gbutton.button==SDL_GAMEPAD_BUTTON_WEST)
+                        activate(A::SceneTool,int(SceneTool::Add)+studio.catalog_cursor);
+                    else if(ev.type==SDL_EVENT_DROP_FILE && ev.drop.data)
                         studio.drop(path_from_utf8(ev.drop.data),*world,renderer);
                     else if(auto tool=scene_key(sc,key && (ev.key.mod&SDL_KMOD_CTRL)))
                         activate(A::SceneTool,int(*tool));
@@ -4576,7 +4592,9 @@ int main(int argc, char** argv) {
                     int n = int(entries.size());
                     int& focus = nav.focus();
                     focus = std::clamp(focus, 0, n - 1);
-                    if(free_ride() && !nav.settings && (!nav.nested() || nav.section==SettingsPage::Create) && nav.move_in_grid(sc,n)) continue;
+                    if(free_ride() && !nav.settings && (!nav.nested() || nav.section==SettingsPage::Create ||
+                       (nav.section==SettingsPage::RideTools && (sc==SDL_SCANCODE_LEFT || sc==SDL_SCANCODE_RIGHT))) &&
+                       nav.move_in_grid(sc,n)) continue;
                     if (sc == SDL_SCANCODE_UP)
                         focus = (focus + n - 1) % n;
                     else if (sc == SDL_SCANCODE_DOWN)

@@ -226,6 +226,8 @@ struct HudRide {
 };
 
 struct HudInput {
+    float pointer_x=-1, pointer_y=-1;
+    UiButton pressed{};
     bool touch_ui = false;
     bool controller = false;
     bool touch_joystick = false;

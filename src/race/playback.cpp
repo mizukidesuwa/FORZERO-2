@@ -454,7 +454,7 @@ void Playback::finish_chase(int round,int hunter,int me,const std::array<int,4>&
 
 JourneyPage Playback::menu(bool allow_manual) const {
     JourneyPage page{"骑行回放","当前地图的最近记录",warning_};
-    auto add=[&](const PlaybackRecord& rec,const char* name,const std::string& id) {
+    auto add=[&](const PlaybackRecord& rec,const char* name,const std::string& id,const char* file=nullptr) {
         if (rec.main.frames.empty()) return;
         const bool match=rec.revision==revision_;
         std::string details=elapsed(rec.main.duration());
@@ -468,15 +468,17 @@ JourneyPage Playback::menu(bool allow_manual) const {
             else if (!rec.reference.frames.empty())
                 details+=rec.traffic && rec.traffic->dynamic() ? "  原最佳仅供走线参考" : "  可与原最佳对比";
             page.rows.push_back({std::string(name)+"  "+rec.title,details,id});
+            const std::string key=file?file:id;
+            if(!root_.empty() && !unsaved_.contains(key) && !id.starts_with("friend:"))
+                page.rows.push_back({"导出"+std::string(name)+"回放",rec.title,"share:"+key});
         }
     };
     add(timed_,"计时","timed");
     add(delivery_,"定点闪送","delivery");
     add(courier_,"闪送","courier");
     add(pursuit_,"追捕","pursuit");
-    for(size_t i=0;i<chases_.size();++i) add(chases_[i],i<chase_rounds?"捉人":"街区捉人",chase_slots[i]);
-    for (size_t i=0;i<imported_.size();++i) add(imported_[i],"友人","friend:"+std::to_string(i));
-    if (page.rows.empty() && page.body.empty()) page.body="结束比赛或录制自由骑行后，可在这里查看全程。";
+    for(size_t i=0;i<chases_.size();++i) add(chases_[i],i<chase_rounds?"捉人":"街区捉人",chase_slots[i],chase_files[i]);
+    if (page.rows.empty() && rides_.empty() && imported_.empty() && page.body.empty()) page.body="结束比赛或录制自由骑行后，可在这里查看全程。";
     if (allow_manual && !root_.empty())
         page.rows.insert(page.rows.begin(),manual_ ? JourneyRow{"结束并保存录制","保存为独立回放文件","record"} :
                                                       JourneyRow{"录制自由骑行","结束时单独保存，不覆盖比赛","record"});
@@ -485,18 +487,9 @@ JourneyPage Playback::menu(bool allow_manual) const {
         page.rows.push_back({"自由骑行  "+stamp,"观看完整录制",id});
         if (!unsaved_.contains(id) && !protected_.contains(id)) page.rows.push_back({"导出自由骑行回放",stamp,"share:"+id});
     }
-    page.rows.push_back({"打开友人回放","选择二代 JSONL，切换地图后需重新载入","import"});
-    auto share=[&](const PlaybackRecord& rec,const char* kind,const std::string& label) {
-        if(!root_.empty() && !unsaved_.contains(kind) && !rec.main.frames.empty() && rec.revision==revision_)
-            page.rows.push_back({"导出"+label+"回放",rec.title,"share:"+std::string(kind)});
-    };
-    share(timed_,"timed","计时");
-    share(delivery_,"delivery","定点闪送");
-    share(courier_,"courier","连续闪送");
-    share(pursuit_,"pursuit","追捕");
-    for(size_t i=0;i<chases_.size();++i) share(chases_[i],chase_files[i],
-        (i<chase_rounds?"捉人 ":"街区捉人 ")+std::to_string(1+(i<chase_rounds?i:i-chase_rounds)));
-    page.rows.push_back({"载入一代友人回放","拖入影子文件或含友人记录的存档备份","",false});
+    for (size_t i=0;i<imported_.size();++i) add(imported_[i],"友人","friend:"+std::to_string(i));
+    page.rows.push_back({"打开友人回放","二代 JSONL，换图后需重新载入","import"});
+    page.rows.push_back({"导入一代回放","一代影子或含友人记录的备份 JSON","import-legacy"});
     return page;
 }
 

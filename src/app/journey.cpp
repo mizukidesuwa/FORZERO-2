@@ -378,6 +378,11 @@ void Journey::pick_studio_into(const std::string& id, const PickInput& in, Journ
             }
         }
         refresh(in.budget, in.rider);
+        if(!view.page.rows.empty() && (view.page.rows.front().id=="apply" || view.page.rows.front().id=="locks") &&
+           (id=="example" || id=="paste" || id=="upgrade" || id=="locks" || id.starts_with("wear:"))) {
+            view.focus=0;
+            view.reveal=true;
+        }
         return;
     }
     if (screen == PlaybackMenu) {
@@ -392,13 +397,15 @@ void Journey::pick_studio_into(const std::string& id, const PickInput& in, Journ
             }
             return;
         }
-        if (id == "import") {
-            intent.file_op = {JourneyIntent::FileOp::OpenPlayback, {}};
+        if (id == "import" || id == "import-legacy") {
+            using Op = JourneyIntent::FileOp;
+            intent.file_op = {id=="import"?Op::OpenPlayback:Op::OpenLegacyRide, {}};
             return;
         }
         if (id.starts_with("share:")) {
             const auto source = playback.share_path(id.substr(6));
             if (!source.empty()) intent.file_op = {JourneyIntent::FileOp::SavePlayback, source};
+            else intent.toast="找不到回放文件，请重新打开回放库";
             return;
         }
         if (playback.open(id)) {
@@ -601,9 +608,16 @@ JourneyIntent Journey::update_frame(const FrameInput& in) {
         transition(Room, *ctx, in.rider, intent);
     }
     if (friends.changed() && screen == Room) {
+        // A clock tick must not cancel a held button. Invalidate when the actions change.
+        auto previous=std::move(view.page);
         refresh(*ctx, in.rider);
-        intent.invalidate_nav = true;
+        const auto& now=view.page;
+        if(previous.title!=now.title || !std::equal(previous.rows.begin(),previous.rows.end(),
+                now.rows.begin(),now.rows.end(),[](const auto& a,const auto& b) {
+                    return a.id==b.id && a.enabled==b.enabled && a.title==b.title;
+                })) intent.invalidate_nav=true;
     }
+    if (screen==Skins && skins.expire_confirmation()) refresh(*ctx,in.rider);
 
     if (story.task() == "travel" && !in.map_loading) {
         const bool arrived = story.map() == ctx->world.campus() &&

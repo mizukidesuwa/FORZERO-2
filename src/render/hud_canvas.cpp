@@ -337,6 +337,12 @@ void icon(Canvas& c, Action a, float x, float y, Color col, float scale) {
         l(-5, 0, 5, 0);
         l(-5, 4, 5, 4);
         break;
+    case Action::Friends:
+        for(float d:{-1.f,1.f}) {
+            c.disc(x+d*5*scale,y-4*scale,3.5f*scale,col);
+            l(d*9,7,d*8,3);l(d*8,3,d*3,3);l(d*3,3,d*2,7);
+        }
+        break;
     case Action::Community:
     case Action::RideTools:
         c.chevron(x, y, 1, col);

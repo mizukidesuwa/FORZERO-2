@@ -8,15 +8,19 @@ namespace forzero::hud {
 namespace {
 using std::string;
 
-// Draw the six illustrations in a common 204 x 106 coordinate system.
+// Draw the illustrations in a common 204 x 106 coordinate system.
 // The same artwork fits a three-column desktop and two-column handset.
 void illustration(Canvas& c, int kind, float x, float y, float w, float h) {
     constexpr Color shadow{.018f,.052f,.095f,.27f}, gold{1,.77f,.35f,1}, cream{1,.94f,.77f,1};
     constexpr Color dark{.09f,.17f,.21f,1}, mint{.56f,.92f,.77f,1}, deep{.105f,.44f,.42f,1};
     constexpr Color top[]={{.15f,.36f,.54f,1},{.14f,.38f,.39f,1},{.55f,.30f,.28f,1},
-                           {.32f,.25f,.47f,1},{.18f,.35f,.47f,1},{.18f,.27f,.42f,1}};
+                           {.32f,.25f,.47f,1},{.18f,.35f,.47f,1},{.18f,.27f,.42f,1},
+                            {.10f,.31f,.36f,1},{.24f,.22f,.48f,1},{.13f,.27f,.44f,1},
+                            {.12f,.30f,.31f,1},{.51f,.25f,.17f,1},{.46f,.23f,.21f,1}};
     constexpr Color base[]={{.71f,.62f,.48f,1},{.19f,.57f,.53f,1},{.88f,.54f,.35f,1},
-                            {.62f,.36f,.48f,1},{.28f,.53f,.64f,1},{.16f,.43f,.55f,1}};
+                            {.62f,.36f,.48f,1},{.28f,.53f,.64f,1},{.16f,.43f,.55f,1},
+                            {.16f,.54f,.47f,1},{.54f,.40f,.63f,1},{.28f,.56f,.68f,1},
+                            {.14f,.52f,.54f,1},{.83f,.45f,.23f,1},{.84f,.55f,.32f,1}};
     c.gradient(x,y,w,h,top[kind],base[kind],10);
     const float k=std::min(w/204,h/106);
     x+=(w-204*k)*.5f;
@@ -117,6 +121,61 @@ void illustration(Canvas& c, int kind, float x, float y, float w, float h) {
         box(89,24,26,9,dark,4);box(101,32,2,55,dark);
         dot(116,43,6,accent);star(116,43,4);
         star(36,36,6);star(164,74,8);star(157,22,4);
+    } else if(kind==6) {
+        // Select a stretch between two gates.
+        hill(122,79,80,51,deep);hill(65,78,61,38,mint);
+        for(auto col:{dark,cream}) {
+            const float width=col.r==dark.r?15:4;
+            line(28,81,84,54,width,col);line(84,54,118,66,width,col);line(118,66,173,37,width,col);
+        }
+        for(int i=0;i<2;++i) {
+            const float a=i?151:51,b=i?49:70;
+            dot(a,b,7,dark);dot(a,b,4,gold);
+            line(a,b-3,a,b-32,3,white);
+            quad(a+2,b-32,a+23,b-25,a+2,b-17,a+2,b-17,i?accent:gold);
+        }
+    } else if(kind==7) {
+        for(int i=0;i<4;++i) box(16+6*(i%2),28+i*16,164-i*9,3,hair,1);
+        dot(102,56,43,shadow);dot(102,51,41,cream);dot(102,51,36,dark);
+        for(int i=0;i<12;++i) {
+            float a=i*.523599f;
+            line(102+29*std::cos(a),51+29*std::sin(a),102+32*std::cos(a),51+32*std::sin(a),2,ice);
+        }
+        for(float a:{80.f,101.f}) quad(a,51,a+20,37,a+20,65,a,51,gold);
+        star(155,26,8);star(43,77,5);
+    } else if(kind==8) {
+        box(36,18,132,78,shadow,8);box(36,12,132,78,dark,8);
+        box(42,18,120,54,{.24f,.48f,.62f,1},4);dot(135,34,11,gold);
+        hill(79,72,36,42,deep);hill(130,72,32,23,mint);
+        quad(76,72,104,51,112,51,140,72,dark);
+        box(45,79,114,3,cream,1);box(45,79,47,3,accent,1);dot(92,80,4,accent);
+        dot(102,45,20,ink);quad(96,34,113,45,96,56,96,34,white);
+        star(24,35,5);star(181,70,7);
+    } else if(kind==9) {
+        for(int i=-1;i<=1;++i) line(102,30,102+i*54,64,3,mint);
+        for(int i=-1;i<=1;++i) {
+            const float a=102+i*54,b=i?64:31;
+            dot(a,b+4,24,shadow);dot(a,b,23,i?cream:gold);dot(a,b,19,dark);
+            dot(a,b-5,6,white);box(a-10,b+3,20,9,ice,4);
+        }
+        star(154,21,7);star(54,29,5);
+    } else if(kind==10) {
+        box(54,21,96,75,shadow,6);box(54,15,96,75,dark,6);box(59,20,86,65,cream,3);
+        box(81,11,42,14,deep,4);dot(102,12,6,ice);dot(102,12,3,deep);
+        for(int i=0;i<3;++i) {
+            box(68,35+i*16,9,9,deep,2);box(82,38+i*16,38-6*i,3,dark,1);
+        }
+        dot(141,67,23,gold);dot(141,67,19,dark);
+        line(141,67,141,54,3,white);line(141,67,152,73,3,ice);star(38,41,6);
+    } else if(kind==11) {
+        box(47,33,110,58,cream,4);box(56,47,49,35,deep,3);box(111,47,36,44,dark,2);
+        box(119,56,20,15,ice,2);box(50,14,104,8,dark,3);
+        for(int i=0;i<8;++i) {
+            const float a=42+i*15;
+            const auto col=i%2?accent:cream;
+            quad(a,37,a+8-i*2,20,a+21-i*2,20,a+15,37,col);dot(a+7.5f,37,7.5f,col);
+        }
+        line(67,71,78,58,3,mint);line(76,71,87,58,3,mint);star(175,67,6);
     } else {
         for(int i=0;i<31;++i) {
             const float t=3+std::abs(std::sin(i*.7f)*std::cos(i*.2f))*17;
@@ -169,7 +228,8 @@ void my_works(Canvas& c,const HudState& s,const std::vector<MenuEntry>& rows) {
         c.chevron(a+19,b+24,-1,col);
         c.text(a+width*.5f,b+31,17,label,white,Face::Bold,.5f,width-64);
         c.chevron(a+width-19,b+24,1,col);
-        c.hit(rows[i].action,i,a,b,width,49);
+        if(v.loading) c.box(a,b,width,49,{.04f,.08f,.10f,.58f},8);
+        else c.hit(rows[i].action,i,a,b,width,49);
     };
     const float top=y+75,bottom=y+h-76;
     filter(0,x,top,split,rows[0].name);
@@ -198,7 +258,11 @@ void my_works(Canvas& c,const HudState& s,const std::vector<MenuEntry>& rows) {
         if(wide) c.chevron(r-19,mid,1,on?accent:dim);
         c.hit(Action::WorkOpen,i+2,l,b,rw,pitch-7);
     }
-    if(!v.loading && v.pages()>1) filter(n-3,l,bottom+13,rw,fmt("第 %d 页，共 %d 页",v.page+1,v.pages()));
+    if(!v.loading && v.pages()>1) {
+        const float page_width=v.error.empty()?rw:std::min(rw*.42f,166.f);
+        filter(n-3,r-page_width,bottom+13,page_width,v.error.empty()?fmt("第 %d 页，共 %d 页",v.page+1,v.pages()):fmt("%d/%d",v.page+1,v.pages()));
+        if(!v.error.empty()) c.text(l,bottom+43,14,v.error,warning,Face::Bold,0,rw-page_width-9);
+    }
     else c.text(l,bottom+39,15,!v.error.empty()?v.error:"选择作品进入管理页，跨图时先预览目的地",
                 v.error.empty()?dim:warning,Face::Body,0,rw);
 }

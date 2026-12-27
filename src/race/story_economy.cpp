@@ -296,7 +296,7 @@ string source(const string& key,const std::vector<Product>& shop) {
 
 JourneyPage page(const J& book,const J& state,bool ledger) {
     JourneyPage p{ledger?"作品账本":"作品车库","余额 "+to_string(balance(state))+" 元"};
-    p.phone.app=HandsetContent::Workshop;
+    p.format=JourneyPage::StoryLibrary;
     const auto& wallet=state.at("economy");
     if (ledger) {
         p.body="初始资金 "+to_string(book.at("economy").at("initialBalance").as_int())+" 元";

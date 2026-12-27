@@ -80,6 +80,7 @@ struct RideNavigation {
     bool confirm_selected=false,compare_after=true;
     int preview_minute=-1;
     bool pressed_by_touch=false;
+    float pointer_x=-1, pointer_y=-1;
     float reveal = 0;
     std::vector<UiButton> buttons;
     UiButton down{};
@@ -113,6 +114,7 @@ struct RideNavigation {
             break;
         default: return;
         }
+        if(e.type==SDL_EVENT_KEY_DOWN) pointer_x=pointer_y=-1;
         touch_ui=pad_ui=false;
     }
     struct HandsetDrag { SDL_FingerID finger; float start, last; bool moved=false; };
@@ -133,8 +135,11 @@ struct RideNavigation {
         }
         if (!handset_drag) return false;
         auto& drag=*handset_drag;
+        // A deliberate swipe must cancel a reply even on a short conversation.
+        // Allow extra tap movement when there is no list to scroll.
+        const float slop=list.limit>0?7.f:11.f;
         if (e.type!=SDL_EVENT_FINGER_CANCELED &&
-            (drag.moved || std::abs(f.y-drag.start)*list.canvas_height>7)) {
+            (drag.moved || std::abs(f.y-drag.start)*list.canvas_height>slop)) {
             drag.moved=true;
             down={};
             if (list.limit>0) list.by((drag.last-f.y)*list.canvas_height);
@@ -160,6 +165,7 @@ struct RideNavigation {
     }
     void invalidate() {
         handset_drag.reset();
+        pointer_x=pointer_y=-1;
         preview_minute=-1;
         buttons.clear();
         down = {};
@@ -167,6 +173,9 @@ struct RideNavigation {
     void decorate(HudState& s) {
         s.input.touch_ui=touch_ui;
         s.input.controller=pad_ui;
+        s.input.pointer_x=pointer_x;
+        s.input.pointer_y=pointer_y;
+        s.input.pressed=down;
 #ifdef SDL_PLATFORM_IOS
         // UIKit owns termination. Returning from SDL_main leaves a blank app.
         s.menu.can_quit=false;
@@ -207,6 +216,8 @@ struct RideNavigation {
         const float u=touch?e.tfinger.x:(motion?e.motion.x:e.button.x)/std::max(width,1);
         const float v=touch?e.tfinger.y:(motion?e.motion.y:e.button.y)/std::max(height,1);
         const auto b=hit(u,v);
+        pointer_x=u;
+        pointer_y=v;
         // Scrubbing only touches the preview. A cancelled gesture must not
         // clear ride history, change the service clock or write the profile.
         if(down.action==UiAction::Timeline || (down.action==UiAction::None && b.action==UiAction::Timeline &&
@@ -230,7 +241,8 @@ struct RideNavigation {
         const bool row=b.action!=UiAction::GraphicsTab && b.action!=UiAction::ControlsTab &&
             b.action!=UiAction::ConfirmChoice && b.action!=UiAction::RestoreBinding && b.action!=UiAction::SelectMode &&
             b.action!=UiAction::TimePreset && b.action!=UiAction::Timeline && b.action!=UiAction::VersionLink;
-        if (row && motion && !touch_ui && !pad_ui && root && !drawer && b.action != UiAction::None &&
+        const bool preview_only=section==SettingsPage::Guide || section==SettingsPage::About;
+        if (!preview_only && row && motion && !touch_ui && !pad_ui && root && !drawer && b.action != UiAction::None &&
             std::abs(e.motion.xrel)+std::abs(e.motion.yrel)>=4)
             focus() = b.index;
         if (motion || e.type == SDL_EVENT_FINGER_MOTION)
@@ -243,7 +255,7 @@ struct RideNavigation {
             down = b;
             pressed_by_touch=touch;
             finger = touch ? e.tfinger.fingerID : 0;
-            if (root && !drawer && row)
+            if (root && !drawer && row && !preview_only)
                 focus() = b.index;
             return true;
         }

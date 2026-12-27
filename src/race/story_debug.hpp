@@ -20,6 +20,7 @@ inline JourneyPage story_debug_page(const JsonValue& book, const JsonValue& stat
     const auto& facts = timeline.facts();
     const auto& receipts = state.at("receipts").as_object();
     JourneyPage page{"作者调试", here + "    " + current, notice};
+    page.format=JourneyPage::StoryLibrary;
     auto text = [&](const string& line) {
         if (!page.body.empty()) page.body += "\n";
         page.body += line;

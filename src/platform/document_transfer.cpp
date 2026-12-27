@@ -12,7 +12,7 @@
 #ifdef SDL_PLATFORM_ANDROID
 #include <jni.h>
 #elif defined(SDL_PLATFORM_IOS)
-extern "C" void FZChooseDocument(void*, SDL_DialogFileCallback, void*, bool);
+extern "C" void FZChooseDocument(void*, SDL_DialogFileCallback, void*, bool, bool);
 extern "C" bool FZShareChallenge(void*, const char*, size_t, const char*);
 #endif
 
@@ -43,7 +43,8 @@ constexpr Format formats[]={
     {{"FORZERO Challenge","json"},"BudgetChallenge",MiB},
     {{"FORZERO Result","json"},"ChallengeResult",MiB},
     {{"MP3","mp3"},"music",64*MiB},
-    {{"FORZERO Sound Pack","zip"},"sounds",65*MiB}
+    {{"FORZERO Sound Pack","zip"},"sounds",65*MiB},
+    {{"FORZERO Legacy Ride","json"},"legacy-ride",10000000}
 };
 void require(bool ok,const char* why) {
     if(!ok) throw std::runtime_error(why);
@@ -187,9 +188,9 @@ void DocumentTransfer::start(Type type,bool save,Operation job,Operation apply,s
         return;
     }
 #ifdef SDL_PLATFORM_IOS
-    if(!save && (type==Type::Challenge || type==Type::Music)) {
+    if(!save && (type==Type::Challenge || type==Type::Music || type==Type::Playback || type==Type::LegacyRide)) {
         auto window=SDL_GetPointerProperty(SDL_GetWindowProperties(window_),SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER,nullptr);
-        FZChooseDocument(window,Request::choose,new std::weak_ptr<Request>(request_),type==Type::Music);
+        FZChooseDocument(window,Request::choose,new std::weak_ptr<Request>(request_),type==Type::Music,type==Type::Playback);
         return;
     }
     if(const char* dir=SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS)) {
