@@ -1939,7 +1939,8 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
 
     display_w_=sw_w;
     display_h_=sw_h;
-    ensure_targets(choice_.scene_edge(sw_w),choice_.scene_edge(sw_h));
+    const auto scaled=[&](unsigned edge) { return std::max(1u, (edge*unsigned(choice_.scale)+50u)/100u); };
+    ensure_targets(scaled(sw_w), scaled(sw_h));
     const auto& post_targets=post_.targets();
     auto* hdr_target_=post_targets.color;
     auto* depth_target_=post_targets.depth;
