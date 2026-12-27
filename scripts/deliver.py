@@ -1,7 +1,6 @@
 """Rebuild local deliverables or inspect a prepared set. No network publishing.
 
-The optional comparison is an observation from two installed engines. Do not
-generate or modify cross-generation data as part of a normal release build.
+The optional gallery uses paired captures from two native graphics presets.
 """
 from __future__ import annotations
 
@@ -45,13 +44,14 @@ def check_clean_worktree():
         )
 
 
-def build(prepare,emulator,allow_dirty=False):
+def build(prepare,emulator,allow_dirty=False,visible=False):
     if not allow_dirty:
         check_clean_worktree()
     mobile=["--prepare"] if prepare else []
+    windows=("--visible",) if visible else ()
     steps=[
-        ("verify",("--build","--full")),
-        ("package_windows",()),
+        ("verify",("--build","--full",*windows)),
+        ("package_windows",windows),
         ("build_android",tuple(mobile)),
     ]
     if emulator:
@@ -153,6 +153,8 @@ def inspect(include_comparison, unpack, delivery_dir: Path = OUT, build_dir: Pat
         ios_index = set(ios.read("content/index.txt").decode("utf-8").splitlines())
         match("Apple content/index.txt", ios_index, ios_expected_content)
         _assert_non_empty("Apple", ios, {"content/licenses/" + p for p in mobile_licenses})
+        if ios.read("src/gpu/CMakeLists.txt") != checked(ROOT/"src/gpu/CMakeLists.txt").read_bytes():
+            raise ValueError("Stale iOS GPU build rules")
         for name in RIDE_AUDIO_SOURCES:
             if ios.read(name)!=checked(ROOT/name).read_bytes():
                 raise ValueError("Stale iOS audio source: "+name)
@@ -190,11 +192,11 @@ def inspect(include_comparison, unpack, delivery_dir: Path = OUT, build_dir: Pat
             for file in ("index.html","report.json","timings.json"):
                 z.getinfo(REVIEW+"/"+file)
             rows=json.loads(z.read(REVIEW+"/report.json"))
-            for row in rows:
-                for i,tick in enumerate(row["images"],start=1):
-                    prefix=f'{REVIEW}/{row["id"]}/{row["weather"]}/'
-                    z.getinfo(prefix+f"web-{int(tick)}.png")
-                    z.getinfo(prefix+f"frame-{i:02d}-tick{int(tick)}.bmp")
+            from motion_report import paired_images
+            images={REVIEW+"/"+name for name in paired_images(rows)}
+            expected=images|{REVIEW+"/"+name for name in ("index.html","report.json","timings.json")}
+            match("Native comparison", names-{REVIEW+"/FORZERO-2-ride.mp4"}, expected)
+            _assert_non_empty("Native comparison",z,expected)
             print("Verified",len(rows),"comparison sequences",len(names),"members")
             film="FORZERO-2-ride.mp4"
             if REVIEW+"/"+film in names:
@@ -220,9 +222,10 @@ def inspect(include_comparison, unpack, delivery_dir: Path = OUT, build_dir: Pat
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
+    parser.add_argument("--visible",action="store_true",help="Include Windows window and fullscreen checks")
     parser.add_argument("--prepare",action="store_true",help="Prepare pinned mobile tools under build/")
     parser.add_argument("--emulator",action="store_true",help="Also run the isolated x86_64 Android suite")
-    parser.add_argument("--comparison",action="store_true",help="Include an existing two-engine comparison archive")
+    parser.add_argument("--comparison",action="store_true",help="Include an existing native preset comparison archive")
     parser.add_argument("--check",action="store_true",help="Inspect and hash existing packages without rebuilding")
     parser.add_argument("--unpack",action="store_true",help="Stage a playable Windows folder if absent")
     parser.add_argument("--allow-dirty",action="store_true",help="Allow rebuilding deliverables with uncommitted git changes")
@@ -231,7 +234,7 @@ if __name__=="__main__":
     options=parser.parse_args()
     if options.check and (options.prepare or options.emulator):
         parser.error("--check does not build packages or launch an emulator")
-    if not options.check: build(options.prepare,options.emulator,options.allow_dirty)
+    if not options.check: build(options.prepare,options.emulator,options.allow_dirty,options.visible)
     inspect(
         options.comparison,
         options.unpack,

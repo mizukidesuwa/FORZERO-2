@@ -19,7 +19,7 @@ public:
     };
     explicit MusicPlayer(audio::MusicStream&,std::filesystem::path assets,
                          std::filesystem::path library={},bool read_only=false);
-    void update(Scene scene,double dt,bool audible,bool outside);
+    void update(Scene scene,double dt,bool audible,bool outside,std::string_view map_music={});
     void save();
     void command(std::string_view id);
     void page(JourneyView& view) const;
@@ -55,6 +55,8 @@ private:
     std::string query_, notice_;
     unsigned random_=0x6c1702u;
     Scene scene_=Scene::Ride;
+    int map_track_=-1;
+    bool map_pending_=false;
     bool load();
     bool write();
     int find(std::string_view id) const;

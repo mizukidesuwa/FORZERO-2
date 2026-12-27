@@ -126,9 +126,9 @@ int main() try {
     check(journal.flush(),"save again");
     check(RideJournal::stage(0,0)==0 && RideJournal::stage(1,8)==1 && RideJournal::stage(2,8)==2 &&
           RideJournal::stage(4,8)==3 && RideJournal::stage(9,10)==4,"exploration stages");
-    auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    auto params=load_sim_params("assets/physics/ride.json");
     MapWorldQuery world("assets/maps/tai-tam-tuk/world.fzwq",params.flyover_clearance);
-    auto route=make_starter_route(world,params);
+    auto route=make_starter_route(world);
     route.id="test";
     TimeTrialSession tt;
     tt.set_save_root(root.string());
@@ -145,6 +145,10 @@ int main() try {
     fs::create_directories(root/"exports");
     std::ofstream(root/"exports"/"copy.json")<<"{}";
     std::ofstream(root/"invitation.txt")<<"private";
+    fs::create_directories(root/"challenges");
+    for(const auto* file:{"archive.json","archive-v2.json"})
+        std::ofstream(root/"challenges"/file)<<"{\"format\":\"BudgetChallengeArchive\",\"schemaVersion\":"
+            <<(std::string_view(file)=="archive-v2.json"?2:1)<<",\"entries\":[]}";
     std::ofstream(root/"profile.json.tmp")<<"partial";
     auto file=work.path/fs::path(u8"骑行.zip");
     profiles.backup(file);

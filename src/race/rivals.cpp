@@ -398,9 +398,9 @@ bool RivalRace::build_benchmark(MapWorldQuery& world, VehicleId vehicle, RunReco
     if(run.splits_ms.empty() || run.splits_ms.size()!=gates_.size()) return false;
     run.time_ms=run.splits_ms.back();
     record(length,0,run.time_ms);
-    gold=std::round(run.time_ms*(bike?(world.preview()?.93:.965):.985)/10)*10;
+    gold=std::round(run.time_ms*(bike?(world.features().sprint_gold()?.93:.965):.985)/10)*10;
     if (pace_only) return true;
-    if (world.campus()=="bloomsbury") {
+    if (world.features().sample_clearance()) {
         const double edge=body(vehicle).width+.16;
         for (int i=0;i<=int(std::ceil(length*2));i++) {
             const double d=i*.5;

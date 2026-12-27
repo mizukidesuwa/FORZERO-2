@@ -76,6 +76,34 @@ function buildFrame(site, sinks) {
 }
 
 /**
+ * A double-sided bowl and steam blade at each end of the entrance fascia.
+ * The street runs parallel to the nameplate. The two blades face approaching
+ * riders over the racks and leave the full 3 m clearance below the canopy.
+ * @param {Mesh} masonry
+ * @param {ReturnType<typeof buildFrame>} frame
+ * @param {number} x
+ * @param {number} edge
+ */
+function diningBlade(masonry, {box, p, direction}, x, edge) {
+  const center = edge + 1.52;
+  box([x, 5.82, edge - 0.14], [0.34, 0.24, 6.44], TEAL_DARK);
+  box([x, 4.36, edge], [0.21, 0.18, 1.12], STEEL);
+  box([x, 4.39, center], [0.22, 2.68, 2.72], CREAM);
+  box([x, 4.39, center], [0.28, 2.42, 2.46], '#c4522c');
+  for (const side of [-1, 1]) {
+    const normal = direction(side, 0, 0);
+    /** @param {number} u @param {number} y */
+    const at = (u, y) => p(x + side * 0.164, y, center + side * u);
+    masonry.quad(at(-0.52, 3.75), at(-0.98, 4.35), at(0.98, 4.35), at(0.52, 3.75), CREAM, normal);
+    masonry.quad(at(-0.46, 3.5), at(-0.46, 3.66), at(0.46, 3.66), at(0.46, 3.5), CREAM, normal);
+    for (const u of [-0.54, 0, 0.54]) {
+      const top = u === 0 ? 5.28 : 5.09;
+      masonry.quad(at(u - 0.19, 4.53), at(u, top), at(u + 0.2, top), at(u + 0.04, 4.53), CREAM, normal);
+    }
+  }
+}
+
+/**
  * High-readability canteen frontage for WHUT Zhiyuan Canteen (`智苑食堂`).
  * Preserves the exact solid collision footprints of `publicHall` while adding:
  * - Granite plinth & warm terracotta architectural framing
@@ -89,7 +117,8 @@ function buildFrame(site, sinks) {
  */
 export function emitWhutCanteenFrontage(site, sinks) {
   const { w, depth, floors } = site;
-  const { box, solid, p, volume, wing, endWall } = buildFrame(site, sinks);
+  const frame = buildFrame(site, sinks);
+  const { box, solid, p, volume, wing, endWall } = frame;
   const { masonry, scenery, lamp } = sinks;
   const h = wing(0, 0, w * 0.87, depth * 0.86, floors, TERRACOTTA, { shade: 0.72, storey: 3.7, bay: 3.4 });
 
@@ -207,6 +236,7 @@ export function emitWhutCanteenFrontage(site, sinks) {
   for (const s of [-1, 1]) {
     box([s * 7.05, 3.88, depth * 0.5 + 1.78], [6.6, 0.92, 0.20], TEAL);
     box([s * 7.05, 4.38, depth * 0.5 + 1.80], [6.6, 0.10, 0.24], CREAM);
+    diningBlade(masonry, frame, s * 9.2, depth * 0.5 + 1.88);
   }
   // Upper portal header beam tying the two columns together above the sign
   box([0, 7.05, wingFrontZ + 0.22], [19.8, 0.92, 1.35], IVORY);
@@ -295,9 +325,9 @@ export function emitWhutServiceFrontage(site, sinks) {
         box([bx + mx * (bayW * 0.43), 1.92, -halfD - 0.18], [0.14, 2.56, 0.20], SLATE);
       }
       box([bx, 0.68, -halfD - 0.18], [bayW - 0.5, 0.14, 0.20], SLATE);
-      // Shop interior horizontal counter, upper signage band & clean glass door divider
-      box([bx, 1.24, -halfD - 0.12], [bayW - 1.0, 0.56, 0.06], '#7d6852');
-      box([bx, 2.66, -halfD - 0.12], [bayW - 1.0, 0.26, 0.06], awnings[i]);
+      // Keep the counter and sign 4 cm in front of the backing (0.15 m), behind the frame (0.28 m).
+      box([bx, 1.24, -halfD - 0.16], [bayW - 1.0, 0.56, 0.06], '#7d6852');
+      box([bx, 2.66, -halfD - 0.16], [bayW - 1.0, 0.26, 0.06], awnings[i]);
       box([bx - bayW * 0.14, 1.62, -halfD - 0.19], [0.09, 1.98, 0.18], SLATE);
       box([bx, 2.18, -halfD - 0.19], [bayW - 0.54, 0.09, 0.18], SLATE);
     }
@@ -488,23 +518,37 @@ export function emitWhutZhiyuanGrounds(layout, ctx, { pavement, scenery, foliage
       const [sx, sz] = local(k * 8.2, 30.8);
       pavedRect(pavement, sx, sz, 0.45, 15.0, cy, yBase + 0.002, '#e2d9c4');
     }
-    // Central welcome carpet from sidewalk straight to canteen vestibule doors (local x=0)
-    const [wx, wz] = local(0, 31.2);
-    pavedRect(pavement, wx, wz, 11.4, 16.2, cy, yBase + 0.004, '#b8a98d');
+    // Continue the timber soffit colour along both sides of the approach.
+    // The venue stop lies on the centre line, 13.35 m beyond the threshold.
+    const threshold = canteen.depth * 0.5;
+    const [wx, wz] = local(0, threshold + 8.1);
+    pavedRect(pavement, wx, wz, 11.4, 16.2, cy, yBase + 0.004, '#d7be98');
     for (const side of [-1, 1]) {
-      const [bx, bz] = local(side * 5.95, 31.2);
+      const [bx, bz] = local(side * 5.95, threshold + 8.1);
       pavedRect(pavement, bx, bz, 0.42, 16.2, cy, yBase + 0.006, '#e8dfc9');
+      const [ux, uz] = local(side * 5.36, threshold + 8.1);
+      pavedRect(pavement, ux, uz, 0.68, 16.2, cy, yBase + 0.008, TERRACOTTA);
     }
-    // Painted parking-bay outline frames aligned directly to actual canteen forecourt shelters/racks
+    // Follow the actual forecourt and rack axes, including their individual
+    // six-bike spacings. No parking marks are added over the welcome carpet.
     for (const site of transitSites) {
-      if ((site.mode !== 'shelter' && site.mode !== 'rack') ||
-          site.x < -800 || site.x > -750 || site.z < 68 || site.z > 90) continue;
-      pavedRect(pavement, site.x, site.z, 7.1, 3.1, site.yaw ?? cy, yBase + 0.006, '#8b8f8c');
-      const sc = Math.cos(site.yaw ?? cy), ss = Math.sin(site.yaw ?? cy);
+      if (site.mode !== 'shelter' && site.mode !== 'rack') continue;
+      const dx = site.x - canteen.x, dz = site.z - canteen.z;
+      const u = Math.abs(c * dx - s * dz), v = s * dx + c * dz;
+      const bayWidth = site.mode === 'rack' ? 6.72 : 7.1;
+      if (u < 6.16 + bayWidth / 2 || u > 31 - bayWidth / 2 || Math.abs(v - 30.8) > 6) continue;
+      const yaw = site.yaw ?? cy, sc = Math.cos(yaw), ss = Math.sin(yaw);
+      pavedRect(pavement, site.x, site.z, bayWidth, 3.1, yaw, yBase + 0.006, '#748b83');
       for (const sd of [-1, 1]) {
         const lx = site.x + ss * (sd * 1.56);
         const lz = site.z + sc * (sd * 1.56);
-        pavedRect(pavement, lx, lz, 7.1, 0.14, site.yaw ?? cy, yBase + 0.008, CREAM);
+        pavedRect(pavement, lx, lz, bayWidth, 0.14, yaw, yBase + 0.008, CREAM);
+      }
+      const pitch = site.mode === 'rack' ? 1.02 : 0.95;
+      for (let i = -3; i <= 3; ++i) {
+        const lx = site.x + sc * i * pitch + ss * 1.91;
+        const lz = site.z - ss * i * pitch + sc * 1.91;
+        pavedRect(pavement, lx, lz, 0.15, 0.56, yaw, yBase + 0.008, CREAM);
       }
     }
   }

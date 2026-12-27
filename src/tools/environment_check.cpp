@@ -6,6 +6,7 @@
 #include "render/tire_effects.hpp"
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -68,6 +69,18 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
         for(double t=0;t<seconds;t+=interval) a.sample(interval,.005,1./60.,active);
     };
     const auto start=automatic.choice();
+    using Q=FxaaQuality;
+    check(start.details().fxaa==Q::High,"auto FXAA did not start at high");
+    for(auto [mode,level]:{std::pair{GraphicsMode::Economy,Q::Low}, {GraphicsMode::Standard,Q::Medium},
+                          {GraphicsMode::Clear,Q::High}, {GraphicsMode::Ultra,Q::Ultra}})
+        check(RenderChoice{mode}.details().fxaa==level,"incorrect preset FXAA");
+    AutoGraphics pressure;
+    drive(pressure,4,.033);
+    check(pressure.choice().quality==GraphicsMode::Standard && pressure.choice().scale<100 &&
+          pressure.choice().details().fxaa==Q::Medium,"auto FXAA changed with scale");
+    drive(pressure,20,.033);
+    check(pressure.choice().quality==GraphicsMode::Economy && pressure.choice().details().fxaa==Q::Low,
+          "auto FXAA did not reach low");
     drive(automatic,10,.035,false);
     drive(automatic,2,1./60.);
     drive(automatic,.1,.1);
@@ -145,7 +158,7 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
 
     // Custom preset preserves every detail field across air motes toggles.
     GraphicsSettings custom{GraphicsMode::Custom,85,60};
-    custom.custom={GraphicsMode::Economy,GraphicsMode::Ultra,GraphicsMode::Standard,1,0,false,false};
+    custom.custom={GraphicsMode::Economy,GraphicsMode::Ultra,GraphicsMode::Standard,1,0,false,Q::Off};
     AutoGraphics custom_ctrl(custom);
     toggle_air_motes(custom,custom_ctrl);
     drive(custom_ctrl,15,.04);
@@ -180,11 +193,29 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
     check(save_player_profile(saved,tmp.path.string()),"failed to save profile with airMotes=true");
     check(load_player_profile(tmp.path.string(),loaded) && loaded.graphics.air_motes,
           "airMotes=true did not persist across reload");
+    for(auto level:{Q::Off,Q::Low,Q::Medium,Q::High,Q::Ultra}) {
+        saved.graphics.custom.fxaa=level;
+        check(save_player_profile(saved,tmp.path.string()) && load_player_profile(tmp.path.string(),loaded) &&
+              loaded.graphics==saved.graphics,"FXAA level did not survive profile reload");
+    }
+    auto read_aa=[&](const char* fields,Q expected) {
+        std::ofstream out(tmp.path);
+        out<<R"({"schema":"forzero-profile-v1","quality":5)"<<fields<<'}';
+        out.close();
+        check(out && load_player_profile(tmp.path.string(),loaded) &&
+              AutoGraphics(loaded.graphics).choice().details().fxaa==expected,"FXAA migration failed");
+    };
+    read_aa("",Q::Medium);
+    read_aa(R"(,"fxaa":false)",Q::Off);
+    read_aa(R"(,"fxaa":true)",Q::Medium);
+    read_aa(R"(,"fxaa":false,"fxaaQuality":4)",Q::Ultra);
+    read_aa(R"(,"fxaaQuality":1.5)",Q::Medium);
+    read_aa(R"(,"fxaaQuality":5)",Q::Medium);
     // Rain state and tire spray simulation are independent of air motes toggles.
     RideSky sky;
     sky.mode=SkyMode::Rain;
     const auto rain_before=sky.sample();
-    auto rider_on=make_vehicle_rider(VehicleId::Bike,build_tuned_vehicle(VehicleId::Bike,{},{}),params,map);
+    auto rider_on=make_vehicle_rider(VehicleId::Bike,build_tuned_vehicle(VehicleId::Bike,{},{}), map);
     rider_on.speed=10.;
     rider_on.in_puddle=true;
     auto rider_off=rider_on;
@@ -211,7 +242,7 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
 }
 
 void riding(const SimParams& params, MapWorldQuery& map, VehicleId vehicle) {
-    auto rider=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{}),params,map);
+    auto rider=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{}), map);
     rider.speed=6.;
     const double dt=params.clock.physics_step;
     auto coast=[&](double speed) {
@@ -252,8 +283,8 @@ void riding(const SimParams& params, MapWorldQuery& map, VehicleId vehicle) {
 } // namespace
 
 int main() try {
-    auto params=load_sim_params("baselines/hk-dam-r5/params.json");
-    MapWorldQuery map("baselines/hk-dam-r5/world-tai-tam-tuk-r5.json",params.flyover_clearance);
+    auto params=load_sim_params("assets/physics/ride.json");
+    MapWorldQuery map("assets/maps/tai-tam-tuk/world.fzwq",params.flyover_clearance);
     graphics(params,map);
     weather(params);
     for(auto vehicle:{VehicleId::Bike,VehicleId::Trail}) riding(params,map,vehicle);

@@ -45,12 +45,21 @@ std::string new_id() {
     for (int i = 0; i < 4; ++i) id += hex(random());
     return id;
 }
+constexpr int kChallengeSchema = 2;
+constexpr auto kChallengeRules = "forzero-2-competition-v1";
+constexpr auto kChallengeGame = "FORZERO 2";
+constexpr auto kChallengeFile = "archive-v2.json";
+
 J envelope(std::string format) {
-    return J::make_object({{"format", str(std::move(format))}, {"schemaVersion", num(1)}});
+    return J::make_object({{"format", str(std::move(format))}, {"schemaVersion", num(kChallengeSchema)}});
 }
 void format(const J& value, const char* name) {
-    require(value.string_or("format", "") == name && value.number_or("schemaVersion", 0) == 1,
+    require(value.string_or("format", "") == name && value.number_or("schemaVersion", 0) == kChallengeSchema,
             "文件类型或版本不兼容");
+}
+void check_challenge(const J& c) {
+    format(c,"BudgetChallenge");
+    require(text(c,"rulesRevision")==kChallengeRules, "挑战规则版本不同，无法同榜");
 }
 bool same(const J& a, const J& b) {
     if (a.type != b.type) return false;
@@ -74,22 +83,49 @@ std::string environment(const ResolvedRoute& course, bool rain, int traffic) {
         str(modes.at(traffic)),traffic ? str(seed) : J{},J::make_bool(true),J{}}));
 }
 
+// Keep numeric limits for existing tickets, including custom positive caps.
+// Unlimited tickets use the class name so older clients reject both new modes.
+J encode_budget(BudgetClass group) {
+    const int limit=budget_class_limit(group);
+    return limit<0 ? str(budget_class_name(group)) : num(limit);
+}
+
+struct ChallengeBudget {
+    BudgetClass group;
+    double limit;
+
+    std::string label() const {
+        if (limit>=0) return to_json_string(num(limit))+" 元";
+        return group==BudgetClass::Party ? "派对" : "不限制";
+    }
+};
+
+ChallengeBudget decode_budget(const J& value) {
+    if (value.is_string()) {
+        const auto& name=value.as_string();
+        require(name=="open" || name=="party","不支持此挑战档案");
+        return {parse_budget_class(name),-1};
+    }
+    const double limit=value.as_number();
+    require(limit>0 && limit<=9007199254740991. && std::floor(limit)==limit,"预算必须为正整数元");
+    return {limit==400 ? BudgetClass::Cap400 : limit==700 ? BudgetClass::Cap700 : BudgetClass::Open,limit};
+}
+
 struct Verified {
     ResolvedRoute course;
     VehicleId vehicle;
+    ChallengeBudget budget;
     bool rain;
     int traffic;
 };
 
 Verified verify(J& c, const BudgetContext& ctx, bool create=false) {
-    format(c,"BudgetChallenge");
+    check_challenge(c);
     text(c,"challengeId");
     auto revision = text(c,"mapRevision");
-    require(text(c,"rulesRevision")=="ride-controls-v8", "装车规则版本不同");
     auto vehicle = text(c,"vehicle");
     require(vehicle=="bike" || vehicle=="trail","暂不支持挑战单中的车型");
-    auto limit = c.at("budgetLimit").as_number();
-    require(limit>0 && limit<=9007199254740991. && std::floor(limit)==limit,"预算必须为正整数元");
+    const auto budget=decode_budget(c.at("budgetLimit"));
     auto ref = c.at("routeRef");
     if (ref.is_string()) ref = RouteStore::parse_route_ref(ref.as_string(),revision);
     if (!ref.has("mapRevision")) ref.set("mapRevision",str(revision));
@@ -103,20 +139,20 @@ Verified verify(J& c, const BudgetContext& ctx, bool create=false) {
     if (create) c.set("environmentKey",str(environment(course,ctx.rain,ctx.traffic)));
     const auto key = text(c,"environmentKey");
     for (bool rain : {false,true}) for (int tier = 0; tier<4; ++tier)
-        if (key == environment(course,rain,tier)) return {std::move(course),parse_vehicle_id(vehicle),rain,tier};
+        if (key == environment(course,rain,tier)) return {std::move(course),parse_vehicle_id(vehicle),budget,rain,tier};
     throw Rejected("无法还原挑战单上的天气、车流或碰撞设置");
 }
 
-int cost(VehicleId vehicle, const BikeParts& parts, double limit,const DrivingTuning& tuning) {
+int cost(VehicleId vehicle, const BikeParts& parts, ChallengeBudget rule,const DrivingTuning& tuning) {
     require(sanitize_parts(vehicle,parts)==parts, "有配件不属于这辆车");
     if(tuning.assembly) {
         const auto kit=resolve_assembly(*tuning.assembly);
         require(kit.rideable && kit.parts==parts && tuning.assembly->vehicle==vehicle && valid_assembly(*tuning.assembly),
                 "请检查装车清单");
     }
-    const auto budget = build_cost(vehicle,parts,BudgetClass::Open,tuning);
-    require(!budget.illegal, "请在车库换下违规配件");
-    require(budget.total_price<=limit, "已超预算，请在车库调整配装");
+    const auto budget = build_cost(vehicle,parts,rule.group,tuning);
+    require(!budget.illegal || budget_allows_illegal(rule.group), "请在车库换下派对限定配件");
+    require(rule.limit<0 || budget.total_price<=rule.limit, "已超预算，请在车库调整配装");
     return budget.total_price;
 }
 J encode_parts(VehicleId vehicle, const BikeParts& parts) {
@@ -145,11 +181,14 @@ J conditions(const J& c) {
 int validate_result(const J& entry, const J& row) {
     format(row,"ChallengeResult");
     const auto& c=entry.at("challenge");
+    check_challenge(c);
     const auto& snapshot=row.at("snapshot");
+    require(text(snapshot,"gameVersion")==kChallengeGame && text(snapshot,"rulesRevision")==kChallengeRules,
+            "成绩的游戏或规则版本不同，无法同榜");
     const auto expected=conditions(c);
     for (const auto& [key,value] : expected.as_object())
         require(same(snapshot.at(key),value),"成绩与挑战条件不符");
-    text(snapshot,"attemptId"); text(snapshot,"participantId"); text(snapshot,"gameVersion");
+    text(snapshot,"attemptId"); text(snapshot,"participantId");
     double time = row.at("timeMs").as_number();
     require(time>0 && time<=9007199254740991.,"完赛时间无效");
     if (text(c.at("routeRef"),"source")=="network") {
@@ -168,7 +207,7 @@ int validate_result(const J& entry, const J& row) {
     const auto tuning=read_tuning(snapshot,vehicle);
     if(const auto* saved=snapshot.find("tuning"))
         require(same(*saved,write_tuning(tuning)),"成绩中的调校或组装清单无效");
-    return cost(vehicle,decode_parts(vehicle,snapshot.at("parts")),c.at("budgetLimit").as_number(),tuning);
+    return cost(vehicle,decode_parts(vehicle,snapshot.at("parts")),decode_budget(c.at("budgetLimit")),tuning);
 }
 
 const J* find_entry(const J& archive, const std::string& id) {
@@ -220,8 +259,8 @@ std::string summary(const J& entry) {
     const auto& c=entry.at("challenge");
     const auto traffic=entry.at("traffic").as_number();
     require(traffic>=0 && traffic<4 && std::floor(traffic)==traffic,"无法识别车流设置");
-    return vehicle_name(parse_vehicle_id(text(c,"vehicle"))) + "  " + to_json_string(c.at("budgetLimit"))
-        + " 元  " + (entry.at("rain").as_bool()?"雨天":"晴天") + "  " + traffic_labels.at(static_cast<size_t>(traffic));
+    return vehicle_name(parse_vehicle_id(text(c,"vehicle"))) + "  " + decode_budget(c.at("budgetLimit")).label()
+        + "  " + (entry.at("rain").as_bool()?"雨天":"晴天") + "  " + traffic_labels.at(static_cast<size_t>(traffic));
 }
 
 std::string course_conditions(const J& entry) {
@@ -295,16 +334,16 @@ void BudgetChallenges::load(const std::string& save_root) {
     archive_.set("entries",J::make_array());
     try {
         fs::create_directories(directory_/"inbox");
-        auto path=directory_/"archive.json";
+        const auto path=directory_/kChallengeFile;
         if (fs::exists(path)) {
             auto saved=parse_json_file(path.string());
             format(saved,"BudgetChallengeArchive");
             participant_=text(saved,"participantId");
             for (const auto& entry : saved.at("entries").as_array()) {
                 const auto& c=entry.at("challenge");
-                format(c,"BudgetChallenge");
+                check_challenge(c);
                 text(c,"challengeId"); text(c.at("routeRef"),"campus"); text(entry,"name");
-                require(c.at("budgetLimit").as_number()>0 && entry.at("gates").as_number()>=2 &&
+                require(entry.at("gates").as_number()>=2 &&
                         entry.at("length").as_number()>0,"挑战档案不完整");
                 conditions(c);
                 summary(entry);
@@ -312,7 +351,24 @@ void BudgetChallenges::load(const std::string& save_root) {
             }
             selected_id_=saved.string_or("selectedId","");
             archive_=std::move(saved);
-        } else participant_=new_id();
+        } else {
+            participant_=new_id();
+            // V1 did not distinguish simulation rules. Only the local rider ID is portable.
+            const auto old=directory_/"archive.json";
+            if (fs::exists(old)) {
+                notice_="旧挑战的规则无法核实，原档已保留。请新建或导入二代挑战单。";
+                try {
+                    const auto prior=parse_json_file(old.string());
+                    const auto id=prior.string_or("participantId","");
+                    if (prior.string_or("format","")=="BudgetChallengeArchive" &&
+                        prior.number_or("schemaVersion",0)==1 && id.size()==32 &&
+                        id.find_first_not_of("0123456789abcdef")==std::string::npos)
+                        participant_=id;
+                } catch (const std::exception&) {
+                    // An unreadable old archive must not block new challenges.
+                }
+            }
+        }
     } catch (const std::exception&) {
         notice_="无法读取挑战档案，已保留原文件。";
         read_only_=true;
@@ -322,7 +378,7 @@ void BudgetChallenges::load(const std::string& save_root) {
 void BudgetChallenges::persist(J next) {
     require(!read_only_ && !directory_.empty(),"挑战档案不可写");
     next.set("participantId",str(participant_));
-    write_file(directory_/"archive.json",next);
+    write_file(directory_/kChallengeFile,next);
     archive_=std::move(next);
     selected_id_=archive_.string_or("selectedId","");
 }
@@ -362,7 +418,7 @@ std::optional<BudgetDocument> BudgetChallenges::document(std::string_view kind) 
 }
 
 JourneyPage BudgetChallenges::page(const BudgetContext& ctx) const {
-    JourneyPage p{"预算挑战","离线自赛，与朋友交换挑战单和成绩",notice_};
+    JourneyPage p{"友人对战","离线自赛，与朋友交换挑战单和成绩",notice_};
     if (read_only_ || archive_.is_null()) return p;
     if(exchange_) {
         p.title="核对导出内容";
@@ -371,7 +427,7 @@ JourneyPage BudgetChallenges::page(const BudgetContext& ctx) const {
         p.body+=exchange_->description+(exchange_->result?"\n包含骑手编号、配装和分段用时。":"\n只包含挑战条件，不附成绩。");
         p.rows.push_back({"另存文件","新建 JSON 文件，保留已有文件","save-document"});
         p.rows.push_back({"存入 outbox","在本档案的 challenges 文件夹中保存副本","outbox"});
-        p.rows.push_back({"返回预算挑战","不再导出","back"});
+        p.rows.push_back({"返回友人对战","不再导出","back"});
         return p;
     }
     if (!p.body.empty()) p.body+="\n";
@@ -380,29 +436,35 @@ JourneyPage BudgetChallenges::page(const BudgetContext& ctx) const {
         const auto& c=entry->at("challenge");
         const auto& ref=c.at("routeRef");
         auto v=parse_vehicle_id(text(c,"vehicle"));
+        const auto rule=decode_budget(c.at("budgetLimit"));
         std::string reason;
         if (text(ref,"campus")!=ctx.world.campus()) reason="请先前往 "+text(ref,"campus");
         else if (v!=ctx.vehicle) reason="请在车库换成"+vehicle_name(v);
         else {
-            try { cost(v,ctx.parts,c.at("budgetLimit").as_number(),ctx.tuning); }
+            try { cost(v,ctx.parts,rule,ctx.tuning); }
             catch (const Rejected& e) { reason=e.what(); }
         }
         p.subtitle=text(*entry,"name")+"    "+summary(*entry);
         const int total = build_cost(ctx.vehicle,ctx.parts,BudgetClass::Open,ctx.tuning).total_price;
         p.body+=course_conditions(*entry)+"\n当前配装 "+price(total);
-        if (v==ctx.vehicle) {
-            double left=c.at("budgetLimit").as_number()-total;
+        if (v==ctx.vehicle && rule.limit>=0) {
+            double left=rule.limit-total;
             p.body+=(left>=0 ? "    还可用 " : "    超预算 ")+to_json_string(num(std::abs(left)))+" 元";
         }
         if (!reason.empty()) p.body+="    "+reason;
         p.rows.push_back({"开始挑战",reason.empty()?"单独排名，完整完赛后可导出成绩":reason,"begin",reason.empty()});
-        p.body+="\n本单条件固定，可换配件，禁用魔改。";
+        p.body+=budget_allows_illegal(rule.group) ? "\n本单不限价格，可用派对限定配件。"
+                                                : "\n本单可换配件，禁用派对限定配件。";
     } else p.body+="先选好赛道和车型，在车库调整配件，再创建挑战单。";
     p.rows.push_back({"进入车库",entry?"调整实车配装，返回后继续这张挑战单":"选择车型与配装，返回后创建新单","garage"});
     p.rows.push_back({"选择路线",ctx.selected ? ctx.selected->name : "在赛事中心选好方向与圈数","route"});
-    p.rows.push_back({"调整预算",price(limit_)+"    创建新挑战时生效","limit"});
+    const ChallengeBudget draft{draft_budget_,double(budget_class_limit(draft_budget_))};
+    const auto label=draft.label();
+    p.rows.push_back({"切换档案",label+(draft_budget_==BudgetClass::Party ? "    新单不限价格，可用派对限定配件"
+                                     : draft_budget_==BudgetClass::Open ? "    新单不限价格，禁用派对限定配件"
+                                     : "    创建新单时生效"),"limit"});
     const bool can_issue=ctx.selected && !ctx.selected->route_code.empty();
-    p.rows.push_back({"创建挑战单",can_issue?vehicle_name(ctx.vehicle)+"    "+price(limit_)+
+    p.rows.push_back({"创建挑战单",can_issue?vehicle_name(ctx.vehicle)+"    "+label+
         (ctx.selected->reversed?"    反向":"    正向")+"    "+std::to_string(ctx.selected->laps)+" 圈"+
         (ctx.rain?"    雨天":"    晴天")+"    "+traffic_labels.at(ctx.traffic):"请另选带路线码的赛道","issue",can_issue});
     p.rows.push_back({"选择挑战或成绩文件","导入一份 JSON 文件，先导入挑战单再导入成绩","open-document"});
@@ -441,7 +503,7 @@ std::optional<BudgetLaunch> BudgetChallenges::select(const std::string& id,const
         else if (id.starts_with("review:")) {
             exchange_=document(id.substr(7));
             require(bool(exchange_),"找不到可导出的有效记录");
-        } else if (id=="limit") limit_=limit_==400?700:400;
+        } else if (id=="limit") draft_budget_=cycle_budget_class(draft_budget_,1);
         else if (id.starts_with("compare:")) compare_id_=id;
         else if (id.starts_with("pick:")) {
             require(find_entry(archive_,id.substr(5)),"找不到挑战单");
@@ -475,8 +537,8 @@ std::optional<BudgetLaunch> BudgetChallenges::select(const std::string& id,const
                 c.set("routeRef",ref);
                 c.set("mapRevision",str(route.map_revision));
                 c.set("vehicle",str(vehicle_id_name(ctx.vehicle)));
-                c.set("budgetLimit",num(limit_));
-                c.set("rulesRevision",str("ride-controls-v8"));
+                c.set("budgetLimit",encode_budget(draft_budget_));
+                c.set("rulesRevision",str(kChallengeRules));
                 merge(std::move(c),true);
             } else {
                 std::vector<J> files;
@@ -534,14 +596,12 @@ std::optional<BudgetLaunch> BudgetChallenges::select(const std::string& id,const
             auto c=entry->at("challenge");
             auto verified=verify(c,ctx);
             require(ctx.vehicle==verified.vehicle,"请在车库选择"+vehicle_name(verified.vehicle));
-            const auto limit=c.at("budgetLimit").as_number();
-            cost(ctx.vehicle,ctx.parts,limit,ctx.tuning);
-            auto budget=limit==400?BudgetClass::Cap400:limit==700?BudgetClass::Cap700:BudgetClass::Open;
+            cost(ctx.vehicle,ctx.parts,verified.budget,ctx.tuning);
             course_id_=verified.course.course_id;
             traffic_suffix_=verified.course.traffic_suffix;
             running_id_=selected_id_;
             verified.course.route.name=text(*entry,"name");
-            launch_=BudgetLaunch{std::move(verified.course.route),ctx.vehicle,ctx.parts,verified.rain,verified.traffic,budget,ctx.tuning};
+            launch_=BudgetLaunch{std::move(verified.course.route),ctx.vehicle,ctx.parts,verified.rain,verified.traffic,verified.budget.group,ctx.tuning};
             activate_retry();
             return launch_;
         }
@@ -576,7 +636,7 @@ std::string BudgetChallenges::finish(const RunRecord& run) {
         auto snapshot=conditions(entry->at("challenge"));
         snapshot.set("attemptId",str(attempt));
         snapshot.set("participantId",str(participant_));
-        snapshot.set("gameVersion",str("FORZERO 2"));
+        snapshot.set("gameVersion",str(kChallengeGame));
         snapshot.set("parts",encode_parts(frozen.vehicle,frozen.parts));
         if(frozen.tuning && !frozen.tuning->is_neutral()) snapshot.set("tuning",write_tuning(*frozen.tuning));
         auto result=envelope("ChallengeResult");

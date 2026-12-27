@@ -11,7 +11,7 @@ namespace forzero {
 
 // Apply only specified fields, leaving the other saved preferences intact.
 class GraphicsOptions {
-    int tier_=-1,scale_=-1,fps_=-1;
+    int tier_=-1,scale_=-1,fps_=-1,fxaa_=-1;
     bool sky_lighting_=false,surface_response_=false;
     bool temporal_=false,motion_filter_=false,place_dressing_=false;
     bool transfer_lighting_=false;
@@ -34,6 +34,10 @@ public:
             auto it=std::find(graphics_names.begin(),graphics_names.end(),arg.substr(10));
             if(it==graphics_names.end()) throw std::runtime_error("Use --quality=auto|economy|standard|clear|ultra|custom");
             tier_=int(it-graphics_names.begin());
+        } else if(arg.starts_with("--fxaa=")) {
+            auto it=std::find(fxaa_names.begin(),fxaa_names.end(),arg.substr(7));
+            if(it==fxaa_names.end()) throw std::runtime_error("Use --fxaa=off|low|medium|high|ultra");
+            fxaa_=int(it-fxaa_names.begin());
         } else if(arg.starts_with("--render-scale=")) {
             scale_=number(arg.substr(15));
             if(scale_<50 || scale_>100 || scale_%5) throw std::runtime_error("Use --render-scale=50..100 in steps of 5");
@@ -54,6 +58,11 @@ public:
         if(motion_filter_) s.motion_filter=true;
         if(place_dressing_) s.place_dressing=true;
         if(transfer_lighting_) s.transfer_lighting=true;
+        if(fxaa_>=0) {
+            s.custom=AutoGraphics(s).choice().details();
+            s.custom.fxaa=FxaaQuality(fxaa_);
+            s.mode=GraphicsMode::Custom;
+        }
     }
 };
 
@@ -73,7 +82,11 @@ inline void adjust_graphics(GraphicsSettings& s,UiAction action,int direction,co
     case UiAction::MotionFilter: s.motion_filter=!s.motion_filter; break;
     case UiAction::PlaceDressing: s.place_dressing=!s.place_dressing; break;
     case UiAction::TransferLighting: s.transfer_lighting=!s.transfer_lighting; break;
-    case UiAction::Fxaa: d.fxaa=!d.fxaa; break;
+    case UiAction::Fxaa: {
+        constexpr int count=int(fxaa_names.size());
+        d.fxaa=FxaaQuality((int(d.fxaa)+direction+count)%count);
+        break;
+    }
     case UiAction::Shadows: d.shadows=cycle(d.shadows); break;
     case UiAction::Reflections: d.reflections=cycle(d.reflections); break;
     case UiAction::Scenery: d.scenery=cycle(d.scenery); break;

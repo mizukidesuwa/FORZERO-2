@@ -1,3 +1,4 @@
+#include "core/json.hpp"
 #include "world/map_traffic.hpp"
 #include "world/map_limits.hpp"
 #include "world/map_manager.hpp"

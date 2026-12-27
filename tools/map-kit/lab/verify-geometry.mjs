@@ -16,12 +16,11 @@ import { rainPuddleShape, rainPuddleSites } from '../src/world/environment.js';
 import { uploadRidingScene, disposeRidingScene } from '../src/render/scene-upload.js';
 import { packStaticMesh } from '../src/render/static-vertices.js';
 import { visibleStatic } from '../src/render/static-visibility.js';
-import { bicycleRigCache } from '../src/ride/models.js';
-import { bicycleAppearance, stockBike } from '../src/ride/vehicles.js';
+import { makeRider } from '../src/ride/models.js';
 import { convert, subGeometry, streamPose } from './geometry.js';
 import { createRangeDrawer } from '../src/render/range-drawer.js';
 
-const out = join(import.meta.dirname,'../dist-v2/six');
+const out = join(import.meta.dirname,'../dist-v2/geometry');
 const file = join(out,'native-geometry.json');
 const report = {status:'running',scope:'CPU upload payload only, no GPU memory estimate',maps:[]};
 const metrics = () => ({
@@ -349,8 +348,13 @@ function fixtures() {
   const surface=checked(mixed,8,stats,'identical attributes across layers');
   assert.equal(surface.attributes.position.count,9,'coincident layer vertices must stay separate');
   surface.dispose();
-  const rig=bicycleRigCache({Mesh}).prepare(bicycleAppearance({},stockBike));
-  const {fork,forkUpper,forkLower}=rig;
+  const bike=makeRider();
+  const count=bike.steering.indices.length, indexBase=bike.steering.vertices.length/11;
+  bike.steering.vertices.push(...bike.forkLower.vertices);
+  for(const index of bike.forkLower.indices) bike.steering.indices.push(indexBase+index);
+  const fork=new Mesh(bike.steering);
+  const forkUpper={offset:0,count};
+  const forkLower={offset:count*4,count:fork.count-count};
   const upper=subGeometry(fork.geometry,forkUpper);
   const lower=subGeometry(fork.geometry,forkLower);
   assert.equal(upper.drawRange.start,0);
@@ -363,7 +367,7 @@ function fixtures() {
   assert.throws(()=>subGeometry(fork.geometry,{offset:2,count:3}),/range/i);
   assert.throws(()=>subGeometry(fork.geometry,{offset:fork.count*4,count:3}),/range/);
   const result={forkUpper:upper.drawRange.count,forkLower:lower.drawRange.count,forkOffsetBytes:forkLower.offset};
-  for(const g of [upper,lower,rig.frame.geometry,rig.wheel.geometry,rig.body.geometry,fork.geometry]) g.dispose();
+  for(const g of [upper,lower,new Mesh(bike.frame).geometry,new Mesh(bike.wheels).geometry,new Mesh(bike.body).geometry,fork.geometry]) g.dispose();
   return result;
 }
 

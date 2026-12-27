@@ -136,6 +136,8 @@ bool unchanged(const JsonValue& data,const JsonValue& expected) {
 }
 JsonValue mix_json(const AudioSettings& settings) {
     auto out=JsonValue::make_object();
+    out.set("mapMusic",JsonValue::make_bool(settings.map_music));
+    out.set("mapAmbient",JsonValue::make_bool(settings.map_ambient));
     for(int i=0;i<bus_count;++i)
         out.set(bus_keys[i],JsonValue::make_number(std::clamp(settings.gains[i],0,100)));
     for(int i=0;i<scope_count;++i) {
@@ -155,6 +157,8 @@ JsonValue mix_json(const AudioSettings& settings) {
 void read_mix(const JsonValue& root, AudioSettings& settings) {
     const auto* mix=root.find("audioMix");
     if(!mix || !mix->is_object()) return;
+    settings.map_music=mix->bool_or("mapMusic",true);
+    settings.map_ambient=mix->bool_or("mapAmbient",true);
     for(int i=0;i<bus_count;++i)
         settings.gains[i]=int(std::clamp(mix->number_or(bus_keys[i],settings.gains[i]),0.,100.));
     for(int i=0;i<scope_count;++i) {
@@ -276,7 +280,7 @@ bool ProfileFile::save(const PlayerProfile& p) const {
         << "  \"motionFilter\": " << (p.graphics.motion_filter?"true":"false") << ",\n"
         << "  \"placeDressing\": " << (p.graphics.place_dressing?"true":"false") << ",\n"
         << "  \"transferLighting\": " << (p.graphics.transfer_lighting?"true":"false") << ",\n"
-        << "  \"fxaa\": " << (p.graphics.custom.fxaa?"true":"false") << ",\n"
+        << "  \"fxaaQuality\": " << int(p.graphics.custom.fxaa) << ",\n"
         << "  \"shadowQuality\": " << int(p.graphics.custom.shadows) << ",\n"
         << "  \"reflectionQuality\": " << int(p.graphics.custom.reflections) << ",\n"
         << "  \"sceneryQuality\": " << int(p.graphics.custom.scenery) << ",\n"
@@ -417,7 +421,8 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
             return v>=low && v<=high && v==std::floor(v)?int(v):fallback;
         };
         auto& detail=p.graphics.custom;
-        detail.fxaa=root.bool_or("fxaa",true);
+        const auto legacy_aa=root.bool_or("fxaa",true)?FxaaQuality::Medium:FxaaQuality::Off;
+        detail.fxaa=FxaaQuality(level("fxaaQuality",0,int(FxaaQuality::Ultra),int(legacy_aa)));
         detail.shadows=GraphicsMode(level("shadowQuality",1,4,3));
         detail.reflections=GraphicsMode(level("reflectionQuality",1,4,3));
         detail.scenery=GraphicsMode(level("sceneryQuality",1,4,3));

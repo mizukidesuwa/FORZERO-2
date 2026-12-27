@@ -1,20 +1,22 @@
 #include "race/rivals.hpp"
 #include "sim/rider.hpp"
+#include "sim/bike_build.hpp"
 
 namespace forzero {
 
-Rider make_cyclist(const SimParams& params, WorldQuery& query) {
-    return make_vehicle_rider(VehicleId::Bike, params.stock_bike, params, query);
+Rider make_cyclist(WorldQuery& query) {
+    return make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), query);
 }
 
-Rider make_vehicle_rider(VehicleId vehicle, const BikeTuning& tuning, const SimParams& params, WorldQuery& query) {
+Rider make_vehicle_rider(VehicleId vehicle, const BikeTuning& tuning, WorldQuery& query, const RideStart& start) {
     Rider r;
     r.vehicle = vehicle;
     r.bike = tuning;
     r.gear = std::max(0,tuning.trail.manual_start-1);
-    r.position = query.course_ground(params.course, params.course.spawn);
-    r.surface_kind = query.course_surface_kind(params.course, r.position);
-    r.heading = params.course.heading;
+    r.position = query.course_ground(start.flyover, start.spawn);
+    r.surface_kind = query.course_surface_kind(start.flyover, r.position);
+    r.heading = start.heading;
+    r.speed = start.speed;
     r.paved = (r.surface_kind == "paved");
     r.last_road_surface = r.surface_kind;
     r.energy = 1.0;
@@ -159,75 +161,6 @@ Vec3 move_cyclist(
                           traffic_clock.value_or(clock_sec), now_ms, dt, collision);
     return integrate_rider(rider, input_in, dt, exploring, clock_sec, now_ms, weather,
                            ride_mode, collision, query, params, &contacts);
-}
-
-JsonValue serialize_rider_step_json(int tick, double physics_step, const Rider& rider) {
-    JsonValue obj = JsonValue::make_object();
-    obj.set("tick", JsonValue::make_number(static_cast<double>(tick)));
-    obj.set("t", JsonValue::make_number(nz(static_cast<double>(tick) * physics_step)));
-    obj.set("position", JsonValue::make_array({
-        JsonValue::make_number(nz(rider.position.x)),
-        JsonValue::make_number(nz(rider.position.y)),
-        JsonValue::make_number(nz(rider.position.z)),
-    }));
-    obj.set("speed", JsonValue::make_number(nz(rider.speed)));
-    obj.set("lateralSpeed", JsonValue::make_number(nz(rider.lateral_speed)));
-    obj.set("heading", JsonValue::make_number(nz(rider.heading)));
-    obj.set("steering", JsonValue::make_number(nz(rider.steering)));
-    obj.set("throttle", JsonValue::make_number(nz(rider.throttle)));
-    obj.set("brake", JsonValue::make_number(nz(rider.brake)));
-    obj.set("brakeHeldFromMotion", JsonValue::make_bool(rider.brake_held_from_motion));
-    obj.set("stationaryBrake", JsonValue::make_number(nz(rider.stationary_brake)));
-    obj.set("yawRate", JsonValue::make_number(nz(rider.yaw_rate)));
-    obj.set("lean", JsonValue::make_number(nz(rider.lean)));
-    obj.set("slip", JsonValue::make_number(nz(rider.slip)));
-    obj.set("gripLoad", JsonValue::make_number(nz(rider.grip_load)));
-    obj.set("dynamicLoad", JsonValue::make_number(nz(rider.dynamic_load)));
-    obj.set("frontLoad", JsonValue::make_number(nz(rider.has_front_load ? rider.front_load : 0.0)));
-    obj.set("rearLoad", JsonValue::make_number(nz(rider.rear_load)));
-    obj.set("frontSlip", JsonValue::make_number(nz(rider.front_slip)));
-    obj.set("rearSlip", JsonValue::make_number(nz(rider.rear_slip)));
-    obj.set("slideAngle", JsonValue::make_number(nz(rider.slide_angle)));
-    obj.set("surfaceKind", JsonValue::make_string(rider.surface_kind));
-    obj.set("paved", JsonValue::make_bool(rider.paved));
-    if (rider.has_wheel_materials) {
-        JsonValue::Array wm;
-        for (const auto& m : rider.wheel_materials) {
-            wm.push_back(m.has_value() ? JsonValue::make_string(*m) : JsonValue::make_null());
-        }
-        obj.set("wheelMaterials", JsonValue::make_array(std::move(wm)));
-    } else {
-        obj.set("wheelMaterials", JsonValue::make_null());
-    }
-    obj.set("frontMaterialGrip", JsonValue::make_number(nz(rider.front_material_grip)));
-    obj.set("rearMaterialGrip", JsonValue::make_number(nz(rider.rear_material_grip)));
-    obj.set("inPuddle", JsonValue::make_bool(rider.in_puddle));
-    obj.set("puddleDepth", JsonValue::make_number(nz(rider.puddle_depth)));
-    obj.set("hazard", rider.hazard.has_value() ? JsonValue::make_string(*rider.hazard) : JsonValue::make_null());
-    obj.set("crashTime", JsonValue::make_number(nz(rider.crash_time)));
-    obj.set("travel", JsonValue::make_number(nz(rider.travel)));
-
-    if (rider.has_terrain_contact) {
-        const auto& c = rider.terrain_contact;
-        JsonValue tc = JsonValue::make_object();
-        tc.set("front", JsonValue::make_bool(c.front));
-        tc.set("rear", JsonValue::make_bool(c.rear));
-        tc.set("groundedSupport", JsonValue::make_bool(c.grounded_support));
-        tc.set("overDeck", JsonValue::make_bool(c.over_deck));
-        tc.set("pitch", JsonValue::make_number(nz(c.pitch)));
-        tc.set("verticalSpeed", JsonValue::make_number(nz(c.vertical_speed)));
-        tc.set("offset", JsonValue::make_number(nz(c.offset)));
-        tc.set("frontGap", JsonValue::make_number(nz(c.front_gap)));
-        tc.set("rearGap", JsonValue::make_number(nz(c.rear_gap)));
-        tc.set("centerSurface", JsonValue::make_string(c.center_surface));
-        tc.set("frontSurface", c.front_surface.has_value() ? JsonValue::make_string(*c.front_surface) : JsonValue::make_null());
-        tc.set("rearSurface", c.rear_surface.has_value() ? JsonValue::make_string(*c.rear_surface) : JsonValue::make_null());
-        tc.set("landing", JsonValue::make_number(nz(c.landing)));
-        obj.set("terrainContact", std::move(tc));
-    } else {
-        obj.set("terrainContact", JsonValue::make_null());
-    }
-    return obj;
 }
 
 } // namespace forzero

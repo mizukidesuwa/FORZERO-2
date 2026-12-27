@@ -106,7 +106,7 @@ export function makeLayout() {
     buildingRings:lot=>lot.block.walls,
     /** @param {number} x @param {number} z */
     point:(x,z)=>[x,z]};
-  return {lots,furniture,paths,lines,plan,paved,grass,buildingAt,inBounds,safeToRide,
+  return {lots,furniture,paths,lines,plan,respawns,paved,grass,buildingAt,inBounds,safeToRide,
     /** @param {number} x @param {number} z */
     nearestSafeRoad:(x,z)=>nearestPathSpot(respawns,x,z,elevation)};
 }

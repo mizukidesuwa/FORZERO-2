@@ -164,6 +164,22 @@ def _remove_empty_subdirs(folder: Path) -> None:
             pass
 
 
+def _failed_run(folder: Path) -> bool:
+    """verify.py and emulator_suite.py publish one status per step."""
+    summary = folder / "summary.json"
+    if not os.path.lexists(summary):
+        return False
+    if is_reparse_or_symlink(summary) or not summary.is_file():
+        return True
+    try:
+        rows = json.loads(summary.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        return True
+    return isinstance(rows, list) and (
+        not rows or any(not isinstance(row, dict) or row.get("status") != "ok" for row in rows)
+    )
+
+
 def _keep_dict(info: KeepInfo, root: Path, size: int) -> dict:
     return {
         "path": _rel(info.path.parent, root),
@@ -172,6 +188,7 @@ def _keep_dict(info: KeepInfo, root: Path, size: int) -> dict:
         "expired": info.expired,
         "keep_blobs": info.keep_blobs,
         "legacy": info.legacy,
+        "invalid": info.invalid,
         "bytes": size,
     }
 
@@ -200,6 +217,7 @@ def plan_and_run(
     unknown_items: list[dict] = []
     unknown_pruned_items: list[dict] = []
     skipped_locked: list[str] = []
+    skipped_failed: list[str] = []
     skipped_saves: list[str] = []
     skipped_recent: list[str] = []
     skipped_pinned: list[dict] = []
@@ -274,6 +292,9 @@ def plan_and_run(
             locked = is_locked(folder)
             has_saves = contains_saves(folder)
             recent = (ref_now - mtime) < grace_seconds
+            failed = parent_rel in ("build/acceptance", "build-emulator") and _failed_run(folder)
+            if failed:
+                skipped_failed.append(_rel(folder, root_resolved))
             rec = {
                 "parent": parent_rel,
                 "folder": folder,
@@ -284,6 +305,7 @@ def plan_and_run(
                 "projected_size": sz,
                 "keep": keep,
                 "locked": locked,
+                "failed": failed,
                 "has_saves": has_saves,
                 "recent": recent,
                 "evicted": False,
@@ -296,7 +318,7 @@ def plan_and_run(
     for rec in evidence_records:
         folder: Path = rec["folder"]
         rel: str = rec["rel"]
-        if rec["rank"] < max(0, keep_full):
+        if rec["failed"] or rec["rank"] < max(0, keep_full):
             continue
         if rec["locked"]:
             skipped_locked.append(rel)
@@ -331,7 +353,7 @@ def plan_and_run(
         for rec in evidence_records:
             if rec["rank"] < max(0, keep_runs):
                 continue
-            if rec["locked"] or rec["recent"]:
+            if rec["locked"] or rec["recent"] or rec["failed"]:
                 continue
             if rec["has_saves"]:
                 if rec["rel"] not in skipped_saves:
@@ -388,7 +410,7 @@ def plan_and_run(
     heavy_blob_keeps = [
         p
         for p in pinned_all
-        if p["keep_blobs"] and not p["legacy"] and p["bytes"] >= BLOB_KEEP_WARN_BYTES
+        if p["keep_blobs"] and not p["legacy"] and not p["invalid"] and p["bytes"] >= BLOB_KEEP_WARN_BYTES
     ]
     total_reclaimed = ephemeral_bytes + evidence_slim_bytes + evidence_lru_bytes + unknown_pruned_bytes
 
@@ -404,11 +426,13 @@ def plan_and_run(
         "unknown": {"items": unknown_items, "pruned_bytes": unknown_pruned_bytes, "pruned": unknown_pruned_items},
         "skipped": {
             "locked": sorted(set(skipped_locked)),
+            "failed": sorted(skipped_failed),
             "saves": sorted(set(skipped_saves)),
             "recent": sorted(set(skipped_recent)),
             "pinned": skipped_pinned,
         },
         "warnings": {
+            "invalid_keeps": [p for p in pinned_all if p["invalid"]],
             "expired_keeps": expired_keeps,
             "heavy_legacy_keeps": heavy_legacy_keeps,
             "heavy_blob_keeps": heavy_blob_keeps,
@@ -443,10 +467,11 @@ def _print_report(report: dict) -> None:
             print(f"  {_fmt_size(item['bytes']):>10s}  {item['path']}")
 
     sk = report["skipped"]
-    if any(sk[k] for k in ("locked", "saves", "recent", "pinned")):
+    if any(sk.values()):
         print("\n[Skipped]")
         for label, key in (
             ("active lock", "locked"),
+            ("failed or incomplete run", "failed"),
             ("contains saves/", "saves"),
             ("within grace period", "recent"),
         ):
@@ -456,8 +481,11 @@ def _print_report(report: dict) -> None:
             print(f"  pinned (.keep): {', '.join(p['path'] for p in sk['pinned'])}")
 
     warn = report["warnings"]
-    if warn["expired_keeps"] or warn["heavy_legacy_keeps"] or warn["heavy_blob_keeps"]:
+    if any(warn.values()):
         print("\n[Warnings]")
+        for p in warn["invalid_keeps"]:
+            print(f"  INVALID {p['path']}/.keep ({p['reason']}): preserved in full. "
+                  "Use storage_policy.write_keep with a reason, optional expiry date and boolean keep_blobs.")
         for p in warn["expired_keeps"]:
             print(f"  EXPIRED .keep ({p['expires']}): {p['path']} ({_fmt_size(p['bytes'])}) reason={p['reason']!r}")
         for p in warn["heavy_legacy_keeps"]:

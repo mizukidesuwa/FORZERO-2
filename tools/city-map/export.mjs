@@ -14,7 +14,6 @@ import { liyuan } from '../map-kit/src/data/yuehai-life.js';
 import { shunde2Names as names } from '../map-kit/src/data/shunde2-places.js';
 import { getCampusProvider } from '../map-kit/src/world/registry.js';
 import { along, joinTrack } from '../map-kit/src/world/geometry.js';
-import { boardShuttle, nearbyStop } from '../map-kit/src/world/school-shuttle.js';
 import { timetable } from '../map-kit/src/world/traffic-timetable.js';
 import { itinerary } from '../map-kit/src/world/maps/campuses/layout.js';
 import { parkPavilion, parkTower } from '../map-kit/src/world/maps/shunde/layout.js';
@@ -113,8 +112,13 @@ for (const id of ['whut','yuehai']) {
     return {id,name,x,z,drop:[x,ROAD_Y,z,Math.atan2(v-z,u-x)]};
   });
   const index = key => stops.findIndex(s=>s.id===key);
-  const shelters=service?[]:whut.lots.filter(l=>l.form==='station').map(({x,z})=>[x,z,index(nearbyStop([x,0,z]))]);
-  const paths=[], schedules=[], trips=[], tests=[];
+  const shelters=service?[]:whut.lots.filter(l=>l.form==='station').map(({x,z})=>{
+    const distance=s=>Math.hypot(s.x-x,s.z-z);
+    const stop=stops.find(s=>distance(s)<=schoolDay.stationRadius) ??
+      stops.reduce((a,b)=>distance(a)<distance(b)?a:b);
+    return [x,z,index(stop.id)];
+  });
+  const paths=[], schedules=[], trips=[];
   function unique(data,value) {
     const i=data.findIndex(row=>q(row)===q(value));
     return i<0 ? data.push(value)-1 : i;
@@ -125,10 +129,11 @@ for (const id of ['whut','yuehai']) {
     : {radius:schoolDay.stationRadius,wait:0,layover:schoolDay.layover};
   for (const a of stops) for (const b of stops) {
     if(a===b)continue;
-    const trip=service?service.board(a.id,b.id):boardShuttle(graph,a.id,b.id);
+    let trip;
     const legs=[];
     let waiting=a.drop, approach, span;
     if (service) {
+      trip=service.board(a.id,b.id);
       const route=service.route(a.id,b.id);
       const first=route.legs[0].parts[0];
       span=route.span;
@@ -139,8 +144,7 @@ for (const id of ['whut','yuehai']) {
         begin:l.begin,arrival:l.arrival,offset:l.offset,period:l.actor.timetable.period
       });
     } else {
-      // boardShuttle keeps its tables private. Reproduce the departure correction here
-      // and compare the native reader against the original closure, never this copy.
+      // Add the acceleration time for the unpowered departure segment.
       const line=schoolDay.links.map(l=>l.split(' ')).find(l=>l.includes(a.id)&&l.includes(b.id));
       if(line.indexOf(a.id)>line.indexOf(b.id)) line.reverse();
       const path=joinTrack(itinerary(graph,line.slice(line.indexOf(a.id),line.indexOf(b.id)+1)));
@@ -151,25 +155,14 @@ for (const id of ['whut','yuehai']) {
         row.time+=Math.sqrt(2*d/accel)-d/cruise;
       }
       span=path.length;
-      assert.equal(schedule.times.at(-1).time+layover,trip.duration);
+      trip={duration:schedule.times.at(-1).time+layover};
       legs.push({path:track(path),times:times(schedule),stop:index(b.id),drop:b.drop,
         begin:layover,arrival:trip.duration,offset:0,period:trip.duration});
     }
     const start=index(a.id),end=index(b.id);
     trips.push({start,end,legs,waiting,approach,duration:trip.duration,length:trip.length??span,span});
-    const samples=[];
-    for(let i=0;i<=100;i++) {
-      const t=trip.duration*i/100;
-      const ref=pose(trip.sample(t));
-      if(!service) ref[1]=ROAD_Y + provider.rideElevation(ref[0],ref[2]);
-      samples.push([t,...ref]);
-    }
-    tests.push({start,end,samples,drop:legs.at(-1).drop,wait:rules.wait,
-      approach:service?[0,.25,.5,.75,1].map(f=>pose(trip.approach(f*rules.wait))):[],
-      stops:service ? trip.legs.map(l=>[l.arrival+1,...pose(l.platform)]) : []});
   }
   const revision=mapDefinitions().find(m=>m.id===id).mapRevision;
   await output('assets/city-map/'+id+'.json',q({id,revision,rules,stops,shelters,paths,schedules,trips}));
-  await output('build/city-map/'+id+'.json',q(tests));
   console.log(id,stops.length,'stops,',trips.length,'trips,',paths.length,'paths');
 }

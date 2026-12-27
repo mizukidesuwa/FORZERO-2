@@ -37,7 +37,7 @@ def inspect(build,site):
             with (folder/"capture.log").open("wb") as log:
                 subprocess.run([checked(build/"FORZERO 2.exe"),"--no-audio","--map="+site,"--width=960",
                     "--height=540","--present-mode=immediate","--camera=third","--quality=clear",
-                    "--weather=day","--time="+time,"--script-inputs=baselines/hk-dam-r5/drive_inputs.jsonl",
+                    "--weather=day","--time="+time,"--script-inputs=tools/render/ride.jsonl",
                     "--capture-dir="+folder.as_posix(),"--capture-ticks=360","--exit-after-ticks=360","--trace-camera"],
                     check=True,cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,timeout=60,
                     creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))

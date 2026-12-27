@@ -1,7 +1,6 @@
 // @ts-check
 export const WEEKLY_SEED_PATTERN = /^[A-Z]\d-W\d{8}$/;
 export const WIND_LABELS = ['偏西风', '西北风', '偏北风', '东北风', '偏东风', '东南风', '偏南风', '西南风'];
-/** @satisfies {import('./weather.js').WeatherId[]} */
 export const WEEKLY_WEATHERS = ['day', 'sunset', 'night', 'rain'];
 
 /** @satisfies {Record<string, [course:string, ...fractions:number[]][]>} */
@@ -22,4 +21,3 @@ export const puddleCourseStations = {
 };
 
 export const puddleRadius = { base: 1.06, spread: .12, repeats: 3 };
-export const customWindLimits = { maxSpeed: 15, lastDirection: 7 };

@@ -117,7 +117,7 @@ export function makeLayout() {
   const plan={roads,nodes,lots,labels:places,venueLabelsFirst:true,lakes,hills:[],stream:[],trails:[],
     /** @param {number} x @param {number} z */
     point:(x,z)=>[x,z]};
-  return {lines,paths,lots,crossings,pierOccupied,plan,replay,paved,buildingAt,inBounds,waterHazardAt,safeToRide,
+  return {lines,paths,lots,crossings,pierOccupied,plan,replay,safePaths,paved,buildingAt,inBounds,waterHazardAt,safeToRide,
     /** @param {number} x @param {number} z @param {typeof paths[number]} own @param {number} padding */
     junctionAt:(x,z,own,padding)=>streets.get(streetCell(x,z))?.some(s=>
       s.path!==own && streetGapSquared(s,x,z)<(s.path.width+padding)**2) ?? false,

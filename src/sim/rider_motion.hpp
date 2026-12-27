@@ -42,7 +42,7 @@ struct RiderMotion {
     double dynamic_load = 0.0;
     double front_load = 0.0;
     bool has_front_load = false;
-    double rear_load = 0.0; // Kept 0.0 to match FORZERO-6 serializeRiderStep (rider.rearLoad ?? 0)
+
     double front_grip = 0.0;
     double rear_grip = 0.0;
     double front_slip = 0.0;
@@ -56,7 +56,6 @@ struct RiderMotion {
     double foot_step = 0.0;
     double front_lift = 0.0;
     double rear_lift = 0.0;
-    double chair_roll = 0.0;
     double fall_side = 0.0;
     double fall_roll = 0.0;
     double crash_time = 0.0;

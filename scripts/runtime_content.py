@@ -13,7 +13,7 @@ DESIGNED = ("bloomsbury", "zzu", "whut")
 TRAFFIC_STATIONS = ("gdut", "zzu", "whut")
 PAINTS = ("amethyst", "bay", "classic", "obsidian", "red", "shared", "white")
 PALETTES = tuple(name for name in PAINTS if name not in ("classic", "shared"))
-MUSIC_TRACKS = tuple("assets/music/"+track+".mp3" for track in ("firstlight","coastline","slipstream"))
+MUSIC_TRACKS = tuple("assets/music/"+track+".mp3" for track in ("firstlight","coastline","slipstream","reservoir","ripples"))
 RIDE_AUDIO_SOURCES = tuple("assets/ride-audio/"+name for name in
                            ("road.pcm","stones.pcm","chain.pcm","pawls.pcm",
                             "airflow.pcm","scrub.pcm","splash.pcm","contact.pcm",
@@ -22,7 +22,7 @@ RIDE_AUDIO_SOURCES = tuple("assets/ride-audio/"+name for name in
 
 
 def assets() -> Iterator[str]:
-    yield "baselines/hk-dam-r5/params.json"
+    yield "assets/physics/ride.json"
     yield "tools/story/example.json"
     yield "tools/skin/example.json"
     yield "assets/arcade/dila.bin"

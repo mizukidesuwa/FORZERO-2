@@ -68,8 +68,6 @@ New-Item -ItemType Directory -Force -Path $objDir | Out-Null
 $sources = @(
     'src/core/json.cpp',
     'src/sim/params.cpp',
-    'src/sim/input.cpp',
-    'src/sim/world_query.cpp',
     'src/sim/control_state.cpp',
     'src/sim/terrain_contact.cpp',
     'src/sim/wheel_contact.cpp',

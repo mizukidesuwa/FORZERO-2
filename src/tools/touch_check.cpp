@@ -137,7 +137,7 @@ static void resize(const SimParams& params) {
 
 int main(int argc, char** argv) {
     try {
-        if (argc != 3) throw std::runtime_error("Expected params.json and contacts.jsonl");
+        if (argc != 3) throw std::runtime_error("Expected ride.json and contacts.jsonl");
         const auto params = load_sim_params(argv[1]);
         const auto rows = parse_jsonl_file(argv[2]);
         if (!SDL_Init(SDL_INIT_EVENTS)) throw std::runtime_error(SDL_GetError());

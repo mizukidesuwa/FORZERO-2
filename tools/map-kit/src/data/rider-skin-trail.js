@@ -1,7 +1,7 @@
 // @ts-check
 import everydayRider from './everyday-rider.cjs';
 
-/** @typedef {import('./shared-rules.cjs').SkinModelPrimitive} Part */
+/** @typedef {import('./skin-rules.cjs').SkinModelPrimitive} Part */
 /** @typedef {[number, number, number]} Point */
 
 export const trailKit = Object.freeze({
@@ -19,7 +19,7 @@ export const trailRiderArt = Object.freeze({
   // Seated posture relative to the road bike. Rotate about the waist, keeping
   // the helmet level and the hips and foot contacts in the seat frame.
   waist: [-.193,1.028,0],
-  seatedPitch: { ebike:.39, trail:.23, chair:.665 },
+  seatedPitch: { trail:.23 },
 });
 
 /** @param {-1 | 1} side @returns {Part[]} */

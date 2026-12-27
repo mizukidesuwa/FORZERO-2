@@ -510,16 +510,19 @@ void Playback::refresh(bool discontinuity) {
     if (both) ghost_=focus_?as_ghost(local,current_->vehicle):as_ghost(other,vehicle);
     else ghost_.reset();
     opponents_.clear();
-    auto append=[&](const GhostPose& g,const std::string& name,const std::string& paint,SkinPtr skin,int seat){
+    auto append=[&](const GhostPose& g,const std::string& name,const std::string& paint,SkinPtr skin,int seat,
+                    std::uint64_t track){
         auto& p=opponents_.emplace_back();
         static_cast<GhostPose&>(p)=g;
         p.name=name;p.paint=paint;p.skin=skin;p.seat=seat;
+        p.display_track=track;
     };
     if(switched() && !current_->peers.empty())
-        append(*ghost_,"本次",current_->paint,current_->skin,-1);
+        append(*ghost_,"本次",current_->paint,current_->skin,-1,0);
     for(const auto& p:current_->peers)
         if(&p!=selected_peer() && p.track.covers(ms_))
-            append(as_ghost(p.track.at(ms_),p.vehicle),p.name,p.paint,p.skin,p.seat);
+            append(as_ghost(p.track.at(ms_),p.vehicle),p.name,p.paint,p.skin,p.seat,
+                   1+(&p-current_->peers.data()));
     int shot=-1;
     if (roadside_) {
         const int shots=std::max(1,int(std::round(duration_ms()/3800)));

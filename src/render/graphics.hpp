@@ -34,7 +34,10 @@ struct RenderChoice {
     GraphicsDetail details() const {
         if(quality==GraphicsMode::Custom) return custom;
         const auto b=render_budget(quality);
-        return {quality,quality,quality,b.ao_step==0?0:b.ao_step==3?1:2,b.full_bloom?2:1,b.volume,true};
+        const auto aa=quality==GraphicsMode::Economy?FxaaQuality::Low:
+                      quality==GraphicsMode::Standard?FxaaQuality::Medium:
+                      quality==GraphicsMode::Ultra?FxaaQuality::Ultra:FxaaQuality::High;
+        return {quality,quality,quality,b.ao_step==0?0:b.ao_step==3?1:2,b.full_bloom?2:1,b.volume,aa};
     }
     RenderBudget budget() const {
         if(quality!=GraphicsMode::Custom) return render_budget(quality);

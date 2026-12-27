@@ -24,6 +24,7 @@
 | 模型 | `FORZERO-model.glb` |
 | 皮肤 | `FORZERO-skin.json` |
 | 声音 | `FORZERO-sound.wav` |
+| 个人音效包 | `FORZERO-sounds.zip` |
 | 回放 | `FORZERO-ride.jsonl` |
 
 关闭网络后首骑、掉头、切后台、重开、换图、运行半小时。恢复网络，在同一局域网内从不同地图加入 Windows 或 Android 的好友房。模拟器无法判断真机发热和手感。

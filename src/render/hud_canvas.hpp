@@ -48,7 +48,6 @@ std::string route_title(const std::string& name);
 std::string weather_text(const HudState& s);
 std::string mode_text(const HudState& s);
 std::string ride_text(const HudState& s);
-int travel_photo(std::string_view id);
 
 struct Canvas {
     float w, h;

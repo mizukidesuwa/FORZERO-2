@@ -1,16 +1,19 @@
 #pragma once
 
-#include "core/json.hpp"
 #include "core/math.hpp"
-#include "sim/params.hpp"
 #include "sim/road_query.hpp"
 
-#include <cstddef>
-#include <optional>
 #include <string>
-#include <vector>
 
 namespace forzero {
+
+// The map supplies a road-relative start. Test roads default to their origin.
+struct RideStart {
+    Vec3 spawn{0, kRoadY, 0};
+    double heading{};
+    double speed{};
+    bool flyover{};
+};
 
 class WorldQuery : public RoadQuery {
 public:
@@ -19,64 +22,15 @@ public:
     virtual const std::string& campus() const = 0;
     virtual const std::string& map_revision() const = 0;
 
-    virtual Vec3 course_ground(const CourseParams& course, const Vec3& spawn) = 0;
-    virtual std::string course_surface_kind(const CourseParams& course, const Vec3& pos) = 0;
+    virtual RideStart default_start() const { return {}; }
+    virtual Vec3 course_ground(bool flyover, const Vec3& spawn) = 0;
+    virtual std::string course_surface_kind(bool flyover, const Vec3& pos) = 0;
 };
 
 struct PuddleSite {
     double x = 0.0;
     double z = 0.0;
     double r2 = 0.0;
-};
-
-struct RecordedQueryCall {
-    std::string fn;
-    JsonValue::Array args;
-    bool has_ret = false;
-    JsonValue ret;
-};
-
-class RecordedQueryOracle : public WorldQuery {
-public:
-    RecordedQueryOracle(std::string campus, std::string map_revision, const std::string& queries_jsonl_path);
-
-    void set_tick(int tick);
-    void assert_done() const;
-    void set_puddles(std::vector<PuddleSite> puddles) { puddles_ = std::move(puddles); }
-    std::size_t total_calls_consumed() const { return total_consumed_; }
-
-    const std::string& campus() const override { return campus_; }
-    const std::string& map_revision() const override { return map_revision_; }
-
-    Vec3 course_ground(const CourseParams& course, const Vec3& spawn) override;
-    std::string course_surface_kind(const CourseParams& course, const Vec3& pos) override;
-    std::optional<double> flyover_at(double x, double z) override;
-    double ride_elevation(double x, double z) override;
-    bool terrain_wind_shelter() const override;
-    std::string surface_kind_at(double x, double z, bool exploring, bool on_deck) override;
-    std::optional<std::string> detail_at(double x, double z, const std::string& kind, bool deck) override;
-    double rider_grade(const Vec3& pos, double heading) override;
-    // The original query stream contains only the longitudinal sample.
-    double cross_grade(const Vec3&, double) override { return 0.0; }
-    std::optional<double> terrain_mesh_height(double x, double z) override;
-    bool in_bounds(double x, double z) override;
-    bool water_hazard_at(double x, double z, std::optional<double> occupied_deck) override;
-    bool cliff_hazard_at(double x, double z, double from_y, std::optional<double> occupied_deck) override;
-    bool safe_to_ride(double x, double z, bool exploring, bool check_walls) override;
-    bool rain_puddle_at(double x, double z, bool rain) override;
-
-private:
-    std::string campus_;
-    std::string map_revision_;
-    // Index is tick + 1 (tick -1 -> index 0)
-    std::vector<std::vector<RecordedQueryCall>> by_tick_;
-    std::vector<PuddleSite> puddles_;
-    int current_tick_ = -2;
-    std::size_t cursor_ = 0;
-    std::size_t total_consumed_ = 0;
-
-    const RecordedQueryCall& consume(const char* fn, const JsonValue::Array& actual_args);
-    static bool json_values_match(const JsonValue& actual, const JsonValue& expected);
 };
 
 } // namespace forzero

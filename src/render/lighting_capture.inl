@@ -4,7 +4,8 @@ void write_lighting_capture(std::filesystem::path path,const std::string& map,
                             unsigned width,unsigned height,const WeatherPalette& wp,
                             const lighting::Atmosphere& air,const RenderChoice& choice,
                             const SkySample* weather,double seconds,std::uint32_t crc,bool transfer,
-                            bool temporal,bool history_reused,bool probe) {
+                            bool temporal,bool history_reused,bool probe,
+                            std::optional<float> reflection_plane) {
     using J=JsonValue;
     auto num=J::make_number;
     auto xyz=[&](Vec3 v){return J::make_array({num(v.x),num(v.y),num(v.z)});};
@@ -25,6 +26,8 @@ void write_lighting_capture(std::filesystem::path path,const std::string& map,
         {"motionFilter",J::make_bool(choice.motion_filter)},
         {"temporal",J::make_bool(temporal)},{"historyReused",J::make_bool(history_reused)},
         {"historyProbe",J::make_bool(temporal && probe)},
+        {"reflectionPlane",reflection_plane ? num(*reflection_plane) : J::make_null()},
+        {"cloudDrift",J::make_array({num(air.projection[2]),num(air.projection[3])})},
         {"camera",J::make_object({
             {"width",num(width)},{"height",num(height)},{"eye",xyz(camera.eye)},
             {"right",xyz(camera.right)},{"up",xyz(camera.up)},{"back",xyz(camera.back)},
@@ -40,6 +43,8 @@ void write_lighting_capture(std::filesystem::path path,const std::string& map,
         record.set("cloud",num(weather->cloud));
         record.set("mist",num(weather->mist));
         record.set("rain",num(weather->rain));
+        record.set("wind",J::make_array({num(weather->wind.x),num(weather->wind.z)}));
+        record.set("meanWind",J::make_array({num(weather->cloud_wind.x),num(weather->cloud_wind.z)}));
     }
     std::ofstream out(path.replace_extension(".lighting.json"),std::ios::binary);
     out<<to_json_string(record)<<'\n';

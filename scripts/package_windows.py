@@ -12,7 +12,7 @@ from prepare_content import prepare as restore_content
 from capture_retention import rotate
 from runtime_content import ROOT, content, checked, digest
 from third_party_licenses import common_binary_license_files, common_generated_licenses
-from verify import FLAGS, evidence_dir, profile_exit, workshop_save
+from verify import FLAGS, evidence_dir, pending_windows, profile_exit, workshop_save
 from check_client_launch import check_launch
 
 
@@ -33,7 +33,7 @@ def run_game(exe: Path, report: Path, label: str, *args: str):
     capture = report/label
     capture.mkdir(parents=True, exist_ok=True)
     with (report/f"{label}.log").open("wb") as output:
-        result = subprocess.run([exe, "--no-audio", "--save-dir="+(capture/"profile").as_posix(),
+        result = subprocess.run([exe, "--headless", "--no-audio", "--save-dir="+(capture/"profile").as_posix(),
                                  "--capture-dir="+capture.as_posix(), *args],
                                  cwd=report, stdout=output, stderr=subprocess.STDOUT, env=portable_env(),
                                  timeout=240,creationflags=FLAGS)
@@ -42,7 +42,7 @@ def run_game(exe: Path, report: Path, label: str, *args: str):
     print(label, "OK", flush=True)
 
 
-def package(build: Path, output: Path, jobs: int):
+def package(build: Path, output: Path, jobs: int, visible=False):
     compiler=shutil.which("g++.exe")
     if not compiler: raise RuntimeError("Place MSYS2 UCRT64 on PATH")
     gcc = Path(compiler).parent
@@ -85,7 +85,10 @@ def package(build: Path, output: Path, jobs: int):
             raise RuntimeError("Wrong Windows version: "+identity)
         print(identity)
         check_launch(exe,tmp,portable_env())
-        subprocess.run(profile_exit(exe,report),cwd=tmp,env=portable_env(),check=True,creationflags=FLAGS,timeout=300)
+        if visible:
+            subprocess.run(profile_exit(exe,report),cwd=tmp,env=portable_env(),check=True,creationflags=FLAGS,timeout=300)
+        else:
+            pending_windows(report,["profile-exit"])
         run_game(exe,report,"travel","--verify-eight-maps","--ride-frames=32","--weather=rain")
         run_game(exe,report,"settings","--verify-environment","--sky=showers","--time=20:00")
         run_game(exe,report,"ride","--verify-ride-ui")
@@ -113,6 +116,7 @@ def package(build: Path, output: Path, jobs: int):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("-j",type=int,default=8)
+    parser.add_argument("--visible",action="store_true",help="Also test closing real windows in the extracted package")
     args=parser.parse_args()
     restore_content(runtime_only=True)
-    package(ROOT/"build/portable-obj",ROOT/"build/delivery",args.j)
+    package(ROOT/"build/portable-obj",ROOT/"build/delivery",args.j,args.visible)

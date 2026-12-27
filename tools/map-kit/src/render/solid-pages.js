@@ -8,9 +8,6 @@ import { meshCells } from './bounds.js';
 import { packStaticMesh, staticStride } from './static-vertices.js';
 import { releaseStaging } from './mesh-resources.js';
 
-/** @param {string} id */
-export function supportsSolidPages(id) { return Object.hasOwn(solidPages.capacity,id); }
-
 /** @typedef {{offset:number,count:number}} Range
  * @typedef {{low:number[],high:number[]}} Bounds
  * @typedef {{near:Range,far:Range,base:number,indices:Uint16Array|Uint32Array}} Piece

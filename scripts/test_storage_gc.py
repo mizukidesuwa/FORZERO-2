@@ -144,6 +144,56 @@ class StoragePolicyAndGC(unittest.TestCase):
         self.assertTrue((self.root / "build/acceptance/run-2").exists())
         self.assertTrue((self.root / "build/acceptance/run-3").exists())
 
+    def test_failed_or_incomplete_runs_survive_both_phases(self):
+        for group in ("build/acceptance", "build-emulator"):
+            for name, summary in (("bad", b'[{"status":"ok"},{"status":"exit 8"}]'),
+                                  ("partial", b'[{"status":'), ("ok", b'[{"status":"ok"}]')):
+                run = f"{group}/suite-{name}"
+                self._write(f"{run}/summary.json", summary)
+                self._write(f"{run}/case/failed.bmp")
+                self._touch_tree(self.root / run, self.old_ts)
+        for apply in (False, True):
+            report = storage_gc.plan_and_run(root=self.root, apply=apply, budget_bytes=0,
+                                             keep_full=0, keep_runs=0)
+            self.assertEqual(len(report["evidence_slim"]["items"]), 2)
+            self.assertEqual(len(report["evidence_lru"]["items"]), 2)
+            self.assertEqual(len(report["skipped"]["failed"]), 4)
+        self.assertEqual(len(list(self.root.rglob("failed.bmp"))), 4)
+
+    def test_bad_metadata_never_authorizes_slimming(self):
+        broken = (b'\xff', b'[]', b'{', b'{}', b'{"reason":false}',
+                  b'{"reason":"old","expires":"2026-02-30"}',
+                  b'{"reason":"pin","keep_blobs":0}',
+                  b'{"reason":"pin","keep_blob":true}',
+                  b'{"reason":"pin","keep_blobs":true,"keep_blobs":false}')
+        for parent in ("scratch", "acceptance"):
+            for i, data in enumerate(broken):
+                rel = f"build/{parent}/broken-{i}"
+                self._write(f"{rel}/.keep", data)
+                self._write(f"{rel}/frame.bmp")
+                self._touch_tree(self.root / rel, self.old_ts)
+        report = storage_gc.plan_and_run(root=self.root, apply=True, budget_bytes=0, keep_full=0,
+                                         keep_runs=0, slim_legacy_keep=True, include_expired_keep=True)
+        self.assertEqual(report["total_bytes"], 0)
+        self.assertEqual(len(report["warnings"]["invalid_keeps"]), 2 * len(broken))
+        self.assertEqual(len(list(self.root.glob("build/*/broken-*/frame.bmp"))), 2 * len(broken))
+
+    def test_new_keep_is_exclusive_and_round_trips(self):
+        folder = self.root / "build/scratch/pin"
+        folder.mkdir(parents=True)
+        for args in (dict(reason=" "), dict(reason="copy", keep_blobs="false"),
+                     dict(reason="copy", expires="yesterday")):
+            with self.assertRaises(ValueError):
+                storage_policy.write_keep(folder, root=self.root, **args)
+        storage_policy.write_keep(folder, root=self.root, reason="日志", expires=self.today)
+        with self.assertRaises(FileExistsError):
+            storage_policy.write_keep(folder, root=self.root, reason="other")
+        pin = storage_policy.parse_keep(folder, root=self.root, today=self.today)
+        self.assertEqual((pin.reason, pin.expires, pin.keep_blobs, pin.expired),
+                         ("日志", self.today.isoformat(), False, False))
+        with self.assertRaises(ValueError):
+            storage_policy.write_keep(self.root, root=self.root, reason="outside")
+
     def test_keep_json_policies_and_legacy(self):
         # 1. JSON keep with default keep_blobs=False -> slimmed in Phase 1, folder kept in Phase 2.
         d_meta = self.root / "build/acceptance/keep-meta"

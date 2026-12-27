@@ -38,7 +38,7 @@ struct Limb {
         match(end, "end", arm ? "_hand" : "_shoe");
     }
 
-    void solve(double side, V pos, const Mat4& pose, bool trail, double foot, bool reverse) {
+    void solve(double side, V pos, const Mat4& pose, bool trail, double foot) {
         span = std::max(arm ? 0.12 : 0.10, hi - lo);
         if (!upper || !lower || !end || upper->primitive != "tube" || lower->primitive != "tube" ||
             end->primitive == "tube" || end->primitive == "ellipsoid" || end->center.z * side <= 0.0 ||
@@ -56,7 +56,7 @@ struct Limb {
             joint = solve_arm_ik(start, target, side);
         } else {
             if (!(a.y > b.y && b.y > c.y && end->center.y <= c.y && !end->yaw && len(c - end->center) < 0.12)) return;
-            roll = trail ? 0.0 : mix(end->roll + 0.12 * std::sin(angle) - 0.07, 0.0, reverse ? foot : 0.0);
+            roll = trail ? 0.0 : bicycle_sole_pitch(angle, foot, end->roll);
             shoe = pos - rotate({trail ? 0.0 : end->size.x * 0.18, -end->size.y * 0.5, 0.0}, roll, 0.0);
             target = shoe + rotate(c - end->center, roll - end->roll, 0.0);
             joint = solve_leg_ik(start, target);
@@ -113,7 +113,7 @@ void build_skin_mesh(RiderLimbsMesh& out, const RiderSkin& skin, const Rider& ri
         const V hand = mat4_transform_point(steering, handle);
         arm.delta = hand - handle;
         arm.yaw = std::atan2(-arm.delta.z, std::max(0.08, handle.x + 0.222));
-        arm.solve(side, hand - mount, kin.body_pose, trail, kin.foot, kin.reversing);
+        arm.solve(side, hand - mount, kin.body_pose, trail, kin.foot);
 
         leg.angle = kin.spin + (i ? 0.0 : kPi);
         V target{};
@@ -128,10 +128,9 @@ void build_skin_mesh(RiderLimbsMesh& out, const RiderSkin& skin, const Rider& ri
             const Part crank;
             RiderMeshEmitter e(out, crank);
             emit_bicycle_crank(e, side, pedal, /*arm_sides=*/8, /*spindle_sides=*/9);
-            target = bicycle_foot_target(pedal, side, kin.foot, kin.reversing, kin.stride) +
-                     V{0.0, kPedalSize.y * 0.5, 0.0};
+            target = bicycle_sole_target(pedal, side, kin.foot, kin.reversing, kin.stride);
         }
-        leg.solve(side, target, trail ? Mat4{} : kin.body_pose, trail, kin.foot, kin.reversing);
+        leg.solve(side, target, trail ? Mat4{} : kin.body_pose, trail, kin.foot);
     }
 
     for (const auto& p : parts) {

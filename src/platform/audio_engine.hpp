@@ -35,6 +35,10 @@ public:
     static void install_wav(int slot,const std::filesystem::path& source,
                             const std::filesystem::path& player_audio, bool replace = false);
     static void retire_wav(int slot, const std::filesystem::path& player_audio);
+    // One ZIP per scope. -1 imports every slot present, leaving absent slots alone.
+    using PackSlots = std::array<bool,SoundCount>;
+    static PackSlots install_pack(const std::filesystem::path& source,const std::filesystem::path& folder,int slot=-1);
+    static void export_pack(const std::filesystem::path& folder,const std::filesystem::path& destination);
     static std::filesystem::path scope_path(const std::filesystem::path& base, int scope);
     const auto& sources(int scope=0) const { return sources_[std::clamp(scope,0,scope_count-1)]; }
     const auto& all_sources() const { return sources_; }
@@ -67,12 +71,15 @@ public:
     void play_campus(bool message);
 
     audio::MusicStream& music() { return music_; }
+    void set_map_ambient(std::string_view id,const std::filesystem::path& assets,bool offline=false);
     void set_world(const WorldSound& snapshot) { world_=snapshot; }
     void update(const Rider& rider, bool active);
     void mix(std::span<float> output, const Rider& rider, bool active);
     void mix_stereo(std::span<audio::Stereo> output, const Rider& rider, bool active);
 
 private:
+    static std::filesystem::path wav_target(const std::filesystem::path& folder,int slot);
+    static std::filesystem::path keep_previous(const std::filesystem::path& target);
     struct SoundClip {
         std::vector<float> samples; // Mono F32 @ 48000 Hz
     };
@@ -109,6 +116,8 @@ private:
     std::vector<audio::Stereo> mix_buf_;
     RideSynth synth_;
     audio::MusicStream music_;
+    audio::MusicStream ambient_;
+    std::filesystem::path ambient_path_;
     WorldSound world_;
     WorldSynth surroundings_;
     // Take zero doubles as the sound settings preview.

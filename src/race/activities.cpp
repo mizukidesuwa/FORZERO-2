@@ -120,12 +120,12 @@ double ActivitySession::random() {
     return rng_ / 4294967296.;
 }
 
-// world/maps/{bloomsbury,yuehai}-network.js. Match their connected-component
-// traversal order for equally close roads. London omits workshop-only walkways.
-void ActivitySession::bind_network(const WorkshopNetwork* graph) {
+// Keep deterministic traversal order for ties between equally close roads.
+void ActivitySession::bind_network(const WorkshopNetwork* graph, MapFeatures features) {
+    features_ = features;
     network_ = graph != nullptr;
     if (!graph) return;
-    if (campus_ != "bloomsbury" && campus_ != "yuehai") {
+    if (!features_.largest_network()) {
         navigation_edges_.resize(graph->edges_.size());
         std::iota(navigation_edges_.begin(), navigation_edges_.end(), Index{0});
         return;
@@ -138,7 +138,7 @@ void ActivitySession::bind_network(const WorkshopNetwork* graph) {
         for (Index j = 0; j < queue.size(); ++j) {
             for (Index i : graph->outgoing_[queue[j]]) {
                 const auto& edge = graph->edges_[i];
-                if (edge.workshop_only && campus_ == "bloomsbury") continue;
+                if (edge.workshop_only && features_.street_navigation()) continue;
                 links.push_back(i);
                 if (!seen[edge.to]) queue.push_back(edge.to);
                 seen[edge.to] = true;
@@ -218,9 +218,7 @@ void ActivitySession::advance(double ms, Vec3 hunter, MapWorldQuery& world, cons
     const Vec3 prev = at(u-.02), next = at(u+.02), ahead = at(u+.06);
     const double heading = std::atan2(next.z - prev.z, next.x - prev.x);
     const double diff = wrap_angle(std::atan2(ahead.z - pos.z, ahead.x - pos.x) - heading);
-    CourseParams course;
-    course.flyover = edge.elevated;
-    pos = world.course_ground(course, {pos.x, kRoadY, pos.z});
+    pos = world.course_ground(edge.elevated, {pos.x, kRoadY, pos.z});
     runner_ = GhostPose{pos, heading, speed_, travel_, clamp(diff * 2.2, -.85, .85), vehicle_};
 }
 
@@ -278,7 +276,7 @@ bool ActivitySession::start_chase(MapWorldQuery& world, const OfficialCourse& co
     const double seconds = target / 1000;
     const double lead_ms = 1000 * (strong ? clamp(seconds * .11, 2, 7) : clamp(seconds * .09, 1.5, 5));
     const Vec3 spawn = route.start_pos;
-    bind_network(network);
+    bind_network(network,world.features());
     if (network_) {
         std::vector<bool> usable(network->points_.size());
         for (auto i : navigation_edges_) usable[network->edges_[i].from] = true;
@@ -380,8 +378,8 @@ struct SafePose { Vec3 p; double heading; };
 // maps. The three campus surveys instead store distance along each lane,
 // resetting to zero at every new lane so segments never join across streets.
 std::optional<SafePose> safe_road(MapWorldQuery& world, Vec3 from) {
-    if (world.preview()) {
-        auto pose=world.preview_recovery(from);
+    if (world.features().road_recovery()) {
+        auto pose=world.road_recovery(from);
         if (!pose) return {};
         return SafePose{{pose->x,world.ride_elevation(pose->x,pose->z)+kRoadY,pose->z},pose->heading};
     }
@@ -564,7 +562,7 @@ void ActivitySession::replenish(Vec3 pos, const ActivityProgress& progress, Site
         if (pool.empty()) break;
         if (!distant.empty()) pool.swap(distant);
         for (Site site : pool) {
-            if (campus_ == "bloomsbury" || discovered == progress.discovered.end() ||
+            if (features_.ephemeral_stops() || discovered == progress.discovered.end() ||
                 !discovered->second.contains(std::string(site->id))) unseen.push_back(site);
         }
         if (!unseen.empty() && random() < .72) pool.swap(unseen);
@@ -574,7 +572,7 @@ void ActivitySession::replenish(Vec3 pos, const ActivityProgress& progress, Site
 
 double ActivitySession::allowance(const Rider& rider) const {
     const double cruise = std::max(3.6, rider.bike.road_speed * .65);
-    const double detour = campus_ == "shunde" || campus_ == "shunde2" ? 2.1 : 1.75;
+    const double detour = features_.long_detours() ? 2.1 : 1.75;
     const double climb = std::max(0., target_->y - rider.position.y);
     const double distance = std::sqrt(distance_sq(rider.position, position(target_)));
     return std::ceil(std::max(18., distance / cruise * (detour - std::min(.15, deliveries_ * .015)) + climb * .55 + 12));
@@ -593,7 +591,7 @@ bool ActivitySession::start_courier(MapWorldQuery& world, const Rider& rider, co
     stop();
     campus_ = world.campus();
     revision_ = world.map_revision();
-    bind_network(network);
+    bind_network(network,world.features());
     const auto pos = rider.position;
     const auto snap = [](double x) { return std::to_string(int(std::floor(x * 10 + .5))); };
     const auto seed = campus_ + ":" + (event_seed.empty() ? campus_ : std::string(event_seed)) +
@@ -637,7 +635,7 @@ ActivityEvent ActivitySession::step_courier(double dt, const Rider& rider, MapWo
         increment(deliveries_);
         increment(progress.total_deliveries);
         progress.best_streak = std::max(progress.best_streak, deliveries_);
-        if (campus_ != "bloomsbury") progress.discovered[destination(campus_,revision_)].insert(std::string(delivered->id));
+        if (!features_.ephemeral_stops()) progress.discovered[destination(campus_,revision_)].insert(std::string(delivered->id));
         orders_.erase(arrived);
         if (!fixed_) replenish(pos, progress, delivered);
         if (!orders_.empty()) {
@@ -691,7 +689,7 @@ void ActivitySession::guide_to(const Rider& rider, MapWorldQuery& world, const W
         stop();
         campus_ = world.campus();
         revision_ = world.map_revision();
-        bind_network(g);
+        bind_network(g,world.features());
     }
     update_guide(rider,world,g,goal);
 }
@@ -751,7 +749,7 @@ void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, con
             for (bool a : {false,true}) for (bool b : {false,true}) {
                 const Index from = a ? first.to : first.from, to = b ? last.to : last.from;
                 const double entry = a ? first.end : first.start, exit = b ? last.end : last.start;
-                auto middle = g->shortest_leg(from, to, none, none, used, campus_ == "bloomsbury");
+                auto middle = g->shortest_leg(from, to, none, none, used, features_.street_navigation());
                 if (middle.empty() && from != to) continue;
                 double distance = 0;
                 for (Index i : middle) distance += g->edges_[i].span;

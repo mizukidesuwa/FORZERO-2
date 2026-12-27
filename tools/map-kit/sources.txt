@@ -1,5 +1,4 @@
 .gitignore
-COMPATIBILITY.md
 FORMAT.md
 README.md
 package-lock.json
@@ -20,9 +19,9 @@ scripts/lib/asset-index.mjs
 scripts/lib/asset-preview.mjs
 scripts/lib/asset-probes.mjs
 scripts/native/bike.mjs
+scripts/native/build-importer.mjs
 scripts/native/compile.mjs
 scripts/native/embedded.mjs
-scripts/native/build-importer.mjs
 scripts/native/formats.mjs
 scripts/native/map-content-hash.js
 scripts/native/package-world.mjs
@@ -32,13 +31,11 @@ scripts/verify-capacity.mjs
 scripts/verify-kit.py
 scripts/verify-map-author-editor.mjs
 scripts/zip-test-reader.mjs
-src/core/browser-storage.js
 src/core/canvas-size.js
 src/core/canvas.js
 src/core/content-identity.js
 src/core/math.js
 src/core/mesh-channels.js
-src/core/platform.js
 src/core/shape.js
 src/core/sign-source.js
 src/core/state.js
@@ -58,8 +55,6 @@ src/data/shunde2-places.js
 src/data/shunde2-road.js
 src/data/surfaces.js
 src/data/traffic.js
-src/data/vehicles.js
-src/data/weather.js
 src/data/whut-arcade.js
 src/data/whut.js
 src/data/yuehai-life.js
@@ -75,8 +70,6 @@ src/ui/asset-preview.js
 src/ui/asset-structure.js
 src/ui/map-author-editor.html
 src/ui/map-author-editor.js
-src/ui/phone/ride-apps.js
-src/ui/phone/shell.js
 src/world/assets/architectural-frontage.js
 src/world/assets/barriers.js
 src/world/assets/campus-architecture.js

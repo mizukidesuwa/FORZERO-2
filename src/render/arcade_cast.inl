@@ -81,7 +81,7 @@ void standing(RiderLimbsMesh& out, const RiderLimbsMesh& torso, const RiderLimbs
         const int side = (i % 2) ? 1 : -1;
         const V target = l.arm ? p.hands[static_cast<std::size_t>(i)]
                                : V{0.06 + side * 0.075, l.end ? l.end->size.y / 2.0 : 0.05, side * 0.195};
-        l.solve(side, target, body, true, 0.0, false);
+        l.solve(side, target, body, true, 0.0);
         if (l.fit) continue;
         if (l.upper && l.lower && l.end && l.upper->primitive == "tube" && l.lower->primitive == "tube") {
             auto c = l.lower->to;

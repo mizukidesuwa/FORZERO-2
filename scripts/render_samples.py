@@ -8,12 +8,12 @@ from runtime_content import ROOT, checked
 
 
 def capture(build, dest, scene, switches, time='12:00', sky='clear', ticks=(360,),
-            inputs='baselines/hk-dam-r5/drive_inputs.jsonl',probe=False, *,
-            size=(960,540), camera='third', low_power=True):
+            inputs='tools/render/ride.jsonl',probe=False, *,
+            size=(960,540), camera='third', low_power=True, quality='clear'):
     dest.mkdir(parents=True,exist_ok=False)
     map_arg = '--preview-map='+scene if scene.endswith('.json') else '--map='+scene
     cmd=[str(checked(ROOT/build/'FORZERO 2.exe')),map_arg,'--no-audio',
-         '--present-mode=immediate','--quality=clear','--width='+str(size[0]),'--height='+str(size[1]),
+         '--present-mode=immediate','--quality='+quality,'--width='+str(size[0]),'--height='+str(size[1]),
          '--camera='+camera,'--script-inputs='+str(inputs),
          '--trace-camera','--sky='+sky,'--time='+time,'--save-dir='+(dest/'profile').as_posix(),
          '--capture-dir='+dest.as_posix(),'--capture-ticks='+','.join(map(str,ticks)),

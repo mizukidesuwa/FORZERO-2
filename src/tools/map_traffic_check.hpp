@@ -58,8 +58,8 @@ inline void check_map_traffic(const std::filesystem::path& fixtures) {
         // A locally observed site outlives the calendar stop. Use the same
         // wheel sweep in each player's lane, including the reverse-side map.
         {
-            auto params=load_sim_params("baselines/hk-dam-r5/params.json");
-            auto rider=make_cyclist(params,world);
+            auto rider=make_cyclist(world);
+            auto params=load_sim_params("assets/physics/ride.json");
             auto& marker=traffic.actors().at(traffic.actors().front().responses->objects.front().id);
             auto p=traffic_position(marker,begin+9).value();
             Vec3 from{p.point.x-1.5*p.forward.x,0,p.point.z-1.5*p.forward.z};
@@ -91,7 +91,7 @@ inline void check_map_traffic(const std::filesystem::path& fixtures) {
             const double distance=car.path->length+car.reentry+car.direction*(d-car.start);
             const int tick=int(std::ceil(120*distance/car.speed));
             auto lead=traffic_position(car,tick/120.+10/car.speed).value();
-            Rider slow;
+            auto slow=make_cyclist(world);
             slow.heading=std::atan2(car.direction*lead.forward.z,car.direction*lead.forward.x);
             slow.speed=1.;
             auto above=slow;

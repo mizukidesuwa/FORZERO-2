@@ -42,7 +42,7 @@ void Journey::refresh(const BudgetContext& ctx, const Rider& rider) {
         if (phone.home()) {
             p.rows.push_back({"探索", "查看本图的路段和入口", "explore"});
             p.rows.push_back({"成就", "查看荣誉与收藏", "honors"});
-            p.rows.push_back({"友人对战", "实时联机与预算挑战", "community"});
+            p.rows.push_back({"联机", "实时联机与友人对战", "community"});
             p.rows.push_back({"骑行记录", "本次与累计里程", "ride-log"});
             p.rows.push_back({"音乐", "原声与本地音乐", "music"});
         }

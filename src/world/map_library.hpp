@@ -1,4 +1,5 @@
 #pragma once
+#include "core/json.hpp"
 #include "world/map_manager.hpp"
 #include "world/roadside.hpp"
 #include "world/city_map.hpp"

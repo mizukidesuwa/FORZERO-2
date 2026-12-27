@@ -19,6 +19,12 @@ def check_launch(exe: Path, cwd: Path, env=None):
 
         collision="--verify-collision"
         run(collision)
+        if sys.platform=="win32":
+            run("--headless",error="--headless requires")
+            run("--headless","--exit-after-frames=0",error="--headless requires")
+            run(collision,"--visible","--headless",error="--headless conflicts")
+            run("--headless","--fullscreen",collision,error="--headless conflicts")
+            run("--verify-map-dialog","--headless",error="--verify-map-dialog requires --visible")
         run(collision,collision,error="Choose one --verify- task")
         for first,second in [(collision,"--verify-storage"),("--verify-p4","--verify-eight-maps"),
                              ("--verify-phone","--verify-arcade"),("--verify-street","--verify-ride-ui")]:
@@ -43,7 +49,15 @@ def check_launch(exe: Path, cwd: Path, env=None):
             if suffix == "fzmb" or (content / mesh).is_file():
                 run(collision,"--mesh="+mesh,error="Map package mismatch")
         run(collision,"--world=assets/maps/bloomsbury/world.fzwq",error="Map world mismatch")
-    print("[PASS] Verification conflicts, profile isolation and map identity")
+        commands = root/"controls.jsonl"
+        for data, error in [
+            ("", "Empty scripted input"),
+            ('{"tick":1,"tMs":8.333333}', "Invalid scripted input timing at step 0"),
+            ('{"tick":0,"tMs":16}', "Invalid scripted input timing at step 0"),
+        ]:
+            commands.write_text(data,encoding="utf-8")
+            run("--script-inputs="+commands.as_posix(), "--exit-after-frames=1", error=error)
+    print("[PASS] Verification conflicts, profile isolation, map identity and scripted input timing")
 
 
 if __name__=="__main__":

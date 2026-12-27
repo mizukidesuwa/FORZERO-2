@@ -1,3 +1,13 @@
+// The deck, its mirror and direct-light occlusion all sample one projection.
+// Translate the texture towards the upwind side to move features downwind.
+// Keep the existing high-altitude drift on completely still days.
+void advect_clouds(lighting::Atmosphere& atmosphere, const SkySample& s, double seconds) {
+    auto& p=atmosphere.projection;
+    if (s.cloud_wind.x==0. && s.cloud_wind.z==0.) return;
+    p[2]=float(.50-std::fmod(seconds*s.cloud_wind.x*p[0],2.));
+    p[3]=float(.49-std::fmod(seconds*s.cloud_wind.z*p[1],2.));
+}
+
 // Blend in linear light. Keep the direction of a single shadow caster,
 // including when the evening sky transitions to moonlight.
 WeatherPalette blend_palette(WeatherPalette a, const WeatherPalette& b, float t) {

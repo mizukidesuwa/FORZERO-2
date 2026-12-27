@@ -203,6 +203,25 @@ class BinWriter {
   finish() { return Buffer.concat(this.chunks, this.bytes); }
 }
 
+// Serialized in the FZWQ header and covered by its CRC. Bit positions are stable.
+// A featureless map still carries a schema version. Never infer a rule from its ID.
+export const worldFeatures = [
+  'defaultPaved', 'strictHeight', 'roundTrunks', 'wideGrade', 'deckEdgeAtRider',
+  'grassDrop', 'ridgeMargins', 'windShelter', 'largestNetwork', 'streetNavigation',
+  'ephemeralStops', 'longDetours', 'sampleClearance', 'sprintGold', 'roadRecovery', 'busRoutes',
+];
+export const featureVersion = 1;
+function featureWord(features) {
+  if (!Array.isArray(features)) throw Error('Missing world features');
+  let flags = featureVersion << 24;
+  for (const feature of features) {
+    const bit = worldFeatures.indexOf(feature);
+    if (bit < 0 || flags & (1 << bit)) throw Error('Unknown or duplicate world feature: ' + feature);
+    flags |= 1 << bit;
+  }
+  return flags;
+}
+
 export function encodeWorld(w, preview = false) {
   const out = new BinWriter();
   const hasTunnels = Array.isArray(w.tunnels) && w.tunnels.length > 0;
@@ -229,7 +248,7 @@ export function encodeWorld(w, preview = false) {
   out.f64(w.terrainDz);
   out.u32(w.terrainCols);
   out.u32(w.terrainRows);
-  out.u32(w.flags ?? 0);
+  out.u32(featureWord(w.features));
 
   // 1. Spawns
   out.u32(w.spawns.length);

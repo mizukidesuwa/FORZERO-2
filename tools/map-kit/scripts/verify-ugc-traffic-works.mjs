@@ -71,25 +71,21 @@ riverV3.traffic = {
 };
 
 console.log('=== 1. v1/v2 Baseline Compatibility & v3 Contract Matrix ===');
-// Optional baseline parser comparison if FORZERO_BASELINE_FORMAT_URL is passed
-if (process.env.FORZERO_BASELINE_FORMAT_URL) {
-  const oldMod = await import(process.env.FORZERO_BASELINE_FORMAT_URL);
-  for (const [label, text] of [
-    ['harbor-ugc.json', harborText],
-    ['riverworks-ugc.json', riverworksText],
-    ['cycle-crossing-ugc.json', cycleText],
-    ['deckFixture', deckFixture],
-    ['tai-tam-tuk.json', taiTamText],
-    ['starter()', JSON.stringify(starter())],
-  ]) {
-    const oldCanon = JSON.stringify(oldMod.parseMapPackage(text));
-    const newCanon = JSON.stringify(parseMapPackage(text));
-    assert.equal(newCanon, oldCanon, `v1/v2 canonical changed for ${label}`);
-    assert.equal(sha256(newCanon), sha256(oldCanon), `v1/v2 hash changed for ${label}`);
-  }
-  assert.throws(() => oldMod.parseMapPackage(JSON.stringify(harborV3)), /version 1 or 2/, 'Old parser must reject v3');
-  console.log('PASS: 6 v1/v2 maps byte-identical canonical JSON & SHA-256 vs baseline; old parser rejects v3.');
+// SHA-256 of canonical v1/v2 output from the pre-traffic parser (48d6205).
+// Run on every checkout without importing another parser or network module.
+for (const [label, text, expected] of [
+  ['harbor-ugc', harborText, '7f0f5f97d99e2e6216494a1c9a17cb97afe971f62096c84dd9df0dfc1c19832f'],
+  ['riverworks-ugc', riverworksText, '71baf348f309cb53289d3a18061878b078f37d2eeba2a0fe8b460f52c64b05a3'],
+  ['cycle-crossing-ugc', cycleText, 'd5a4507ad3996de7b69ad9634f2997d8ea95672322872e64000bb4ea98325bc0'],
+  ['deckFixture', deckFixture, '03c701db6c488232c934ceaa748593132080eed6550e1dc4eb0ece27bc4c9dce'],
+  ['tai-tam-tuk', taiTamText, 'd4c19306b7ee964cffc103c797d55b67b63b3999cafd7a13e03396e45e407952'],
+  ['starter', JSON.stringify(starter()), '11236b5f3580b095c6b6e726cf133ebc8eb7822c84ad5f2242994a3febf92228'],
+]) {
+  const canonical = JSON.stringify(parseMapPackage(text));
+  assert.equal(sha256(canonical), expected, 'v1/v2 canonical changed for '+label);
+  assert.equal(JSON.stringify(parseMapPackage(canonical)), canonical, 'Round trip changed '+label);
 }
+console.log('PASS: 6 v1/v2 maps canonical hashes and round trips.');
 
 // Explicitly disabled v3 (omitted traffic) & empty traffic
 const harborV3Omitted = JSON.parse(harborText);

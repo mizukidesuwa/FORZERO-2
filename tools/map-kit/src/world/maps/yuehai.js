@@ -29,6 +29,7 @@ registerCampus(campusId,{
   /** @param {unknown} _frame @param {boolean} _city @param {number} width @param {number} [min] */
   timingSpan:(_frame,_city,width,min=0)=>({half:Math.max(min,Math.min(4.1,width-.1))}),
   getCourses:()=>courses,getBuildings:()=>layout.lots,getReplayPaths:()=>layout.replay,
+  getRejoinPaths:()=>layout.safePaths,
   getRoads:()=>layout.paths,getCampusPlan:()=>layout.plan,
   ...stagedScene(()=>buildYuehai(layout)),getReflectionBounds,
   rideElevation:elevation, safeToRide, inBounds, buildingAt, nearestSafeRoad, waterHazardAt,

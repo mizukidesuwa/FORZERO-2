@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { open } from '../browser.mjs';
 
 const source=join(import.meta.dirname,'dist');
-const output=resolve(import.meta.dirname,'../../dist-v2/six/art');
+const output=resolve(import.meta.dirname,'../../dist-v2/geometry/art');
 const doc=JSON.parse(await readFile(join(source,'courtyard.gltf'),'utf8'));
 const browser=await open();
 const {call,evaluate,wait,shot,resize}=browser;

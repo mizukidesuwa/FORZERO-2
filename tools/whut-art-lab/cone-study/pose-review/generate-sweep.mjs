@@ -469,7 +469,7 @@ function makeGptInterfaceDoc(data) {
 - **建议支撑偏移**：\`along_normal_m = ${ex2.recommended_support_offset.along_normal_m} m\`（\`vertical_y_m = ${ex2.recommended_support_offset.vertical_y_m} m\`）
 - 偏移后接触点：\`${JSON.stringify(ex2.recommended_support_offset.post_offset_support_points_world)}\`
 
-### 样例 3：纵坡 \`+8%\`（\`surfaces.js:10\`）\`world_vertical\` 直立（\`0°\`，模拟无俯仰或跨坡边界）
+### 样例 3：纵坡 \`+8%\`（\`load-cones.mjs\`）\`world_vertical\` 直立（\`0°\`，模拟无俯仰或跨坡边界）
 - 地面法向 \`n_g = [-0.079745, 0.996815, 0]\`
 - **未校正残差**：\`min_signed_dist_m = ${ex3.uncorrected.min_signed_dist_m} m\`，\`max_penetration_m = ${ex3.uncorrected.max_penetration_m} m\`（\`+0.27 m\` 迎坡边刺入，\`-0.27 m\` 背坡边悬空 \`+21.53 mm\`）
 - 若叠加 \`+0.042 m\`：\`min_signed_dist_m = ${ex3.with_extra_y_lift.min_signed_dist_m} m\`。此值以过原点的试验斜面为基准。

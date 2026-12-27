@@ -58,39 +58,21 @@ void GpuRenderer::draw_arcade(SDL_GPUCommandBuffer* cmd) {
         arcade_room_=upload_mesh_buffers("dila",0,room.vertices,room.indices,{},false,false);
     }
     build_arcade_cast(arcade_cast_,arcade_torso_,arcade_head_,rider_skin_.get(),arcade_time_,arcade_second_);
-    const auto lv=std::uint32_t(arcade_cast_.vertices.size()*4),li=std::uint32_t(arcade_cast_.indices.size()*4);
-    ensure_dyn_mesh_buffers(limb_vb_,limb_ib_,limb_tb_,limb_vb_cap_,limb_ib_cap_,limb_tb_cap_,lv,li);
-    auto* mapped=static_cast<char*>(SDL_MapGPUTransferBuffer(device_,limb_tb_,true));
-    if(!mapped)throw std::runtime_error(SDL_GetError());
-    std::memcpy(mapped,arcade_cast_.vertices.data(),lv);
-    std::memcpy(mapped+lv,arcade_cast_.indices.data(),li);
-    SDL_UnmapGPUTransferBuffer(device_,limb_tb_);
-    auto* copy=SDL_BeginGPUCopyPass(cmd);
-    SDL_GPUTransferBufferLocation sv{limb_tb_,0},si{limb_tb_,lv};
-    SDL_GPUBufferRegion dv{limb_vb_,0,lv},di{limb_ib_,0,li};
-    SDL_UploadToGPUBuffer(copy,&sv,&dv,true);
-    SDL_UploadToGPUBuffer(copy,&si,&di,true);
-    SDL_EndGPUCopyPass(copy);
+    const auto li=std::uint32_t(arcade_cast_.indices.size()*sizeof(std::uint32_t));
+    const gpu::DynamicWrite mesh{&player_mesh_,std::as_bytes(std::span{arcade_cast_.vertices}),
+                                 std::as_bytes(std::span{arcade_cast_.indices})};
+    dynamic_upload_.record(device_,cmd,{&mesh,1});
+    auto* limb_vb_=player_mesh_.vertices();
+    auto* limb_ib_=player_mesh_.indices();
 
-    SDL_GPUColorTargetInfo color{};
-    color.texture=tone_target_; color.load_op=SDL_GPU_LOADOP_CLEAR; color.store_op=SDL_GPU_STOREOP_STORE;
-    color.clear_color={.061f,.056f,.146f,1};
-    SDL_GPUDepthStencilTargetInfo depth{};
-    depth.texture=depth_target_; depth.clear_depth=1; depth.load_op=SDL_GPU_LOADOP_CLEAR;
-    depth.store_op=SDL_GPU_STOREOP_DONT_CARE;
-    auto* pass=SDL_BeginGPURenderPass(cmd,&color,1,&depth);
-    SDL_BindGPUGraphicsPipeline(pass,arcade_pipeline_);
+    gpu::SurfacePass pass;
+    pass.begin(cmd,{post_.targets().tone,post_.targets().depth,{.061f,.056f,.146f,1},1,
+                    SDL_GPU_LOADOP_CLEAR,SDL_GPU_STOREOP_DONT_CARE});
+    pass.bind(arcade_pipeline_);
     const auto vp=arcade_camera(arcade_time_,double(target_w_)/target_h_,arcade_second_);
     const float time[4]={float(arcade_time_),0,0,0};
-    SDL_PushGPUVertexUniformData(cmd,0,vp.m.data(),sizeof vp.m);
-    SDL_PushGPUFragmentUniformData(cmd,0,time,sizeof time);
-    auto draw=[&](SDL_GPUBuffer* vertices,SDL_GPUBuffer* indices,std::uint32_t count) {
-        SDL_GPUBufferBinding vb{vertices,0},ib{indices,0};
-        SDL_BindGPUVertexBuffers(pass,0,&vb,1);
-        SDL_BindGPUIndexBuffer(pass,&ib,SDL_GPU_INDEXELEMENTSIZE_32BIT);
-        SDL_DrawGPUIndexedPrimitives(pass,count,1,0,0,0);
-    };
-    draw(arcade_room_.vertex_buffer,arcade_room_.index_buffer,arcade_room_.index_count);
-    draw(limb_vb_,limb_ib_,li/4);
-    SDL_EndGPURenderPass(pass);
+    pass.uniforms(vp.m.data(),sizeof vp.m,time,sizeof time);
+    pass.draw({arcade_room_.vertex_buffer,arcade_room_.index_buffer},gpu::IndexedDraw{0,arcade_room_.index_count,0});
+    pass.draw({limb_vb_,limb_ib_},gpu::IndexedDraw{0,li/4,0});
+    pass.end();
 }

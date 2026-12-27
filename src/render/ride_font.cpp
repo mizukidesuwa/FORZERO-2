@@ -2,6 +2,7 @@
 #include "core/read_only_file.hpp"
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "../../third_party/stb/stb_truetype.h"
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <filesystem>
@@ -31,6 +32,7 @@ struct Atlas {
     std::array<Typeface, 3> faces;
     std::unordered_map<unsigned, HudGlyph> glyphs;
     int x = 4, y = 4, row = 0;
+    bool full = false;
 
     Atlas() {
         const auto* root = std::getenv("SystemRoot");
@@ -42,7 +44,17 @@ struct Atlas {
             {dir / "msyhbd.ttc"}, &faces[0]);
         faces[2].open({dir / "segoeuib.ttf", dir / "seguisb.ttf", "/system/fonts/Roboto-Bold.ttf", linux_cjk,
                        "assets/fonts/ui.ttf"}, &faces[1]);
-        sheet.mask.resize(FontSheet::side * FontSheet::side);
+        reset();
+    }
+
+    void reset() {
+        ++sheet.generation;
+        sheet.additions.clear();
+        sheet.mask.assign(FontSheet::side * FontSheet::side,0);
+        glyphs.clear();
+        x = y = 4;
+        row = 0;
+        full = false;
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 3; ++j)
                 sheet.mask[i * FontSheet::side + j] = 255;
@@ -54,7 +66,7 @@ struct Atlas {
         }
     }
 
-    HudGlyph get(char32_t cp, Face face) {
+    HudGlyph get(char32_t cp, Face face, bool measure_only=false) {
         // Display shares the large numeric glyphs without the racing HUD slant.
         if (face==Face::Display) face=Face::Sport;
         if (cp > 127 && face == Face::Sport)
@@ -68,6 +80,8 @@ struct Atlas {
         const int glyph = stbtt_FindGlyphIndex(&font, cp);
         int advance, left, x0, y0, x1, y1;
         stbtt_GetGlyphHMetrics(&font, glyph, &advance, &left);
+        // Text wrapping can scan many pages that will never be drawn.
+        if (measure_only) return {0,0,0,0,advance * scale / size,0,0,0,0};
         stbtt_GetGlyphBitmapBox(&font, glyph, scale, scale, &x0, &y0, &x1, &y1);
         // Mobile builds ship one regular CJK face. Add weight once while
         // caching a glyph if the platform did not supply the bold face.
@@ -81,8 +95,10 @@ struct Atlas {
             y += row + 3;
             row = 0;
         }
-        if (y + h + 2 >= side)
+        if (y + h + 2 >= side) {
+            full = true;
             return glyphs.at(0xfffd);
+        }
         auto* data=sheet.mask.data() + y * side + x;
         stbtt_MakeGlyphBitmap(&font, data, w-grow, h-grow, side, scale, scale, glyph);
         for(int pass=0;pass<grow;++pass) {
@@ -116,6 +132,13 @@ Atlas& atlas() {
 } // namespace
 
 const FontSheet& ride_font_sheet() { return atlas().sheet; }
+bool recycle_full_font_sheet() {
+    auto& cache=atlas();
+    if (!cache.full) return false;
+    cache.reset();
+    return true;
+}
+float ride_advance(char32_t cp, Face face) { return atlas().get(cp,face,true).advance; }
 std::vector<FontSheet::Rect> FontSheet::changes_since(unsigned uploaded) const {
     std::vector<Rect> rows;
     for(unsigned i=uploaded;i<version();++i) {

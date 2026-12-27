@@ -77,12 +77,15 @@ void main() {
     float toward = textureLod(uCloudDensity, uv + sunDir.xz * (0.16 / uCloudDomain.zw), 0.0).r;
     vec2 highUv = vec2(.51,.47) + mat2(.042,.018,-.023,.043)*p + .037*drift.yx;
     float high = textureLod(uCloudDensity, highUv, 0.0).r;
+    float deckDensity=d;
     d += (high-.5)*.12;
     float height = smoothstep(.018,.13,above);
     float threshold = .533+.031*noon-.235*storm;
 #ifdef EXTRA_LIGHTING
     if (uDeck.x>0.) threshold=uObserver.w;
-    float mask = cloudDeckMask(d,threshold) * height;
+    // High wisps colour the sky but do not move the rim of the main deck
+    // away from the shadow projected onto hills and water.
+    float mask = cloudDeckMask(uDeck.x>0. ? deckDensity : d,threshold) * height;
 #else
     float mask = smoothstep(threshold,threshold+.127,d) * height;
 #endif
@@ -96,6 +99,17 @@ void main() {
     float topMix = clamp(.28 + .78 * lit - .24 * shadeBand + .08 * (high - .5), 0.0, 1.0);
     vec3 cloud = mix(under, top, topMix);
     cloud += uSunGlow.rgb * (broad * (.14 + .62 * lit * lit) + crown * (1.0 - mask) * 1.5);
+#ifdef EXTRA_LIGHTING
+    if (uDeck.x>0.) {
+        float lowSun=(1.-smoothstep(.35,.78,sunDir.y))*(1.-night)*(1.-storm);
+        float rim=4.*mask*(1.-mask);
+        vec3 shade=mix(uSkyHigh.rgb,uCloudColor.rgb,.31);
+        cloud=mix(cloud,shade,.24*lowSun*(1.-lit));
+        cloud+=uSunGlow.rgb*(.36*lowSun*rim*(.23+broad));
+        // Retain a cooler band above the near-horizon sunlight.
+        sky=mix(sky,uSkyHigh.rgb,.16*lowSun*smoothstep(.07,.56,above)*(1.-broad));
+    }
+#endif
     float opacity = uParams2.x * mix(.91,.56,noon);
     sky = mix(sky,cloud,clamp((mask+wisp)*opacity,0.0,1.0));
 

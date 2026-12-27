@@ -1,4 +1,5 @@
 #version 450
+#extension GL_EXT_control_flow_attributes : require
 #extension GL_GOOGLE_include_directive : require
 #include "../src/render/scene_depth.h"
 
@@ -28,17 +29,7 @@ vec3 viewPosAt(vec2 uv, float z) {
     return vec3(ndc.x * uClipTan.z * z, ndc.y * uClipTan.w * z, -z);
 }
 
-// Golden-angle hemisphere samples pre-scaled to the 1.15 m kernel.
-// Each point uses r=sqrt((i+.5)/8), height=.94-.52*r, step=.25+.75*r*r.
-const vec3 kernel[8] = vec3[8](
-    vec3( 0.10068572,  0.00000000, 0.32622172),
-    vec3(-0.17161854,  0.15721665, 0.38422322),
-    vec3( 0.03177345, -0.36204237, 0.42213693),
-    vec3( 0.30050363,  0.39195369, 0.44506975),
-    vec3(-0.61354925, -0.10852815, 0.45692083),
-    vec3( 0.63317757, -0.40277588, 0.46052467),
-    vec3(-0.22736150,  0.84577404, 0.45790049),
-    vec3(-0.46055769, -0.88677536, 0.45048595));
+#include "../src/render/ssao_kernel.h"
 
 void main() {
     ivec2 depthSize = textureSize(uDepth, 0);
@@ -73,6 +64,16 @@ void main() {
         : pC - viewPosAt(uvC + vec2(0.0, invSize.y), zD);
     vec3 n = normalize(cross(dX, dY));
 
+    // The minimum projected offset over the kernel's lower envelope
+    // occurs at one of its endpoints. Keep a millimetre of headroom.
+    float bias = 0.065 + zC * 0.0045;
+    float tilt = length(n.xy);
+    float minOffset = min(heightA * n.z - radiusA * tilt, heightB * n.z - radiusB * tilt);
+    if (n.z >= 0.0 && zC - minOffset < uClipTan.x + bias - 0.001) {
+        outColor = vec4(1.0);
+        return;
+    }
+
     vec3 upVec = abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     vec3 tangent = normalize(cross(upVec, n));
     vec3 bitangent = cross(n, tangent);
@@ -82,22 +83,26 @@ void main() {
     float ca = cos(angle), sa = sin(angle);
     mat3 basis = mat3(tangent * ca + bitangent * sa, bitangent * ca - tangent * sa, n);
     float radius = 1.15;
-    float bias = 0.065 + zC * 0.0045;
     float occ = 0.0;
 
-    for (int i = 0; i < 8; ++i) {
+    // Fixed offsets let the shader issue independent depth reads together.
+    // Redirect taps that cannot occlude to the already cached centre.
+    // No depth is closer than nearZ. Leave headroom for depth reconstruction.
+    float minTapZ = uClipTan.x * 0.99999 + bias;
+    [[unroll]] for (int i = 0; i < 8; ++i) {
         vec3 samplePos = pC + basis * kernel[i];
         vec2 sUv = vec2(
             samplePos.x / max(-samplePos.z * uClipTan.z, 1e-4) * 0.5 + 0.5,
             0.5 - samplePos.y / max(-samplePos.z * uClipTan.w, 1e-4) * 0.5);
-        if (sUv.x <= 0.001 || sUv.x >= 0.999 || sUv.y <= 0.001 || sUv.y >= 0.999) continue;
+        bool inside = all(bvec4(greaterThan(sUv, vec2(0.001)), lessThan(sUv, vec2(0.999))));
         ivec2 sPx = clamp(ivec2(sUv * vec2(depthSize)), ivec2(0), maxPx);
-        float sZ = linearize(texelFetch(uDepth, sPx, 0).r);
+        bool possible = all(bvec2(inside, -samplePos.z >= minTapZ));
+        float sZ = linearize(texelFetch(uDepth, possible ? sPx : px, 0).r);
         float dz = (-sZ) - samplePos.z;
         float stepHeight = abs(zC - sZ);
         float curbMask = smoothstep(0.12, 0.34, stepHeight + max(0.0, dz));
         float rangeCheck = smoothstep(0.0, 1.0, radius / max(stepHeight, 1e-4));
-        if (dz >= bias) occ += rangeCheck * curbMask;
+        occ += all(bvec2(inside, dz >= bias)) ? rangeCheck * curbMask : 0.0;
     }
 
     float ao = 1.0 - (occ / 8.0) * 0.82;

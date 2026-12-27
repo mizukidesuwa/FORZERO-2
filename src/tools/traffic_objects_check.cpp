@@ -33,7 +33,7 @@ static void stop_checks(const SimParams& params,VehicleId vehicle) {
     for (bool impact:{false,true}) {
         TrafficSystem t;
         t.load("assets/traffic","whut");
-        auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),params,world);
+        auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),world);
         const double start=work_start(t,world,r,params,"array")*params.clock.physics_step;
         auto& cone=t.actors().at(t.actors().front().responses->objects.front().id);
         auto& car=t.actors().at(cone.index-1);
@@ -87,7 +87,7 @@ static void trial(const std::string& id,VehicleId vehicle,const SimParams& param
     TrafficSystem traffic;
     traffic.load("assets/traffic",id);
     MapWorldQuery world("assets/maps/"+id+"/world.fzwq",params.flyover_clearance);
-    auto r=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{},params.cornering.landing_stability_cap),params,world);
+    auto r=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{},params.cornering.landing_stability_cap), world);
     int start=work_start(traffic,world,r,params,"array");
     auto initial=r;
     auto clock=[&](int k){return (start+k)*params.clock.physics_step;};
@@ -257,7 +257,7 @@ static void trial(const std::string& id,VehicleId vehicle,const SimParams& param
     check(state.slots.empty() && traffic.actors().empty(),"off");
     traffic.reset_race(2,{},0,"course","forward:1:day:none",1234);
     for (auto& car:traffic.actors()) check(car.role!=TrafficActor::Cone,"race work site");
-    r=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{},params.cornering.landing_stability_cap),params,world);
+    r=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{},params.cornering.landing_stability_cap), world);
     check(work_start(traffic,world,r,params,"array")==start && norm2(initial.position-r.position)<1e-18,"retry");
     for (int k=0;k<96;++k) step(r,k,&traffic);
     same(r,states[96]);
@@ -356,7 +356,7 @@ static void chain_checks(const SimParams& params) {
         MapWorldQuery world("assets/maps/whut/world.fzwq",params.flyover_clearance);
         TrafficSystem t;
         t.load("assets/traffic","whut");
-        auto r=make_cyclist(params,world);
+        auto r=make_cyclist(world);
         const auto dt=params.clock.physics_step;
         const double start=fixture::traffic_start(t,world,r,params,"chain")*dt;
         auto& fleet=const_cast<std::vector<TrafficActor>&>(t.actors());
@@ -400,7 +400,7 @@ static void chain_checks(const SimParams& params) {
         for (std::string mode:{"auto","chain","full","markers","panel","weighted"}) {
             TrafficSystem t;
             t.load("assets/traffic",id);
-            auto r=make_cyclist(params,world);
+            auto r=make_cyclist(world);
             const int start=fixture::traffic_start(t,world,r,params,mode);
             auto copy=r;
             auto branch=t;
@@ -457,7 +457,7 @@ static void chain_checks(const SimParams& params) {
 
 int main() try {
     support_edges();
-    auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    auto params=load_sim_params("assets/physics/ride.json");
     chain_checks(params);
     for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) stop_checks(params,vehicle);
     for (auto id:{"whut","gdut","bloomsbury","zzu"})

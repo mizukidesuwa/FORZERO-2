@@ -47,7 +47,7 @@ def ffmpeg(path):
 
 def record(encoder:Path,build:Path,w:int,h:int,output:Path):
     exe=checked(build/"FORZERO 2.exe")
-    source="baselines/hk-dam-r5/drive_inputs.jsonl"
+    source="tools/render/ride.jsonl"
     output.parent.mkdir(exist_ok=True,parents=True)
     chapters=[";FFMETADATA1","title=FORZERO 2　八地骑行"]
     frames=0

@@ -1,13 +1,11 @@
-import { dynamicSeed, sessionSeed, tideAt } from '../data/traffic-session.js';
-import { climateAt, londonSkySeconds, sunlightAt } from '../data/weather.js';
-import { londonTraffic, trafficRules } from '../data/traffic.js';
+import { dynamicSeed } from '../data/traffic-session.js';
+import { londonTraffic } from '../data/traffic.js';
 import { clamp, randomSource } from '../core/math.js';
-import { getActiveCampus, getPreferences, worldState } from '../core/state.js';
 import { eventMotion,planEvents,stream } from './campus-events.js';
 import { planRightOfWay } from './traffic-priority.js';
 import { commuteDistance,scheduleCommute } from './commute.js';
-import { commuteRules,trafficAtMinute,schoolRush } from '../data/commute.js';
-import { trafficSources, courseFrame, offsetVertex } from './geometry.js';
+import { commuteRules } from '../data/commute.js';
+import { courseFrame, offsetVertex } from './geometry.js';
 import { getCampusProvider } from './registry.js';
 
 export function trafficPosition(actor, time) {
@@ -136,50 +134,6 @@ export function trafficCandidates(actors,time,x,z,radius) {
 
 const wrapDistance = (distance, cycle) => ((distance % cycle) + cycle) % cycle;
 
-export function knownTraffic(mode) {
-  return mode === 'off' || mode === 'standard' || mode==='rush' ? mode : 'sparse';
-}
-
-export function knownTrafficPreference(value) {
-  return value==='auto'?'auto':knownTraffic(value);
-}
-
-// Only live input reads wall time. Fixed-step simulation and replay consume
-// a frozen mode, including rooms created with the host's local time.
-let sampledMinute=-1,localDensity,localTide;
-export function liveTide() {
-  const minute=Math.floor(Date.now()/60000);
-  if(minute!==sampledMinute) {
-    const clock=new Date(minute*60000);
-    const minutes=clock.getHours()*60+clock.getMinutes();
-    localDensity=trafficAtMinute(minutes);
-    localTide=tideAt(minutes);
-    sampledMinute=minute;
-  }
-  return localTide;
-}
-
-export function liveTraffic(value) {
-  if(value!=='auto') return knownTraffic(value);
-  liveTide();
-  return localDensity;
-}
-
-export function trafficSeedFor(event, round) {
-  if (round?.trafficMinute != null) return sessionSeed(tideAt(round.trafficMinute),round.trafficSeed);
-  if (round) return round.trafficSeed ?? (event.id + ':' + round.goAt);
-  if (event?.seed) return event.seed;
-  const variant = event?.variant
-    ? `${event.variant.direction ?? 'forward'}:${event.variant.laps ?? 1}`
-    : 'forward:1';
-  const environment = event?.environment;
-  const weather = environment?.weather ?? 'day';
-  const wind = environment
-    ? `${Number(environment.speed ?? 0).toFixed(1)}@${Number(environment.angle ?? 0).toFixed(3)}`
-    : 'none';
-  return [trafficRules.seedPrefix, trafficRules.seedVersion, event?.campus ?? 'unknown', event?.id ?? 'course', variant, weather, wind].join(':');
-}
-
 /** @param {number[] | null} [spawn] @param {number | null} [heading] */
 export function makeTrafficFormation(actors, mode, seed, spawn = null, countdown = 3, heading = null, gates = [], schoolPeriod = 0) {
   if (mode === 'off') return [];
@@ -269,106 +223,4 @@ export function makeTrafficFormation(actors, mode, seed, spawn = null, countdown
     }
   }
   return vehicles;
-}
-
-let londonTime, lastMinute=-1, localMinute=720;
-// Precipitation keeps running while sunlight is held still. Legacy London
-// rides retain the original combined clock until the rider customizes it.
-export function trialSkyTime(trial,clock=raceTrafficTime(trial)){
-  if(worldState.onlineRoom && !trial.rideEnvironment)return 0;
-  if(trial.rideEnvironment || trial.phase!=='free')return Math.max(0,clock);
-  if(trial.event?.campus!=='bloomsbury'||getPreferences()?.sky)return clock;
-  return londonClock(clock,getPreferences()?.londonDay);
-}
-
-function londonClock(clock,mode){
-  if(mode==='real'){
-    const minute=Math.floor(Date.now()/60000);
-    if(lastMinute!==minute){
-      londonTime??=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',hourCycle:'h23',hour:'2-digit',minute:'2-digit'});
-      const [h,m]=londonTime.format(minute*60000).split(':').map(Number);
-      localMinute=h*60+m;
-      lastMinute=minute;
-    }
-  }
-  return londonSkySeconds(clock,mode,localMinute);
-}
-
-/** Independent lighting phase, or null for an unmodified preset. */
-export function trialSunTime(trial) {
-  const room=worldState.onlineRoom;
-  const settings=trial.rideEnvironment ?? room?.state ?? getPreferences();
-  if(!settings?.sky)return null;
-  const free=!room && !trial.rideEnvironment && trial.phase==='free';
-  if(free && trial.event?.campus==='bloomsbury' && settings.londonDay==='real')return londonClock(0,'real');
-  const elapsed=free ? trial.freeClock-trial.sunOrigin : trial.rideEnvironment ? raceTrafficTime(trial) : 0;
-  return sunlightAt(elapsed,settings.sky);
-}
-
-export function trialTraffic(trial) {
-  if ((trial.rideEnvironment || trial.phase !== 'free') && trial.raceTraffic) return trial.raceTraffic;
-  const session = worldState.onlineRoom;
-  const prefs = getPreferences();
-  const minute=!session && trial.phase==='free' ? trial.storyMinute ??
-    (prefs?.traffic==='auto' && (prefs.sky || prefs.weather==='cycle') ? climateAt(trialSunTime(trial) ?? trialSkyTime(trial)).minute : undefined) : undefined;
-  const mode = minute!=null&&prefs?.traffic!=='off'?trafficAtMinute(minute):liveTraffic(session ? session.state.traffic : prefs?.traffic);
-  const activeCampus = getActiveCampus();
-  const revision = worldState.trafficSceneRevision;
-  const cache = trial.freeTraffic;
-  const sameScene=cache?.campus===activeCampus && cache.revision===revision;
-  const auto=!session && prefs?.traffic==='auto';
-  const time=trial.freeClock??0;
-  const tide=session?0:minute!=null?tideAt(minute):liveTide();
-  const schoolPeriod=minute!=null&&activeCampus==='whut'?schoolRush(minute):0;
-  if(sameScene && cache.mode===mode && cache.tide===tide && (cache.schoolPeriod??0)===schoolPeriod) {
-    if(!cache.incoming || Math.abs(time-cache.checked)<commuteRules.transitionSeconds) return cache;
-  } else {
-    const nonce=sameScene?cache.nonce:session?.state.round?.trafficSeed ?? crypto.getRandomValues(new Uint32Array(1))[0];
-    const seed=sessionSeed(tide,nonce);
-    const incoming=makeTrafficFormation(trafficSources(),mode,seed,null,3,null,[],schoolPeriod);
-    // Fade in nearby traffic at the free-ride clock. Later entries
-    // from the ends of open routes already have a timed approach.
-    if(!sameScene && trial.rider?.position && !session) {
-      const [x,,z]=trial.rider.position;
-      for(let i=incoming.length-1;i>=0;i--) {
-        const p=trafficPosition(incoming[i],time)?.point;
-        if(p && Math.hypot(p[0]-x,p[2]-z)<commuteRules.spawnRadius) incoming[i].revealAt=time;
-      }
-    }
-    if(!sameScene || mode==='off') {
-      return trial.freeTraffic={mode,campus:activeCampus,revision,auto,seed,nonce,tide,schoolPeriod,vehicles:incoming};
-    }
-    Object.assign(cache,{incoming,outgoing:cache.vehicles,admitted:[],mode,auto,seed,tide,schoolPeriod});
-  }
-  // Keep close traffic on its current trajectory, and introduce the next
-  // timetable at a distance so a period change cannot spawn a car on the rider.
-  const [x,,z]=trial.rider.position;
-  const near=actor=>{
-    const p=cachedTrafficPosition(actor,time)?.point;
-    return p && Math.hypot(p[0]-x,p[2]-z)<commuteRules.transitionRange;
-  };
-  cache.checked=time;
-  cache.outgoing=cache.outgoing.filter(near);
-  const waiting=[];
-  for(const actor of cache.incoming) (near(actor)?waiting:cache.admitted).push(actor);
-  cache.vehicles=cache.outgoing.concat(cache.admitted);
-  cache.incoming=cache.outgoing.length || waiting.length?waiting:null;
-  return cache;
-}
-
-export function stageRaceTraffic(trial, environment = null) {
-  const session = worldState.onlineRoom;
-  const prefs = getPreferences();
-  const mode = environment?.trafficMode ?? liveTraffic(session ? session.state.traffic : prefs?.traffic);
-  const seed = environment?.trafficSeed ?? trafficSeedFor(trial.event, session?.state.round);
-  trial.trafficElapsed = 0;
-  trial.raceTraffic = {
-    mode, seed,
-    vehicles: makeTrafficFormation(trafficSources(), mode, seed, trial.rider.position, trial.countdown, trial.rider.heading,trial.event.gates),
-  };
-}
-
-export function raceTrafficTime(trial) {
-  if (trial.phase === 'count') return -trial.countdown;
-  return trial.phase === 'free' ? trial.freeClock : trial.trafficElapsed ?? 0;
 }

@@ -1,6 +1,7 @@
 #include "race/official_courses.hpp"
 #include "render/gate_mesh.hpp"
 #include "render/scene_depth.h"
+#include "render/ssao_kernel.h"
 #include "render/hud_overlay.hpp"
 #include "render/traffic.hpp"
 #include "world/map_library.hpp"
@@ -47,6 +48,15 @@ void require(bool ok,const char* message) {
 // Use the same float matrix and reconstruction as the scene and its post passes.
 // A wall and its trim must remain ordered when the camera is far from the origin.
 void check_scene_projection() {
+    // For nonnegative normal Z, height*n.z - radius*length(n.xy) is a
+    // lower bound for each rotated tap. Verify the shader's entire envelope.
+    require(ssao::radiusB > ssao::radiusA, "Invalid SSAO kernel radius interval");
+    for (auto tap : ssao::kernel) {
+        const double r=std::hypot(tap.x,tap.y);
+        const double t=std::max(0.,(r-ssao::radiusA)/(ssao::radiusB-ssao::radiusA));
+        require(t<=1. && tap.z>=ssao::heightA+t*(ssao::heightB-ssao::heightA),
+                "SSAO kernel escaped near-plane bound");
+    }
     for (double near_z : {.08,.2,.56}) {
         CameraFrame cam;
         cam.near_z=near_z;
@@ -265,7 +275,7 @@ void check_replacement(MapWorldQuery& first,MapWorldQuery& second) {
 
 bool same_traffic(const std::vector<TrafficDraw>& a,const std::vector<TrafficDraw>& b) {
     return a.size()==b.size() && std::equal(a.begin(),a.end(),b.begin(),[](const auto& p,const auto& q) {
-        return p.mesh==q.mesh && p.opacity==q.opacity && p.brake==q.brake && p.paint==q.paint &&
+        return p.part==q.part && p.mesh==q.mesh && p.opacity==q.opacity && p.brake==q.brake && p.paint==q.paint &&
                p.spoke_cos==q.spoke_cos && p.spoke_sin==q.spoke_sin &&
                std::memcmp(p.model.m.data(),q.model.m.data(),p.model.m.size()*sizeof(float))==0;
     });
@@ -346,7 +356,9 @@ void check_response(MapWorldQuery& world,const TrafficSystem& traffic) {
     require(same_traffic(a,b),"displaced historical vehicle culled");
     require(std::any_of(b.begin(),b.end(),[&](const TrafficDraw& d) {
         const auto origin=mat4_transform_point(d.model,{});
-        return std::hypot(origin.x-pose.point.x,origin.z-pose.point.z)<.002 &&
+        return d.part.key.domain==TrafficVehicle && d.part.key.generation==traffic.generation() &&
+               d.part.key.object==std::uint32_t(actor.index) &&
+               std::hypot(origin.x-pose.point.x,origin.z-pose.point.z)<.002 &&
                std::hypot(origin.x-original.point.x,origin.z-original.point.z)>1000;
     }),"displaced historical vehicle missing");
     data->affected[actor.index]=affected;

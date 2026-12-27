@@ -36,7 +36,7 @@ struct BudgetCheck : RideUiCheck {
             click(nav,A::JourneyPick,true,w,h,index);
             return true;
         };
-        auto saved=[&] { return parse_json_file(trial.save_root()+"/challenges/archive.json"); };
+        auto saved=[&] { return parse_json_file(trial.save_root()+"/challenges/archive-v2.json"); };
         capture.clear();
         expect(ms<45000);
         if (entry<16) {
@@ -77,7 +77,7 @@ struct BudgetCheck : RideUiCheck {
             case 11: click(nav,A::Community,true,w,h);shot("00-versus");break;
             case 12: click(nav,A::Challenges,true,w,h);break;
             case 13:
-                expect(j.screen==Journey::Challenge);
+                expect(j.screen==Journey::Challenge && j.view.page.title=="友人对战");
                 pad(SDL_GAMEPAD_BUTTON_EAST);break;
             case 14:
                 expect(nav.root && nav.section==SettingsPage::Community);
@@ -101,26 +101,30 @@ struct BudgetCheck : RideUiCheck {
             expect(routes);
             click(nav,A::Select,true,w,h);
             break;
-        case 13:
+        case 13: case 14: case 15:
+            if(!pick("limit")) return;
+            shot(step==13?"01-700":step==14?"01-open":"01-party");
+            break;
+        case 16:
             if(!pick("issue")) return;
             shot("02-created");
             break;
-        case 14:
+        case 17:
             if(!pick("review:export")) return;
             shot("02-review");
             break;
-        case 15:
+        case 18:
             if(!pick("save-document")) return;
             break;
-        case 16:
+        case 19:
             expect(parse_json_file(trial.save_root()+"/exchange/FORZERO-BudgetChallenge.json").at("challengeId").as_string()
                    ==saved().at("selectedId").as_string());
             key(SDL_SCANCODE_ESCAPE);
             break;
-        case 17:
+        case 20:
             if(!pick("open-document")) return;
             break;
-        case 18:
+        case 21:
             expect(j.view.page.body.find("已核对")!=std::string::npos &&
                    saved().at("entries").as_array().size()==1);
             step=2;
@@ -132,6 +136,7 @@ struct BudgetCheck : RideUiCheck {
             break;
         case 3:
             expect(j.budget.active() && trial.isolated() && !trial.team() && trial.phase()==TrialPhase::Countdown);
+            expect(trial.active_budget()==BudgetClass::Party && profile.budget_class==original);
             route_code=trial.active_route().route_code;
             expect(route_code.starts_with("R1.bloomsbury.n."));
             key(SDL_SCANCODE_W,true);
@@ -147,7 +152,11 @@ struct BudgetCheck : RideUiCheck {
             expect(!RouteStore(trial.save_root()).load_best(trial.active_route(),trial.active_budget(),trial.active_weather(),trial.active_vehicle(),trial.traffic_density()).has_value());
             auto archive=saved();
             const auto& row=archive.at("lastResult");
+            expect(row.at("schemaVersion").as_number()==2 &&
+                   row.at("snapshot").at("rulesRevision").as_string()=="forzero-2-competition-v1" &&
+                   row.at("snapshot").at("gameVersion").as_string()=="FORZERO 2");
             expect(row.at("snapshot").at("challengeId").as_string()==challenge_id);
+            expect(row.at("snapshot").at("budgetLimit").as_string()=="party");
             expect(row.at("timeMs").as_number()==trial.last_record()->time_ms &&
                    row.at("splitsMs").as_array().size()==trial.active_route().gates.size());
             shot("05-result");
@@ -155,7 +164,7 @@ struct BudgetCheck : RideUiCheck {
         }
         case 6: click(nav,A::Retry,true,w,h); break;
         case 7:
-            expect(j.budget.active() && trial.isolated() && trial.phase()==TrialPhase::Countdown &&
+            expect(j.budget.active() && trial.isolated() && trial.active_budget()==BudgetClass::Party && trial.phase()==TrialPhase::Countdown &&
                    trial.active_route().route_code==route_code && saved().at("selectedId").as_string()==challenge_id);
             passed=true;
             std::cout<<"[PASS] SDL budget challenge created, raced, ranked separately and retried\n";

@@ -2,6 +2,7 @@
 
 #include "core/math.hpp"
 #include "world/cell_index.hpp"
+#include "world/map_features.hpp"
 #include "sim/params.hpp"
 #include "sim/world_query.hpp"
 
@@ -42,11 +43,13 @@ public:
     std::vector<RoadLine> nearby_roads(double x, double z, double radius) const override;
     std::vector<RoadLine> road_overview() const;
     double road_elevation(double x, double z, Vec3 forward) override;
-    bool terrain_wind_shelter() const override { return id_=="shunde" || id_=="shunde2"; }
+    MapFeatures features() const { return features_; }
+    bool terrain_wind_shelter() const override { return features_.wind_shelter(); }
+    RideStart default_start() const override;
     const MapSpawnPoint* find_spawn(const std::string& id) const;
 
-    Vec3 course_ground(const CourseParams& course, const Vec3& spawn) override;
-    std::string course_surface_kind(const CourseParams& course, const Vec3& pos) override;
+    Vec3 course_ground(bool flyover, const Vec3& spawn) override;
+    std::string course_surface_kind(bool flyover, const Vec3& pos) override;
     std::optional<double> flyover_at(double x, double z) override;
     std::optional<double> course_deck_at(double x, double z, Vec3 forward) const;
     double ride_elevation(double x, double z) override;
@@ -89,8 +92,7 @@ public:
     bool matches_bounds(const float* b) const {
         return b[0]==float(min_x_) && b[1]==float(max_x_) && b[2]==float(min_z_) && b[3]==float(max_z_);
     }
-    std::optional<MapSpawnPoint> preview_recovery(Vec3 from);
-    bool binary() const { return binary_; }
+    std::optional<MapSpawnPoint> road_recovery(Vec3 from);
 
     bool rival_paved(double x, double z, double margin) const { return is_paved(x,z,-margin); }
     bool clear_of_roads(double x,double z,double margin) const {
@@ -248,10 +250,9 @@ private:
     FlyoverClearance clearance_;
     double map_collider_margin_ = 0.24;
     std::uint32_t terrain_interp_ = 0; // 0 = bilinear (HK), 1 = nw_se_diag (Bloomsbury/Yuehai)
-    std::uint32_t flags_ = 0;          // bit0 = default_paved_outside_grass
+    MapFeatures features_;
     std::size_t file_bytes_ = 0;
     std::uint32_t crc32_ = 0;
-    bool binary_ = false;
 
     std::vector<MapSpawnPoint> spawns_;
 
@@ -305,7 +306,6 @@ private:
     static bool point_in_tri(double x, double z, const PavedTri& tri);
     static bool close_to_block(double x, double z, double bx, double bz, double bw, double bd, double yaw, double c, double s, double padding);
 
-    void load_legacy_json(const std::string& path);
     void load_fzwq_binary(
         std::istream& input,
         double& read_ms,

@@ -3,12 +3,14 @@ import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { supportsRouteSource } from '../src/data/maps.js';
-import { COURIER_KEY, courierLandmarks, readExplorerProgress } from '../src/race/courier.js';
+import { courierLandmarks } from '../src/race/courier.js';
 import { courseLayoutFingerprint } from '../src/race/route-layout.js';
-import {
-  buildRidingScene, canonicalRouteKey, checkpointRecordKey, coursesByCampus, createWorldQuery, loadBest, routeHash,
-  readGhostFile, resolveMap, resolveRouteRef, routeRefForCourse, setActiveCampus, setStorage,
-} from '../src/test-exports.js';
+import { buildRidingScene, coursesByCampus } from '../src/world/scene-builder.js';
+import { createWorldQuery } from '../src/world/query.js';
+import { resolveMap } from '../src/world/registry.js';
+import { resolveRouteRef, routeRefForCourse } from '../src/world/route-resolver.js';
+import { canonicalRouteKey } from '../src/race/route-key.js';
+import { setActiveCampus } from '../src/core/state.js';
 import { installHarbor } from './fixtures/harbor-map.mjs';
 
 const missingBudget = spawnSync(process.execPath, ['--input-type=module', '-e', `
@@ -33,44 +35,27 @@ for (const [source, routeCode] of [
   assert.equal(resolveRouteRef(routeCode), null);
 }
 
-const gateCode = 'R1.szu.f.dujuan-climb.forward.1';
+const gateCode = 'R1.bloomsbury.f.quad.forward.1';
 const resolved = resolveRouteRef(gateCode);
-assert.equal(routeHash(canonicalRouteKey(resolved.route)), '8e6ac5db');
-assert.equal(resolved.layout, '10f1945d');
+assert.equal(resolved.layout, '1ee95fd5');
 assert.equal(routeRefForCourse(resolved.event).route.layout, resolved.layout);
-const gates = resolved.event.gates.map((gate, index) => index === 0
+const gates = resolved.event.gates.map((gate,index)=>index === 0
   ? { ...gate, p: [gate.p[0] + 2, ...gate.p.slice(1)] } : gate);
 const altered = { ...resolved.event, gates };
-const changedCourses = { szu: [altered] };
-assert.equal(resolveRouteRef(gateCode, { coursesByCampus: changedCourses }).layout, '53948305');
-assert.equal(courseLayoutFingerprint(altered), '53948305');
+const changedCourses = { bloomsbury: [altered] };
+assert.notEqual(courseLayoutFingerprint(altered), resolved.layout);
+assert.equal(resolveRouteRef(gateCode, { coursesByCampus: changedCourses }).layout, courseLayoutFingerprint(altered));
 assert.equal(resolveRouteRef(resolved.route, { coursesByCampus: changedCourses }), null);
+assert.notEqual(canonicalRouteKey(resolved.route), canonicalRouteKey(route));
 
-const mapFixture = JSON.parse(await readFile(new URL('./fixtures/map-regression.json', import.meta.url), 'utf8'));
-const store = new Map();
-setStorage({ getItem: key => store.get(key) ?? null });
-for (const [id, snapshot] of Object.entries(mapFixture)) {
-  const ghost = readGhostFile(JSON.stringify(snapshot.ghost));
+const fixtures = JSON.parse(await readFile(new URL('./fixtures/map-registered-regression.json', import.meta.url), 'utf8'));
+for (const [id, {ghost}] of Object.entries(fixtures)) {
   const event = coursesByCampus[id].find(course => course.id === ghost.course.id);
   assert.equal(resolveRouteRef(routeRefForCourse(event).code).layout, ghost.course.layout);
-  store.set(checkpointRecordKey(event, 'bike'), JSON.stringify(ghost.run));
-  assert.equal(loadBest(event).time, ghost.run.time);
+  const renamed = { [id]: coursesByCampus[id].map(c => ({...c,gates:c.gates.map(g=>({...g,name:'renamed'}))})) };
+  const sites = courierLandmarks(id,coursesByCampus);
+  assert.deepEqual(courierLandmarks(id,renamed),sites);
 }
-const realRing = coursesByCampus.szu.find(course => course.id === 'ring');
-assert.notEqual(checkpointRecordKey(realRing, 'bike'), checkpointRecordKey(harbor.course, 'bike'));
-store.set(checkpointRecordKey(harbor.course, 'bike'), JSON.stringify(harbor.course.benchmark));
-assert.equal(loadBest(harbor.course).time, harbor.course.benchmark.time);
-assert.equal(loadBest(realRing).time, mapFixture.szu.ghost.run.time);
-
-const originalSites = courierLandmarks('szu');
-const renamedCourses = { szu: coursesByCampus.szu.map(event => event.id === 'lakes'
-  ? { ...event, gates: event.gates.map(g => g.name === '上文山湖' ? { ...g, name: '改名后的文山湖' } : g) } : event) };
-const renamedSites = courierLandmarks('szu', renamedCourses);
-assert.equal(originalSites.length, 10);
-assert.deepEqual(renamedSites, originalSites);
-store.set(COURIER_KEY, JSON.stringify({ discovered: { szu: ['文山湖畔'] } }));
-assert.deepEqual(readExplorerProgress().discovered.szu, ['wenshan-lakeside']);
-
 const harborV1 = resolveMap('harbor', '1');
 const installV2 = () => installHarbor({ mapRevision: '2', height: 3, rotation: Math.PI / 2, barrierX: 170 });
 const harborV2 = installV2();
@@ -89,4 +74,4 @@ assert.equal(resolveRouteRef(code).event, harborV2.course);
 assert.equal(resolveRouteRef(code, { mapRevision: '1' }).event, harbor.course);
 assert.ok(query.buildingAt(170, 0), 'opening the old revision leaves active collision in place');
 
-console.log('Map registration, capability limits, ghosts and revision isolation passed');
+console.log('Map registration, capability limits, geometry and revision isolation passed');

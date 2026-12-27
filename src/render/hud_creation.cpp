@@ -320,7 +320,7 @@ void draw_creation(Canvas& c,const HudState& s,const std::vector<MenuEntry>& row
             while(!text.empty()) {
                 auto first=text;
                 float width=0;
-                while(!text.empty() && width<rw-51) width+=ride_glyph(next_character(text),Face::Body).advance*16;
+                while(!text.empty() && width<rw-51) width+=ride_advance(next_character(text),Face::Body)*16;
                 c.text(l+16,line,16,first.substr(0,first.size()-text.size()),dim,Face::Body,0,rw-30);
                 line+=21;
             }

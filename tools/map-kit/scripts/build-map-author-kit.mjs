@@ -26,7 +26,7 @@ export async function makeMapAuthorKit() {
   const assetCatalog = { version: mapAssetCatalogVersion, assets: mapAssetDefinitions };
   const examplePerformanceBudget = JSON.parse(await readFile(join(root, 'scripts/fixtures/map-author-budget.json'), 'utf8'));
   const kit = {
-    gameVersion: version, upstreamVersion: "6.0.5", nativePreview: "desktop-source-build", mapFormat: mapPackageFormat, mapFormatVersion: mapPackageVersion,
+    gameVersion: version, nativePreview: "desktop-source-build", mapFormat: mapPackageFormat, mapFormatVersion: mapPackageVersion,
     assetCatalogVersion: mapAssetCatalogVersion, limits: mapAuthoringLimits, examplePerformanceBudget,
   };
   const encode = data => JSON.stringify(data, null, 2) + '\n';
@@ -62,7 +62,7 @@ export async function makeMapAuthorKit() {
   const files = (await readFile(join(root,'sources.txt'),'utf8')).trim().split(/\r?\n/);
   for (const file of files) {
     if (!/^[a-zA-Z0-9_.\/-]+$/.test(file) || file.split('/').includes('..')) throw Error('Invalid source: '+file);
-    if (!/^(src\/|scripts\/lib\/|scripts\/assets.mjs$|scripts\/verify-asset-authoring.mjs$|FORMAT\.md$|README\.md$|COMPATIBILITY\.md$)/.test(file)) continue;
+    if (!/^(src\/|scripts\/lib\/|scripts\/assets.mjs$|scripts\/verify-asset-authoring.mjs$|FORMAT\.md$|README\.md$)/.test(file)) continue;
     const name = file === 'src/world/maps/packs/tai-tam-tuk.json' ? 'tai-tam-tuk.json' : file;
     data.push([name, await readFile(join(root, file))]);
   }

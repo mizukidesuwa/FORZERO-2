@@ -13,6 +13,8 @@ def main():
     p.add_argument("reference", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("variants", nargs="+", type=Path)
+    p.add_argument("--same-transfer", action="store_true",
+                   help="Compare two GI implementations with transfer lighting enabled in both")
     args = p.parse_args()
     report = json.loads((args.reference/"report.json").read_text(encoding="utf8"))
     args.output.mkdir(parents=True, exist_ok=False)
@@ -20,7 +22,7 @@ def main():
     for row in report["captures"]:
         path = Path(row["capture"])
         base = read_capture(path)
-        if base.get("transferLighting") or base.get("meshCrc") != row["meshCrc"]:
+        if base.get("transferLighting") != args.same_transfer or base.get("meshCrc") != row["meshCrc"]:
             raise ValueError(f"Unpaired base at {path}")
         relative = Path(row.get("relative", Path(path.parent.name)/path.name))
         if relative.is_absolute() or ".." in relative.parts:
@@ -49,7 +51,8 @@ def main():
             results.append(data)
             panels.extend([on, 128+16*(on-off)])
         save(dest/"variants.png", np.concatenate(panels, axis=1))
-    out = dict(source=str(args.reference), reference="8-bit PNG", rows=results)
+    out = dict(source=str(args.reference), reference="8-bit PNG",
+               baseTransfer=args.same_transfer, rows=results)
     (args.output/"report.json").write_text(json.dumps(out, indent=2), encoding="utf8")
 
 

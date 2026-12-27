@@ -45,6 +45,7 @@ export function installCampus(id,survey) {
     getReplayPaths:()=>paths,
     getCourses:()=>courses,
     getCampusPlan:()=>plan,
+    getRejoinLayout:()=>layout,
     getRoads:()=>paths,
     rideElevation:layout.elevation,
     speedBumpAt:layout.speedBumpAt,

@@ -10,38 +10,6 @@ export function releaseStaging(view) {
   else view.buffer.transfer?.(0);
 }
 
-/** @typedef {HTMLCanvasElement | import('../core/sign-source.js').SignSource} LabelSource */
-/** @typedef {{ texture: WebGLTexture | null, users: number }} LabelTexture */
-
-/**
- * Meshes own the uploaded texture. Only the weak key refers to the label source.
- * @param {(source: LabelSource) => WebGLTexture} upload
- * @param {(texture: WebGLTexture | null) => void} remove
- */
-export function createLabelTextures(upload, remove) {
-  /** @type {WeakMap<LabelSource, LabelTexture>} */
-  const sources = new WeakMap();
-  return {
-    /** @param {LabelSource} source */
-    acquire(source) {
-      let label = sources.get(source);
-      if (!label?.texture) {
-        label = { texture: upload(source), users: 0 };
-        sources.set(source, label);
-      }
-      label.users++;
-      return label;
-    },
-    /** @param {LabelTexture} label */
-    release(label) {
-      if (--label.users === 0) {
-        remove(label.texture);
-        label.texture = null;
-      }
-    },
-  };
-}
-
 /** Bind the 11-float Shape layout to the current VAO and array buffer.
  * @param {WebGL2RenderingContext} gl */
 export function enableShapeAttributes(gl) {

@@ -23,7 +23,7 @@
       ],
       "assets/maps/bloomsbury/scene.fzmesh": [
         75871636,
-        "0cc2c949e9ab97dda5dea4d48e9766296ebdf1fabf6e2b489011ab9617266c61"
+        "d951faeedc79581809345cc2d3ee33911c36677773724f5d96b3b60d298e58bc"
       ],
       "assets/maps/bloomsbury/signs.fzsg": [
         13359614,
@@ -35,10 +35,10 @@
       ],
       "assets/maps/bloomsbury/world.fzwq": [
         1586288,
-        "0cf46e7a8a676dc6617ab939e9e65c0ce63e743d81bbd5caf36554631614a918"
+        "aa89846ea872ea9b2267ddf422013f05ee55f1b5e851b3672e1db73a5a698239"
       ]
     },
-    "sha256": "ae0cf1907d38978799027e56da203ca420e7d2e35922395a9fa4b62a30a3edb4"
+    "sha256": "f03f318fee19c69035aca1b6822767709407c5fb51f3323abb3d5af936da4045"
   },
   "common": {
     "files": {
@@ -201,10 +201,10 @@
       ],
       "assets/maps/gdut/world.fzwq": [
         235512,
-        "1a76621ffdb8fbd45047006090cdaf24708475a43fea868c6c8e9bb73e22d049"
+        "bccd38ce63bcc87ee57e8cee7e98c879c9b2c71a255f6a04ed1b438a2549880d"
       ]
     },
-    "sha256": "ec18b32dd42af730ce64c52bfadd31d65cd34c07c686946d0cd04bd524e8eafe"
+    "sha256": "ccd2eb07531dfd2d5e2aca4f9369be89e117324e325d0b730048099bada5f7a1"
   },
   "references": {
     "files": {
@@ -223,38 +223,6 @@
       "build/drive-physics.json": [
         1943902,
         "26cc616178bebe24ef30d7e516c68b9845c46312620a7ac43eaeead34f8cccfc"
-      ],
-      "build/official-courses/R1.tai-tam-tuk.f.pumping-station-flyover.forward.1.bike.txt": [
-        207957,
-        "736fb7a3630895eb743e5899b58421d8bd6df50ef8bc184b68584bd4541f180d"
-      ],
-      "build/official-courses/R1.tai-tam-tuk.f.pumping-station-flyover.forward.1.trail.txt": [
-        200261,
-        "66d0d285ce21970c0e13154df8927ecb317870db4729bc9a64503c70603e9172"
-      ],
-      "build/official-courses/R1.tai-tam-tuk.f.pumping-station-flyover.reverse.1.bike.txt": [
-        207382,
-        "922edbb332f0d9c636a0c84d3c302611326ab97220df4b174a2b64fb9ffdf1fc"
-      ],
-      "build/official-courses/R1.tai-tam-tuk.f.pumping-station-flyover.reverse.1.trail.txt": [
-        199699,
-        "e0528ee5d479adf76bcbfc5aab44bba35cb4cd7d68a00dace3dcf482ce99977a"
-      ],
-      "build/official-courses/R1.zzu.f.meihu.forward.2.bike.txt": [
-        1345158,
-        "b579946e3fb2bea1b509e6bdf37192e8224f946ad9a001ae492ff01ad4613638"
-      ],
-      "build/official-courses/R1.zzu.f.meihu.forward.2.trail.txt": [
-        1330893,
-        "4ca9b924aea8fdb39f07066ccba2e11c81fc59969e107af041a1984c43163ff3"
-      ],
-      "build/official-courses/R1.zzu.f.meihu.reverse.3.bike.txt": [
-        2006559,
-        "03cc33c08eabcfb71dd98e955b5fef5f24e67e329b370533c37a4265d6f5f917"
-      ],
-      "build/official-courses/R1.zzu.f.meihu.reverse.3.trail.txt": [
-        1989004,
-        "cd1432aef7aaf64b37a48a9cb270a216c07dc9e05bb730356be1330f7c2b0d3e"
       ],
       "build/official-courses/ride.json": [
         4354008,
@@ -337,7 +305,7 @@
         "2a4c18e1664efba74c99c3942b953aaec1d1b26ce022d310e84856a3729c439f"
       ]
     },
-    "sha256": "b55e3755a2ec5a791ea4b9e64719c6538d63cf50eb256f3c1a1faa48c8f6147b"
+    "sha256": "d1b529ee1b4fbd58e2a526e905aff2d466c033bb8293d2a802a4813d06fad90f"
   },
   "shunde": {
     "files": {
@@ -367,10 +335,10 @@
       ],
       "assets/maps/shunde/world.fzwq": [
         7263456,
-        "87bee0f7269cf9bea7629e72d90ee9a923f226c14ea95034f45c423298e95740"
+        "124ec5b0371e7da300f953aea53cd3d3d579184e4f51584aa1c065056cf00ab0"
       ]
     },
-    "sha256": "3bea23b21556569b4a45c2817f45f2edd04c15ca03a308226e533bd2931934e5"
+    "sha256": "c7e7ba924103331b728511490d3114980dd1fb0f8959393174cdd71338a58567"
   },
   "shunde2": {
     "files": {
@@ -404,10 +372,10 @@
       ],
       "assets/maps/shunde2/world.fzwq": [
         15490400,
-        "f010d8e4b03d9781e3e68c6c4ed64db19d5f14f676d40d70b6b3bdf1327fb720"
+        "34aaade88b699e188b2e6e0041474ad3be46b7a79219b7d0b41967c8fad0e468"
       ]
     },
-    "sha256": "23ded7ee8c8fece9f8a0562767baae76f5e0b6c52f30bc57ead259eecab09139"
+    "sha256": "7d8e21549c9ffb732519924de979b1eb4899902bd2749b326bbe3ffcbbe49a2b"
   },
   "tai-tam-tuk": {
     "files": {
@@ -437,10 +405,10 @@
       ],
       "assets/maps/tai-tam-tuk/world.fzwq": [
         139632,
-        "321f682243031cf066e65c4dfa74f15bcf00959ab7aa71fc41afc5bca1560aea"
+        "5b75c76508b33db6258109bbaf96157bcf0e477836b71c41e453a15d086ad24c"
       ]
     },
-    "sha256": "fc669a74e44189fe261317f5a972792410a2a75e15139bd459dc3bcccabd7958"
+    "sha256": "310a5077af8887e3345e42eb13f0c346192ff8782c69946c4f1213ef2c06a31d"
   },
   "whut": {
     "files": {
@@ -465,8 +433,8 @@
         "a78e3c60bc6a61fbe62389abce28c8f1d120621ccecf7a28988c4d15c9f9f30e"
       ],
       "assets/maps/whut/scene.fzmesh": [
-        22792644,
-        "4d57cbec5f05321c8b38657b8eb3f55e70e49bdfb42494eed4ae0a3fbd3634d6"
+        22810844,
+        "0f940fa7f72d96d6b72cc85a9ed0375abcf016f5676eaa1b27dc49a2a26a403e"
       ],
       "assets/maps/whut/signs.fzsg": [
         18109312,
@@ -478,10 +446,10 @@
       ],
       "assets/maps/whut/world.fzwq": [
         412088,
-        "846951e4c48358c0b1501ef5c10337e12bdf0123a87540879814a761d33316c8"
+        "0d78dc3662d88bcd99889aaccdd0404d7b1b6b76c5bf38b63f010f2d328c5eb8"
       ]
     },
-    "sha256": "4e0f153aefe0e77f54d1375476551529d9d638faa3e8a89c202e7ce796171a23"
+    "sha256": "1cea30742162963b21e5798923adb884642a8771fb2b8d5ee0cceeec8de1a4b2"
   },
   "yuehai": {
     "files": {
@@ -515,10 +483,10 @@
       ],
       "assets/maps/yuehai/world.fzwq": [
         1372648,
-        "5e50c9ff74a495e34729c3e06b4bde11ad99ff7ac82683e37989e7e8f42923fb"
+        "440793d4c1a05fd94123ee8b17e2ca3d6c6e2c357896184a1a7b9e33c16d456d"
       ]
     },
-    "sha256": "8a7ef2dbff9eb3769ec5d391990f78953111ed945edacf3e8db36c485c8f86bd"
+    "sha256": "ff65bbf882043d7b6a5a08bab74e68f84f64167c1b60b7f8b64dadb7540c4b36"
   },
   "zzu": {
     "files": {
@@ -556,9 +524,9 @@
       ],
       "assets/maps/zzu/world.fzwq": [
         540020,
-        "8882392d4e0a1981a565dbd1c3db909e75ba1b8f0802edffc2baadba0d883eae"
+        "c10899c0854e11360a45009b202ccf7dd88566b253d23d6300868457ee128859"
       ]
     },
-    "sha256": "6fc7b2fe41fe3cdc7afffcb662333089302c7154923e7b9533144ad304fc3b52"
+    "sha256": "3c05f678e1eaf9f3b938aa1abe5c55926364d47e8c72b191a622f6e72105c284"
   }
 }

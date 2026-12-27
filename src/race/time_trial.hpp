@@ -158,7 +158,7 @@ std::optional<GhostPose> sample_ghost_at(
     MapWorldQuery& world);
 
 RouteGate make_gate_from_pose(const Vec3& pos, double heading, double half_width = 5.5);
-CustomRoute make_starter_route(MapWorldQuery& world, const SimParams& params);
+CustomRoute make_starter_route(MapWorldQuery& world);
 
 bool save_route_json(const CustomRoute& route, const std::string& path);
 std::optional<CustomRoute> load_route_json(const std::string& path);
@@ -246,11 +246,6 @@ public:
     std::optional<GhostPose> current_ghost(MapWorldQuery& world) const;
     std::optional<double> ghost_gap_meters(const Rider& rider, MapWorldQuery& world) const;
 
-    std::vector<RouteLibraryEntry> list_routes_for_map(
-        MapWorldQuery& world,
-        const SimParams& params,
-        BudgetClass budget_cls,
-        const std::string& weather) const;
     void refresh_best(RouteLibraryEntry& entry, BudgetClass budget, const std::string& weather) const;
     bool delete_custom_route(const std::string& campus, const std::string& route_id);
 

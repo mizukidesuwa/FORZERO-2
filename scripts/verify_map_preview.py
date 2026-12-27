@@ -1,4 +1,5 @@
 """Build and ride author-kit examples with the native desktop client."""
+import argparse
 from pathlib import Path
 import json
 import math
@@ -28,7 +29,9 @@ def check_motion(folder, data, log):
 
 def main():
     os.environ["FORZERO_ROOT"]=str(ROOT)
-    report=Report()
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--visible",action="store_true",help="Include the native fullscreen preview")
+    report=Report(parser.parse_args().visible)
     checker=BUILD/"forzero_map_package_check.exe"
     version=json.loads((ROOT/"version.json").read_text())["version"]
     package=BUILD/"map-kit"/f"FORZERO-2-map-kit-{version}.zip"
@@ -47,7 +50,8 @@ def main():
         folder=report.folder/name
         folder.mkdir()
         ticks=760 if name=="deck" else 380
-        if not report.run(name,*ride,file,"--no-audio","--width=960","--height=540",
+        if not report.run(name,*ride,file,"--visible" if report.visible else "--headless",
+                          "--no-audio","--width=960","--height=540",
                           "--script-inputs="+str(controls),"--capture-dir="+str(folder),
                           "--trace-camera","--capture-hud","--capture-ticks=16,190,"+str(ticks-10),
                           "--exit-after-ticks="+str(ticks),
@@ -58,8 +62,8 @@ def main():
         report.run(name+"-world",checker,"--preview",out,*(["--deck-fixture"] if name=="deck" else []))
     # Exercise a second entrance and the fullscreen swapchain without the input script.
     fullscreen=report.folder/"fullscreen"
-    fullscreen.mkdir()
-    report.run("fullscreen",*ride,kit/"examples/deck.json","--no-audio","--fullscreen",
+    if report.visible: fullscreen.mkdir()
+    report.window_check("fullscreen",*ride,kit/"examples/deck.json","--no-audio","--fullscreen",
                "--preset=reset-1","--exit-after-frames=60","--capture-ticks=2",
                "--capture-dir="+str(fullscreen))
     # A single map can exercise every public emitter without adding any IDs to the game.

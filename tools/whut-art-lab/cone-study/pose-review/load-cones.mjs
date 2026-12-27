@@ -9,8 +9,6 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { readShapeGeometry } from '../../../map-kit/src/core/shape.js';
 import { encounterRules } from '../../../map-kit/src/data/campus-events.js';
-import { alternateCamera } from '../../../map-kit/src/data/interface.js';
-import { surfacePhysics } from '../../../map-kit/src/data/surfaces.js';
 import {
   CONE_SPEC,
   buildCandidateCone,
@@ -215,6 +213,8 @@ export const HEIGHT_AND_CONTACT_SEMANTICS = Object.freeze([
   },
 ]);
 
+// Fixed uphill and downhill poses for this geometry study, independent of the drivetrain.
+const comparisonGrade = 0.08;
 export const ENGINEERING_PARAMS = Object.freeze({
   works: {
     count: 4,
@@ -233,25 +233,25 @@ export const ENGINEERING_PARAMS = Object.freeze({
   },
   camera: {
     third: {
-      distance_m: alternateCamera.third.distance,
-      shoulder_m: alternateCamera.third.shoulder,
-      height_m: alternateCamera.third.height,
-      look_ahead_m: alternateCamera.third.lookAhead,
-      look_height_m: alternateCamera.third.lookHeight,
+      distance_m: 6.3,
+      shoulder_m: 0.94,
+      height_m: 3.05,
+      look_ahead_m: 5.0,
+      look_height_m: 1.82,
       speed_look_gain_s: 0.087,
       fov_rad: 0.96,
       fov_deg: Number(((0.96 * 180) / Math.PI).toFixed(2)),
-      source: 'src/render/camera.cpp:355-361,408 & tools/map-kit/src/data/interface.js:97-105',
+      source: 'src/render/camera.cpp (landscape third person)',
     },
     first: {
-      eye_h_bike_m: alternateCamera.first.eye.bike,
-      eye_h_trail_m: alternateCamera.first.eye.trail,
-      forward_m: alternateCamera.first.forward,
-      look_m: alternateCamera.first.look,
+      eye_h_bike_m: 1.78,
+      eye_h_trail_m: 1.82,
+      forward_m: 0.18,
+      look_m: 14,
       gaze_down_deg: 6.0,
-      fov_rad: alternateCamera.first.fov,
-      fov_deg: Number(((alternateCamera.first.fov * 180) / Math.PI).toFixed(2)),
-      source: 'src/render/camera.cpp:283-303 & tools/map-kit/src/data/interface.js:80-86',
+      fov_rad: 1.02,
+      fov_deg: Number(((1.02 * 180) / Math.PI).toFixed(2)),
+      source: 'src/render/camera.cpp (landscape first person)',
     },
   },
   assumptions: {
@@ -275,17 +275,17 @@ export const ENGINEERING_PARAMS = Object.freeze({
     makeGroundPlane({
       id: 'long_up_8',
       label: '纵坡 +8% (上坡)',
-      longGrade: surfacePhysics.uphill.comparisonGrade,
+      longGrade: comparisonGrade,
       crossGrade: 0,
-      source: 'tools/map-kit/src/data/surfaces.js:10 (comparisonGrade=0.08)',
+      source: 'load-cones.mjs (comparisonGrade=0.08)',
       isAssumption: false,
     }),
     makeGroundPlane({
       id: 'long_down_8',
       label: '纵坡 -8% (下坡)',
-      longGrade: -surfacePhysics.uphill.comparisonGrade,
+      longGrade: -comparisonGrade,
       crossGrade: 0,
-      source: 'tools/map-kit/src/data/surfaces.js:10 (-comparisonGrade=-0.08)',
+      source: 'load-cones.mjs (-comparisonGrade=-0.08)',
       isAssumption: false,
     }),
     makeGroundPlane({

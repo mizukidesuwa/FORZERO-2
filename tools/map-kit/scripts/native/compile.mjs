@@ -22,7 +22,8 @@ export function compileScene(pack,bike,options=undefined) {
   const spawns=scene.provider.getSpawnPoints().map(({position:[x,,z],heading,name},i)=>
     ({id:i?'reset-'+i:'start',name,x,z,heading}));
   const data=packageWorld(pack,scene,mapColliderMargin,spawns,[]);
-  const world=encodeWorld({...data,name:pack.name,rotation:pack.rotation},true);
+  const features=['strictHeight','sprintGold','roadRecovery'];
+  const world=encodeWorld({...data,features,name:pack.name,rotation:pack.rotation},true);
   if(!bike) return {world,scene};
   // Preserve the binary64 road samples used for ground-cover rasterization.
   // Write visual-only layers directly in the scene file's float precision.

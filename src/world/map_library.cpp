@@ -267,7 +267,7 @@ string destination(const MapWorldQuery& w) {return destination(w.campus(),w.map_
 LocalMap::~LocalMap() {
     if(directory.empty()) return;
     std::error_code ec;
-    for(auto file:{"scene.fzmesh","world.fzwq","building"}) fs::remove(directory/file,ec);
+    for(auto file:{"scene.fzmesh","world.fzwq","scene.fztr","building"}) fs::remove(directory/file,ec);
     fs::remove(directory,ec);
 }
 
@@ -285,6 +285,18 @@ LocalEntry MapLibrary::compile(string text,bool defer_mesh,bool temporary) const
     // before expanding caller-supplied arrays into a native JSON tree.
     auto data=compile_map(text,dir,defer_mesh?MapOutput::World:MapOutput::Both);
     auto raw=parse_json(text);
+    // The renderer validates identity, version and payload against the actual
+    // mesh when lighting is enabled. Never accept a path from the source.
+    if(const auto* cache=raw.find("lightingTransfer")) {
+        const std::string_view hex=cache->as_string();
+        require(!hex.empty() && hex.size()<=map_limits::source_bytes && !(hex.size()%2),"地图光照编码无效");
+        string bytes(hex.size()/2,'\0');
+        for(size_t i=0;i<bytes.size();++i) bytes[i]=char(read_hex(hex.substr(2*i,2)));
+        std::ofstream file(dir/"scene.fztr",std::ios::binary);
+        file.write(bytes.data(),bytes.size());
+        file.close();
+        require(bool(file),"无法写入地图光照缓存");
+    }
     auto id=raw.at("id").as_string();
     require(!find_map_desc(build_map_catalog(),id),"内置地图 ID 已保留，请修改副本 ID");
     require(!id.empty(),"缺少地图 ID");
@@ -294,6 +306,10 @@ LocalEntry MapLibrary::compile(string text,bool defer_mesh,bool temporary) const
     auto& world=*query;
     require(id==world.campus() && raw.at("mapRevision").as_string()==world.map_revision(),"地图标识不一致");
     const auto normalized=parse_json(data.canonical);
+    if(const auto* audio=normalized.find("audio")) {
+        map->desc.music=audio->string_or("music","");
+        map->desc.ambient=audio->string_or("ambient","");
+    }
     map->schema=normalized.at("schemaVersion").as_int();
     map->desc.preview_crc=world.crc32();
     try {
@@ -589,6 +605,7 @@ void MapLibrary::publish(std::vector<MapDescriptor>& catalog,LocalEntry riding,L
 string MapLibrary::editor(const LocalEntry& map) const {
     if(!map) return map_editor_html({});
     auto data=parse_json(original(map));
+    std::erase_if(data.obj_val,[](const auto& row){return row.first=="lightingTransfer";});
     const auto prefix=data.at("id").as_string()+"@";
     for(int i=2;;++i) {
         auto rev=map->revision.substr(0,57)+"-"+std::to_string(i);

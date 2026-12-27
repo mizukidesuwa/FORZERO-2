@@ -377,6 +377,8 @@ void run(MapWorldQuery& world,Playback& p,const std::string& root,double speed,b
         check(p.ghost() && p.data().peer==peer.name && !p.gap_ms(),"team track without invented splits");
         near(p.ghost()->position.x,2,"opponent mid-run");
         check(p.opponents().size()==3 && p.opponents()[2].vehicle==VehicleId::Trail,"all participants");
+        const auto second_track=p.opponents()[1].display_track;
+        check(second_track!=p.opponents()[0].display_track,"same-name replay tracks need distinct identities");
         near(p.ghost()->motion.front,.012,"suspension");
         near(p.ghost()->motion.foot,.5,"feet");
         const auto local_view=p.view_generation();
@@ -393,6 +395,7 @@ void run(MapWorldQuery& world,Playback& p,const std::string& root,double speed,b
         p.command(PlaybackCommand::Switch);
         p.seek(.7);
         check(!p.ghost() && p.opponents().size()==2,"no interpolation through lost connection");
+        check(p.opponents()[0].display_track==second_track,"dropped peer changed another replay track");
     }
     p.stop();
 }
@@ -602,6 +605,34 @@ int main() try {
         std::chrono::steady_clock::now().time_since_epoch().count()));
     check(fs::create_directory(dir),"test directory");
     MapWorldQuery world("assets/maps/bloomsbury/world.fzwq");
+    {
+        Playback imported;
+        const auto root=dir/"archived";
+        imported.bind(root.string(),world);
+        for (const auto* file:{"tools/playback/friend.ghost.json","tools/playback/workshop.ghost.json"}) {
+            const auto archived=parse_json_file(file);
+            auto course=archived.at("course");
+            const auto& run=archived.at("run");
+            const auto count=run.at("splits").as_array().size();
+            imported.import_file(file,world);
+            check(imported.open("friend:0") && !imported.comparing(),"archive must be presentation only");
+            near(imported.duration_ms(),run.at("time").as_number(),"archived duration");
+            imported.stop();
+            if(course.has("routeCode")) {
+                const auto route=RouteStore::resolve_route_code(
+                    "R1.bloomsbury.n.bloomsbury-network-v1.forward.1.e1332r~1",world,{});
+                check(route && route->layout=="1df22863" && route->route.gates.size()==count,
+                      "workshop forward layout mismatch");
+            }
+            course.set("layout",JsonValue::make_string("12345678"));
+            check(!RouteStore::match_archived_course(course,count,world),"different layout restored");
+            course=archived.at("course");
+            course.set("mapRevision",JsonValue::make_string("foreign"));
+            check(!RouteStore::match_archived_course(course,count,world),"different map revision restored");
+        }
+        check(!imported.open("timed") && !fs::exists(root/"records"),"archive entered PB history");
+        std::cout<<"[PASS] archived fixed and workshop ghosts, no ranking writes\n";
+    }
     check_personal_best(world,dir/"pb");
     trail_recording(world,dir/"trail");
     traffic_recording(dir/"traffic","whut");

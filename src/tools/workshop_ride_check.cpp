@@ -1,3 +1,4 @@
+#include "core/json.hpp"
 #include "race/route_store.hpp"
 #include "race/time_trial.hpp"
 #include "tools/workshop_driver.hpp"
@@ -51,7 +52,7 @@ void check(const WorkshopRoute &course, VehicleId vehicle, const SimParams &para
             session.active_route().route_code != course.code || session.pb_record().has_value() != (attempt == 2))
             throw std::runtime_error("Invalid initial trial state");
         // Same grid placement as place_rider_at_route_start, once before countdown.
-        auto rider = make_vehicle_rider(vehicle, params.stock_bike, params, world);
+        auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), world);
         relocate_rider(rider, route.start_pos, route.start_heading, params);
         rider.bike = build_tuned_vehicle(vehicle, parts, {}, params.cornering.landing_stability_cap);
         WorkshopDriver driver(course);
@@ -101,7 +102,7 @@ void check(const WorkshopRoute &course, VehicleId vehicle, const SimParams &para
 
 int main(int, char **argv) {
     try {
-        const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
+        const auto params = load_sim_params("assets/physics/ride.json");
         if (params.clock.physics_step != 1. / 120.)
             throw std::runtime_error("Expected 120 Hz physics");
         namespace fs = std::filesystem;

@@ -4,9 +4,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import { crc32Update } from './map-kit/scripts/native/formats.mjs';
-import { placement, transform } from './map-kit/src/core/math.js';
-import { poweredRiderPose, riderSkinBodyCache, uploadPoweredRig } from './map-kit/src/ride/models.js';
-import { skinForProfile } from './map-kit/src/ride/rider-skin.js';
+import { add } from './map-kit/src/core/math.js';
+import { makeTrailBike, trailRiderBody } from './map-kit/src/ride/models.js';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 const FLAG_BACK_CULL = 1 << 0;
@@ -102,28 +101,14 @@ function encodeFzmsV3Vehicle({ mapId, mapRevision, entries, rear, front, pivot, 
   return { buf, packed, crc };
 }
 
-// Keep the shapes that the 6.x ride renderer would upload, without a WebGL context.
-const cpu = { Mesh: class { constructor(shape) { this.shape = shape; } } };
-
-function trailRiderMeshes(rig) {
-  const entry = riderSkinBodyCache(cpu, 1).prepare(skinForProfile(null));
-  assert.equal(entry.skin.id, 'everyday-rider');
-  assert.ok(entry.fitted && entry.hasLegs && entry.hasArms);
+function trailRiderMeshes() {
   const meshes = [];
   for (let foot = 0; foot <= 5; foot++) {
-    const mounted = entry.mounted('trail', foot);
-    // Verify the selected body and its mount against an unsprung, upright ride pose.
-    // Arms are emitted dynamically by the native renderer as the handlebars turn.
-    const rider = { footStep: foot / 5, steering: 0, travel: 0 };
-    const pose = poweredRiderPose(rig, placement([0, 0, 0]), rider, entry, { arms() {}, mesh: null });
-    assert.ok(mounted !== rig.body && pose[1][0] === mounted, 'Expected the fitted trail rider');
-    assert.deepEqual(pose[1][1], rig.skinTransform);
-
-    // vehicleSkinTransform is translation and uniform scale, so normals stay unchanged.
-    const { vertices: source, indices } = mounted.shape;
+    const {mesh,offset} = trailRiderBody(foot/5);
+    const {vertices:source,indices} = mesh;
     const vertices = Float32Array.from(source);
     for (let i = 0; i < source.length; i += 11) {
-      const p = transform(rig.skinTransform, source.slice(i, i + 3));
+      const p = add(offset, source.slice(i, i + 3));
       vertices.set(p.slice(0, 3), i);
     }
     assert.ok(vertices.every(Number.isFinite));
@@ -139,16 +124,15 @@ async function main() {
   const args = process.argv.slice(2);
   assert.ok(!args.length || (args.length === 1 && args[0] === '--check'), 'Usage: node tools/export-vehicles.mjs [--check]');
   const outDir = join(REPO_ROOT, 'assets', 'vehicles');
-  const model = uploadPoweredRig(cpu, 'trail');
+  const model = makeTrailBike();
   const entries = [
-    { name: 'trail_frame', materialId: 5, shape: model.frame.shape },
-    { name: 'trail_steering', materialId: 5, shape: model.steering.shape },
-    { name: 'trail_fork_lower', materialId: 5, shape: model.forkLower.shape },
-    { name: 'trail_swing', materialId: 5, shape: model.swing.shape },
-    ...trailRiderMeshes(model),
-    { name: 'trail_wheel', materialId: 5, shape: model.wheels.shape },
+    { name: 'trail_frame', materialId: 5, shape: model.frame },
+    { name: 'trail_steering', materialId: 5, shape: model.steering },
+    { name: 'trail_fork_lower', materialId: 5, shape: model.forkLower },
+    { name: 'trail_swing', materialId: 5, shape: model.swing },
+    ...trailRiderMeshes(),
+    { name: 'trail_wheel', materialId: 5, shape: model.wheels },
   ];
-  assert.ok(!entries.some(m => m.name === 'trail_body' || m.shape === model.body.shape));
 
   const rear = model.mounts[0].center;
   const front = model.mounts[1].center;

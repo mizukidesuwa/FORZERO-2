@@ -10,6 +10,7 @@ param(
     [switch]$LargeMap,
     [switch]$Speed,
     [switch]$IsolatedBinary,
+    [switch]$Visible,
     [string]$CaseDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -60,6 +61,7 @@ try {
         $map = if ($role -eq 'guest' -and !$SameMap) { 'whut' } else { 'bloomsbury' }
         $arguments = @("--verify-$role","--capture-dir=$case","--save-dir=$case/$role",
                        "--map=$map","--width=$Width","--height=$Height",'--no-audio')
+        $arguments += if ($Visible) { '--visible' } else { '--headless' }
         $jobs[$role] = Start-Process -FilePath $exe -WorkingDirectory $root -WindowStyle Hidden -PassThru `
             -ArgumentList $arguments -RedirectStandardOutput "$out/$role.log" -RedirectStandardError "$out/$role.err"
         $null = $jobs[$role].Handle

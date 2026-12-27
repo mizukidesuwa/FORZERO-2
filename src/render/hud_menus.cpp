@@ -57,7 +57,7 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
         return rows;
     }
     if (free && s.menu.section == SettingsPage::Community)
-        return {{Action::Friends, "实时联机", "F4"}, {Action::Challenges, "预算挑战", "Q"}, {Action::Back, "返回", "Esc"}};
+        return {{Action::Friends, "实时联机", "F4"}, {Action::Challenges, "友人对战", "Q"}, {Action::Back, "返回", "Esc"}};
     if (s.menu.section == SettingsPage::Bindings && !s.input.binding_rows.empty()) return s.input.binding_rows;
     if(s.menu.section==SettingsPage::Guide || s.menu.section==SettingsPage::Shortcuts)
         return {{Action::Back,"返回","Esc"}};
@@ -151,7 +151,7 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
             {Action::Routes, "赛事中心", "L"}, {Action::Garage, "车库", "Tab"},
             {Action::CityMapOpen, "地图与旅行", "M"}, {Action::RideTools, "练习与回放", ""},
             {Action::Create, "创作工坊", ""}, {Action::Activities, "骑行活动", "J"},
-            {Action::Story, "剧情与生涯", "Shift+I"}, {Action::Community, "友人对战", ""},
+            {Action::Story, "剧情与生涯", "Shift+I"}, {Action::Community, "联机", ""},
             {Action::Options, "设置", ""}, {Action::Phone, "手机", "I"},
             {Action::Explore, "探索", ""}, {Action::Honors, "成就", ""}});
         if (s.menu.can_quit) rows.push_back({Action::Quit, "退出游戏", ""});
@@ -540,7 +540,7 @@ string menu_title(const HudState& s) {
     switch (s.menu.section) {
     case SettingsPage::RideTools: return "练习与回放";
     case SettingsPage::Create: return "创作工坊";
-    case SettingsPage::Community: return "友人对战";
+    case SettingsPage::Community: return "联机";
     case SettingsPage::Environment: return "骑行环境";
     case SettingsPage::Controls: return "操控与驾驶";
     case SettingsPage::Interface: return "界面与提示";
@@ -638,7 +638,7 @@ void community(Canvas& c,const HudState& s,const std::vector<MenuEntry>& rows) {
     c.box(x,y-65,46,46,s.menu.focus==2?accent:panel,10);
     c.chevron(x+22,y-42,-1,s.menu.focus==2?ink:white);
     c.hit(Action::Back,2,x,y-65,46,46);
-    c.text(x+62,y-33,27,"友人对战",white,Face::Bold);
+    c.text(x+62,y-33,27,"联机",white,Face::Bold);
     for(int i=0;i<2;++i) {
         const float l=x+(wide?i*(cw+gap):0), t=y+(wide?0:i*(ch+gap)),r=l+cw,b=t+ch;
         const bool active=s.menu.focus==i;
@@ -673,7 +673,7 @@ void community(Canvas& c,const HudState& s,const std::vector<MenuEntry>& rows) {
         c.text(l+20,b-92,23,rows[i].name,white,Face::Bold);
         if(!s.input.touch_ui && !s.input.controller) keycap(c,r-20,b-100,rows[i].detail,hue);
         c.text(l+20,b-59,16,i?"离线自赛或交换挑战文件":"同一局域网内 2 至 4 人直连",hue,Face::Bold,0,cw-38);
-        c.text(l+20,b-28,15,i?"选好路线与预算，各自配车比用时":"可自由同游，也能准备后一同发车",white,Face::Body,0,cw-52);
+        c.text(l+20,b-28,15,i?"选好路线和档案，各自配车比用时":"可自由同游，也能准备后一同发车",white,Face::Body,0,cw-52);
         c.chevron(r-20,b-33,1,hue);
         c.hit(rows[i].action,i,l,t,cw,ch);
     }

@@ -9,7 +9,6 @@ import { setActiveCampus } from '../map-kit/src/core/state.js';
 import { buildRidingScene } from '../map-kit/src/world/scene-builder.js';
 import { getCampusProvider } from '../map-kit/src/world/registry.js';
 import { commuters, trafficSources } from '../map-kit/src/world/geometry.js';
-import { makeTrafficFormation, trafficPosition, trafficSeedFor } from '../map-kit/src/world/traffic.js';
 import { shuttleShape } from '../map-kit/src/world/school-shuttle.js';
 import { makeCourierBeaconShape } from '../map-kit/src/race/courier.js';
 import { makeVenueMarkerShape } from '../map-kit/src/render/venue-markers.js';
@@ -18,14 +17,11 @@ import { Shape, readShapeGeometry } from '../map-kit/src/core/shape.js';
 import { emitTrafficChevron } from '../map-kit/src/world/assets/index.js';
 import { commuteRules } from '../map-kit/src/data/commute.js';
 import { mapTrafficVehicleKinds } from '../map-kit/src/data/map-authoring.js';
-import { trafficImpact, advanceTrafficImpact } from '../map-kit/src/ride/traffic-impact.js';
 
 const maps = ['tai-tam-tuk','shunde','shunde2','bloomsbury','yuehai','gdut','whut','zzu'];
 const root = process.argv[2] ? resolve(process.argv[2]) : resolve(import.meta.dirname,'../..');
 const dest = join(root,'assets/traffic');
-const baseline = join(root,'build/traffic-reference');
 await mkdir(join(dest,'stations'),{recursive:true});
-await mkdir(baseline,{recursive:true});
 
 // FZMS v3, the same interleaved 11-float vertices as export-vehicles.mjs.
 // Models shared across campuses are serialized only once.
@@ -152,34 +148,14 @@ function data(id,sources) {
   return {scene,bytes,stations};
 }
 
-function sample(a,t) {
-  const p = trafficPosition(a,t);
-  if (!p) return null;
-  return [p.point[0],p.point[2],p.frame.f[0],p.frame.f[2],p.opacity,+!!p.entering,
-    p.signal?mesh(a.signal):p.pedal?mesh(a.pedalModel):mesh(a.model)];
-}
 for (const id of maps) {
   setActiveCampus(id);
   buildRidingScene(id);
   const sources = trafficSources();
   const {scene,bytes,stations} = data(id,sources);
-  const tests = [];
-  for (const mode of ['sparse','standard','rush']) {
-    for (const tide of [0,1,2,3,4,5,6,-1,-2]) {
-      const racing = tide<0;
-      const variant=tide===-2?{direction:'reverse',laps:3}:undefined;
-      const course=tide===-2?'逆向计时':'course';
-      const seed = racing?trafficSeedFor({campus:id,id:course,variant}):'dc1-'+tide+'-1234';
-      const spawn = sources[0]?.path.rows[0].p??[0,0,0];
-      const actors = makeTrafficFormation(sources,mode,seed,racing?spawn:null,3,racing?0:null);
-      const times = [-3,0,5.6,13.72,39.96,121.8,654.99];
-      tests.push({mode,tide,spawn,times,course,actors:actors.map(a=>times.map(t=>sample(a,t)))});
-    }
-  }
   await writeFile(join(dest,id+'.json'),bytes);
   if (stations) await writeFile(join(dest,'stations',id+'.json'),JSON.stringify(stations));
-  await writeFile(join(baseline,id+'.json'),JSON.stringify(tests));
-  console.log(id,sources.length,'sources,',scene.paths.length,'paths,',tests[0].actors.length,'sparse actors');
+  console.log(id,sources.length,'sources,',scene.paths.length,'paths,');
 }
 // Passenger transport is separate from the ambient formation. Do not rely on
 // the order of campus exports to identify the shuttle or the navigation markers.
@@ -192,13 +168,4 @@ const table = fleetTable();
 await mkdir(join(root,'src/world'),{recursive:true});
 await writeFile(join(root,'src/world/map_traffic_fleet.inc'),table);
 await writeFile(join(dest,'vehicles.fzms'),pack());
-const impacts=[];
-for(const vehicle of ['bike','trail']) for(const kind of Object.keys(commuteRules.shapes).concat(['bus','cab','cone'])) {
-  const rider={vehicle,position:[0,0,0],speed:5,heading:0};
-  trafficImpact(rider,{kind},-7,4,-1,0,true);
-  const step=[0,0,0];
-  advanceTrafficImpact(rider,step,1/120,true);
-  impacts.push({vehicle,kind,speed:rider.speed,...rider.trafficKick,step});
-}
-await writeFile(join(baseline,'impacts.json'),JSON.stringify(impacts));
 console.log(meshes.length,'unique traffic meshes');

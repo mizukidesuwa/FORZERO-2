@@ -22,20 +22,6 @@ export const commuteRules=Object.freeze({
 export function motorTrafficSpeed(campus,base) {
   return campus==='whut'?base*1.15:base;
 }
-// Local campus day. A race stores the concrete density and seed.
-export const commuteSchedule=Object.freeze([
-  [0,'sparse'],[390,'standard'],[450,'rush'],[540,'standard'],
-  [690,'rush'],[780,'standard'],[1020,'rush'],[1140,'standard'],[1320,'sparse'],
-]);
-
-/** @param {number} minute @returns {'sparse'|'standard'|'rush'} */
-export function trafficAtMinute(minute) {
-  for(let i=commuteSchedule.length-1;i>=0;i--) {
-    const [start,mode]=commuteSchedule[i];
-    if(minute>=Number(start)) return mode==='rush'||mode==='standard'?mode:'sparse';
-  }
-  return 'sparse';
-}
 
 // Fractions travelling in the authored direction, only in the optional WHUT
 // day. Thin less busy links without exceeding their normal rush count.
@@ -47,12 +33,6 @@ const whutFlows=Object.freeze({
   eastGate:[[.8,1],[.15,.86],[.23,.74]],
   boE:[[.34,.79],[.78,1],[.85,1]],
 });
-/** @param {number} minute */
-export function schoolRush(minute) {
-  if(minute>=390&&minute<540)return 1;
-  if(minute>=690&&minute<780)return 2;
-  return minute>=1020?3:0;
-}
 /** @param {string|number} via @param {number} period */
 export function schoolFlow(via,period) {
   return typeof via==='string'?whutFlows[via.split(' ')[0]]?.[period-1]:undefined;

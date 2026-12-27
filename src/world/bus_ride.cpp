@@ -94,16 +94,17 @@ struct BusRide::Network {
 void BusRide::reset(MapWorldQuery& world) {
     *this = {};
     const auto& id = world.campus();
-    if (id != "whut" && id != "yuehai" && id != "bloomsbury") return;
+    if (!world.features().bus_routes()) return;
     const auto path = "assets/city-map/" + id + ".json";
-    if (!std::filesystem::is_regular_file(path)) return;
+    if (!std::filesystem::is_regular_file(path)) throw std::runtime_error("Missing shuttle network: " + path);
     const auto data = parse_json_file(path);
-    if (data.at("id").as_string() != id || data.at("revision").as_string() != world.map_revision()) return;
+    if (data.at("id").as_string() != id || data.at("revision").as_string() != world.map_revision())
+        throw std::runtime_error("Shuttle network revision mismatch: " + path);
     for (const auto& s : data.at("stops").as_array()) {
         const double x = s.at("x").as_number(), z = s.at("z").as_number();
         stops_.push_back({s.at("name").as_string(), {x, kRoadY + world.ride_elevation(x,z), z}});
     }
-    if (id=="bloomsbury") {
+    if (data.at("rules").has("model")) {
         model=data.at("rules").at("model").as_int();
         half_length=data.at("rules").at("halfLength").as_number();
     }

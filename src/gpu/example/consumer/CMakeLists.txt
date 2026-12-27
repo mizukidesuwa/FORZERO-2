@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.20)
+project(gpu_consumer LANGUAGES CXX)
+
+# This application builds only the library, never its test executables.
+add_subdirectory("../.." gpu)
+add_executable(consumer main.cpp)
+target_include_directories(consumer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(consumer PRIVATE forzero::gpu)
+find_program(GLSLC_EXECUTABLE glslc REQUIRED)
+foreach(shader surface.vert surface.frag post.vert post.frag sample.frag history.frag)
+    get_filename_component(stage "${shader}" LAST_EXT)
+    string(SUBSTRING "${stage}" 1 -1 stage)
+    set(src "${CMAKE_CURRENT_SOURCE_DIR}/../${shader}.glsl")
+    set(defines)
+    if(shader STREQUAL "sample.frag" OR shader STREQUAL "history.frag")
+        set(src "${CMAKE_CURRENT_SOURCE_DIR}/sample.frag.glsl")
+        if(shader STREQUAL "history.frag")
+            set(defines -DTEMPORAL)
+        endif()
+    endif()
+    set(out "${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv")
+    add_custom_command(OUTPUT "${out}"
+        COMMAND "${GLSLC_EXECUTABLE}" "-fshader-stage=${stage}" ${defines} "${src}" -o "${out}"
+        DEPENDS "${src}" VERBATIM)
+    target_sources(consumer PRIVATE "${out}")
+endforeach()

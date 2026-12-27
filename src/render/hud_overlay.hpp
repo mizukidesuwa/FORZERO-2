@@ -30,6 +30,7 @@ struct MeshPack;
 class SkinStudio;
 class VenueSession;
 struct GarageState;
+struct GaragePreview;
 struct WorkCollection;
 struct RouteEditor;
 struct MedalTargets;
@@ -157,7 +158,7 @@ constexpr bool menu_adjustable(UiAction action) {
     case A::WindSpeed: case A::WindDirection: case A::Gusts: case A::Traffic:
     case A::WorkType: case A::WorkMap: case A::WorkPage:
     case A::MapCycle: case A::ProfileCycle: case A::Quality: case A::RenderScale: case A::FrameLimit:
-    case A::Shadows: case A::Reflections: case A::Occlusion: case A::Bloom: case A::Scenery:
+    case A::Fxaa: case A::Shadows: case A::Reflections: case A::Occlusion: case A::Bloom: case A::Scenery:
     case A::ButtonSize: case A::StickSize: case A::InstrumentSize: return true;
     default: return false;
     }
@@ -315,12 +316,14 @@ struct HudMenu {
     int main_triangles = 0;
 };
 
-enum class SoundPrompt { None, Reset, Replace, Remove };
+enum class SoundPrompt { None, Reset, Replace, Remove, Pack, PackSlot };
+enum SoundPackRow { PackAll=11+bus_count, PackOne, PackExport, MapMusic, MapAmbient, SoundRows };
 
 struct HudGarage {
     bool open = false;
     bool from_challenge = false;
     const GarageState* state = nullptr;
+    GaragePreview* preview = nullptr;
     int tab = 0;  // 0=PARTS, 1=TUNING, 2=AUDIO
     int slot = 0;
 

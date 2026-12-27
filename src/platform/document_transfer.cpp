@@ -42,7 +42,8 @@ constexpr Format formats[]={
     {{"FORZERO Map Editor","html"},"map-editor",4*MiB+6*map_limits::source_bytes},
     {{"FORZERO Challenge","json"},"BudgetChallenge",MiB},
     {{"FORZERO Result","json"},"ChallengeResult",MiB},
-    {{"MP3","mp3"},"music",64*MiB}
+    {{"MP3","mp3"},"music",64*MiB},
+    {{"FORZERO Sound Pack","zip"},"sounds",65*MiB}
 };
 void require(bool ok,const char* why) {
     if(!ok) throw std::runtime_error(why);
@@ -232,6 +233,7 @@ std::optional<string> DocumentTransfer::poll() {
         if(req->type==Type::Story && std::string_view(e.what()).starts_with("请先安装地图")) req->notice=e.what();
         else if(req->type==Type::Map && !req->saving) req->notice=string("地图导入失败  ")+e.what();
         else if(req->type==Type::Music) req->notice="请检查 MP3 是否可播放，限 64 MiB、1 小时";
+        else if(req->type==Type::SoundPack) req->notice=string("音效包操作失败  ")+e.what();
         else req->notice=req->saving?"导出失败，请选择新文件并检查存储空间":"导入失败，请检查文件类型和内容";
     }
     request_.reset();

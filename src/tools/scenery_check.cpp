@@ -17,7 +17,7 @@ static void report(const Scenery& scene,MapWorldQuery& world) {
              <<" material batches="<<built.model.submeshes.size()<<"\n";
 }
 int main(int argc,char** argv) try {
-    auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    auto params=load_sim_params("assets/physics/ride.json");
     if(argc>1) {
         if(argc!=3) throw std::runtime_error("Use: forzero_scenery_check <campus> <scene.fzscene>");
         auto scene=Scenery::read(argv[2]);
@@ -28,7 +28,7 @@ int main(int argc,char** argv) try {
         return 0;
     }
     MapWorldQuery world("assets/maps/tai-tam-tuk/world.fzwq",params.flyover_clearance);
-    auto rider=make_cyclist(params,world);
+    auto rider=make_cyclist(world);
     Scenery scene(world);
     auto place=[&](const std::string& kind,double distance) {
         const double x=rider.position.x+distance*std::cos(rider.heading);

@@ -1,9 +1,20 @@
 # Use a normal ride. --exit-after-* and scripted checks bypass player saves.
 param(
     [Parameter(Mandatory)][string]$Executable,
-    [Parameter(Mandatory)][string]$CaseDirectory
+    [Parameter(Mandatory)][string]$CaseDirectory,
+    [switch]$VerifyRestore
 )
 $ErrorActionPreference = 'Stop'
+if ($VerifyRestore) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class RideTestWindow {
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+}
+"@
+}
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $root = (New-Item -ItemType Directory -Path $CaseDirectory).FullName
 $cases = [ordered]@{
@@ -31,6 +42,22 @@ foreach ($name in $cases.Keys) {
             $client.Refresh()
             if ($client.MainWindowTitle -match '^FORZERO 2\s+\S+\s+\d+ FPS$') { break }
             if ($timer.Elapsed.TotalSeconds -gt 30) { throw "No rendered frame in $folder" }
+        }
+        if ($VerifyRestore -and $name -eq 'fresh') {
+            $window = $client.MainWindowHandle
+            if ($window -eq [IntPtr]::Zero) { throw "Test client has no window" }
+            foreach ($command in 6,9) {
+                if (![RideTestWindow]::ShowWindowAsync($window,$command)) { throw "Window state request failed" }
+                $wait = [Diagnostics.Stopwatch]::StartNew()
+                while ([RideTestWindow]::IsIconic($window) -ne ($command -eq 6)) {
+                    if ($client.HasExited -or $wait.Elapsed.TotalSeconds -gt 5) { throw "Window transition failed" }
+                    Start-Sleep -Milliseconds 50
+                }
+                Start-Sleep -Milliseconds 350
+            }
+            $client.Refresh()
+            if ($client.HasExited -or !$client.Responding) { throw "Unresponsive on restore" }
+            Write-Output "[PASS] Client window minimized and restored"
         }
         if ($client.HasExited -or !$client.CloseMainWindow() -or !$client.WaitForExit(15000) -or $client.ExitCode -ne 0) {
             throw "Normal window close failed in $folder"

@@ -29,7 +29,8 @@ void advance(Snapshot& s, int steps) {
 }
 
 int main() {
-    static_assert(forzero::engine_kit::compatible(0, 1, 0));
+    static_assert(forzero::engine_kit::compatible(0, 2, 0));
+    static_assert(!forzero::engine_kit::compatible(0, 1, 0));
     Snapshot s;
     advance(s, 24);
     auto restored = s;

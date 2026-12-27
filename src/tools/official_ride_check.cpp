@@ -1,3 +1,4 @@
+#include "core/json.hpp"
 #include "race/official_courses.hpp"
 #include "race/route_store.hpp"
 
@@ -55,7 +56,7 @@ struct Driver {
 };
 
 Rider stock_rider(const CustomRoute& route, VehicleId vehicle, const SimParams& params, MapWorldQuery& world) {
-    auto rider = make_vehicle_rider(vehicle, params.stock_bike, params, world);
+    auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), world);
     relocate_rider(rider, route.start_pos, route.start_heading, params);
     rider.bike = build_tuned_vehicle(vehicle, {}, {}, params.cornering.landing_stability_cap);
     return rider;
@@ -120,7 +121,7 @@ void ride(const OfficialCourse& course, const JsonValue& fixture, VehicleId vehi
 
 int main(int argc, char**) try {
     if (argc != 1) throw std::runtime_error("Usage: forzero_official_ride_check");
-    const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params = load_sim_params("assets/physics/ride.json");
     if (params.clock.physics_step != 1. / 120.) throw std::runtime_error("Expected 120 Hz physics");
     const auto save_root = "build/official-courses/runs-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());

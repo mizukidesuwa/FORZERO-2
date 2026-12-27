@@ -1,6 +1,7 @@
 #include "race/phone.hpp"
 #include "core/atomic_file.hpp"
 #include "race/story_day.hpp"
+#include "race/venues.hpp"
 #include "world/bus_ride.hpp"
 
 #include <array>
@@ -222,7 +223,7 @@ JourneyPage Phone::Impl::page(double speed,double travel) const {
             }
             add("掌上吾理","schedule","课表和今日安排");
         }
-        if (campus=="whut" || campus=="yuehai" || campus=="bloomsbury") add("地点与消费","venues");
+        if (!map_venues(campus).empty()) add("地点与消费","venues");
         add("地图","map");
         add("剧情","story",running?"武理的一天":"选择作品");
         if (running && d.can_greet()) add("打招呼","greet","球友大齐");

@@ -38,7 +38,6 @@ struct CheckSession {
     SDL_Window* window;
     std::unique_ptr<MapWorldQuery>& active_world;
     bool is_rain;
-    const std::string& baseline_dir;
     const std::string& capture_dir;
     const std::string& save_dir;
     int init_w,init_h,ride_frames,loops;

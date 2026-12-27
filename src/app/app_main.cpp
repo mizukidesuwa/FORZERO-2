@@ -75,7 +75,7 @@
 #include "render/hud_overlay.hpp"
 #include "render/mesh_pack.hpp"
 #include "sim/bike_build.hpp"
-#include "sim/input.hpp"
+#include "app/script_inputs.hpp"
 #include "sim/params.hpp"
 #include "sim/rider.hpp"
 #include "world/map_manager.hpp"
@@ -131,16 +131,6 @@ std::vector<int> parse_int_list(const std::string& spec) {
     return out;
 }
 
-BudgetClass cycle_budget_class(BudgetClass cls, int dir) {
-    constexpr BudgetClass kOrder[] = {BudgetClass::Cap400, BudgetClass::Cap700, BudgetClass::Open, BudgetClass::Party};
-    int idx = 2;
-    for (int i = 0; i < 4; ++i) {
-        if (kOrder[i] == cls) { idx = i; break; }
-    }
-    idx = (idx + dir + 4) % 4;
-    return kOrder[idx];
-}
-
 } // namespace
 
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
@@ -150,7 +140,6 @@ int main(int argc, char** argv) {
 #endif
     try {
         ClientPaths paths;
-        std::string baseline_dir = "baselines/hk-dam-r5";
         std::string map_id;
         std::string preview_dir;
         std::string mesh_path;
@@ -177,6 +166,10 @@ int main(int argc, char** argv) {
         bool start_fullscreen = false;
 #endif
         CheckRequest verification;
+        bool headless=false;
+#ifdef SDL_PLATFORM_WINDOWS
+        bool visible=false;
+#endif
         bool show_version=false, simulate_cutout=false;
         bool try_bedford=false, try_lab=false, try_assembly=false, try_arcade=false;
         int recovered_tick=-1;
@@ -205,6 +198,7 @@ int main(int argc, char** argv) {
         CameraTrace trace;
         PuddleTrace puddle_trace;
         bool trace_camera=false, trace_puddles=false, capture_sound=false, capture_hud=false;
+        bool isolate_script_input=false;
         std::optional<MusicPlayer::Scene> capture_music;
         bool capture_traffic=false;
         BikeLabCheck lab_check;
@@ -230,8 +224,7 @@ int main(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
             if (verification.parse(arg) || sky_options.parse(arg) || graphics_options.parse(arg)) continue;
-            if (arg.rfind("--baseline-dir=", 0) == 0) baseline_dir = arg.substr(15);
-            else if (arg.rfind("--map=", 0) == 0) {
+            if (arg.rfind("--map=", 0) == 0) {
                 map_id = arg.substr(6);
                 if (map_id.empty()) throw std::runtime_error("Missing map id");
             }
@@ -282,6 +275,10 @@ int main(int argc, char** argv) {
             else if (arg.rfind("--height=", 0) == 0) init_h = std::max(240, std::stoi(arg.substr(9)));
             else if (arg.starts_with("--endurance-seconds=")) endurance.configure(std::stoi(arg.substr(20)));
             else if (arg == "--fullscreen") start_fullscreen = true;
+#ifdef SDL_PLATFORM_WINDOWS
+            else if (arg == "--headless") headless=true;
+            else if (arg == "--visible") visible=true;
+#endif
             else if (arg == "--simulate-cutout") simulate_cutout=true;
             else if (arg == "--try-arcade") try_arcade=true;
             else if (arg == "--try-bedford") try_bedford=true;
@@ -289,6 +286,7 @@ int main(int argc, char** argv) {
             else if (arg == "--try-bike-lab") try_lab=true;
             else if (arg == "--version") show_version=true;
             else if (arg == "--trace-camera") trace_camera=true;
+            else if (arg == "--isolate-script-input") isolate_script_input=true;
             else if (arg == "--trace-puddles") trace_puddles=true;
             else if (arg == "--capture-ride") capture_sound=trace_camera=true;
             else if (arg == "--capture-traffic") capture_traffic=true;
@@ -324,7 +322,7 @@ int main(int argc, char** argv) {
         }
 
         verification.validate(show_version,endurance.enabled(),!script_inputs_path.empty());
-        if ((script_mode || script_start) && script_inputs_path.empty())
+        if ((script_mode || script_start || isolate_script_input) && script_inputs_path.empty())
             throw std::runtime_error("Script settings require --script-inputs");
         if (show_version) {
             std::cout << "FORZERO 2 " FZ_VERSION " (build " << FZ_BUILD << ")\n";
@@ -333,6 +331,10 @@ int main(int argc, char** argv) {
         using Check=ClientCheck;
         const auto task=verification.task();
         const bool perf_ride=task==Check::PerfRide, perf_maps=task==Check::PerfMaps;
+        // A scripted benchmark uses an isolated profile. Allow the normal
+        // free-ride presets for both timing and deterministic camera captures.
+        const bool perf_traffic=task==Check::None && perf.trace && !script_inputs_path.empty() &&
+            check_density>=0 && check_density<=3 && !capture_sound && !endurance.enabled();
         if (task==Check::TrafficRace) {
             if (map_id.empty()) map_id="whut";
             if (traffic_race.course_id.empty()) traffic_race.course_id="morning";
@@ -344,13 +346,25 @@ int main(int argc, char** argv) {
             if (int(traffic_race.right_lane)+int(traffic_race.left_lane)+int(traffic_race.offset.has_value())>1 ||
                 !(std::abs(traffic_race.offset.value_or(0))<=6))
                 throw std::runtime_error("Choose only one traffic line");
-        } else if (check_seed || check_legacy || check_density!=-1 || traffic_race.draw ||
+        } else if (check_seed || check_legacy || (check_density!=-1 && !perf_traffic) || traffic_race.draw ||
                    traffic_race.right_lane || traffic_race.left_lane || traffic_race.brake_early || traffic_race.delay ||
                    traffic_race.wobble || traffic_race.cut_left || traffic_race.lift || traffic_race.measure || traffic_race.offset ||
                    !traffic_race.course_id.empty())
-            throw std::runtime_error("Traffic overrides require --verify-traffic-race");
+            throw std::runtime_error("Traffic overrides require --verify-traffic-race, except density 0..3 for scripted --perf-frames");
         const bool work_play=task==Check::Light &&
             (verification.source()=="barrier-play" || verification.source()=="ballast-play");
+#ifdef SDL_PLATFORM_WINDOWS
+        // Hide automated runs at creation. An interactive ride must always be reachable.
+        const bool automated=(task!=Check::None && !work_play) || endurance.enabled() ||
+                             exit_after_ticks>0 || exit_after_frames>0;
+        if (headless && (visible || start_fullscreen))
+            throw std::runtime_error("--headless conflicts with --visible or --fullscreen");
+        if (headless && !automated)
+            throw std::runtime_error("--headless requires verification, endurance or a positive exit limit");
+        headless=automated && !visible && !start_fullscreen;
+        if (headless && task==Check::Library && verification.source().empty())
+            throw std::runtime_error("--verify-map-dialog requires --visible");
+#endif
         const bool fixed_test=perf_ride || perf_maps || task==Check::TrafficRace || (task==Check::Light && !work_play) ||
             (perf.trace && (task==Check::Style || task==Check::Ride));
         if (perf_ride || perf_maps) {
@@ -362,6 +376,9 @@ int main(int argc, char** argv) {
         bool desktop_input_seen=false;
         const bool verify_friends=task==Check::Host || task==Check::Guest;
         const bool verify_street=task==Check::Street;
+        // A street check advances by simulation ticks. An OS pause or menu event
+        // can otherwise freeze that clock while the window keeps rendering.
+        const bool isolate_check_input=headless || verify_ride_ui || verify_street || isolate_script_input;
         const bool verify_controller=task==Check::Controller;
         friends_check.host=task==Check::Host;
         course_check.designed=task==Check::Designed;
@@ -459,12 +476,14 @@ int main(int argc, char** argv) {
         PresentModeChoice present_mode = PresentModeChoice::Vsync;
         if (present_mode_str == "immediate") present_mode = PresentModeChoice::Immediate;
         else if (present_mode_str == "mailbox") present_mode = PresentModeChoice::Mailbox;
+        if (headless) present_mode=PresentModeChoice::Offscreen;
 
         GpuProfileMode profile_mode = GpuProfileMode::Off;
         if (profile_gpu_str == "frame") profile_mode = GpuProfileMode::SingleFence;
         else if (profile_gpu_str == "stages") profile_mode = GpuProfileMode::PerStage;
+        else if (profile_gpu_str == "stages-ao") profile_mode = GpuProfileMode::SplitAO;
 
-        const SimParams params = load_sim_params((fs::path(baseline_dir) / "params.json").string());
+        const SimParams params = load_sim_params("assets/physics/ride.json");
         std::unique_ptr<LoadedMapBundle> initial;
         try {
             initial=load_start_bundle(start_map,params.flyover_clearance);
@@ -496,26 +515,27 @@ int main(int argc, char** argv) {
 
         MeshPack meshes = std::move(initial->mesh);
         GarageModels garage_models;
-        garage_models.project(VehicleId::Bike, meshes);
+        garage_models.assemble(VehicleId::Bike, meshes);
         StylePack style_pack;
         TrailStylePack trail_style;
-        bool trail_styled=false,trail_projected=false;
+        bool trail_styled=false;
         bool styles_ready=fs::exists("assets/garage/classic.fzms");
-        float model_angle=0;
-        std::optional<float> trail_angle;
         std::copy_n(meshes.front,3,style_pack.model.front);
         std::copy_n(meshes.rear,3,style_pack.model.rear);
         std::copy_n(meshes.pivot,3,style_pack.model.pivot);
 
         std::vector<DriveInput> scripted_inputs;
         if (!script_inputs_path.empty()) {
-            scripted_inputs = load_drive_inputs_jsonl(script_inputs_path);
+            scripted_inputs = load_script_inputs(script_inputs_path,params.clock.step_ms);
         }
 
 #ifdef SDL_PLATFORM_ANDROID
         SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON,"1");
 #endif
         if(verify_controller) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
+        // Keep device-queue checks and offline audio capture, without speaker output.
+        if (headless && !SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER,"dummy",SDL_HINT_OVERRIDE))
+            throw std::runtime_error("Cannot isolate test audio");
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
             throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
         }
@@ -528,10 +548,12 @@ int main(int argc, char** argv) {
             profile.traffic=capture_traffic?3:0;
             trace.open(capture_dir,capture_sound);
         }
+        if (perf_traffic) profile.traffic=check_density;
         if (trace_puddles) {
             puddle_trace.open(capture_dir);
         }
         if (start_fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
+        if (headless) flags |= SDL_WINDOW_HIDDEN;
 
         SDL_Window* window = SDL_CreateWindow("FORZERO 2   " FZ_VERSION, init_w, init_h, flags);
         if (!window) {
@@ -539,7 +561,15 @@ int main(int argc, char** argv) {
             throw std::runtime_error(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
         }
 
+        if (headless) {
+            if (!(SDL_GetWindowFlags(window)&SDL_WINDOW_HIDDEN))
+                throw std::runtime_error("Failed to create hidden test window");
+            std::cout<<"[HEADLESS] hidden SDL window, offscreen GPU, isolated input and audio\n";
+        }
         GpuRenderer renderer;
+        // Preview sessions have disposable saves. Share only their derived lighting data.
+        if (!preview_dir.empty()) renderer.set_transfer_storage("build/map-preview");
+        else if (local_enabled) renderer.set_transfer_storage(save_dir);
         renderer.init(window, shader_dir, meshes, prefer_low_power, present_mode, shadow_cache,
                       &initial->signs, &initial->props, &initial->light);
         auto initial_desc=std::move(initial->desc);
@@ -568,14 +598,14 @@ int main(int argc, char** argv) {
             try {
                 trail_pack = load_mesh_pack("assets/vehicles/trail.fzmesh", nullptr, false);
                 renderer.load_vehicle_pack(VehicleId::Trail, trail_pack);
-                garage_models.project(VehicleId::Trail, trail_pack);
+                garage_models.assemble(VehicleId::Trail, trail_pack);
             } catch (const std::exception& e) {
                 std::cerr << "[WARN] Failed to load trail.fzmesh: " << e.what() << "\n";
             }
         }
 
         if(verification.standalone()) {
-            CheckSession session{catalog,params,renderer,window,world,weather_name=="rain",baseline_dir,
+            CheckSession session{catalog,params,renderer,window,world,weather_name=="rain",
                                  capture_dir,save_dir,init_w,init_h,ride_frames,map_loops};
             const auto rc=session.run(task);
             if(task==Check::ThreeMaps && !rc) {
@@ -618,7 +648,7 @@ int main(int argc, char** argv) {
 
         ControllerCheck controller;
         InputActions actions(verify_controller ? controller.attach() : 0);
-        if (verify_ride_ui && !verify_controller) actions.disconnect();
+        if (isolate_check_input && !verify_controller) actions.disconnect();
         actions.configure_touch(profile.touch_joystick, profile.touch_swapped);
         actions.resize_controls(profile.sizes);
         RideCamera camera;
@@ -733,11 +763,17 @@ int main(int argc, char** argv) {
         };
 
         Rider rider;
+        // The workshop and its six-view export share the active assembly.
+        auto skin_vehicle = [&](bool trail) -> const MeshPack* {
+            if (trail) return trail_styled ? &trail_style.model : &trail_pack;
+            return styles_ready && !style_pack.key.empty() && rider.vehicle==VehicleId::Bike
+                ? &style_pack.model : &meshes;
+        };
         spawn_rider_on_map(rider, camera, params, *world, preset_name, active_parts_ref(), driving_tuning, active_vehicle);
         if (script_start) {
             const auto [x,z,heading] = *script_start;
             if (!world->in_bounds(x,z)) throw std::runtime_error("--script-start outside map");
-            relocate_rider(rider, {x,world->ride_elevation(x,z)+params.course.spawn.y,z}, heading, params);
+            relocate_rider(rider, {x,world->ride_elevation(x,z)+kRoadY,z}, heading, params);
             rider.speed = 0;
         }
         if (perf_ride) {
@@ -749,7 +785,7 @@ int main(int argc, char** argv) {
             if (auto it = profile.map_poses.find(destination(*world)); it != profile.map_poses.end()) {
                 const SavedPose& sp = it->second;
                 if (world->safe_to_ride(sp.position.x, sp.position.z, false, true)) {
-                    const double sy = world->ride_elevation(sp.position.x, sp.position.z) + params.course.spawn.y;
+                    const double sy = world->ride_elevation(sp.position.x, sp.position.z) + kRoadY;
                     relocate_rider(rider, {sp.position.x, sy, sp.position.z}, sp.heading, params);
                     rider.speed = 0.0;
                     camera.reset();
@@ -781,6 +817,8 @@ int main(int argc, char** argv) {
             ui_check.expected_route = route->id;
         }
         auto traffic=ride_traffic(initial_desc,*world,traffic_pack);
+        auto map_music=initial_desc.music;
+        audio.set_map_ambient(initial_desc.ambient,"assets/music",capture_sound);
         initial_desc={};
         RideEvents events;
         Journey journey;
@@ -877,7 +915,7 @@ int main(int argc, char** argv) {
             fs::create_directories(fs::path(save_dir)/"stories");
             fs::copy_file("tools/story/example.json",fs::path(save_dir)/"stories"/"example.json");
             for (auto& p:roadside_landmarks("whut",world->map_revision())) if (p.id=="canteen") {
-                relocate_rider(rider,{p.x,world->ride_elevation(p.x,p.z)+params.course.spawn.y,p.z},0,params);
+                relocate_rider(rider,{p.x,world->ride_elevation(p.x,p.z)+kRoadY,p.z},0,params);
                 camera.reset();
                 break;
             }
@@ -887,7 +925,7 @@ int main(int argc, char** argv) {
             bool placed=false;
             if (world->campus()!="whut") throw std::runtime_error("Use --map=whut for the phone and arcade demo");
             for (auto& v:map_venues(world->campus())) {
-                Vec3 p{v.x,world->ride_elevation(v.x,v.z)+params.course.spawn.y,v.z};
+                Vec3 p{v.x,world->ride_elevation(v.x,v.z)+kRoadY,v.z};
                 if (v.arcade==(phone_check.arcade || try_arcade) && !v.items.empty() && events.bus.nearby(p)<0 && nearby_venue("whut",p,0)==&v) {
                     relocate_rider(rider,p,0,params);
                     camera.reset();
@@ -934,7 +972,7 @@ int main(int argc, char** argv) {
                 z=p.point.z-14*fz+2.8*fx;
                 heading=std::atan2(fz,fx);
             }
-            relocate_rider(rider,{x,world->ride_elevation(x,z)+params.course.spawn.y,z},heading,params);
+            relocate_rider(rider,{x,world->ride_elevation(x,z)+kRoadY,z},heading,params);
             camera.reset();
         }
         PracticeSession practice;
@@ -956,7 +994,8 @@ int main(int argc, char** argv) {
                               (is_rain?":rain:none":":day:none");
             // Keep the preview, retries, ghosts and leaderboard on the same resolved density.
             const bool fixed=racing && journey.budget.active();
-            const bool repeatable=capture_traffic || verify_street || fixed_test || (perf.trace && !scripted_inputs.empty() && !trace_camera);
+            const bool repeatable=capture_traffic || verify_street || fixed_test || perf_traffic ||
+                (perf.trace && !scripted_inputs.empty() && !trace_camera);
             traffic_ticks=0;
             free_traffic_offset=0;
             // Isolated challenges and peers still share the original traffic:1 contract.
@@ -979,6 +1018,8 @@ int main(int argc, char** argv) {
             practice.clear_history();
         };
         seed_traffic(false,0);
+        if (perf_traffic)
+            std::cout<<"[PERF-TRAFFIC] density="<<traffic.density()<<" fleet="<<traffic.actors().size()<<'\n';
         MapAsyncLoader map_loader;
 
         // Opening the home card should focus the race illustrated on it. Keep the
@@ -993,7 +1034,7 @@ int main(int argc, char** argv) {
             return chosen;
         };
         auto refresh_route_list = [&](bool from_home=false) {
-            route_entries = route_store.list_routes(*world, params, budget_class, trial_environment_key(),
+            route_entries = route_store.list_routes(*world, budget_class, trial_environment_key(),
                                                     active_vehicle, time_trial.traffic_density());
             prep.append_courses(route_entries,*world,route_store,budget_class,trial_environment_key(),
                                 active_vehicle,time_trial.traffic_density());
@@ -1135,11 +1176,11 @@ int main(int argc, char** argv) {
             auto work=std::move(rider.traffic.work);
             auto objects=std::move(rider.traffic.objects);
             const auto generation=rider.traffic.generation;
-            rider = make_vehicle_rider(active_vehicle, params.stock_bike, params, *world);
+            rider = make_vehicle_rider(active_vehicle, build_tuned_vehicle(active_vehicle, active_parts_ref(), driving_tuning,
+                params.cornering.landing_stability_cap), *world);
             rider.traffic.work=std::move(work);
             rider.traffic.objects=std::move(objects);
             rider.traffic.generation=generation;
-            rider.bike = build_tuned_vehicle(active_vehicle, active_parts_ref(), driving_tuning, params.cornering.landing_stability_cap);
             relocate_rider(rider, pos, hdg, params);
             rider.speed = 0.0;
             garage_slot = 0;
@@ -1262,14 +1303,18 @@ int main(int argc, char** argv) {
         bool measure_started = false;
 
         const bool paced=endurance.enabled() || (interactive_profile && !verify_ride_ui);
+        // Offscreen frames have no vsync. Bound real-time checks without
+        // enabling adaptive graphics or throttling fixed-tick measurements.
+        const bool pace_checks=headless && !paced && !fixed_test && !perf.trace &&
+                               scripted_inputs.empty() && present_mode_str=="vsync";
         FramePacer pacer;
         auto update_display=[&] {
-            pacer.refresh(window,endurance.enabled() && !profile.graphics.fps?60:profile.graphics.fps);
+            pacer.refresh(window,(pace_checks || endurance.enabled()) && !profile.graphics.fps?60:profile.graphics.fps);
         };
         update_display();
         auto next_checkpoint=app_start;
         while (running) {
-            if(paced) pacer.wait();
+            if(paced || pace_checks) pacer.wait();
             const auto now = std::chrono::steady_clock::now();
             if (lifecycle.mobile() && now>=next_checkpoint && interactive_profile) {
                 persist_profile(false);
@@ -1287,6 +1332,7 @@ int main(int argc, char** argv) {
                 prev_time=now;
             }
             if(lifecycle.trim()) {
+                renderer.trim_transfer_jobs();
                 if(!pb.active()) pb.clear_clip();
                 if(!trim.open && practice.phase()==PracticePhase::Off) practice.clear_history();
             }
@@ -1345,6 +1391,8 @@ int main(int argc, char** argv) {
                         visiting=std::exchange(staging,{});
                         if(!visiting) return_map.clear();
                         world = std::move(bundle->world);
+                        map_music=bundle->desc.music;
+                        audio.set_map_ambient(bundle->desc.ambient,"assets/music",capture_sound);
                         dressing={};
                         if (perf_maps) perf.swapped(upload_ms);
                         next.prep.take_drafts(prep);
@@ -1378,7 +1426,7 @@ int main(int argc, char** argv) {
                             if (auto it = profile.map_poses.find(destination(*world)); it != profile.map_poses.end()) {
                                 const SavedPose& sp = it->second;
                                 if (world->safe_to_ride(sp.position.x, sp.position.z, false, true)) {
-                                    const double sy = world->ride_elevation(sp.position.x, sp.position.z) + params.course.spawn.y;
+                                    const double sy = world->ride_elevation(sp.position.x, sp.position.z) + kRoadY;
                                     relocate_rider(rider, {sp.position.x, sy, sp.position.z}, sp.heading, params);
                                     rider.speed = 0.0;
                                     camera.reset();
@@ -1618,7 +1666,7 @@ int main(int argc, char** argv) {
                 }
                 else if (garage_tab == 1) tuning_row = (tuning_row + dy + 5) % 5;
                 else {
-                    constexpr int rows=11+bus_count;
+                    constexpr int rows=SoundRows;
                     audio_row=(audio_row+dy+rows)%rows;
                     nav.invalidate();
                 }
@@ -1666,7 +1714,13 @@ int main(int argc, char** argv) {
                         audio_preview_slot = (audio_preview_slot + dir + SoundCount) % SoundCount;
                     } else if(audio_row==7) {
                         audio_scope=(audio_scope+dir+scope_count)%scope_count;
-                    } else if(audio_row>=8 && audio_row<11+bus_count) {
+                    } else if(audio_row==MapMusic || audio_row==MapAmbient) {
+                        auto mix=audio.settings();
+                        auto& value=audio_row==MapMusic?mix.map_music:mix.map_ambient;
+                        value=!value;
+                        audio.apply_settings(mix);
+                        persist_profile();
+                    } else if(audio_row>=8 && audio_row<PackAll) {
                         auto mix=audio.settings();
                         auto& entry=mix.slots[audio_scope][audio_preview_slot];
                         if(audio_row==8) entry.mode=SlotMode((int(entry.mode)+dir+3)%3);
@@ -1706,11 +1760,35 @@ int main(int argc, char** argv) {
                         persist_profile();
                     },std::string("已更新")+AudioEngine::preview_slot_label(slot)+"音效，优先使用自定义音效");
             };
+            auto import_pack = [&](bool single) {
+                const int slot=single?audio_preview_slot:-1, scope=audio_scope;
+                const auto folder=AudioEngine::scope_path(player_audio,scope);
+                auto applied=std::make_shared<AudioEngine::PackSlots>();
+                files.open(DocumentTransfer::Type::SoundPack,
+                    [folder,slot,applied](const auto& path){*applied=AudioEngine::install_pack(path,folder,slot);},
+                    [&,scope,applied](const auto&) {
+                        audio.reload_custom_wavs();
+                        audio.set_use_custom_wavs(true);
+                        auto settings=audio.settings();
+                        for(int i=0;i<SoundCount;++i)
+                            if((*applied)[i]) settings.slots[scope][i].mode=SlotMode::Auto;
+                        audio.apply_settings(settings);
+                        persist_profile();
+                    },std::string("音效包已应用到")+scope_names[scope]+(single?"  "+std::string(sound_slots[slot].name):""));
+            };
             auto ui_garage_action = [&]() {
                 if (garage_tab == 0 && (garage_state.in_library || garage_state.preview_slot >= 0 || garage_state.assembly ||
                                         garage_state.pending >= 0 || garage_state.draft)) garage_command(GarageState::confirm);
                 if (garage_tab != 2) return;
-                if (audio_row==1 || audio_row==2 || audio_row==7 || audio_row==8 || audio_row==10) ui_garage_adjust(1);
+                if(audio_row==PackAll || audio_row==PackOne || audio_row==PackExport) {
+                    const auto folder=AudioEngine::scope_path(player_audio,audio_scope);
+                    if(folder.empty()) show_toast("当前档案无法使用音效包");
+                    else if(audio_row==PackExport) {
+                        files.save(DocumentTransfer::Type::SoundPack,
+                            [folder](const auto& path){AudioEngine::export_pack(folder,path);},"已导出个人音效包");
+                    } else ask_sound(audio_row==PackAll?SoundPrompt::Pack:SoundPrompt::PackSlot);
+                } else if (audio_row==1 || audio_row==2 || audio_row==7 || audio_row==8 || audio_row==10 ||
+                           audio_row==MapMusic || audio_row==MapAmbient) ui_garage_adjust(1);
                 else if (audio_row == 3) {
                     if(!audio.active()) show_toast("音频输出不可用，可以管理文件");
                     else if(audio.is_muted() || !audio.volume()) show_toast("请先关闭静音并调高音量");
@@ -1759,7 +1837,14 @@ int main(int argc, char** argv) {
                         show_toast("无法写入路线，检查门已保留");
                     }
                 } else {
-                    auto starter = world->preview() && !prep.courses.empty()?prep.courses.front().route:make_starter_route(*world, params);
+                    auto starter = make_starter_route(*world);
+                    if (starter.gates.empty()) {
+                        if (prep.courses.empty()) {
+                            show_toast("这张地图没有起步路线，可在工坊自定路线");
+                            return;
+                        }
+                        starter = prep.courses.front().route;
+                    }
                     prep.guide_starter(starter);
                     prep.select(starter);
                     time_trial.set_tuning(driving_tuning);
@@ -2053,7 +2138,7 @@ int main(int argc, char** argv) {
                 if (intent.load_editor && prep.available) prep.load_editor(*world,rider.position);
                 if (intent.relocate) {
                     auto p=intent.relocate->pos;
-                    if (intent.relocate->snap_elevation) p.y=world->ride_elevation(p.x,p.z)+params.course.spawn.y;
+                    if (intent.relocate->snap_elevation) p.y=world->ride_elevation(p.x,p.z)+kRoadY;
                     relocate_rider(rider,p,intent.relocate->heading,params);
                     if (intent.relocate->resume_bus && journey.phone.resume_bus(events.bus)) passenger_pose();
                     rider.speed=0;
@@ -2130,8 +2215,9 @@ int main(int argc, char** argv) {
                     fs::create_directories(file.parent_path(),ec);
                     bool ok=false;
                     if(!ec && !file.empty()) {
-                        const bool styled=styles_ready && !style_pack.key.empty() && rider.vehicle==VehicleId::Bike && !trail;
-                        auto image=render_skin_sheet(*skin,trail,trail?&trail_pack:styled?&style_pack.model:&meshes,styled?style_pack.grip:Vec3{.43,1.052,.238});
+                        const auto* vehicle=skin_vehicle(trail);
+                        auto image=render_skin_sheet(*skin,trail,vehicle,
+                            vehicle==&style_pack.model ? style_pack.grip : kDefaultBikeGrip);
                         if(auto* sheet=SDL_CreateSurfaceFrom(3*skin_tile,2*skin_tile,SDL_PIXELFORMAT_RGBA32,image.data(),12*skin_tile)) {
                             const auto utf8=file.u8string();
                             ok=SDL_SavePNG(sheet,reinterpret_cast<const char*>(utf8.c_str()));
@@ -2177,7 +2263,7 @@ int main(int argc, char** argv) {
                 if (journey.screen==Journey::Room) for (const auto& map:catalog)
                     maps.emplace_back(map.id,map.preview?map.title:short_map_label(map.id));
                 apply_journey(journey.pick(index,{
-                    budget_context(),rider,current_setup(),applied_budget,params.course.spawn.y,time_trial.save_root(),
+                    budget_context(),rider,current_setup(),applied_budget,kRoadY,time_trial.save_root(),
                     [&]{ return verify_friends?friends_check.clipboard:read_clipboard(); },
                     [&](const std::string& text){ if (verify_friends) { friends_check.clipboard=text; return true; } return SDL_SetClipboardText(text.c_str()); },
                     std::move(maps)
@@ -2186,7 +2272,7 @@ int main(int argc, char** argv) {
             apply_journey(journey.update_frame({
                 budget_context(),rider,current_setup(),ride_mode,free_ride(),
                 lstate==AsyncLoadState::Loading,lstate==AsyncLoadState::Cancelled,
-                (SDL_GetWindowFlags(window)&(SDL_WINDOW_MINIMIZED|SDL_WINDOW_HIDDEN))!=0,
+                !headless && (SDL_GetWindowFlags(window)&(SDL_WINDOW_MINIMIZED|SDL_WINDOW_HIDDEN))!=0,
                 frame_dt,time_trial,events.ended(),events.session.phase()==ActivityPhase::Delivered,events.session.elapsed_ms(),
                 [&]{ refresh_route_list(); return budget_context(); }
             }));
@@ -2414,7 +2500,8 @@ int main(int argc, char** argv) {
                         audio.set_use_custom_wavs(false);
                         show_toast("已恢复原版声音，音效文件已保留");
                         persist_profile();
-                    } else if(prompt==SoundPrompt::Replace) import_sound(true);
+                    } else if(prompt==SoundPrompt::Pack || prompt==SoundPrompt::PackSlot) import_pack(prompt==SoundPrompt::PackSlot);
+                    else if(prompt==SoundPrompt::Replace) import_sound(true);
                     else {
                         try {
                             AudioEngine::retire_wav(audio_preview_slot,AudioEngine::scope_path(player_audio,audio_scope));
@@ -2897,14 +2984,14 @@ int main(int argc, char** argv) {
                     break;
                 case A::SoundPanel:
                     if(garage_open && garage_tab==2) {
-                        audio_row=index?10:0;
+                        audio_row=index==2?int(PackAll):index?10:0;
                         nav.invalidate();
                     }
                     break;
                 case A::SoundSlotPick:
                     if(garage_open && garage_tab==2 && index>=0 && index<SoundCount) {
                         audio_preview_slot=index;
-                        audio_row=3;
+                        audio_row=audio_row>=PackAll?int(PackOne):3;
                         toast_text.clear();
                     }
                     break;
@@ -3347,10 +3434,16 @@ int main(int argc, char** argv) {
                     }
                     break;
                 case A::Fullscreen:
+                    if (headless) throw std::runtime_error("Fullscreen requires --visible");
                     if (SDL_SetWindowFullscreen(window, !is_fullscreen))
                         is_fullscreen = !is_fullscreen;
                     break;
                 case A::Camera:
+                    // A manual cut already resets temporal history. Do not install
+                    // a solved preview during continuous motion, races or replays.
+                    if (free_ride() && !journey.friends.active() && !visiting && !journey.prior &&
+                        !pb.active() && !studio.editing() && !events.bus.onboard())
+                        renderer.adopt_transfer_on_camera_cut(rider.speed);
                     active_camera_view = active_camera_view == CameraView::Third    ? CameraView::First
                                          : active_camera_view == CameraView::First  ? CameraView::Second
                                          : active_camera_view == CameraView::Second ? CameraView::Side
@@ -3625,10 +3718,13 @@ int main(int argc, char** argv) {
                 case A::Reset:
                     ui_garage_reset_defaults();
                     break;
-                case A::Adjust:
+                case A::Adjust: {
+                    const int previous=audio_row;
                     set_row(std::abs(index) - 1);
                     ui_garage_adjust(index < 0 ? -1 : 1);
+                    if(garage_tab==2 && previous>=PackAll && audio_row==7) audio_row=previous;
                     break;
+                }
                 case A::Page:
                     if (routes_open && !route_entries.empty()) {
                         route_cursor = std::clamp(route_cursor + index, 0, int(route_entries.size()) - 1);
@@ -3663,9 +3759,11 @@ int main(int argc, char** argv) {
                         if (!routes_open)
                             close_for_action();
                     } else if (garage_open) {
+                        const int previous=audio_row;
                         set_row(index);
                         if (garage_tab == 2)
                             ui_garage_action();
+                        if(garage_tab==2 && previous>=PackAll && audio_row==7) audio_row=previous;
                     }
                     break;
                 default:
@@ -3806,6 +3904,8 @@ int main(int argc, char** argv) {
             }
             SDL_Event ev;
             while (SDL_PollEvent(&ev)) {
+                if (headless && (ev.type==SDL_EVENT_WINDOW_SHOWN || ev.type==SDL_EVENT_WINDOW_FOCUS_GAINED))
+                    throw std::runtime_error("Hidden test window became visible or acquired focus");
                 if(ev.type==SDL_EVENT_WINDOW_DISPLAY_CHANGED || ev.type==SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) update_display();
                 if (ev.type == SDL_EVENT_QUIT) {
                     if(!lifecycle.mobile() && !verify_ride_ui && unsaved_work()) ask_confirmation(A::Quit);
@@ -3823,11 +3923,13 @@ int main(int argc, char** argv) {
                     outside_audio=forzero::audio::outside_audio(false,outside_audio);
                 if (ev.type == SDL_EVENT_WINDOW_MINIMIZED || ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
                     music.save();
+                    // A real focus switch must not cancel a scripted tap before
+                    // its double-tap window expires. Injected events have id 0.
+                    if (isolate_check_input && ev.window.windowID!=0) continue;
                     journey.seeking=false;
                     if (prep.editing) prep.editor->cancel_pointer();
                     if (events.map_open) city_map_event(events.city,ev,win_w,win_h);
-                    // Ignore real focus switches between test windows, but process injected focus loss.
-                    if ((!verify_ride_ui || (verify_friends && ev.window.windowID==0)) &&
+                    if ((!verify_ride_ui || verify_friends) &&
                         scripted_inputs.empty() && exit_after_frames < 0 &&
                         exit_after_ticks < 0) {
                         if (!modal() && !journey.online_race)
@@ -3843,7 +3945,7 @@ int main(int argc, char** argv) {
                     }
                     continue;
                 }
-                if (verify_ride_ui && controller.external_pad(ev)) continue;
+                if (isolate_check_input && controller.external_pad(ev)) continue;
                 if (ev.type == SDL_EVENT_GAMEPAD_ADDED || ev.type == SDL_EVENT_GAMEPAD_REMOVED) {
                     actions.handle_event(ev, elapsed_ms, win_w, win_h, params);
                     if(!actions.has_gamepad() && nav.pad_ui) {
@@ -3853,8 +3955,10 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 if(files.busy()) continue;
-                if (verify_ride_ui && RideUiCheck::desktop_input(ev)) {
-                    if(!desktop_input_seen && ev.type!=SDL_EVENT_MOUSE_MOTION) {
+                // Street captures drive no controls. SDL can deliver keys with
+                // windowID 0 during a focus switch, just like a scripted event.
+                if (verify_street || (isolate_check_input && RideUiCheck::desktop_input(ev))) {
+                    if(!desktop_input_seen && (verify_street ? ev.type==SDL_EVENT_KEY_DOWN : ev.type!=SDL_EVENT_MOUSE_MOTION)) {
                         desktop_input_seen=true;
                         std::cout<<"[VERIFY] Ignored external window input type="<<ev.type<<'\n';
                     }
@@ -4803,10 +4907,14 @@ int main(int argc, char** argv) {
                         (time_trial.speed_result()?"，保速中断  +2 秒":"，已返回赛道  +2 秒"):"，已返回安全路段"),2.2);
                 return true;
             };
+            // Measure from the first consumed input to render_frame's return.
+            // This deliberately excludes hardware polling and display scanout.
+            PerformanceCheck::Clock::time_point input_start{};
             if (!frozen) {
                 if (!scripted_inputs.empty()) {
                     for (int k = 0; k < 2; ++k) {
                         advance_sky();
+                        if (perf.trace && k==0) input_start=PerformanceCheck::Clock::now();
                         const DriveInput in = (static_cast<std::size_t>(sim_ticks) < scripted_inputs.size())
                             ? scripted_inputs[static_cast<std::size_t>(sim_ticks)]
                             : DriveInput{};
@@ -5126,24 +5234,17 @@ int main(int argc, char** argv) {
                 preview_style?preview_style->look:profile.look_for(active_vehicle);
             renderer.set_first_person(active_camera_view==CameraView::First && !events.bus.onboard() && !pb.active() && !studio.editing(),look);
             if (shown.vehicle==VehicleId::Trail && renderer.has_vehicle_pack(VehicleId::Trail)) {
-                // Garage previews are CPU-only. Upload a changed set once when
-                // entering a ride or playback, keeping the ghost pack intact.
+                // Garage and ride share the player buffers. Ghosts keep the stock pack.
                 const auto display=[&](const BikeParts& parts,const DrivingTuning& view) {
                     const bool custom=view.assembly || look!=BikeStyle{} || cur_paint.id!="classic" || parts!=BikeParts{};
                     const bool changed=custom && trail_style.select(trail_pack,look,cur_paint,parts,view.assembly);
-                    if(garage_open && (changed || trail_angle!=gs.angle || trail_projected!=custom)) {
-                        garage_models.project(VehicleId::Trail,custom?trail_style.model:trail_pack,gs.angle,true);
-                        trail_angle=gs.angle;
-                        trail_projected=custom;
-                    }
-                    if(!garage_open) {
-                        if(changed) trail_angle.reset();
-                        if(custom && (trail_style.dirty || !trail_styled)) {
-                            renderer.set_trail_style(trail_style.model);
-                            trail_style.dirty=false;
-                        } else if(!custom && trail_styled) renderer.set_trail_style({});
-                        trail_styled=custom;
-                    }
+                    if(changed || trail_styled!=custom)
+                        garage_models.assemble(VehicleId::Trail,custom?trail_style.model:trail_pack,true);
+                    if(custom && (trail_style.dirty || !trail_styled)) {
+                        renderer.set_trail_style(trail_style.model);
+                        trail_style.dirty=false;
+                    } else if(!custom && trail_styled) renderer.set_trail_style({});
+                    trail_styled=custom;
                 };
                 if(pb.active()) display(pb.parts(),pb.tuning());
                 else if(garage_open) display(gs.preview(active_vehicle,active_parts_ref(),std::clamp(garage_slot-1,0,4)),
@@ -5158,10 +5259,7 @@ int main(int argc, char** argv) {
                     const auto view=pb.active()?pb.tuning():garage_open?gs.candidate_tuning(active_vehicle,driving_tuning):previewing?section_preview->tuning:driving_tuning;
                     bool changed=style_pack.select(look,parts,cur_paint.id,view.rear_tyre,view.assembly?&*view.assembly:nullptr);
                     if (changed) renderer.set_bicycle_style(style_pack.model,style_pack.grip);
-                    if (changed || model_angle!=gs.angle) {
-                        garage_models.project(VehicleId::Bike,style_pack.model,gs.angle,true);
-                        model_angle=gs.angle;
-                    }
+                    if (changed) garage_models.assemble(VehicleId::Bike,style_pack.model,true);
                 } catch (const std::exception& e) {
                     std::cerr<<"Garage meshes: "<<e.what()<<'\n';
                     styles_ready=false;
@@ -5198,7 +5296,8 @@ int main(int argc, char** argv) {
             const auto scene=traffic_racing || events.session.running()?MusicPlayer::Scene::Race:
                 (nav.root || garage_open || maps_open || routes_open)?MusicPlayer::Scene::Menu:MusicPlayer::Scene::Ride;
             music.update(capture_music.value_or(scene),capture_music?1./60:frame_dt,
-                         music_output && !audio.is_muted() && audio.volume()>0 && music_volume>0,outside_audio);
+                         music_output && !audio.is_muted() && audio.volume()>0 && music_volume>0,outside_audio,
+                         audio.settings().map_music?std::string_view(map_music):std::string_view{});
             if(auto notice=music.notice();!notice.empty()) show_toast(notice,3);
             audio.set_world(hear_world?listener.sound():WorldSound{});
             if(capture_sound) trace.mix(audio,rider,listener.sound());
@@ -5206,10 +5305,12 @@ int main(int argc, char** argv) {
                 !frozen && !events.bus.active() && !events.session.countdown() && time_trial.phase()!=TrialPhase::Countdown);
             cue_hold=traffic_work.cue_visible ? .8 : std::max(0.,cue_hold-frame_dt);
             hud_verts.clear();
+            GaragePreview garage_preview;
             if ((scripted_inputs.empty() || capture_hud) && (hud_visible || modal() || paused || in_practice || events.bus.active() || events.ended() || time_trial.phase()==TrialPhase::Finished)) {
                 nav.reveal = std::min(1.f, nav.reveal + float(frame_dt)*9.f);
                 HudState hs;
-                if(nav.root || events.map_open || maps_open) hs.menu.photos=renderer.prepare_ui_views();
+                if(nav.root && (nav.section==SettingsPage::Graphics || nav.section==SettingsPage::About))
+                    hs.menu.photos=renderer.prepare_ui_views();
                 hs.menu.release="v" FZ_VERSION "  #" + std::to_string(FZ_BUILD);
                 const bool home=nav.root && !nav.nested() && !nav.settings && !drawer() && free_ride();
                 if(!home) show_version_link=false;
@@ -5253,6 +5354,8 @@ int main(int argc, char** argv) {
                     else if(renderer.transfer_status()==Status::Unsupported) hs.menu.transfer_reason="不支持此光照缓存版本";
                     else if(renderer.transfer_status()==Status::Mismatch) hs.menu.transfer_reason="光照缓存与当前地图修订不符";
                     else if(renderer.transfer_status()==Status::Invalid) hs.menu.transfer_reason="光照缓存不可读或校验失败";
+                    else if(renderer.transfer_prepared()) hs.menu.transfer_reason="方向光照已就绪，低速自由骑行时切换视角或重载生效";
+                    else if(renderer.transfer_pending()) hs.menu.transfer_reason="正在准备方向光照，高速骑行时暂停";
                     else if(renderer.transfer_status()==Status::Missing) hs.menu.transfer_reason="未找到本图的方向光照数据";
                     else if(!hs.menu.transfer_active) hs.menu.transfer_reason="等待光照网格更新";
                 }
@@ -5332,6 +5435,7 @@ int main(int argc, char** argv) {
                 hs.garage.paint_swatch = {cur_paint.r, cur_paint.g, cur_paint.b, 1.0f};
                 hs.garage.open = garage_open;
                 hs.garage.state = &garage_state;
+                hs.garage.preview = &garage_preview;
                 hs.garage.tab = garage_tab;
                 hs.garage.slot = garage_slot;
                 hs.ride.can_shift=can_shift();
@@ -5448,8 +5552,7 @@ int main(int argc, char** argv) {
                 hs.journey.skin_studio=&journey.skins;
                 if (const auto* displayed=hs.journey.skin_preview) {
                     const bool trail=displayed->trail && (!displayed->bike || rider.vehicle==VehicleId::Trail);
-                    const bool styled=styles_ready && !style_pack.key.empty() && rider.vehicle==VehicleId::Bike;
-                    hs.journey.skin_vehicle=trail?(trail_styled?&trail_style.model:&trail_pack):styled?&style_pack.model:&meshes;
+                    hs.journey.skin_vehicle=skin_vehicle(trail);
                     if (hs.journey.skin_vehicle==&style_pack.model) hs.journey.skin_grip=style_pack.grip;
                 }
                 hs.journey.online_race=journey.online_race;
@@ -5585,9 +5688,13 @@ int main(int argc, char** argv) {
                 .gates = (pb.active() || chasing) ? nullptr : gate_ptr,
                 .active_gate_index = active_gate_idx, .workshop_mode = ws_mode,
                 .arrows = arrows, .hud_verts = hud_verts.empty() ? nullptr : &hud_verts,
+                .garage_preview = garage_preview.model ? &garage_preview : nullptr,
                 .view_key = studio.editing()?9u:pb.active()?(0x80000000u | pb.view_generation()):
                             events.bus.onboard()?5u:unsigned(active_camera_view),
                 .reset_history = reset_history,
+                .rider_generation = pb.active()?pb.view_generation():time_trial.attempt_serial(),
+                .ghost_generation = pb.active()?pb.view_generation():
+                    time_trial.attempt_serial()*4+(events.session.chase()?2u:in_practice?1u:0u),
             });
 
             if (st.rendered) {
@@ -5597,7 +5704,9 @@ int main(int argc, char** argv) {
                 const auto frame_end = std::chrono::steady_clock::now();
                 if(perf.trace) perf.record(valid_frames,sim_ticks,
                     std::chrono::duration<double,std::milli>(frame_end-prev_valid_frame_time).count(),
-                    std::chrono::duration<double,std::milli>(frame_end-now).count(),rider,st);
+                    std::chrono::duration<double,std::milli>(frame_end-now).count(),rider,st,
+                    input_start==PerformanceCheck::Clock::time_point{} ? -1. :
+                        std::chrono::duration<double,std::milli>(frame_end-input_start).count());
                 if(perf_maps) perf.visible(valid_frames,renderer);
                 if(paced) {
                     graphics.sample(frame_interval,std::chrono::duration<double>(frame_end-now).count(),
@@ -5671,8 +5780,10 @@ int main(int argc, char** argv) {
             if (exit_after_frames > 0 && valid_frames >= exit_after_frames) running = false;
         }
 
+        if (headless && !valid_frames) throw std::runtime_error("No offscreen frames rendered");
         if (verify_street) {
-            if (sim_ticks<735 || (map_id=="whut" && !traffic_frames))
+            if (sim_ticks<exit_after_ticks || std::find(custom_captured.begin(),custom_captured.end(),false)!=custom_captured.end()
+                || (map_id=="whut" && !traffic_frames))
                 throw std::runtime_error("Street scene verification failed");
             std::cout<<"[PASS] Street scene, visible traffic frames "<<traffic_frames<<'\n';
         }
@@ -5703,6 +5814,7 @@ int main(int argc, char** argv) {
                   << " drawable=" << renderer.display_width() << "x" << renderer.display_height()
                   << " render=" << renderer.last_width() << "x" << renderer.last_height()
                   << " quality=" << graphics_names[int(renderer.choice().quality)] << " scale=" << renderer.choice().scale
+                  << " fxaaQuality=" << fxaa_names[int(renderer.choice().details().fxaa)]
                   << " weather=" << sky_names[int(ride_sky.mode)] << " time=" << ride_sky.time_label()
                   << " validFrames=" << valid_frames
                   << " skippedFrames=" << skipped_frames
@@ -5731,7 +5843,7 @@ int main(int argc, char** argv) {
                           << (gpu_sum.total_gpu_ms * inv) << "ms"
                           << " swapWait=" << (gpu_sum.swapchain_wait_ms * inv) << "ms"
                           << " fenceOverhead=" << fence_overhead_ms << "ms\n";
-            } else if (profile_mode == GpuProfileMode::PerStage) {
+            } else if (profile_mode == GpuProfileMode::PerStage || profile_mode == GpuProfileMode::SplitAO) {
                 std::cout << "[GPU-STAGES] fenceOverhead=" << std::fixed << std::setprecision(3) << fence_overhead_ms << "ms"
                           << " | limbs=" << (gpu_sum.limbs_upload_ms * inv)
                           << " shadow=" << (gpu_sum.shadow_ms * inv)

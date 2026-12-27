@@ -68,8 +68,8 @@ int main(int argc,char** argv) try {
             for (auto i:sm.indices) check(i<sm.vertex_count,"assembly index");
             indices+=sm.index_count;
         }
-        projection.project(VehicleId::Bike,pack.model,.3f,true);
-        check(projection.bike.size()*3==indices,"each assembly part projected exactly once");
+        projection.assemble(VehicleId::Bike,pack.model,true);
+        check(projection.bike.triangle_count()*3==indices,"each assembly part submitted exactly once");
         return indices;
     };
     auto mesh=[&](const char* name)->const SubmeshData& {

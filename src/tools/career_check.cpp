@@ -72,12 +72,23 @@ void exercise(const fs::path& root) {
     BudgetContext ctx{world,courses,&courses.front().route,VehicleId::Bike,{},true,2};
     BudgetChallenges session;
     auto dir=root/"challenges";
-    const auto archive=dir/"archive.json";
+    const auto archive=dir/"archive-v2.json";
+    fs::create_directories(dir);
+    const auto old=dir/"archive.json";
+    const std::string rider="1234567890abcdef1234567890abcdef";
+    const auto legacy=J::make_object({{"format",J::make_string("BudgetChallengeArchive")},
+        {"schemaVersion",J::make_number(1)},{"participantId",J::make_string(rider)},
+        {"entries",J::make_array({J::make_string("previous leaderboard")})}});
+    put(old,legacy);
     session.load(root.string());
+    check(!fs::exists(archive) && session.page(ctx).body.find("原档已保留")!=std::string::npos,
+          "legacy archive silently reinterpreted");
     session.select("issue",ctx);
     check(fs::exists(archive),session.page(ctx).body);
     session.select("export",ctx);
     auto issued=parse_json_file((dir/"outbox/FORZERO-BudgetChallenge.json").string());
+    check(issued.number_or("schemaVersion",0)==2 && issued.string_or("rulesRevision","")=="forzero-2-competition-v1" &&
+          parse_json_file(archive.string()).string_or("participantId","")==rider,"wrong generation or lost participant");
     check(!issued.at("challengeId").as_string().empty(),"missing challenge id");
     ctx.rain=false; ctx.traffic=0;
     ctx.parts.tyres="glue";
@@ -107,7 +118,7 @@ void exercise(const fs::path& root) {
     {
         const auto copy=root/"review";
         fs::create_directories(copy/"challenges");
-        fs::copy_file(archive,copy/"challenges/archive.json");
+        fs::copy_file(archive,copy/"challenges/archive-v2.json");
         BudgetChallenges review;
         review.load(copy.string());
         review.select("issue",ctx);
@@ -123,9 +134,66 @@ void exercise(const fs::path& root) {
         check(to_json_string(parse_json_file(prior.string()))==to_json_string(issued),"previous export preserved");
     }
     check(!session.activate_retry(),"late retry");
+    {
+        const auto local=root/"unlimited", remote=root/"other";
+        BudgetChallenges host,guest;
+        host.load(local.string());
+        guest.load(remote.string());
+        auto bike=ctx;
+        bike.parts.tyres="race";
+        bike.parts.frame="aero";
+        host.select("limit",bike);
+        host.select("issue",bike);
+        check(!host.select("begin",bike),"860 yuan admitted to 700");
+        host.select("limit",bike);
+        for (auto group:{BudgetClass::Open,BudgetClass::Party}) {
+            host.select("issue",bike);
+            host.select("limit",bike); // Editing the next ticket must not change this one.
+            bike.parts.tyres="glue";
+            if (group==BudgetClass::Open) {
+                check(!host.select("begin",bike),"party tyres admitted to open");
+                bike.parts.tyres="race";
+            }
+            auto race=host.select("begin",bike);
+            check(race && race->budget==group,host.page(bike).body);
+            host.finish(result(*race));
+            host.cancel();
+            host.select("review:export",bike);
+            check(host.exchange() && host.exchange()->data.at("budgetLimit").as_string()==budget_class_name(group),
+                  "ticket class lost");
+            const auto file=remote/"input.json";
+            put(file,host.exchange()->data);
+            guest.select("import",bike,file);
+            host.back();
+            host.select("review:best",bike);
+            check(host.exchange().has_value(),"missing unlimited result");
+            auto row=host.exchange()->data;
+            host.back();
+            put(file,row);
+            guest.select("import",bike,file);
+            guest.load(remote.string());
+            guest.select("compare:0",bike);
+            auto rival=guest.comparison(bike);
+            check(rival && rival->parts==bike.parts,"unlimited equipment lost on exchange");
+            const auto page=guest.page(bike);
+            check(page.subtitle.find(group==BudgetClass::Party?"派对":"不限制")!=std::string::npos &&
+                  page.body.find("超预算")==std::string::npos,"wrong unlimited summary");
+            auto snapshot=row.at("snapshot");
+            snapshot.set("attemptId",J::make_string("mismatch"));
+            snapshot.set("budgetLimit",J::make_string(group==BudgetClass::Open?"party":"open"));
+            row.set("snapshot",snapshot);
+            put(file,row);
+            guest.select("import",bike,file);
+            check(guest.page(bike).body.find("成绩与挑战条件不符")!=std::string::npos,"mixed classes");
+        }
+        bike.parts={};
+        host.select("issue",bike);
+        auto race=host.select("begin",bike);
+        check(race && race->budget==BudgetClass::Cap400,"party did not wrap to 400");
+    }
     auto friend_root=root/"friend";
     auto inbox=friend_root/"challenges/inbox";
-    auto peer_file=friend_root/"challenges/archive.json";
+    auto peer_file=friend_root/"challenges/archive-v2.json";
     BudgetChallenges peer;
     peer.load(friend_root.string());
     put(inbox/"result.json",record);
@@ -162,11 +230,67 @@ void exercise(const fs::path& root) {
     rejection(copy);
     snap.set("attemptId",J::make_string("friend"));
     copy.set("snapshot",snap);
+    rejection(copy);
+    copy=record;
+    copy.set("schemaVersion",J::make_number(1));
+    rejection(copy);
+    copy=record;
+    snap=copy.at("snapshot");
+    snap.set("attemptId",J::make_string("friend"));
+    snap.set("rulesRevision",J::make_string("ride-controls-v8"));
+    copy.set("snapshot",snap);
+    rejection(copy);
+    snap.set("rulesRevision",issued.at("rulesRevision"));
+    copy.set("snapshot",snap);
     put(inbox/"result.json",copy);
     peer.select("import",ctx);
     check(rows()==2,"different attempt");
     auto board=peer.page(ctx);
     check(std::count_if(board.rows.begin(),board.rows.end(),[](const auto& r){return r.title.starts_with("第 1 名");})==2,"shared place");
+    for(bool old_schema : {false,true}) {
+        auto incompatible=issued;
+        incompatible.set("challengeId",J::make_string("other-id"));
+        if(old_schema) incompatible.set("schemaVersion",J::make_number(1));
+        else incompatible.set("rulesRevision",J::make_string("ride-controls-v8"));
+        put(inbox/"challenge.json",incompatible);
+        const auto before=to_json_string(parse_json_file(peer_file.string()));
+        peer.select("import",ctx);
+        check(to_json_string(parse_json_file(peer_file.string()))==before,"incompatible challenge imported");
+    }
+    {
+        const auto backup=root/"mixed"/"challenges"/"archive-v2.json";
+        fs::create_directories(backup.parent_path());
+        auto mixed=parse_json_file(archive.string());
+        auto entries=mixed.at("entries");
+        auto& entry=entries.arr_val.at(0);
+        auto results=entry.at("results");
+        auto& bad=results.arr_val.at(0);
+        auto foreign=bad.at("snapshot");
+        foreign.set("gameVersion",J::make_string("other"));
+        bad.set("snapshot",foreign);
+        entry.set("results",results);
+        mixed.set("entries",entries);
+        mixed.set("lastResult",bad);
+        put(backup,mixed);
+        BudgetChallenges test;
+        test.load((root/"mixed").string());
+        const auto page=test.page(ctx);
+        check(std::none_of(page.rows.begin(),page.rows.end(),[](const auto& r){return r.title.starts_with("第 ");}),
+              "cached incompatible result ranked");
+        test.select("review:result",ctx);
+        check(!test.exchange(),"cached incompatible result exported");
+        test.select("review:best",ctx);
+        check(!test.exchange(),"cached incompatible personal best exported");
+        auto challenge=entry.at("challenge");
+        challenge.set("rulesRevision",J::make_string("other"));
+        entry.set("challenge",challenge);
+        mixed.set("entries",entries);
+        put(backup,mixed);
+        test.load((root/"mixed").string());
+        test.select("issue",ctx);
+        check(!test.select("begin",ctx) && to_json_string(parse_json_file(backup.string()))==to_json_string(mixed),
+              "incompatible archive overwritten");
+    }
     auto invalid=issued;
     invalid.set("layout",J::make_string("12345678"));
     put(inbox/"challenge.json",invalid);
@@ -215,7 +339,7 @@ void exercise(const fs::path& root) {
         auto run=result(*race);
         run.tuning={};
         custom.finish(run);
-        const auto file=(root/"custom/challenges/archive.json").string();
+        const auto file=(root/"custom/challenges/archive-v2.json").string();
         check(!parse_json_file(file).has("lastResult") && custom.activate_retry(),"hardware changed during trial");
         custom.finish(result(*race));
         const auto saved=parse_json_file(file);
@@ -232,8 +356,8 @@ void exercise(const fs::path& root) {
     check(all.at("entries").arr_val.size()==4,"missing challenges");
     for (const auto& entry:all.at("entries").arr_val)
         check(entry.at("results").arr_val.size()==1,"missing results");
-    std::cout<<"Verified 178 course variants, challenge admission, frozen launch, file exchange, retries and tied ranks\n"
-             <<"node tools/career/export.mjs --verify "<<archive.generic_string()<<"\n";
+    check(to_json_string(parse_json_file(old.string()))==to_json_string(legacy),"legacy archive overwritten");
+    std::cout<<"Verified 178 course variants, challenge admission, separate generations, file exchange, retries and tied ranks\n";
 }
 } // namespace
 

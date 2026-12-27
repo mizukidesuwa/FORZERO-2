@@ -126,12 +126,48 @@ struct DamagedScene {
     }
 };
 
+void check_sign_pages(const SignPack& source,const SignPack& paged) {
+    std::size_t next=0;
+    for(const auto& group:source.groups) {
+        std::size_t layer=0,vertex=0,index=0;
+        const auto bytes=std::size_t(group.width)*group.height*(group.is_mask?1:4);
+        std::vector<std::uint8_t> expected(bytes),actual(bytes);
+        while(layer<group.layer_count) {
+            const auto& page=paged.groups.at(next++);
+            check(page.layer_count && page.layer_count<=group.layer_count-layer &&
+                  page.width==group.width && page.height==group.height && page.is_mask==group.is_mask,
+                  "sign page dimensions");
+            for(unsigned i=0;i<page.layer_count;++i) {
+                group.copy_rows(expected.data(),(layer+i)*group.height,group.height);
+                page.copy_rows(actual.data(),i*group.height,group.height);
+                check(expected==actual,"sign page texel order");
+            }
+            for(auto i:page.indices)
+                check(group.indices.at(index++)==i+vertex/15,"sign page index order");
+            for(auto v:page.vertices) {
+                check(group.vertices.at(vertex)==v+(vertex%15==14?float(layer):0.f),"sign page vertex order");
+                ++vertex;
+            }
+            layer+=page.layer_count;
+        }
+        check(index==group.indices.size() && vertex==group.vertices.size(),"incomplete sign geometry");
+    }
+    check(next==paged.groups.size(),"extra sign page");
+}
+
 void check_signs(const MapDescriptor& map,const fs::path& folder) {
     using namespace baked;
     check(fs::create_directory(folder),"sign scratch");
     fs::copy_file(fs::path(map.mesh_path).parent_path()/"props.fzpr",folder/"props.fzpr");
     auto good=load_map_bundle(map,{});
-    const auto& groups=good->signs.groups;
+    // Damage offsets refer to the stored group, independent of runtime paging.
+    SignPack source;
+    RadianceGrid light;
+    Pairing pairing;
+    double io=0,decode_ms=0,grid=0;
+    baked::load(map.mesh_path,light,source,pairing,nullptr,io,decode_ms,grid);
+    check_sign_pages(source,good->signs);
+    const auto& groups=source.groups;
     const auto it=std::find_if(groups.begin(),groups.end(),[](const auto& g){return !g.row_offsets.empty();});
     check(it!=groups.end(),"expected compressed sign fixture");
     const auto& g=*it;
@@ -151,7 +187,7 @@ void check_signs(const MapDescriptor& map,const fs::path& folder) {
     corrupt(vertices+14*sizeof(float),0.5f,"Invalid FZMB sign texture layer");
     corrupt(indices,UINT32_MAX,"Invalid FZMB sign vertex index");
     corrupt.write(corrupt.input);
-    check(load_map_bundle(test,{})->signs.groups.size()==groups.size(),"sign retry without source files");
+    check_sign_pages(source,load_map_bundle(test,{})->signs);
 }
 
 void check_baked(const MapDescriptor& map,const fs::path& folder) {
@@ -230,6 +266,17 @@ void check_world_stream(const MapDescriptor& map,const fs::path& path) {
         if (!std::ofstream(path,std::ios::binary).write(bytes.data(),len))
             throw std::runtime_error("Cannot write FZWQ test file");
     };
+    // Even a well-formed file must match the revision of the selected mesh.
+    const char saved_revision=bytes[44];
+    auto write_revision=[&](char first) {
+        bytes[44]=first;
+        const auto crc=crc32_bytes(bytes.data()+12,bytes.size()-12);
+        std::memcpy(bytes.data()+8,&crc,4);
+        write(bytes.size());
+    };
+    write_revision(saved_revision=='x'?'y':'x');
+    reject(bad,"Map package mismatch");
+    write_revision(saved_revision);
     write(163);
     reject(bad,"FZWQ header truncated");
     write(bytes.size()/2);
@@ -239,6 +286,38 @@ void check_world_stream(const MapDescriptor& map,const fs::path& path) {
         write(bytes.size());
         reject(bad,"FZWQ CRC32 mismatch");
         bytes[offset]^=1;
+    }
+    // Test identical geometry under an unrelated identity. The rule word, not the
+    // spelling of the campus, selects the solver and the enabled activities.
+    {
+        std::uint32_t original=0;
+        std::memcpy(&original,bytes.data()+160,4);
+        auto with_features=[&](std::uint32_t flags) {
+            std::memcpy(bytes.data()+160,&flags,4);
+            const auto crc=crc32_bytes(bytes.data()+12,bytes.size()-12);
+            std::memcpy(bytes.data()+8,&crc,4);
+            write(bytes.size());
+        };
+        with_features(0);
+        reject(bad,"FZWQ missing world features");
+        with_features(2u<<24);
+        reject(bad,"FZWQ unsupported world features");
+        with_features((1u<<24)|(1u<<23));
+        reject(bad,"FZWQ unsupported world features");
+        with_features((1u<<24)|(1u<<5)|(1u<<6));
+        reject(bad,"FZWQ conflicting world features");
+        with_features(1u<<24);
+        const MapWorldQuery disabled(path.string());
+        check(!disabled.terrain_wind_shelter() && !disabled.features().grass_drop() &&
+              !disabled.features().long_detours(),"disabled rules inferred from ID");
+        const char saved=bytes[12];
+        bytes[12]='x';
+        with_features(original);
+        const MapWorldQuery renamed(path.string());
+        check(renamed.campus()!=map.id && renamed.terrain_wind_shelter() && renamed.features().grass_drop() &&
+              renamed.features().long_detours() && renamed.features().round_trunks(),"rule selection changed with ID");
+        bytes[12]=saved;
+        with_features(original);
     }
     std::uint32_t n=0;
     std::memcpy(&n,bytes.data()+164,4);
@@ -365,14 +444,17 @@ void check_fzwq_v3(const MapDescriptor& whut, const fs::path& scratch_dir) {
     }
 }
 void check_preview(const std::string& folder, bool deck_fixture) {
-    const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params=load_sim_params("assets/physics/ride.json");
     auto loaded=load_map_bundle(preview_map(folder),params.flyover_clearance);
     auto& world=*loaded->world;
     check(world.preview() && !world.spawns().empty(),"preview world identity");
+    check(world.features().strict_height() && world.features().road_recovery() &&
+          world.features().sprint_gold() && !world.features().bus_routes(),"authored map features");
+    check(make_starter_route(world).gates.empty(),"unrelated official gates in authored map");
     check(loaded->mesh.find("terrain") && loaded->mesh.find("road") && loaded->mesh.find("bike_frame"),
           "missing preview geometry");
     TimeTrialSession trial;
-    auto rider=make_cyclist(params,world);
+    auto rider=make_cyclist(world);
     for (const auto& pose:world.spawns()) {
         relocate_rider(rider,{pose.x,world.ride_elevation(pose.x,pose.z)+kRoadY,pose.z},pose.heading,params);
         check(trial.return_to_road(rider,world,params),"return to author road failed");
@@ -503,17 +585,19 @@ int main(int argc,char** argv) try {
         map.mesh_path.clear();
         reject(select_start_map(maps,london.id,"","",""),"Incomplete map package");
     }
-    const auto legacy=select_start_map(maps,"","whut","","baselines/hk-dam-r5/world-tai-tam-tuk-r5.json");
-    check(load_map_bundle(legacy,{})->world->campus()==dam.id,"explicit comparison world");
-    // Give a temporary JSON world a different revision without corrupting a binary package.
-    auto world=parse_json_file(legacy.world_path);
-    world.set("mapRevision",JsonValue::make_string("other"));
     const auto path=fs::temp_directory_path()/("fz-revision-"+
-        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".json");
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".fzwq");
     check(!fs::exists(path),"world scratch");
     try {
-        std::ofstream(path)<<to_json_string(world);
-        reject(select_start_map(maps,dam.id,"","",path.string()),"Map package mismatch");
+        std::ofstream(path,std::ios::binary)<<"{\"id\":\"sample\"}";
+        reject(select_start_map(maps,dam.id,"","",path.string()),"Expected an FZWQ world file");
+        for (std::uint32_t version : {1u,2u}) {
+            std::array<char,56> header{};
+            std::memcpy(header.data(),"FZMS",4);
+            std::memcpy(header.data()+4,&version,4);
+            std::ofstream(path,std::ios::binary).write(header.data(),header.size());
+            reject(select_start_map(maps,dam.id,"",path.string(),""),"Unsupported mesh pack version");
+        }
         check_world_stream(select_start_map(maps,"shunde2","","",""),path);
     } catch (...) { fs::remove(path); throw; }
     fs::remove(path);

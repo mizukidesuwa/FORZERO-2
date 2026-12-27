@@ -37,7 +37,7 @@ struct RideAudioTargets {
 
 // FORZERO-6 src/ride/ride-feedback.js (rideAudioTargets) and src/ui/audio.js
 // (updateRideAudio). Constants from rideFeedback and motorAudio.trail in
-// src/data/ride-controls.js. Compare with node tools/audio-reference/check.mjs.
+// src/data/ride-controls.js. See ride_audio in CTest for the frozen target samples.
 inline RideAudioTargets ride_audio_targets(const Rider& rider) {
     struct Tone { double gain, frequency, frequency_at_speed; };
     static constexpr Tone paved{.035, 365, 10};

@@ -73,7 +73,7 @@ std::vector<std::string_view> letter_lines(std::string_view text, float width, f
         float used = 0;
         while (!text.empty() && text.front() != '\n') {
             auto part = text;
-            const float advance = ride_glyph(next_character(part), face).advance * size;
+            const float advance = ride_advance(next_character(part), face) * size;
             float need = advance;
             if (keep_punctuation && used) {
                 auto tail = part;
@@ -81,7 +81,7 @@ std::vector<std::string_view> letter_lines(std::string_view text, float width, f
                     auto next = next_character(tail);
                     if (std::u32string_view(U"，。！？、：；）》」』”…,!?").find(next) == std::u32string_view::npos)
                         break;
-                    need += ride_glyph(next, face).advance * size;
+                    need += ride_advance(next, face) * size;
                     if (used + need > width) break;
                 }
             }
@@ -131,7 +131,7 @@ string preview(Canvas& c, std::string_view value, float size, float width, Face 
     auto tail = value;
     while (!tail.empty()) {
         auto next = tail;
-        width -= ride_glyph(next_character(next), face).advance * size;
+        width -= ride_advance(next_character(next), face) * size;
         if (width < 0) break;
         tail = next;
     }

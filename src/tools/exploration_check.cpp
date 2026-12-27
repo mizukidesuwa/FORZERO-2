@@ -231,7 +231,7 @@ int main() try {
     const auto stamp=std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     const auto root=fs::path("build/scratch/explore-check")/stamp;
     check(fs::create_directories(root),"scratch isolation");
-    const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params=load_sim_params("assets/physics/ride.json");
     ActivityProgress awards;
     for (const std::string id:{"whut","bloomsbury","tai-tam-tuk","shunde2","gdut","shunde","zzu","yuehai"}) {
         MapWorldQuery world("assets/maps/"+id+"/world.fzwq",params.flyover_clearance);

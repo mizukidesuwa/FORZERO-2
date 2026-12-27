@@ -1,5 +1,4 @@
 #include "core/json.hpp"
-#include "sim/params.hpp"
 #include "world/map_world_query.hpp"
 
 #include <algorithm>
@@ -21,7 +20,7 @@ struct QueryAuditStats {
     double max_num_err = 0.0;
 };
 
-QueryAuditStats audit_map_queries(MapWorldQuery& world, const CourseParams& course, const std::string& queries_path) {
+QueryAuditStats audit_map_queries(MapWorldQuery& world, const std::string& queries_path) {
     QueryAuditStats stats;
     for_each_jsonl_line(queries_path, [&](JsonValue&& row, std::size_t index) {
         const int tick = row.at("tick").as_int();
@@ -66,16 +65,22 @@ QueryAuditStats audit_map_queries(MapWorldQuery& world, const CourseParams& cour
                 }
             };
 
+            if (fn == "courseGround" || fn == "courseSurfaceKind") {
+                const auto& identity = args.at(0);
+                if (identity.at("campus").as_string() != world.campus() ||
+                    identity.at("mapRevision").as_string() != world.map_revision())
+                    throw std::runtime_error("World query fixture and map revision differ");
+            }
             if (fn == "courseGround") {
                 const auto& sp = args.at(1).as_array();
-                Vec3 v = world.course_ground(course, {sp.at(0).as_number(), sp.at(1).as_number(), sp.at(2).as_number()});
+                Vec3 v = world.course_ground(false, {sp.at(0).as_number(), sp.at(1).as_number(), sp.at(2).as_number()});
                 const auto& exp = ret->as_array();
                 check_num(v.x, exp.at(0).as_number());
                 check_num(v.y, exp.at(1).as_number());
                 check_num(v.z, exp.at(2).as_number());
             } else if (fn == "courseSurfaceKind") {
                 const auto& pt = args.at(1).as_array();
-                check_str(world.course_surface_kind(course, {pt.at(0).as_number(), pt.at(1).as_number(), pt.at(2).as_number()}), ret->as_string());
+                check_str(world.course_surface_kind(false, {pt.at(0).as_number(), pt.at(1).as_number(), pt.at(2).as_number()}), ret->as_string());
             } else if (fn == "flyoverAt") {
                 auto actual = world.flyover_at(args.at(0).as_number(), args.at(1).as_number());
                 if (!ret || ret->is_null()) {
@@ -132,14 +137,12 @@ QueryAuditStats audit_map_queries(MapWorldQuery& world, const CourseParams& cour
     return stats;
 }
 
-void check_world_queries(MapWorldQuery& world, const CourseParams& course) {
-    CourseParams fly_course = course;
-    fly_course.flyover = true;
-    const Vec3 deck_pt = world.course_ground(fly_course, {114.0, kRoadY, 94.0});
+void check_world_queries(MapWorldQuery& world) {
+    const Vec3 deck_pt = world.course_ground(true, {114.0, kRoadY, 94.0});
     if (std::abs(deck_pt.y - 6.341) > 1e-6) {
         throw std::runtime_error("MapWorldQuery::course_ground flyover deck height mismatch");
     }
-    if (world.course_surface_kind(fly_course, {114.0, 6.341, 94.0}) != "paved") {
+    if (world.course_surface_kind(true, {114.0, 6.341, 94.0}) != "paved") {
         throw std::runtime_error("MapWorldQuery::course_surface_kind flyover expected paved");
     }
 
@@ -167,7 +170,7 @@ void check_world_queries(MapWorldQuery& world, const CourseParams& course) {
 
 int main(int argc, char** argv) try {
     fs::path baseline = "baselines/hk-dam-r5";
-    fs::path world_path;
+    fs::path world_path = "assets/maps/tai-tam-tuk/world.fzwq";
     bool self_test = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -180,20 +183,15 @@ int main(int argc, char** argv) try {
             return 2;
         }
     }
-    if (world_path.empty()) world_path = baseline / "world-tai-tam-tuk-r5.json";
-    const auto params = load_sim_params((baseline / "params.json").string());
-    MapWorldQuery world(world_path.string(), params.flyover_clearance);
-    if (world.campus() != params.course.campus || world.map_revision() != params.course.map_revision)
-        throw std::runtime_error("World query fixture and map revision differ");
-
+    MapWorldQuery world(world_path.string());
     QueryAuditStats total;
     for (const char* file : {"queries-standard-day.jsonl", "queries-standard-rain.jsonl",
                              "queries-advanced-day.jsonl", "queries-advanced-rain.jsonl"}) {
-        const auto stats = audit_map_queries(world, params.course, (baseline / file).string());
+        const auto stats = audit_map_queries(world, (baseline / file).string());
         total.total_calls += stats.total_calls;
         total.max_num_err = std::max(total.max_num_err, stats.max_num_err);
     }
-    if (self_test) check_world_queries(world, params.course);
+    if (self_test) check_world_queries(world);
     std::cout << "[OK] " << total.total_calls << " map queries, max numeric error "
               << std::scientific << std::setprecision(2) << total.max_num_err << '\n';
     return 0;

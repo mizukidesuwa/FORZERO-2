@@ -177,7 +177,7 @@ Mat4 build_grip_mesh(RiderLimbsMesh& out, const RiderSkin* skin, const Rider& r,
     column(12, cam.eye);
     const double heave = feedback.compression * 0.64 - brake_pitch * 0.48 - stroke * 0.26 +
                          r.tuck * 0.016 - r.stand * 0.018 + r.front_lift * 0.12 + feedback.vibration * 0.4;
-    const double roll = clamp(r.lean * 0.17 + r.chair_roll * 0.26, -0.12, 0.12);
+    const double roll = clamp(r.lean * 0.17, -0.12, 0.12);
     const double y = (portrait ? -0.174 : -0.247) * cam.tan_half_fov_y / 0.56;
     return mat4_multiply(basis, mat4_placement({0.67 / scale, y / scale + heave, 0.0}, roll));
 }

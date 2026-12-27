@@ -1,20 +1,24 @@
-"""Rehydrate the native runtime and regression fixtures independently of FORZERO 6.
+"""Rehydrate the native runtime and regression fixtures from the content packs.
 
-The packs only contain generated, allowlisted files. Existing developer exports
-are never replaced. --check detects any drift, --pack creates a NEW snapshot
-directory from existing exports, without recalculating reference data.
+Only untouched, byte-identical pre-feature worlds can be upgraded. Save the
+original before replacement. --check reports drift, --pack creates a NEW snapshot
+without recalculating any reference data.
 """
 from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from datetime import date, timedelta
 import json
 import os
 from pathlib import Path
 import shutil
-from tempfile import NamedTemporaryFile
+import struct
+from tempfile import NamedTemporaryFile, mkdtemp
+import zlib
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 from runtime_content import ROOT, MAPS, WORKSHOP, assets, checked, digest
+from storage_policy import write_keep
 
 PACKS = ROOT/"content"
 
@@ -32,9 +36,6 @@ def references():
     for vehicle in ("bike","trail"):
         for site in ("tai-tam-tuk","bloomsbury"):
             yield f"build/rivals/{site}-{vehicle}.bin"
-        for route in ("tai-tam-tuk.f.pumping-station-flyover.forward.1","tai-tam-tuk.f.pumping-station-flyover.reverse.1",
-                      "zzu.f.meihu.forward.2","zzu.f.meihu.reverse.3"):
-            yield f"build/official-courses/R1.{route}.{vehicle}.txt"
 
 
 def groups():
@@ -68,18 +69,57 @@ def pack(dest: Path):
     (dest/"index.json").write_text(json.dumps(manifest,indent=2,sort_keys=True)+"\n",encoding="utf-8")
 
 
-def prepare(root=ROOT, *, verify=False, runtime_only=False):
+def needs_world_upgrade(path: Path) -> bool:
+    with checked(path).open("rb") as src:
+        header=src.read(164)
+    return (len(header)==164 and header[:4]==b"FZWQ" and
+            struct.unpack_from("<I",header,160)[0] in (0,1))
+
+
+def upgrade_world(root: Path, target: Path, candidate: Path):
+    """Only the feature word and the CRC covering it may change."""
+    if target.resolve()!=root.resolve()/target.relative_to(root) or target.is_symlink():
+        raise ValueError(f"Refusing to replace a linked map: {target}")
+    before=target.read_bytes()
+    after=candidate.read_bytes()
+    if (len(before)!=len(after) or len(after)<168 or before[:8]!=after[:8] or
+        before[12:160]!=after[12:160] or memoryview(before)[164:]!=memoryview(after)[164:] or
+        struct.unpack_from("<I",before,160)[0]!=(after[160]&1) or after[163]!=1 or
+        any(zlib.crc32(memoryview(buf)[12:])!=struct.unpack_from("<I",buf,8)[0]
+            for buf in (before,after))):
+        raise ValueError(f"World contains local changes. Kept original: {target}")
+    scratch=root/"build/scratch"
+    if scratch.resolve()!=root.resolve()/"build/scratch":
+        raise ValueError(f"Refusing linked backup directory: {scratch}")
+    scratch.mkdir(exist_ok=True,parents=True)
+    backup=Path(mkdtemp(dir=scratch,prefix="world-upgrade-"+target.parent.name+"-"))/"world.fzwq"
+    write_keep(backup.parent,root=root,reason=f"Original {target.parent.name} world before feature upgrade",
+               expires=date.today()+timedelta(days=30),keep_blobs=True)
+    with backup.open("xb") as saved:
+        saved.write(before)
+    if backup.read_bytes()!=before or target.read_bytes()!=before:
+        raise ValueError(f"World changed during upgrade. Kept original: {target}")
+    candidate.replace(target)
+    print(f"Upgraded {target}. Previous world: {backup}",flush=True)
+
+
+def restore_packs(root, parts, *, verify):
     index=json.loads(checked(PACKS/"index.json").read_text(encoding="utf-8"))
     restored=0
-    for part,names in groups().items():
-        if runtime_only and part=="references": continue
+    for part,names in parts.items():
         meta=index[part]
         if set(meta["files"])!=set(names): raise ValueError("Content index mismatch: "+part)
         missing=[]
+        upgrade=set()
         for name in names:
             target=root/name
             if not target.exists():
                 missing.append(name)
+            elif target.name=="world.fzwq" and needs_world_upgrade(target):
+                if verify:
+                    raise ValueError(f"Run prepare_content.py without --check to upgrade {target}")
+                missing.append(name)
+                upgrade.add(name)
             elif verify and digest(checked(target))!=meta["files"][name][1]:
                 raise ValueError(f"Local export differs. Kept existing file: {target}")
         if not missing and not verify: continue
@@ -100,6 +140,10 @@ def prepare(root=ROOT, *, verify=False, runtime_only=False):
                         with z.open(name) as src: shutil.copyfileobj(src,tmp,1024*1024)
                         tmp.close()
                         if digest(temp)!=expected: raise ValueError("Unexpected SHA256: "+name)
+                        if name in upgrade:
+                            upgrade_world(root,target,temp)
+                            restored+=1
+                            continue
                         try:
                             os.link(temp,target)
                             restored+=1
@@ -108,6 +152,14 @@ def prepare(root=ROOT, *, verify=False, runtime_only=False):
                     finally:
                         tmp.close()
                         temp.unlink(missing_ok=True)
+    return restored
+
+
+def prepare(root=ROOT, *, verify=False, runtime_only=False):
+    parts=groups()
+    if runtime_only:
+        del parts["references"]
+    restored=restore_packs(root,parts,verify=verify)
     for name in assets():
         checked(root/name)
     print(f"Content ready, restored {restored} files"+(", SHA256 verified" if verify else ""))

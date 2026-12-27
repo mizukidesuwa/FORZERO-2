@@ -95,7 +95,7 @@ struct MusicStream::State {
     std::uint64_t epoch=0, consumed=0;
     fs::path path;
     double start=0;
-    bool quit=false, paused=false, eof=false, error=false;
+    bool quit=false, paused=false, eof=false, error=false, loop=false;
     float gain=1, fade=0;
     Stereo previous{};
     std::thread worker;
@@ -117,25 +117,34 @@ struct MusicStream::State {
             if(path.empty()) continue;
             const auto file=path;
             const double offset=start;
+            const bool repeat=loop;
             lock.unlock();
             bool bad=false, any=false;
             try {
-                Decoder decoder(file);
-                decoder.start(offset);
                 std::array<Stereo,block> pcm;
-                while(const auto n=decoder.decode(pcm)) {
-                    any=true;
-                    lock.lock();
-                    ready.wait(lock,[&]{return quit || seen!=epoch || size+n<=capacity;});
-                    if(quit) return;
-                    if(seen!=epoch) {lock.unlock();break;}
-                    const auto dest=(first+size)%capacity;
-                    const auto a=std::min(n,capacity-dest);
-                    std::copy_n(pcm.begin(),a,ring.begin()+dest);
-                    std::copy_n(pcm.begin()+a,n-a,ring.begin());
-                    size+=n;
-                    lock.unlock();
-                    ready.notify_one();
+                // Reopen only on the decoder thread. Keep the tail in the ring
+                // while decoding the next loop, without resetting the fade.
+                for(double at=offset;;at=0) {
+                    Decoder decoder(file);
+                    decoder.start(at);
+                    any=false;
+                    while(const auto n=decoder.decode(pcm)) {
+                        any=true;
+                        lock.lock();
+                        ready.wait(lock,[&]{return quit || seen!=epoch || size+n<=capacity;});
+                        if(quit) return;
+                        if(seen!=epoch) {lock.unlock();break;}
+                        const auto dest=(first+size)%capacity;
+                        const auto a=std::min(n,capacity-dest);
+                        std::copy_n(pcm.begin(),a,ring.begin()+dest);
+                        std::copy_n(pcm.begin()+a,n-a,ring.begin());
+                        size+=n;
+                        lock.unlock();
+                        ready.notify_one();
+                    }
+                    if(!repeat || !any) break;
+                    std::lock_guard guard(mutex);
+                    if(quit || seen!=epoch) break;
                 }
             } catch(const std::exception&) {bad=true;}
             lock.lock();
@@ -177,13 +186,14 @@ struct MusicStream::State {
 MusicStream::MusicStream()=default;
 MusicStream::~MusicStream()=default;
 void MusicStream::close() {state_.reset();}
-void MusicStream::play(const fs::path& path,double start,float gain) {
+void MusicStream::play(const fs::path& path,double start,float gain,bool loop) {
     if(path.empty()) {stop();return;}
     if(!state_) state_=std::make_unique<State>();
     auto& s=*state_;
     std::lock_guard lock(s.mutex);
     ++s.epoch;
     s.path=path;
+    s.loop=loop;
     s.start=std::isfinite(start)?std::clamp(start,0.,3600.):0;
     s.gain=std::clamp(gain,0.f,1.f);
     s.fade=0;

@@ -27,6 +27,9 @@ struct SkySample {
 
     WindSample wind{};
     bool heavy=false;
+    // Mean wind for cloud advection. A gust affects instantaneous motion,
+    // but must not multiply elapsed ride time when positioning a cloud.
+    WindSample cloud_wind{};
 
     WeatherParams road(const SimParams& params) const {
         // A reflective road need not have a deep water film. The rain front
@@ -77,6 +80,11 @@ struct RideSky {
     SkySample sample() const {
         auto s=climate();
         s.wind=wind.sample(wind_clock,RideWind::seed_phase("0"));
+        if (wind.gusts && wind.speed) {
+            auto mean=wind;
+            mean.gusts=false;
+            s.cloud_wind=mean.sample(0,0);
+        } else s.cloud_wind=s.wind;
         return s;
     }
 

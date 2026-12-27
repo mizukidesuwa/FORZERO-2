@@ -123,8 +123,9 @@ export function parkMountainDropOff(x, z, prevY = null) {
   if (sc && sc.gap <= sc.cut.width * .5 + 3.5) return false;
   return true;
 }
+const rejoinPaths = [parkPath, mountainUp, mountainDown];
 export function parkNearestRoad(x, z) {
-  return nearestPathSpot([parkPath, mountainUp, mountainDown], x, z, parkHeight);
+  return nearestPathSpot(rejoinPaths, x, z, parkHeight);
 }
 export function parkSurfaceKind(x, z) {
   if (parkPaved(x, z) || parkPavilionDeck(x, z) !== null || onSummitTerrace(x, z) || onGardenPath(x, z)) return 'paved';
@@ -193,7 +194,8 @@ registerCampus('shunde', {
     return parkHeight(x + dx, z + dz) - parkHeight(x - dx, z - dz);
   },
   waterHazardAt: (x, z) => parkInWater(x, z),
-  nearestSafeRoad: (x, z) => parkNearestRoad(x, z),
+  getRejoinPaths: () => rejoinPaths,
+  nearestSafeRoad: parkNearestRoad,
   cliffHazardAt: (x, z, y) => parkMountainDropOff(x, z, y),
   raiseMesh: (shape) => {
     const v = shape.vertices;

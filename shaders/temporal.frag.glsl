@@ -45,6 +45,11 @@ void main() {
     vec2 uvMargin=.5/vec2(size);
     if(any(lessThan(previous,uvMargin)) || any(greaterThan(previous,1.-uvMargin))) return;
 
+    // Zero blend weight needs no history or neighbourhood. The geometric
+    // probe still reports coverage and all exits retain current depth.
+    float speed=length(velocity);
+    if (!probe && speed>=34.) return;
+
     // Each of the four bilinear taps must belong to the same surface.
     vec2 coord=clamp(previous*vec2(size)-.5,vec2(0.),vec2(size-1));
     ivec2 anchor=ivec2(floor(coord));
@@ -63,13 +68,15 @@ void main() {
     vec2 t=fract(coord);
     vec3 old=mix(mix(a.rgb,b.rgb,t.x),mix(c.rgb,d.rgb,t.x),t.y);
 
+    float difference=length(old-color);
+    if (difference>=.30) return;
+
     vec3 lo=color, hi=color;
     const ivec2 offsets[4]=ivec2[](ivec2(1,0),ivec2(0,1),ivec2(-1,0),ivec2(0,-1));
     for(int i=0;i<4;i++) {
         vec3 v=texelFetch(uCurrent,clamp(p+offsets[i],ivec2(0),size-1),0).rgb;
         lo=min(lo,v); hi=max(hi,v);
     }
-    float difference=length(old-color);
-    float weight=.53*(1.-smoothstep(.065,.30,difference))*(1.-smoothstep(6.,34.,length(velocity)));
+    float weight=.53*(1.-smoothstep(.065,.30,difference))*(1.-smoothstep(6.,34.,speed));
     result.rgb=mix(color,clamp(old,lo,hi),weight);
 }

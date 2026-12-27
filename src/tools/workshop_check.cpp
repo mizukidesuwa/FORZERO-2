@@ -237,7 +237,7 @@ void check_trial(const WorkshopRoute& route, MapWorldQuery& world, const JsonVal
         throw std::runtime_error("Could not delete imported network route");
     if(world.campus()=="bloomsbury" && number==1) {
         RouteLibraryEntry hand;
-        hand.route=make_starter_route(world,SimParams{});
+        hand.route=make_starter_route(world);
         hand.route.name="手放门";
         auto received_manual=other.collect_route(RouteStore::share_route(hand),world,{},{});
         if(received_manual.selected.empty()) throw std::runtime_error("Manual gate import: "+received_manual.message);
@@ -470,7 +470,6 @@ void check_record_path_lengths() {
     };
     try {
         MapWorldQuery world("assets/maps/bloomsbury/world.fzwq");
-        const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
         CustomRoute route;
         route.id="network-1798194318825983";
         route.campus=world.campus();
@@ -519,7 +518,7 @@ void check_record_path_lengths() {
             require(entry.pb_ms==record.time_ms,"Cannot refresh PB at path boundary");
             if(test.listing) {
                 require(store.save_route(route,false),"Cannot stage route at portable path boundary");
-                const auto rows=store.list_routes(world,params,BudgetClass::Cap400,"day",VehicleId::Bike,1);
+                const auto rows=store.list_routes(world,BudgetClass::Cap400,"day",VehicleId::Bike,1);
                 const auto found=std::find_if(rows.begin(),rows.end(),[&](const auto& row){return row.route.id==route.id;});
                 require(found!=rows.end() && found->pb_ms==record.time_ms,"Cannot list PB at portable path boundary");
             }

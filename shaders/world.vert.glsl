@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "../src/render/map_vertex.h"
 #include "../src/render/tyre_contact.h"
+#include "../src/render/crown_bend.h"
 
 layout(location = 0) in vec3 aPos;
 #ifdef MAP_TABLE
@@ -93,7 +94,7 @@ void main() {
     }
     vec3 rotatedPos = vec3(localPos.x * c - localPos.z * s, localPos.y, localPos.x * s + localPos.z * c);
     vec4 world = vec4(aPropPos.xyz + rotatedPos, 1.0);
-    world.xz += bend;
+    world.xz += bend + crownBend(aPos, aPropPos.w, aPropMeta, uWind.xy);
     vec3 worldNorm = normalize(vec3(aNorm.x * c - aNorm.z * s, aNorm.y, aNorm.x * s + aNorm.z * c));
     float dProp = length(aPropPos.xz - uEye.xz);
     float coverage = 1.0;

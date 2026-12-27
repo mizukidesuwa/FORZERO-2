@@ -80,6 +80,7 @@ RadianceGrid RadianceGrid::from_packed(const std::vector<std::uint64_t>& keys,st
 }
 
 void RadianceGrid::clear() {
+    preview_transfer.clear();
     pages_.clear();
     offsets_.clear();
     blocks_.clear();

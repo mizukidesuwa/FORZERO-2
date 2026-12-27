@@ -51,11 +51,11 @@ HudVertex Canvas::point(float x, float y, Color c, float u, float v) const {
 }
 
 void Canvas::photo(int index,float x,float y,float width,float height) {
-    if(index<0 || index>=16 || width<=0 || height<=0) return;
+    if(index<0 || index>=8 || width<=0 || height<=0) return;
     // Centre crop inside the selected cell, with a half-texel guard.
-    const float ratio=width/height, u=(index%4+.5f)*.25f-2.f, v=(index/4+.5f)*.25f;
+    const float ratio=width/height, u=(index%4+.5f)*.25f-2.f, v=(index/4+.5f)*.5f;
     const float du=std::min(1.f,ratio*9/16)*(.125f-.5f/2048);
-    const float dv=std::min(1.f,(16.f/9)/ratio)*(.125f-.5f/1152);
+    const float dv=std::min(1.f,(16.f/9)/ratio)*(.25f-.5f/576);
     quad(point(x,y,white,u-du,v-dv),point(x+width,y,white,u+du,v-dv),
          point(x+width,y+height,white,u+du,v+dv),point(x,y+height,white,u-du,v+dv));
 }
@@ -139,7 +139,7 @@ void Canvas::hit(Action a, int i, float x, float y, float width, float height) {
 
 float Canvas::measure(std::string_view s, float size, Face face) {
     float total = 0;
-    while (!s.empty()) total += ride_glyph(next_character(s), face).advance * size;
+    while (!s.empty()) total += ride_advance(next_character(s), face) * size;
     return total;
 }
 

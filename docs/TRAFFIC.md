@@ -13,7 +13,7 @@
 ~~~powershell
 ctest --test-dir build -R '^(world_events|traffic|traffic_objects|barrier|playback|friends|map_package)$' --output-on-failure
 New-Item -ItemType Directory -Force build/scratch/world-check/whut-road
-& '.\build\FORZERO 2.exe' --map=whut --place-dressing --time=07:45 --day-minutes=6 --script-inputs=baselines/hk-dam-r5/drive_inputs.jsonl --script-start=-785,90,0.10 --capture-ticks=8,128,242 --capture-dir=build/scratch/world-check/whut-road --exit-after-ticks=246 --width=960 --height=540 --no-audio --present-mode=immediate
+& '.\build\FORZERO 2.exe' --map=whut --place-dressing --time=07:45 --day-minutes=6 --script-inputs=tools/render/ride.jsonl --script-start=-785,90,0.10 --capture-ticks=8,128,242 --capture-dir=build/scratch/world-check/whut-road --exit-after-ticks=246 --width=960 --height=540 --no-audio --present-mode=immediate
 ~~~
 
 ## 自由骑行的施工现场与排队
@@ -30,6 +30,7 @@ New-Item -ItemType Directory -Force build/scratch/world-check/whut-road
 
 ~~~powershell
 ctest --test-dir build -R '^(traffic_clearance|free_traffic|traffic_objects|barrier|traffic|playback|friends|map_package)$' --output-on-failure
+python -B -X utf8 scripts/verify_free_traffic.py
 & '.\build\FORZERO 2.exe' --headless --verify-light=site-hit --map=whut --vehicle=bike --time=12:00 --no-audio
 & '.\build\FORZERO 2.exe' --headless --verify-light=free-cut --map=gdut --vehicle=trail --time=12:00 --no-audio
 & '.\build\forzero_traffic_check.exe' assets/traffic build/traffic-reference --bench
@@ -47,7 +48,7 @@ ctest --test-dir build -R '^(traffic_clearance|free_traffic|traffic_objects|barr
 | --- | --- | --- |
 | 普通计时、自定赛线、车队赛 | 有交通数据时，选赛抽取新局。立即重试保留该局，车辆重新响应本次输入 | 原路线、车组、环境和密度分组不变。车队赛不写个人最佳。影子仅供走线参考 |
 | 无车流或无交通路径 | 不建立动态车队 | 无车流成绩沿用原分组 |
-| 预算挑战、好友房及隔离赛事 | 保留原固定算法、赛事键和共同起点，不引入本地随机抽取或本地玩家反应 | 原记录和网络协议不变 |
+| 友人对战、好友房及隔离赛事 | 保留原固定算法、赛事键和共同起点，不引入本地随机抽取或本地玩家反应 | 原记录和网络协议不变 |
 | 自由骑行、区间练习、三秒倒回 | 沿用自由骑行交通。预览、引入、接管和重练按所选片段的交通时刻取样 | 离开区间回到原骑行的交通时刻。快速倒回从接管点继续，舍弃放弃的后续输入 |
 
 ## 实现边界
@@ -74,7 +75,7 @@ ctest --test-dir build -R '^(traffic_clearance|free_traffic|traffic_objects|barr
 
 ## 车辆双向接触
 
-普通本地赛和自由骑行启用车辆双向接触。好友、预算挑战及原固定算法继续走旧响应。自由骑行施工事件另用[动态轻物件](#动态轻物件)。骑手保持骑乘，撞车后要承担减速、偏航及重新选线的代价。停站时一直往前踩会顶住，主动打方向可落脚转动车身，松油和制动也仍由玩家决定。接触解除后能否通过取决于车身和道路的实际净空。
+普通本地赛和自由骑行启用车辆双向接触。好友、友人对战及原固定算法继续走旧响应。自由骑行施工事件另用[动态轻物件](#动态轻物件)。骑手保持骑乘，撞车后要承担减速、偏航及重新选线的代价。停站时一直往前踩会顶住，主动打方向可落脚转动车身，松油和制动也仍由玩家决定。接触解除后能否通过取决于车身和道路的实际净空。
 
 - [摩托车受阻转向](../src/sim/dynamics.cpp)沿用原来的落脚延迟和目标偏航率。低速受阻且持续主动给方向一个落脚周期后，若转速仍达不到目标，以前后轮剩余侧向抓地较小的一端限制额外力偶，扣除已有侧力需求。力矩来自地面，不改碰撞方盒、接触冲量、油门、制动或自行车控制。沿用原骑手快照，不增加存档或回放字段。
 - [平面求解器](../src/sim/planar_contact.hpp)只读两体质心、质量、惯量、线速度、角速度、共用接触点、单位法向及材料系数，回写双方速度和角速度，返回接近速度及法切冲量。采用米、千克、秒和弧度。法向指向骑手。接近时交换等大反向冲量，偏心项为力臂叉乘冲量。切向冲量受摩擦锥约束，偏心摩擦导致的再次内收由无回弹法向约束消除。分离时不施加冲量。核心不依赖地图、骑手、渲染器或资源文件。
@@ -242,7 +243,7 @@ python -B scripts/capture_retention.py
 | 20、79、100 | 分别检查电动车等候、校车转弯和电动车清空路口。79 立即起步会与转弯校车碰撞，延后 1.5 秒起步可无接触通过 |
 | 1、6、12 | 站前起步、右侧汇入和通畅对照 |
 
-这些种子只对应本版路径和晴天正向一圈。默认检查固定 1234，`--traffic-legacy` 复现旧固定算法。单独使用 `--traffic-draw` 走正式抽签逻辑，实际开赛、R 重试、退回自由骑行后再选同一赛线，核对三次种子和开局车阵。日志中的 `contact` 表示本次骑行曾进入交通接触处理，`impacts` 只计产生冲击的次数。局部预测没有逐车遮挡视距或全路网绕行，测试不保证每个弯道和极端速度下都能安全通过。
+这些种子只对应本版路径和晴天正向一圈。默认检查固定 1234，`--traffic-legacy` 检查挑战单和好友房共用的固定车流种子（`traffic:1`）。它与普通比赛共用二代车流求解器。单独使用 `--traffic-draw` 走正式抽签逻辑，实际开赛、R 重试、退回自由骑行后再选同一赛线，核对三次种子和开局车阵。日志中的 `contact` 表示本次骑行曾进入交通接触处理，`impacts` 只计产生冲击的次数。局部预测没有逐车遮挡视距或全路网绕行，测试不保证每个弯道和极端速度下都能安全通过。
 
 
 广工用 `--map=gdut --traffic-course=tuanknot`，采图末尾用 3600 步，检查第二门。下例使用鼠标摇杆，目标轨迹在起步后逐步右移 3.5 米，第二门前回正。删去 `--traffic-wobble` 可对照无扰动版本。该扰动给转向前视目标叠加振幅 0.15 米的正弦偏差，不修改车辆状态。`--traffic-lift` 在骑行 185 至 240 米期间把测试目标速度限制为 6 米每秒。`--traffic-measure` 每两物理步记录已完成碰撞处理后的最小净空，使用同一车辆定向盒、骑手半径、入场保护和高差限制。日志中 -1 表示尚未观测到该项。过门、接触和冲击另计。测帧耗时关闭测距与采图。

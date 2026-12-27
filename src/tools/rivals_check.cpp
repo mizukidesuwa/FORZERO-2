@@ -112,10 +112,10 @@ void test_workshop(MapWorldQuery& world, const std::vector<OfficialCourse>& cour
 }
 
 void test_player(const CustomRoute& route, MapWorldQuery& world) {
-    const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params=load_sim_params("assets/physics/ride.json");
     RivalRace race;
     check(race.start(route,world,VehicleId::Bike,1,0),"player test start");
-    Rider rider=make_cyclist(params,world);
+    Rider rider=make_cyclist(world);
     rider.position=route.start_pos;
     rider.heading=route.start_heading;
     const auto follow=[&](double gap) {

@@ -525,11 +525,9 @@ CustomRoute WorkshopRoute::make_trial(MapWorldQuery& world, std::string id, std:
         if (i % 5 == 0 || i + 1 == path.size()) trial.preview.push_back(path[i].p);
     }
     // Source network points are road-relative. Saved native routes use world space.
-    CourseParams course;
-    course.flyover = flyover;
     const auto& launch = backward ? reverse : forward;
     if (backward) std::reverse(trial.preview.begin(),trial.preview.end());
-    trial.start_pos = world.course_ground(course, launch.spawn);
+    trial.start_pos = world.course_ground(flyover, launch.spawn);
     trial.start_heading = launch.heading;
     trial.starts_before_gate = true;
     const auto& selected = backward ? reverse_gates : gates;

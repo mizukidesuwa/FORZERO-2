@@ -16,7 +16,7 @@ namespace forzero {
 // and consumes its file before the scratch directory is removed.
 class DocumentTransfer {
 public:
-    enum class Type { Archive, Story, Scene, Model, Skin, Sound, Playback, Sheet, Text, Map, Editor, Challenge, Result, Music };
+    enum class Type { Archive, Story, Scene, Model, Skin, Sound, Playback, Sheet, Text, Map, Editor, Challenge, Result, Music, SoundPack };
     using Operation=std::function<void(const std::filesystem::path&)>;
     DocumentTransfer(SDL_Window*,std::filesystem::path scratch,std::filesystem::path test_files={});
     ~DocumentTransfer();

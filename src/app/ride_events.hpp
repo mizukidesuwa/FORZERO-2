@@ -114,7 +114,7 @@ struct RideEvents {
                         const std::vector<RivalPose>& peers={}, bool playback=false) const {
         StreetActors result;
         result.hide_player=!playback && bus.onboard();
-        auto add=[&](const RivalPose& pose, const BikePaint* paint) {
+        auto add=[&](const RivalPose& pose, const BikePaint* paint, gpu::MotionKey identity) {
             // The room also applies the shorter visibility radius for each role.
             const double range=pose.seat>=0?85.:65.;
             const double separation=std::hypot(pose.position.x-rider.position.x,pose.position.z-rider.position.z);
@@ -128,6 +128,7 @@ struct RideEvents {
             auto& p=result.riders.emplace_back();
             static_cast<GhostPose&>(p)=pose;
             p.skin=pose.skin;
+            p.identity=identity;
             const double shake=pose.contact_shake*std::sin(clock*42)*(pose.vehicle==VehicleId::Bike?.16:.14);
             if (!playback && pose.seat<0) {
                 // AI opponents supply a path, not a measured body pose.
@@ -140,11 +141,12 @@ struct RideEvents {
         };
         if (!playback) for (auto& p:pack.poses()) if (!p.finished_ms) {
             auto paint=find_bike_paint(p.paint);
-            add(p,&paint);
+            add(p,&paint,{0,std::uint32_t(&p-pack.poses().data()),RivalRider,0});
         }
         for (auto& p:peers) {
             auto paint=find_bike_paint(p.paint);
-            add(p,&paint);
+            const auto seat=p.seat<0?0u:std::uint32_t(p.seat);
+            add(p,&paint,{p.display_track,seat,playback?RecordedRider:NetworkRider,0});
         }
         if (!playback && pack.draft().leader>=0) {
             const auto p=rider.position;

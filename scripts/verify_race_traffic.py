@@ -141,6 +141,7 @@ def main():
             options = ["--verify-traffic-race", "--no-audio", "--width=960", "--height=540",
                        "--present-mode=immediate", "--time=12:00", "--sky=clear", *CASES[case],
                        "--capture-ticks=" + (",".join(map(str, ticks)) if capture else str(ticks[-1]))]
+            options.append("--save-dir=" + (report.folder / label / "profiles").as_posix())
             if capture:
                 options.append("--capture-dir=" + (report.folder / label).as_posix())
             else:

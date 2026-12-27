@@ -33,14 +33,14 @@ DrivingTuning setup(const BikeAssembly& kit, double share = 0) {
 }
 
 struct Dam {
-    SimParams params = load_sim_params("baselines/hk-dam-r5/params.json");
-    MapWorldQuery road{"baselines/hk-dam-r5/world-tai-tam-tuk-r5.json", params.flyover_clearance};
+    SimParams params = load_sim_params("assets/physics/ride.json");
+    MapWorldQuery road{"assets/maps/tai-tam-tuk/world.fzwq", params.flyover_clearance};
     RideMode mode = RideMode::Standard;
     std::string weather = "day";
 
     Rider start(const BikeAssembly& kit, double speed = 8, double share = 0) {
         auto bike = build_tuned_vehicle(VehicleId::Bike, {}, setup(kit, share));
-        auto rider = make_vehicle_rider(VehicleId::Bike, bike, params, road);
+        auto rider = make_vehicle_rider(VehicleId::Bike, bike, road);
         rider.speed = speed;
         return rider;
     }

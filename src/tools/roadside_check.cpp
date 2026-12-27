@@ -133,9 +133,9 @@ void check_spray(MapWorldQuery& world) {
 }
 
 void check_tree_ride(MapWorldQuery& world, double x, double z, double radius, bool check_frustum = false) {
-    const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params = load_sim_params("assets/physics/ride.json");
     for (auto vehicle : {VehicleId::Bike, VehicleId::Trail}) {
-        auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), params, world);
+        auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), world);
         const auto& axles = params.axles_for(vehicle);
         const bool is_trail = (vehicle == VehicleId::Trail);
         const double tyre = is_trail ? params.trail_tyre_radius : params.tyre_radius;
@@ -152,7 +152,7 @@ void check_tree_ride(MapWorldQuery& world, double x, double z, double radius, bo
         const auto wc = world.tree_circle_at(x, z, env.wheel_y).value_or(MapWorldQuery::TreeCircle{x, z, radius});
         const auto bc = world.tree_circle_at(x, z, env.body_y).value_or(MapWorldQuery::TreeCircle{x, z, radius});
         const double ground = world.ride_elevation(x - 4, z);
-        relocate_rider(rider, {x - 4, ground + params.course.spawn.y, z}, 0, params);
+        relocate_rider(rider, {x - 4, ground + kRoadY, z}, 0, params);
         rider.speed = 0;
         const auto& weather = params.weather_for("day");
         auto step = [&](int tick, bool right) {
@@ -192,15 +192,15 @@ void check_tree_ride(MapWorldQuery& world, double x, double z, double radius, bo
 // The upper and lower runs approach the SAME XZ coordinates. On the
 // skewed west crossing the bore direction differs from the rail normal.
 void check_level_rails(MapWorldQuery& world) {
-    const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params = load_sim_params("assets/physics/ride.json");
     const auto& weather = params.weather_for("day");
     // Reproduce the transverse crossing, the oblique rail contact and the
     // lower lane. A correct eye height alone does not guarantee framing.
     for (const auto& [x,z,heading,below] : std::initializer_list<std::array<double,4>>{
              {-54.60271184,-87.32521022,kPi/4,0}, {-52.481349,-88.032317,0,0},
              {-46.824537,-82.375463,-kPi/4,1}}) {
-        auto rider = make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), params, world);
-        relocate_rider(rider,{x,world.ride_elevation(x,z)+params.course.spawn.y,z},heading,params);
+        auto rider = make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), world);
+        relocate_rider(rider,{x,world.ride_elevation(x,z)+kRoadY,z},heading,params);
         std::array<RideCamera,2> cameras{};
         bool crossed = false;
         for (int tick=1; tick<=300; ++tick) {
@@ -241,8 +241,8 @@ void check_level_rails(MapWorldQuery& world) {
         for (const auto vehicle : {VehicleId::Bike,VehicleId::Trail}) {
             for (const bool upper : {false,true}) {
                 const double dx = upper ? nx : tx, dz = upper ? nz : tz;
-                auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), params, world);
-                relocate_rider(rider, {x-3*dx,(upper ? 0.0 : y)+params.course.spawn.y,z-3*dz},
+                auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), world);
+                relocate_rider(rider, {x-3*dx,(upper ? 0.0 : y)+kRoadY,z-3*dz},
                                std::atan2(dz,dx), params);
                 rider.speed = 6;
                 for (int tick=0; tick<128; ++tick) {
@@ -264,7 +264,7 @@ void check_level_rails(MapWorldQuery& world) {
 }
 
 void check_oblique_tree_slide(MapWorldQuery& world, double tx, double tz) {
-    const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params = load_sim_params("assets/physics/ride.json");
     const auto& weather = params.weather_for("day");
     const auto& axles = params.axles_for(VehicleId::Bike);
     const double front = axles[1] + params.tyre_radius;
@@ -280,8 +280,8 @@ void check_oblique_tree_slide(MapWorldQuery& world, double tx, double tz) {
         const double start_dist = eff_r + front + 0.35;
         const double sx = wc->x - fx * start_dist + lx * (eff_r * 0.52);
         const double sz = wc->z - fz * start_dist + lz * (eff_r * 0.52);
-        auto rider = make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), params, world);
-        relocate_rider(rider, {sx, world.ride_elevation(sx, sz) + params.course.spawn.y, sz}, hdg, params);
+        auto rider = make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), world);
+        relocate_rider(rider, {sx, world.ride_elevation(sx, sz) + kRoadY, sz}, hdg, params);
         rider.speed = 6.0;
         double min_speed = 6.0;
         for (int tick = 0; tick < 20; ++tick) {
@@ -301,10 +301,10 @@ void check_oblique_tree_slide(MapWorldQuery& world, double tx, double tz) {
 void check_pass(MapWorldQuery& world, double x, double z, double distance, double heading=0,
                 double speed=2, double bike_offset=0, double trail_offset=0) {
     const double dx=std::cos(heading), dz=std::sin(heading);
-    const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params=load_sim_params("assets/physics/ride.json");
     for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
-        auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),params,world);
-        relocate_rider(r,{x,world.ride_elevation(x,z)+params.course.spawn.y,z},heading,params);
+        auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}), world);
+        relocate_rider(r,{x,world.ride_elevation(x,z)+kRoadY,z},heading,params);
         auto progress=[&] { return (r.position.x-x)*dx+(r.position.z-z)*dz; };
         r.speed=speed;
         for (int i=0;i<240 && progress()<distance;++i) {

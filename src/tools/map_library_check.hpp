@@ -28,6 +28,49 @@ inline void check_library(const std::filesystem::path& fixtures) {
     library.load();
     stale.load();
     auto base=library.prepare(original);
+    expect(base->desc.music.empty() && base->desc.ambient.empty(),"unexpected legacy map audio");
+    {
+        auto source=[&](std::string_view field) {
+            return base->canonical.substr(0,base->canonical.size()-1)+R"(,"lightingTransfer":")"+std::string(field)+"\"}";
+        };
+        auto copy=fixtures/"attached.json";
+        auto write=[&](std::string_view text) {
+            std::ofstream file(copy,std::ios::binary);
+            file<<text;
+            file.close();
+            expect(bool(file),"lighting fixture");
+        };
+        expect(!fs::exists(copy),"use a fresh lighting fixture");
+        for(auto invalid:{"","0","../cache","zz"}) {
+            write(source(invalid));
+            reject([&]{library.prepare(copy);},"bad cache encoding");
+        }
+        auto text=source("465a545200ff");
+        write(text);
+        reject([&]{library.receive(text);},"room accepted a noncanonical map");
+        MapLibrary lit(fixtures/"lit-profile");
+        auto entry=lit.prepare(copy);
+        expect(entry->hash==base->hash && entry->canonical==base->canonical &&
+            lit.install(entry) && !lit.install(base),"lighting changed map identity");
+        lit.load(true);
+        auto row=lit.maps().at(0);
+        expect(lit.original(row)==text && lit.editor(row).find("465a545200ff")==std::string::npos,
+            "lighting lost on export or retained in a new revision");
+        auto opened=load_map_bundle(row->desc,{});
+        std::ifstream file(opened->light.preview_transfer,std::ios::binary);
+        std::string payload((std::istreambuf_iterator<char>(file)),{});
+        expect(payload==std::string("FZTR\0\xff",6),"deferred lighting payload");
+    }
+    {
+        auto with_audio=[&](std::string_view audio){
+            return base->canonical.substr(0,base->canonical.size()-1)+",\"audio\":"+std::string(audio)+"}";
+        };
+        auto room=library.receive(with_audio(R"({"version":1,"music":"reservoir","ambient":"ripples"})"));
+        expect(room->desc.music=="reservoir" && room->desc.ambient=="ripples","room lost map audio");
+        reject([&]{library.receive(with_audio(R"({"version":1,"music":"../file.mp3"})"));},"map audio path");
+        reject([&]{library.receive(with_audio(R"({"version":2,"ambient":"ripples"})"));},"unknown map audio version");
+        reject([&]{library.receive(with_audio(R"({"version":1})"));},"missing map audio");
+    }
     expect(library.install(base) && !library.install(library.prepare(original)),"duplicate registration");
     auto second=library.prepare(fixtures/"next.json");
     reject([&]{stale.install(second);},"stale write");
@@ -39,11 +82,11 @@ inline void check_library(const std::filesystem::path& fixtures) {
     std::vector<MapDescriptor> catalog;
     library.publish(catalog);
     expect(catalog.size()==10 && library.maps().size()==2,"catalog isolation");
-    const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params=load_sim_params("assets/physics/ride.json");
     auto loaded=load_map_bundle(base->desc,params.flyover_clearance);
     auto& world=*loaded->world;
     expect(destination(world)=="fixture-deck@1" && base->sites.size()>=2,"identity and landmarks");
-    auto rider=make_cyclist(params,world);
+    auto rider=make_cyclist(world);
     for(auto& c:base->courses) {
         auto& r=c.route;
         expect(RouteStore::route_available(r.route_code,r.campus,r.map_revision) &&

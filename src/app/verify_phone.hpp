@@ -13,8 +13,7 @@ struct PhoneCheck : RideUiCheck {
     std::string item;
     double meters=0,freeze=0;
     float dragged=0;
-    // Open the actual home screen at every stop. The only dwell is in the
-    // capture driver so the GPU can upload the first preview on a cold start.
+    // Open the actual home screen at every stop.
     void handset(const RideNavigation& nav,const Journey& j,const std::string& campus,bool maps,
                  int w,int h,const std::string& dir,double ms) {
         using A=UiAction;
@@ -30,13 +29,12 @@ struct PhoneCheck : RideUiCheck {
             if(++app_step==8) {passed=true;std::cout<<"[PASS] Eight map travel and handset desktops\n";return;}
             item=campus;
             key(SDL_SCANCODE_ESCAPE);key(SDL_SCANCODE_M);break;
-        case 2: click(nav,A::Maps,true,w,h);freeze=ms;break;
+        case 2: click(nav,A::Maps,true,w,h);break;
         case 3:
             if(!maps) throw std::runtime_error("Travel list did not open");
             click(nav,A::MapFocus,true,w,h,app_step);break;
         case 4:
             if(!maps || campus!=item) throw std::runtime_error("Browsing changed maps");
-            if(ms-freeze<140) return;
             shot("preview-"+std::to_string(app_step));break;
         case 5:
             if(app_step%3==0) key(SDL_SCANCODE_RETURN);

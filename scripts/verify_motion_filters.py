@@ -84,6 +84,8 @@ def main():
     parser.add_argument('--build',type=Path,default=Path('build'))
     parser.add_argument('--name',required=True)
     parser.add_argument('--analyze-only',action='store_true')
+    parser.add_argument('--cross-map',action='store_true',
+                        help='Also check wet city, expressway and an imported player map')
     args = parser.parse_args()
     if not args.name.replace('-','').replace('_','').isalnum():
         parser.error('Invalid folder name')
@@ -95,16 +97,57 @@ def main():
             brakePressure=0,digitalBrake=False,steering=0,left=False,right=False,
             sprint=False,brakePress=0))+'\n',encoding='utf8')
     report = {}
-    for scene, ticks, inputs in [
+    cases = [
         ('idle',(2,4,6,20,22,24),idle),
-        ('ride',(2,4,6,*range(620,640,2)),'baselines/hk-dam-r5/drive_inputs.jsonl')]:
+        ('ride',(2,4,6,*range(620,640,2)),'tools/render/ride.jsonl')]
+    if args.cross_map:
+        for scene in ('bloomsbury','yuehai','player'):
+            cases.append((scene,(2,4,6,60,120,180,*range(350,370,2)),'tools/render/ride.jsonl'))
+    for scene, ticks, inputs in cases:
+        target = ('tai-tam-tuk' if scene in ('idle','ride') else
+                  'tools/map-kit/scripts/fixtures/harbor-ugc.json' if scene=='player' else scene)
+        rain = scene in ('bloomsbury','yuehai')
+        common = ['--headless']
+        if rain:
+            common.extend(['--sky-lighting','--surface-response','--place-dressing'])
         dest = out/scene
         if not args.analyze_only:
-            for name,flags in [('off',[]),('temporal',['--temporal']),('probe',['--temporal']),
-                               ('filter',['--motion-filter']),('combined',['--temporal','--motion-filter'])]:
-                capture(args.build, dest/name, 'tai-tam-tuk', flags, ticks=ticks,
-                        inputs=inputs, probe=name=='probe')
+            variants = [('off',[]), ('temporal',['--temporal']), ('probe',['--temporal']),
+                        ('filter',['--motion-filter']), ('combined',['--temporal','--motion-filter'])]
+            if args.cross_map:
+                variants.extend([('raw',['--fxaa=off']), ('resolved',['--fxaa=off','--temporal'])])
+            for name, flags in variants:
+                capture(args.build, dest/name, target, common+flags, ticks=ticks,
+                        inputs=inputs, probe=name=='probe',
+                        time='20:15' if rain else '12:00',sky='rain' if rain else 'clear')
         report[scene] = check(dest,ticks)
+        if args.cross_map:
+            trace = (dest/'off'/'motion.jsonl').read_text(encoding='utf8').splitlines()
+            if [json.loads(line)['tick'] for line in trace] != list(range(2,ticks[-1]+1,2)):
+                raise RuntimeError(f'Incomplete motion trace in {dest}')
+            # FXAA reads neighbouring pixels and, with temporal depth in alpha,
+            # reconstructs luma. Test rejection before those spatial operations.
+            for variant in ('raw','resolved'):
+                if 'fxaaQuality=off' not in (dest/variant/'capture.log').read_text(encoding='utf8'):
+                    raise RuntimeError(f'FXAA control missing in {dest/variant}')
+                if any(r['changed'] for r in motion(dest/'off',dest/variant)):
+                    raise RuntimeError(f'Divergent ride at {dest/variant}')
+            for i,row in enumerate(report[scene],1):
+                file = f'frame-{i:02d}-tick{row["tick"]}.bmp'
+                delta = ImageChops.difference(read_frame(dest/'raw'/file),read_frame(dest/'resolved'/file))
+                tags = read_frame(dest/'probe'/file)
+                row['preFxaa'] = {key: masked_error(delta,tags,color) for key,color in (
+                    ('moving',(0,0,255)), ('revealed',(255,0,0)), ('depth',(255,255,0)), ('eligible',(0,255,0)))}
+                row['speedKmh'] = 3.6*abs(json.loads(trace[row['tick']//2-1])['speed'])
+                for region in ('moving','revealed','depth'):
+                    if row['preFxaa'][region].get('full',{}).get('max',0)>0:
+                        raise RuntimeError(f'History reached rejected {region} region at {dest}, tick {row["tick"]}')
+            if scene!='idle' and max(row['speedKmh'] for row in report[scene]) < 40:
+                raise RuntimeError(f'No high-speed samples at {dest}')
+            if not any(row['preFxaa']['eligible'].get('full',{}).get('max',0) for row in report[scene]):
+                raise RuntimeError(f'No visible history blend at {dest}')
+            if not any(row['moving']['pixels'] for row in report[scene]):
+                raise RuntimeError(f'Missing rider mask at {dest}')
         (out/'report.json').write_text(json.dumps(report,indent=2),encoding='utf8')
     if sum(row['revealed']['pixels']>0 for row in report['ride'])<2:
         raise RuntimeError('No repeated disocclusion coverage')

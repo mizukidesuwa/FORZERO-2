@@ -26,6 +26,7 @@ struct MapDescriptor {
     std::optional<std::uint32_t> preview_crc{};
     // Resolve a library index row inside the same worker as the actual trip.
     std::function<MapDescriptor()> resolve_local{};
+    std::string music{},ambient{};
 
     bool available() const;
 };

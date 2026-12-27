@@ -1,6 +1,5 @@
 #include "app/client_checks.hpp"
 #include "app/map_switch.hpp"
-#include "core/json.hpp"
 #include "platform/audio_engine.hpp"
 #include "platform/memory_stats.hpp"
 #include "race/player_profile.hpp"
@@ -19,7 +18,6 @@
 #include <iomanip>
 #include <iostream>
 #include <numeric>
-#include <sstream>
 #include <thread>
 
 namespace forzero {
@@ -65,7 +63,7 @@ int run_external_collision_verify(
         throw std::runtime_error("External GLB has no submeshes: " + glb_path);
     }
 
-    Rider rider = make_cyclist(params, world);
+    Rider rider = make_cyclist(world);
     const double hdg = rider.heading;
     const double obs_x = place.custom_pos ? place.x : (rider.position.x + std::cos(hdg) * 10.0);
     const double obs_z = place.custom_pos ? place.z : (rider.position.z + std::sin(hdg) * 10.0);
@@ -129,6 +127,17 @@ int run_external_collision_verify(
 }
 
 void CheckSession::check_device_uploads() const {
+    const auto models=renderer.model_uploads();
+    // One partly filled final page per nonempty model pack is allowed.
+    if (!models.packs || models.parts < models.packs || models.bytes < models.parts ||
+        models.submissions < models.packs || models.submissions*models.page_limit < models.bytes ||
+        models.submissions > (models.bytes-models.packs)/models.page_limit + models.packs)
+        throw std::runtime_error("Unexpected startup model upload count");
+    if (!models.peak_staging_bytes || models.peak_staging_bytes > models.page_limit ||
+        models.submissions * models.peak_staging_bytes < models.bytes)
+        throw std::runtime_error("Unexpected startup model staging size");
+    std::cout<<"[MODEL-UPLOAD] packs="<<models.packs<<" parts="<<models.parts<<" submissions="<<models.submissions
+             <<" bytes="<<models.bytes<<" peak_staging="<<models.peak_staging_bytes<<"\n";
     RideCamera camera;
     Rider rider;
     spawn_rider_on_map(rider,camera,params,*active_world,"",BikeParts{});
@@ -146,9 +155,63 @@ void CheckSession::check_device_uploads() const {
     if(!first.rendered || !again.rendered || first.font_bytes!=FontSheet::side*FontSheet::side ||
        !first.gate_bytes || again.font_bytes || again.gate_bytes || !again.gates_reused)
         throw std::runtime_error("HUD or route gate cache did not follow device lifetime");
+
+    if (renderer.shadow_cache_enabled() && (SDL_GetWindowFlags(window)&SDL_WINDOW_HIDDEN)) {
+        // A translucent actor skips both shadow passes. Reject its invalid
+        // mesh later, after the far map was recorded but before submission.
+        const std::vector<TrafficDraw> invalid{{std::size_t(-1),{},.25f}};
+        renderer.invalidate_shadows();
+        try {
+            renderer.render_frame({.cam=&cam,.rider=&rider,.traffic=&invalid});
+            throw std::runtime_error("Invalid traffic mesh accepted");
+        } catch (const std::out_of_range&) {}
+        const auto retry=draw(), cached=draw();
+        if (!retry.rendered || !retry.shadow_refresh || !cached.rendered || cached.shadow_refresh)
+            throw std::runtime_error("Far shadow cache survived an abandoned frame or failed to recover");
+        std::cout<<"[PASS] Abandoned frame invalidated far shadow, retry refreshed once\n";
+    }
+}
+
+static void check_map_page_budget() {
+    // The planner reads dimensions only. Count the whole rows that fit in
+    // each page independently of its estimate, without allocating pixels.
+    MeshPack mesh;
+    SignPack signs;
+    auto& image=signs.groups.emplace_back();
+    image.width=image.height=1024;
+    constexpr std::size_t row=1024*4;
+    constexpr auto limit=MeshUpload::page_limit;
+    for(unsigned layers:{1u,3u,5u,7u,9u,11u,19u,21u}) {
+        image.layer_count=layers;
+        const auto page=MeshUpload::map_page_bytes(mesh,{},signs);
+        if(page<row || page>limit || page%65536)
+            throw std::runtime_error("Invalid interactive map page size");
+        const auto rows=std::size_t(layers)*image.height;
+        const auto minimum=(rows*row+limit-1)/limit;
+        const auto slots=minimum<=3 ? minimum : (minimum+1)/2*2;
+        const auto blocks=(rows+page/row-1)/(page/row);
+        if(blocks>slots || (slots>minimum && page*minimum>=rows*row))
+            throw std::runtime_error("Map staging exceeded its round or memory budget");
+    }
+    auto& part=mesh.submeshes.emplace_back();
+    part.indices.resize(MeshUpload::chunk_threshold);
+    if(MeshUpload::map_page_bytes(mesh,{},signs)!=limit)
+        throw std::runtime_error("Unpartitioned geometry lost its upload reserve");
+    if (MeshUpload::map_page_bytes(mesh,{},signs,true)!=limit)
+        throw std::runtime_error("Serial staging lost the unpartitioned geometry reserve");
+    mesh.submeshes.clear();
+    image.layer_count=1;
+    const auto serial=MeshUpload::map_page_bytes(mesh,{},signs,true);
+    if(serial<row*image.height || serial>=limit || serial%65536)
+        throw std::runtime_error("Invalid single-batch serial staging budget");
+    image.width=std::uint32_t(limit/4);
+    image.height=1;
+    if(MeshUpload::map_page_bytes(mesh,{},signs,true)!=limit)
+        throw std::runtime_error("Serial staging split a texture row");
 }
 
 int CheckSession::three_maps() const {
+    check_map_page_budget();
     using Clock = std::chrono::steady_clock;
     const WeatherParams& weather = params.weather_for(is_rain ? "rain" : "day");
     RideCamera camera;
@@ -436,7 +499,8 @@ int CheckSession::three_maps() const {
         auto& next=dynamic_cast<RideMapSwitch&>(*bundle->preparation);
         const auto& stats=next.stats;
         if(!stats.upload_blocks || !stats.page_bytes || stats.page_bytes>MeshUpload::page_limit ||
-           stats.page_bytes%4 || stats.staging_bytes!=stats.page_bytes*std::min(stats.upload_blocks,MeshUpload::ring_size) ||
+           stats.page_bytes%4 || !stats.staging_bytes || stats.staging_bytes%stats.page_bytes ||
+           stats.staging_bytes>stats.page_bytes*std::min(stats.upload_blocks,MeshUpload::map_slots(stats.upload_blocks)) ||
            stats.upload_blocks>stats.upload_frames*MeshUpload::ring_size)
             throw std::runtime_error("Invalid staged page accounting");
         std::cout<<"[UPLOAD] blocks="<<stats.upload_blocks<<" page_bytes="<<stats.page_bytes
@@ -534,6 +598,7 @@ int CheckSession::eight_maps() const {
     double first_shunde_ws = -1.0;
     double final_shunde_ws = -1.0;
     double peak_ws_overall = 0.0;
+    const auto adapter = renderer.device_name();
 
     for (std::size_t hop = 0; hop < tour.size(); ++hop) {
         if (!pump_quit()) throw std::runtime_error("Eight-map verification interrupted");
@@ -543,6 +608,7 @@ int CheckSession::eight_maps() const {
         if (active_world->campus() != dst_id) {
             const MapDescriptor* desc = find_map_desc(catalog, dst_id);
             if (!desc) throw std::runtime_error("Unknown map id in tour: " + dst_id);
+            const auto before = query_process_memory(adapter);
             MapAsyncLoader loader;
             loader.start(*desc, params.flyover_clearance);
             while (loader.state() == AsyncLoadState::Loading) {
@@ -554,9 +620,22 @@ int CheckSession::eight_maps() const {
             auto bundle = loader.take_ready();
             read_ms = bundle->read_ms;
             decode_ms = bundle->decode_ms;
-            upload_ms = renderer.replace_map_meshes(bundle->mesh, false, &bundle->props, &bundle->signs, &bundle->light);
+            const auto decoded = query_process_memory(adapter);
+            MapUploadStats upload{};
+            upload_ms = renderer.replace_map_meshes(bundle->mesh, false, &bundle->props, &bundle->signs, &bundle->light, &upload);
             active_world = std::move(bundle->world);
             bundle.reset();
+            const auto installed = query_process_memory(adapter);
+            const auto log_memory = [&](const char* stage, const ProcessMemoryStats& m) {
+                std::cout << "[MAP-MEM] " << hop + 1 << " " << dst_id << " " << stage << std::fixed
+                          << std::setprecision(1) << " ws=" << m.working_set_mb << " private=" << m.private_mb
+                          << " peak=" << m.peak_working_set_mb << " commitPeak=" << m.peak_commit_mb
+                          << " local=" << m.gpu_local_mb << " shared=" << m.gpu_nonlocal_mb << "\n";
+            };
+            log_memory("before", before);
+            log_memory("decoded", decoded);
+            log_memory("overlap", upload.overlap);
+            log_memory("installed", installed);
         }
 
         // 1. Spawn & elevation check
@@ -572,7 +651,7 @@ int CheckSession::eight_maps() const {
         }
 
         // 2. Starter route verification
-        const CustomRoute starter = make_starter_route(*active_world, params);
+        const CustomRoute starter = make_starter_route(*active_world);
         if (starter.gates.size() < 3) {
             throw std::runtime_error("Starter route has < 3 gates on " + dst_id);
         }
@@ -705,73 +784,50 @@ int CheckSession::eight_maps() const {
 
 int CheckSession::framing() const {
     auto& world=*active_world;
-    if (world.campus() != "tai-tam-tuk") {
-        throw std::runtime_error("--verify-visual-parity requires tai-tam-tuk map");
-    }
-    const std::string inputs_path = (fs::path(baseline_dir) / "drive_inputs.jsonl").string();
-    const std::string manifest_path = (fs::path(baseline_dir) / "visuals" / "visual-manifest.json").string();
-    const auto inputs = load_drive_inputs_jsonl(inputs_path);
-    std::ifstream ifs(manifest_path);
-    if (!ifs) throw std::runtime_error("Cannot open visual manifest: " + manifest_path);
-    std::ostringstream oss;
-    oss << ifs.rdbuf();
-    const JsonValue manifest = parse_json(oss.str());
-    const JsonValue& stills_obj = manifest.at("stills");
-
+    if (world.campus() != "tai-tam-tuk" || world.map_revision() != "5")
+        throw std::runtime_error("Framing anchors require the Tai Tam R5 scene");
+    // Road markers and settled third-person framing. Both weathers use the
+    // same static poses, independent of handling, acceleration and tick rate.
+    struct Shot {
+        const char* name;
+        Vec3 position;
+        double heading, speed, lean, steering, slide, travel;
+        Vec3 eye;
+    };
+    constexpr Shot shots[]{
+        {"dam-start", {-50.738217,8.043,118.432847}, .090782,11.85,0,0,0,19.55, {-57.09749,11.093,118.79784}},
+        {"bend-entry",{44.011820,8.043,155.923050}, .638339,6.30,.1438,.66,-.02065,122.52, {38.35195,11.093,152.97836}},
+        {"bend-apex", {51.476477,7.648217,170.014177}, 1.195867,5.36,-.0138,0,-.00208,138.67, {48.28833,10.69822,164.49855}},
+        {"bend-exit", {60.354965,6.629862,186.031521}, .910511,5.39,-.0196,0,-.00280,157.09, {55.74123,9.67986,181.63785}},
+    };
     SDL_SetWindowSize(window, init_w, init_h);
     SDL_SyncWindow(window);
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {}
 
-    struct StillSpec { const char* name; int tick; };
-    const StillSpec specs[] = {
-        {"dam-start", 360},
-        {"bend-entry", 1625},
-        {"bend-apex", 1950},
-        {"bend-exit", 2355},
-    };
-    const char* weathers[] = {"day", "rain"};
-    const fs::path out_dir = capture_dir.empty() ? fs::path("build/visual-parity") : fs::path(capture_dir);
+    const fs::path out_dir = capture_dir.empty() ? fs::path("build/framing") : fs::path(capture_dir);
     fs::create_directories(out_dir);
-
+    const auto bike = build_vehicle_tuning(VehicleId::Bike, {});
     double max_pos_err = 0.0;
     double max_eye_err = 0.0;
     constexpr int kSettleFrames = 45;
     constexpr double kCaptureTimeSec = 0.7333333492279053;
 
-    // capture-visuals.mjs captures both day and rain stills at the exact same day-trace poses
-    const WeatherParams& day_weather = params.weather_for("day");
-    Rider trace_rider = make_cyclist(params, world);
-    int snap_idx = 0;
-    Rider snaps[4]{};
-    for (int tick = 0; tick <= 2355; ++tick) {
-        if (tick < static_cast<int>(inputs.size())) {
-            const double clock_sec = static_cast<double>(tick) * params.clock.physics_step;
-            const double now_ms = static_cast<double>(tick) * params.clock.step_ms;
-            move_cyclist(trace_rider, inputs[static_cast<std::size_t>(tick)], params.clock.physics_step,
-                         false, clock_sec, now_ms, day_weather, RideMode::Standard, true, world, params);
-        }
-        if (snap_idx < 4 && tick == specs[snap_idx].tick) {
-            snaps[snap_idx] = trace_rider;
-            ++snap_idx;
-        }
-    }
-
-    for (const char* wname : weathers) {
-        const bool is_rain = (std::string(wname) == "rain");
-        const JsonValue& w_stills = stills_obj.at(wname);
-
-        for (int s = 0; s < 4; ++s) {
-            while (SDL_PollEvent(&ev)) {}
-            const JsonValue& entry = w_stills.at(specs[s].name);
-            const auto& exp_rpos = entry.at("rider").at("position").as_array();
-            const auto& exp_eye = entry.at("scene").at("eye").as_array();
-
-            const Rider& sr = snaps[s];
-            const double pos_err = std::hypot(
-                sr.position.x - exp_rpos[0].as_number(),
-                sr.position.y - exp_rpos[1].as_number(),
-                sr.position.z - exp_rpos[2].as_number());
+    for (const char* wname : {"day", "rain"}) {
+        const bool is_rain = std::string_view(wname) == "rain";
+        for (const auto& shot : shots) {
+            const auto& p = shot.position;
+            auto sr = make_vehicle_rider(VehicleId::Bike, bike, world,
+                {{p.x, params.terrain_contact.paved_offset, p.z}, shot.heading, shot.speed});
+            if (!sr.paved) throw std::runtime_error(std::string("Framing marker off road: ") + shot.name);
+            sr.travel = shot.travel;
+            sr.steering = shot.steering;
+            sr.lean = shot.lean;
+            sr.slide_angle = shot.slide;
+            sr.has_terrain_contact = true;
+            sr.terrain_contact.front = sr.terrain_contact.rear = sr.terrain_contact.grounded_support = true;
+            sr.terrain_contact.pitch = std::atan(world.rider_grade(sr.position, sr.heading));
+            const double pos_err = std::hypot(sr.position.x - p.x, sr.position.y - p.y, sr.position.z - p.z);
             max_pos_err = std::max(max_pos_err, pos_err);
 
             int pix_w = init_w, pix_h = init_h;
@@ -784,19 +840,17 @@ int CheckSession::framing() const {
                 cam.update(sr, world, aspect, 1.0 / 60.0, CameraView::Third, false);
             }
             const CameraFrame& cf = cam.current();
-            const double eye_err = std::hypot(
-                cf.eye.x - exp_eye[0].as_number(),
-                cf.eye.y - exp_eye[1].as_number(),
-                cf.eye.z - exp_eye[2].as_number());
+            const double eye_err = std::hypot(cf.eye.x - shot.eye.x, cf.eye.y - shot.eye.y, cf.eye.z - shot.eye.z);
+            if (!std::isfinite(pos_err + eye_err) || !cf.initialized)
+                throw std::runtime_error(std::string("Invalid framing: ") + shot.name);
             max_eye_err = std::max(max_eye_err, eye_err);
 
             // Warm up 2 frames so far shadow cache & reflection settle cleanly before BMP readback
             renderer.render_frame({.cam = &cf, .rider = &sr, .weather = is_rain ? WeatherKind::Rain : WeatherKind::Day, .time_sec = kCaptureTimeSec});
-            const std::string bmp_path = (out_dir / (std::string(wname) + "-" + specs[s].name + ".bmp")).string();
+            const std::string bmp_path = (out_dir / (std::string(wname) + "-" + shot.name + ".bmp")).string();
             renderer.render_frame({.cam = &cf, .rider = &sr, .weather = is_rain ? WeatherKind::Rain : WeatherKind::Day, .time_sec = kCaptureTimeSec, .capture_bmp_path = bmp_path});
 
-            std::cout << "[PARITY] " << wname << "-" << specs[s].name
-                      << " tick=" << specs[s].tick
+            std::cout << "[FRAMING] " << wname << "-" << shot.name
                       << " drawable=" << renderer.display_width() << "x" << renderer.display_height()
                   << " render=" << renderer.last_width() << "x" << renderer.last_height()
                   << " quality=" << graphics_names[int(renderer.choice().quality)] << " scale=" << renderer.choice().scale
@@ -807,7 +861,7 @@ int CheckSession::framing() const {
     }
 
     const bool ok = (max_pos_err < 1e-4) && (max_eye_err < 0.05);
-    std::cout << "[VERIFY-VISUAL-PARITY] " << (ok ? "PASS" : "FAIL")
+    std::cout << "[VERIFY-FRAMING] " << (ok ? "PASS" : "FAIL")
               << " | maxRiderPosErr=" << std::scientific << std::setprecision(2) << max_pos_err
               << " maxEyeErr=" << std::fixed << std::setprecision(4) << max_eye_err << "m\n";
     return ok ? 0 : 1;

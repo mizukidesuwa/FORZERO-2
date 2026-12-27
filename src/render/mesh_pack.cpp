@@ -22,17 +22,6 @@ bool is_cancelled(const std::atomic<bool>* flag) {
     return flag && flag->load(std::memory_order_relaxed);
 }
 
-bool legacy_back_cull_rule(const std::string& name) {
-    return name == "terrain" ||
-           name == "scenery" ||
-           name == "water" ||
-           name == "ridgelines" ||
-           name == "bike_frame" ||
-           name == "bike_steering" ||
-           name == "bike_fork_lower" ||
-           name == "bike_body";
-}
-
 bool should_chunk_submesh(const SubmeshData& sm) {
     if (sm.name.rfind("bike_", 0) == 0) return false;
     if (sm.material_id == 4u || sm.material_id == 7u) return false; // water, ridgelines
@@ -336,11 +325,11 @@ static MeshPack read_mesh_pack(
     }
 
     const std::uint32_t version = r.at<std::uint32_t>(4);
-    if (version != 1 && version != 2 && version != 3 && version != 4 && version != 5) {
+    if (version < 3 || version > 5) {
         throw std::runtime_error("Unsupported mesh pack version: " + std::to_string(version));
     }
 
-    const std::size_t header_size = version == 5 ? 280u : (version >= 4) ? 156u : ((version == 3) ? 140u : ((version == 2) ? 56u : 52u));
+    const std::size_t header_size = version == 5 ? 280u : version == 4 ? 156u : 140u;
     if (file_size < header_size) throw std::runtime_error("Mesh pack header truncated: " + path);
     r = metadata(header_size);
 
@@ -353,22 +342,19 @@ static MeshPack read_mesh_pack(
     pack.pivot[0] = r.at<float>(36); pack.pivot[1] = r.at<float>(40); pack.pivot[2] = r.at<float>(44);
     pack.tyre_radius = r.at<float>(48);
 
-    const std::uint32_t lamp_count = (version >= 2) ? r.at<std::uint32_t>(52) : 0u;
+    const std::uint32_t lamp_count = r.at<std::uint32_t>(52);
     std::uint32_t cover_offset = 0u;
-    if (version >= 3) {
-        pack.map_id = r.cstr_at(56, 32);
-        pack.map_revision = r.cstr_at(88, 32);
-        pack.bounds[0] = r.at<float>(120);
-        pack.bounds[1] = r.at<float>(124);
-        pack.bounds[2] = r.at<float>(128);
-        pack.bounds[3] = r.at<float>(132);
-        pack.crc32 = r.at<std::uint32_t>(136);
-        if (version == 5) {
-            pack.map_id = r.cstr_at(156, 52);
-            pack.map_revision = r.cstr_at(208, 68);
-            pack.preview_world_crc = r.at<std::uint32_t>(276);
-        }
-
+    pack.map_id = r.cstr_at(56, 32);
+    pack.map_revision = r.cstr_at(88, 32);
+    pack.bounds[0] = r.at<float>(120);
+    pack.bounds[1] = r.at<float>(124);
+    pack.bounds[2] = r.at<float>(128);
+    pack.bounds[3] = r.at<float>(132);
+    pack.crc32 = r.at<std::uint32_t>(136);
+    if (version == 5) {
+        pack.map_id = r.cstr_at(156, 52);
+        pack.map_revision = r.cstr_at(208, 68);
+        pack.preview_world_crc = r.at<std::uint32_t>(276);
     }
     if (version >= 4) {
         pack.cover_origin_x = r.at<float>(140);
@@ -405,13 +391,10 @@ static MeshPack read_mesh_pack(
         sm.material_id = r.at<std::uint32_t>(base + 32);
         sm.vertex_count = r.at<std::uint32_t>(base + 36);
         sm.index_count = r.at<std::uint32_t>(base + 40);
-        sm.flags = (version >= 3) ? r.at<std::uint32_t>(base + 44) : 0u;
+        sm.flags = r.at<std::uint32_t>(base + 44);
         const std::uint64_t v_off = r.at<std::uint64_t>(base + 48);
         const std::uint64_t i_off = r.at<std::uint64_t>(base + 56);
 
-        if (version < 3 && legacy_back_cull_rule(sm.name)) {
-            sm.flags |= SubmeshData::kFlagBackCull;
-        }
         if (sm.index_count % 3u != 0u) {
             throw std::runtime_error("Mesh pack index_count not divisible by 3: " + sm.name);
         }
@@ -447,19 +430,15 @@ static MeshPack read_mesh_pack(
     std::sort(regions.begin(),regions.end(),[](const auto& a,const auto& b){return a.offset<b.offset;});
     auto offset=bytes.size();
     std::uint32_t crc=0xffffffffu;
-    if(version>=3) {
-        crc=crc32_update(crc,bytes.data(),136);
-        crc=crc32_update(crc,bytes.data()+140,bytes.size()-140);
-    }
+    crc=crc32_update(crc,bytes.data(),136);
+    crc=crc32_update(crc,bytes.data()+140,bytes.size()-140);
     auto consume=[&](char* dst,std::size_t n) {
         while(n) {
             const auto part=std::min<std::size_t>(n,1024*1024);
             read(dst,part);
-            if(version>=3) {
-                const auto start=Clock::now();
-                crc=crc32_update(crc,dst,part);
-                pack.check_ms+=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
-            }
+            const auto start=Clock::now();
+            crc=crc32_update(crc,dst,part);
+            pack.check_ms+=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
             dst+=part;
             n-=part;
             offset+=part;
@@ -490,7 +469,7 @@ static MeshPack read_mesh_pack(
         else fill(pack.cover_pixels);
     }
     advance(file_size);
-    if(version>=3 && (crc^0xffffffffu)!=pack.crc32)
+    if((crc^0xffffffffu)!=pack.crc32)
         throw std::runtime_error("Mesh pack CRC32 mismatch: "+path);
 
     for(auto& sm:pack.submeshes) {

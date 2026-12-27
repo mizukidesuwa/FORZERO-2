@@ -292,9 +292,8 @@ function fillTallForks(out,rings) {
  * and reconstruct floating palm triangles into solid arched fronds.
  * @param {(SceneShape | import('../core/shape.js').Shape) & { lodEllipsoids?: Array<{ start: number, lon: number, lat: number }> }} source
  * @param {boolean} [consume] Exclusive scene upload may overwrite its input.
- * @param {boolean} [branchCrowns] Sculpt low-poly tree masses during native scene upload.
  */
-export function sculptFoliageShape(source, consume = false, branchCrowns = false) {
+export function sculptFoliageShape(source, consume = false) {
   /** @type {Array<{ start: number, lon: number, lat: number }>} */
   const keptLods = [];
   const verts = source.vertices;
@@ -426,7 +425,7 @@ export function sculptFoliageShape(source, consume = false, branchCrowns = false
     }
     if (ring.spanY) {
       const first = (out === source ? ring.start : newStart) * 11;
-      if (branchCrowns && ring.lat === 3 && (ring.lon === 7 || ring.lon === 5)) {
+      if (ring.lat === 3 && (ring.lon === 7 || ring.lon === 5)) {
         shapeBranchCrown(prefix, first, ring.lon);
       }
       for (let p=first,end=first+count*11; p<end; p+=11) {
@@ -474,7 +473,7 @@ export function sculptFoliageShape(source, consume = false, branchCrowns = false
     emitSolidPalmFrond(out, currentFrond, frondIdx);
   }
 
-  if (branchCrowns) fillTallForks(out,keptLods);
+  fillTallForks(out,keptLods);
   for (const crown of targetsByStart.values()) {
     const seed = (((Math.round(crown.cx * 10) * 73856093) ^ (Math.round(crown.cz * 10) * 19349663)) >>> 0) || 1;
     const rand = randomSource(seed);

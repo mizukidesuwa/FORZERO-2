@@ -1,3 +1,4 @@
+#include "core/json.hpp"
 #include "race/rivals.hpp"
 #include "sim/ride_sky.hpp"
 #include <cmath>
@@ -26,8 +27,8 @@ struct TestRoad final : WorldQuery {
     TestRoad(double x, double z = 0, const char* kind = "paved") : slope(x), bank(z), surface(kind) {}
     const std::string& campus() const override { return name; }
     const std::string& map_revision() const override { return name; }
-    Vec3 course_ground(const CourseParams&, const Vec3&) override { return {0, kRoadY, 0}; }
-    std::string course_surface_kind(const CourseParams&, const Vec3&) override { return surface; }
+    Vec3 course_ground(bool, const Vec3&) override { return {0, kRoadY, 0}; }
+    std::string course_surface_kind(bool, const Vec3&) override { return surface; }
     std::optional<double> flyover_at(double, double) override { return std::nullopt; }
     double ride_elevation(double x, double z) override { return slope*x + bank*z + (ledge && x >= .3 ? .5 : 0); }
     std::string surface_kind_at(double, double, bool, bool) override { return surface; }
@@ -48,7 +49,7 @@ struct Trial {
     int tick = 0;
 
     Trial(const SimParams& p, TestRoad profile, VehicleId vehicle = VehicleId::Bike)
-        : params(p), road(profile), r(make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), p, road)) {
+        : params(p), road(profile), r(make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), road)) {
         r.heading = 0;
         r.position.y = road.surface == "paved" ? p.terrain_contact.paved_offset : p.terrain_contact.loose_offset;
     }
@@ -377,7 +378,7 @@ void contacts() {
 int main(int argc, char** argv) try {
     require(argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--self-test"),
             "usage: forzero_drive_check [--self-test]");
-    auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    auto params=load_sim_params("assets/physics/ride.json");
     physics_checks(params);
     wall_check(params);
     if (argc == 2) return 0;
@@ -394,10 +395,8 @@ int main(int argc, char** argv) try {
         const auto vehicle=test.at("vehicle").as_string()=="bike"?VehicleId::Bike:VehicleId::Trail;
         const auto& weather=params.weather_for(test.at("weather").as_string());
         auto mode=parse_ride_mode(test.at("rideMode").as_string());
-        params.course.spawn.x=test.at("x").as_number();
-        params.course.spawn.z=test.at("z").as_number();
-        params.course.heading=test.at("angle").as_number();
-        auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),params,world);
+        const RideStart start{{test.at("x").as_number(),kRoadY,test.at("z").as_number()},test.at("angle").as_number()};
+        auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),world,start);
         r.speed=test.at("speed").as_number();
         bool failed=false;
         std::map<std::string,double> maxima;

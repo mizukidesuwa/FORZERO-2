@@ -1,3 +1,4 @@
+#include "core/json.hpp"
 #include "world/map_world_query.hpp"
 #include "sim/params.hpp"
 #include <cmath>
@@ -6,7 +7,7 @@
 
 using namespace forzero;
 int main() try {
-    const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params=load_sim_params("assets/physics/ride.json");
     const auto fixtures=parse_json_file("build/drive-grades.json");
     size_t samples=0;
     bool mismatch=false;

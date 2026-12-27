@@ -1,3 +1,4 @@
+#include "core/json.hpp"
 #include "race/official_courses.hpp"
 
 #include <algorithm>

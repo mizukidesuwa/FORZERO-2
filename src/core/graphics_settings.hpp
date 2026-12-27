@@ -11,11 +11,14 @@ enum class GraphicsMode : int { Auto, Economy, Standard, Clear, Ultra, Custom };
 inline constexpr std::array graphics_names{"auto","economy","standard","clear","ultra","custom"};
 inline constexpr std::array graphics_labels{"自动","节能","均衡","清晰","极致","自定义"};
 inline constexpr std::array frame_limits{0,30,60,90,120,144};
+enum class FxaaQuality : int { Off, Low, Medium, High, Ultra };
+inline constexpr std::array fxaa_names{"off","low","medium","high","ultra"};
 
 struct GraphicsDetail {
     GraphicsMode shadows=GraphicsMode::Clear, reflections=GraphicsMode::Clear, scenery=GraphicsMode::Clear;
     int ao=2, bloom=2; // off, reduced, full
-    bool volume=true, fxaa=true;
+    bool volume=true;
+    FxaaQuality fxaa=FxaaQuality::Medium;
     bool operator==(const GraphicsDetail&) const = default;
 };
 

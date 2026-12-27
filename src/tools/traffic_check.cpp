@@ -1,3 +1,4 @@
+#include "core/json.hpp"
 #include "race/practice_session.hpp"
 #include "render/mesh_pack.hpp"
 #include "render/traffic.hpp"
@@ -173,7 +174,7 @@ static void verify_response_record(TrafficSystem& traffic, MapWorldQuery& world,
     require(it!=traffic.actors().end(),"no moving vehicle for playback");
     const auto& a=*it;
     const auto pose=*traffic_position(a,1);
-    auto r=make_vehicle_rider(VehicleId::Bike,params.stock_bike,params,world);
+    auto r=make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), world);
     const double fx=pose.forward.x*a.direction,fz=pose.forward.z*a.direction;
     const double edge=a.half_l+r.traffic_radius()-.02;
     r.position={pose.point.x+edge*fx-.25*fz,traffic_elevation(world,pose)+kRoadY,pose.point.z+edge*fz+.25*fx};
@@ -212,7 +213,7 @@ static void verify_response_record(TrafficSystem& traffic, MapWorldQuery& world,
 
 static void verify_positions(TrafficSystem& traffic, const std::string& ref, const std::string& map) {
     const auto data = parse_json_file(ref + "/" + map + ".json");
-    // tools/traffic/export.mjs samples three densities, seven commute bands
+    // The frozen fixtures cover three densities, seven commute bands
     // and two races. An empty road still needs all the reference cases.
     std::set<std::pair<std::string,int>> seen;
     for (const auto& test : data.as_array()) {
@@ -336,7 +337,7 @@ static void verify_shuttle(TrafficSystem& traffic, const std::string& directory)
     namespace fs = std::filesystem;
     auto assets = fs::path(directory).parent_path();
     auto file = assets / "maps/whut/world.fzwq";
-    auto config = assets.parent_path() / "baselines/hk-dam-r5/params.json";
+    auto config = assets / "physics/ride.json";
     if (!fs::exists(file) || !fs::exists(config)) {
         std::cout << "WHUT world or params unavailable, ride check skipped\n";
         return;
@@ -378,7 +379,7 @@ static void verify_shuttle(TrafficSystem& traffic, const std::string& directory)
     camera.set_projection(1.1, 1.78);
     camera.initialized = true;
     for (auto vehicle : {VehicleId::Bike, VehicleId::Trail}) {
-        auto r = make_vehicle_rider(vehicle, params.stock_bike, params, world);
+        auto r = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), world);
         relocate_rider(r, start, heading, params);
         auto draws = prepare_traffic(traffic, time, world, camera, r);
         require(std::any_of(draws.begin(), draws.end(),
@@ -436,7 +437,7 @@ static void verify_shuttle(TrafficSystem& traffic, const std::string& directory)
         // traffic body at takeover and comparing the abandoned future.
         PracticeSession longer;
         longer.set_traffic(&traffic);
-        r=make_vehicle_rider(vehicle,params.stock_bike,params,world);
+        r=make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), world);
         relocate_rider(r,start,heading,params);
         Rider takeover;
         for (int tick=0;tick<=480;++tick) {
@@ -465,7 +466,7 @@ static void verify_shuttle(TrafficSystem& traffic, const std::string& directory)
     const double dx=parked.forward.x*actor.direction, dz=parked.forward.z*actor.direction;
     for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
         for (bool side:{false,true}) {
-            auto rider=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),params,world);
+            auto rider=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}), world);
             const double ux=side?-dz:dx, uz=side?dx:dz;
             const double gap=(side?actor.half_w:actor.half_l)+(vehicle==VehicleId::Bike?.46:.52);
             const double x=parked.point.x-ux*gap, z=parked.point.z-uz*gap;
@@ -560,7 +561,7 @@ static void verify_pair_record(TrafficSystem& traffic,MapWorldQuery& world,const
             auto q=traffic_route_pose(rear,now-dt);
             if (!q || q->entering || q->opacity<1 || std::hypot(p->point.x-q->point.x,p->point.z-q->point.z)>60)
                 continue;
-            auto r=make_cyclist(params,world);
+            auto r=make_cyclist(world);
             auto& s=r.traffic;
             s.bind(traffic.generation());
             s.active=1;
@@ -598,7 +599,7 @@ static void verify_pair_record(TrafficSystem& traffic,MapWorldQuery& world,const
 static void verify_races(TrafficSystem& traffic, const std::string& directory, bool bench) {
     auto assets=std::filesystem::path(directory).parent_path();
     auto map=assets/"maps/whut/world.fzwq";
-    auto config=assets.parent_path()/"baselines/hk-dam-r5/params.json";
+    auto config=assets / "physics/ride.json";
     if (!exists(map) || !exists(config)) {
         std::cout<<"WHUT race world unavailable, skipped\n";
         return;
@@ -784,7 +785,7 @@ static void verify_active_exit(TrafficSystem& traffic,const std::string& directo
     namespace fs=std::filesystem;
     const auto assets=fs::path(directory).parent_path();
     const auto map=assets/"maps/gdut/world.fzwq";
-    const auto cfg=assets.parent_path()/"baselines/hk-dam-r5/params.json";
+    const auto cfg=assets / "physics/ride.json";
     if (!fs::exists(map) || !fs::exists(cfg)) {
         std::cout<<"GDUT world or params unavailable, active exit skipped\n";
         return;
@@ -795,7 +796,7 @@ static void verify_active_exit(TrafficSystem& traffic,const std::string& directo
     const int start=int(std::lround(13.8/dt)),delay=int(std::lround(1./dt));
     const auto tuning=build_tuned_vehicle(VehicleId::Trail,{},{},params.cornering.landing_stability_cap);
     for (double side:{-1.,1.}) for (double turn:{-1.,0.,1.}) {
-        auto r=make_vehicle_rider(VehicleId::Trail,tuning,params,world);
+        auto r=make_vehicle_rider(VehicleId::Trail,tuning, world);
         const Vec3 origin{381.6,.041,257.48};
         relocate_rider(r,origin,-kTau/4,params);
         traffic.reset_race(2,origin,-kTau/4,"tuanknot","forward:1:day:none",2);
@@ -909,7 +910,7 @@ int main(int argc, char** argv) try {
             verify_gdut(traffic);
             verify_active_exit(traffic,directory);
             if (argc==4 && std::string_view(argv[3])=="--bench") {
-                const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+                const auto params=load_sim_params("assets/physics/ride.json");
                 MapWorldQuery world("assets/maps/gdut/world.fzwq",params.flyover_clearance);
                 benchmark(traffic,world,params,{381.6,.041,257.48},-kTau/4,"tuanknot",2);
             }

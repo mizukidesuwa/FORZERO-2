@@ -2014,7 +2014,7 @@ struct FriendsRoom::Impl {
         return budget_class_label(room.budget);
     }
     JourneyPage page(const BudgetContext& ctx) const {
-        JourneyPage page{"实时联机","友人对战    2 至 4 人局域网同游与竞速",notice};
+        JourneyPage page{"实时联机","2 至 4 人局域网同游与竞速",notice};
         page.format=JourneyPage::Lobby;
         auto add=[&](string title,string detail,string id,bool enabled=true) {
             page.rows.push_back({std::move(title),std::move(detail),std::move(id),enabled});

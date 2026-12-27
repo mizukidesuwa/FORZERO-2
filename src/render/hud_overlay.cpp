@@ -65,7 +65,7 @@ static void music_strip(hud::Canvas& c,const HudState& s,bool prompt) {
     }
 }
 
-void build_game_hud_into(const HudState& s, int width, int height,std::vector<HudVertex>& vertices,
+static void draw_hud_pass(const HudState& s, int width, int height,std::vector<HudVertex>& vertices,
                          std::vector<UiButton>* buttons,HudMargins margins,
                          JourneyLayout* out_journey_layout) {
     using namespace hud;
@@ -164,6 +164,16 @@ void build_game_hud_into(const HudState& s, int width, int height,std::vector<Hu
         c.box((c.w - tw) / 2, y, tw, 44, ink);
         c.text(c.w / 2, y + 28, 16, message, white, Face::Bold, .5f, tw - 24);
     }
+}
+
+void build_game_hud_into(const HudState& s,int width,int height,std::vector<HudVertex>& vertices,
+                         std::vector<UiButton>* buttons,HudMargins margins,
+                         JourneyLayout* out_journey_layout) {
+    draw_hud_pass(s,width,height,vertices,buttons,margins,out_journey_layout);
+    // Never recycle under already emitted quads. Rebuild the whole visible
+    // page once, including hit regions and layout, before submitting this frame.
+    if (recycle_full_font_sheet())
+        draw_hud_pass(s,width,height,vertices,buttons,margins,out_journey_layout);
 }
 
 std::vector<HudVertex> build_game_hud(const HudState& s,int width,int height,

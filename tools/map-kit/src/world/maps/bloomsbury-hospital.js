@@ -106,8 +106,11 @@ function patientTransport() {
   road.quad(paving(-4,-1.46),paving(-4,1.46),paving(4,1.46),paving(4,-1.46),'#646d72');
   for(const v of [-1.37,1.37])
     road.quad(paving(-4,v-.045,.014),paving(-4,v+.045,.014),paving(4,v+.045,.014),paving(4,v-.045,.014),'#edda87');
-  box([0,.56,0],[w,.37,depth],tyre);
-  box([-.91,1.64,0],[4.24,2.03,depth],yellow);
+  // The chassis and patient compartment are equally wide. Share an edge
+  // so their side panels never compete for the same depth.
+  const sill=.745, chassisBottom=.375, bodyTop=2.655;
+  box([0,(chassisBottom+sill)/2,0],[w,sill-chassisBottom,depth],tyre);
+  box([-.91,(sill+bodyTop)/2,0],[4.24,bodyTop-sill,depth],yellow);
   box([-.91,2.72,0],[4.19,.14,2.11],white);
   box([1.95,1.04,0],[2.12,.9,2.03],yellow);
   box([1.81,1.87,0],[1.32,.85,1.98],shade);

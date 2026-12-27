@@ -38,11 +38,11 @@ void pricing() {
 }
 
 struct Dam {
-    SimParams params = load_sim_params("baselines/hk-dam-r5/params.json");
-    MapWorldQuery world{"baselines/hk-dam-r5/world-tai-tam-tuk-r5.json", params.flyover_clearance};
+    SimParams params = load_sim_params("assets/physics/ride.json");
+    MapWorldQuery world{"assets/maps/tai-tam-tuk/world.fzwq", params.flyover_clearance};
 
     Rider start(const BikeTuning& bike) {
-        auto rider = make_vehicle_rider(VehicleId::Bike, bike, params, world);
+        auto rider = make_vehicle_rider(VehicleId::Bike, bike, world);
         rider.speed = 10;
         return rider;
     }

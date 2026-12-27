@@ -3,6 +3,7 @@
 #include "race/official_courses.hpp"
 #include "race/workshop_network.hpp"
 #include "world/roadside.hpp"
+#include "world/map_features.hpp"
 
 #include <map>
 #include <set>
@@ -110,7 +111,8 @@ private:
     std::size_t edge_ = 0;
     std::vector<std::size_t> recent_;
     std::vector<std::size_t> navigation_edges_;
-    void bind_network(const WorkshopNetwork*);
+    MapFeatures features_;
+    void bind_network(const WorkshopNetwork*, MapFeatures);
     std::optional<RunRecord> reference_;
     std::optional<GhostPose> runner_;
     std::optional<ChasePing> ping_;

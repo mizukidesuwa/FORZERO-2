@@ -1,13 +1,16 @@
 """Reproducible Windows client checks. No reads or writes of player saves.
 
 python -X utf8 scripts/verify.py --build                # build, contracts, launch
-python -X utf8 scripts/verify.py --full                 # full offline + local multiplayer
+python -X utf8 scripts/verify.py --full                 # all background checks
+python -X utf8 scripts/verify.py --suite renderer-window --visible  # presentation and fullscreen
+python -X utf8 scripts/verify.py --full --visible       # include native window checks
 python -X utf8 scripts/verify.py --suite rides maps     # focused rerun
 """
 from __future__ import annotations
 import argparse
 import atexit
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -19,7 +22,9 @@ from runtime_content import ROOT, WORKSHOP, checked
 from storage_policy import acquire_lock_handle
 
 BUILD=ROOT/"build"
-SUITES=("core","launch","rides","maps","performance","garage","stories","activities","workshops","friends")
+SUITES=("core","launch","rides","maps","performance","garage","stories","activities","workshops","friends","renderer-window")
+# --full must remain safe to run unattended. Window transitions require explicit opt-in.
+FULL_SUITES=tuple(suite for suite in SUITES if suite != "renderer-window")
 # CMake can configure a subset on hosts with missing tools or reference data.
 # Fail an acceptance run if an essential contract silently disappeared.
 CONTRACTS={"atomic_file","binary_reader","engine_standalone","motion_standalone","staged_load","exploration","segments","world_events","view_history_check","lighting_check","transfer_check","baked_transfers","ui_copy","drive","grades","world_queries","workshop_six_maps","workshop_routes",
@@ -48,14 +53,31 @@ def evidence_dir(group):
     return folder
 
 
+def pending_windows(folder, names):
+    path=folder/"visible-required.json"
+    path.write_text(json.dumps(names,indent=2),encoding="utf-8")
+    print("NOT RUN (requires --visible):",", ".join(names),path,flush=True)
+
+
 class Report:
-    def __init__(self):
+    def __init__(self,visible=False):
+        self.visible=visible
+        self.pending=[]
         self.folder=evidence_dir("acceptance")
         self._lock=acquire_lock_handle(self.folder,"verify")
         atexit.register(self._lock.release)
         self.rows=[]
         self.started=time.monotonic()
         self.index=0
+
+    def defer_window(self,label):
+        self.pending.append(label)
+        pending_windows(self.folder,self.pending)
+
+    def window_check(self,label,*args,**kwargs):
+        if self.visible:
+            return self.run(label,*args,**kwargs)
+        self.defer_window(label)
 
     def run(self,label,*args,timeout=360,validate=None):
         self.index+=1
@@ -89,9 +111,12 @@ class Report:
         return status=="ok"
 
     def game(self,label,check,*options,size=(1280,720),timeout=300,validate=None):
+        if "--fullscreen" in options and not self.visible:
+            return self.defer_window(label)
         dest=self.folder/label
         dest.mkdir()
-        args=[BUILD/"FORZERO 2.exe","--verify-"+check,"--no-audio",f"--width={size[0]}",
+        args=[BUILD/"FORZERO 2.exe","--verify-"+check,"--visible" if self.visible else "--headless",
+              "--no-audio",f"--width={size[0]}",
               f"--height={size[1]}","--save-dir="+(dest/"profiles").as_posix(),
               "--capture-dir="+dest.as_posix(),*options]
         return self.run(label,*args,timeout=timeout,validate=validate)
@@ -99,6 +124,8 @@ class Report:
     def result(self):
         names=[r["name"] for r in self.rows if r["status"]!="ok"]
         print(len(self.rows)-len(names),"passed,",len(names),"failed",", ".join(names))
+        if self.pending:
+            print("Window checks outstanding (rerun with --visible):",", ".join(self.pending))
         print(self.folder/"summary.json")
         self._lock.release()
         storage_report()
@@ -116,19 +143,37 @@ def registration(path):
         raise ValueError("Missing contracts: "+", ".join(sorted(missing)))
 
 
+def offscreen_frames(path):
+    log=path.read_text(encoding="utf-8",errors="replace")
+    if ("[HEADLESS]" not in log or " present=offscreen " not in log or
+            " validFrames=4 skippedFrames=0 " not in log):
+        raise ValueError("Expected four complete offscreen frames without presentation")
+
+
 def framing_captures(log: Path):
     root=log.with_suffix("")
     expected={root/f"{weather}-{pose}.bmp" for weather in ("day","rain")
               for pose in ("dam-start","bend-entry","bend-apex","bend-exit")}
     reported=[Path(line.split(" saved=",1)[1]) for line in log.read_text(encoding="utf-8").splitlines()
-              if line.startswith("[PARITY]") and " saved=" in line]
+              if line.startswith("[FRAMING]") and " saved=" in line]
     if len(reported)!=len(expected) or set(reported)!=expected or set(root.glob("*.bmp"))!=expected:
         raise ValueError(f"Expected eight local framing captures in {root}, got {reported}")
+    seen=set()
     for path in expected:
-        with checked(path).open("rb") as f:
-            header=f.read(54)
-        if len(header)!=54 or header[:2]!=b"BM" or int.from_bytes(header[2:6],"little")!=path.stat().st_size:
-            raise ValueError(f"Incomplete BMP: {path}")
+        data=checked(path).read_bytes()
+        def field(start, size=4):
+            return int.from_bytes(data[start:start+size],"little")
+        offset=field(10)
+        width, height, bits=field(18),field(22),field(28,2)
+        if (len(data)<54 or data[:2]!=b"BM" or field(2)!=len(data) or offset<54
+                or (width,height,bits)!=(1600,900,32) or len(data)!=offset+width*height*4):
+            raise ValueError(f"Incomplete or wrong-sized BMP: {path}")
+        pixels=memoryview(data)[offset:]
+        rgb={bytes(pixels[i:i+3]) for i in range(0,len(pixels),4*173)}
+        key=hashlib.sha256(pixels).digest()
+        if len(rgb)<64 or key in seen:
+            raise ValueError(f"Blank or duplicate framing capture: {path}")
+        seen.add(key)
 
 
 def workshop_save(log: Path, root: Path):
@@ -139,8 +184,8 @@ def workshop_save(log: Path, root: Path):
     return saved
 
 
-def run(suites,build=False):
-    report=Report()
+def run(suites,build=False,visible=False):
+    report=Report(visible)
     if build and not report.run("build",*ps_command("scripts/build.ps1","-LocalGcc","-RequireGame"),timeout=1500):
         return report.result()
     checked(BUILD/"FORZERO 2.exe")
@@ -153,7 +198,10 @@ def run(suites,build=False):
         report.run("registration","ctest","--test-dir",BUILD,"--show-only=json-v1",validate=registration)
         report.run("ctest","ctest","--test-dir",BUILD,"--parallel","5","--output-on-failure","--no-tests=error",timeout=900)
     if "launch" in suites:
-        report.run("profile-exit",*profile_exit(BUILD/"FORZERO 2.exe",report.folder))
+        if not visible:
+            report.run("headless-frames",BUILD/"FORZERO 2.exe","--headless","--exit-after-frames=4",
+                       "--save-dir="+(report.folder/"headless-frames").as_posix(),timeout=30,validate=offscreen_frames)
+        report.window_check("profile-exit",*profile_exit(BUILD/"FORZERO 2.exe",report.folder))
         game("ride-window","ride-ui")
         game("ride-phone","ride-ui",size=portrait)
         game("ride-cutout","ride-ui","--simulate-cutout",size=(896,414))
@@ -176,7 +224,7 @@ def run(suites,build=False):
         game("playback","playback",london,size=portrait)
     if "maps" in suites:
         game("collision","collision","--external-model=assets/external/dam-roadblock.glb")
-        game("framing","visual-parity",size=(1600,900),validate=framing_captures)
+        game("framing","framing",size=(1600,900),validate=framing_captures)
         game("scenery","scenery")
         game("scenery-portrait","scenery",size=portrait)
         game("scenery-cutout","scenery","--simulate-cutout",size=(896,414))
@@ -187,13 +235,28 @@ def run(suites,build=False):
         game("water","hazard","--map=tai-tam-tuk")
         game("mountain","hazard","--map=shunde")
         game("recovery","three-maps","--ride-frames=90")
-        game("revisits","eight-maps","--map-loops=10","--ride-frames=90","--weather=rain",timeout=900)
-    if "performance" in suites:
+        from verify_map_memory import summarize as check_tour
+        game("revisits","eight-maps","--map-loops=10","--ride-frames=90","--weather=rain",
+             timeout=900,validate=check_tour)
+    if "renderer-window" in suites:
+        if not visible:
+            raise ValueError("Window acceptance requires --visible")
+        if "launch" not in suites:
+            report.window_check("profile-exit",*profile_exit(BUILD/"FORZERO 2.exe",report.folder),"-VerifyRestore")
+            game("ride-window","ride-ui")
+            game("gamepad","controller")
+            game("ride-fullscreen","ride-ui","--fullscreen")
+        if "garage" not in suites:
+            game("trail-assembly-fullscreen","trail-assembly",london,"--fullscreen")
+    if "performance" in suites or "renderer-window" in suites:
         from measure_performance import check_fixture
         options=("--quality=clear","--render-scale=100","--present-mode=immediate","--warmup-frames=120")
         game("avenue","perf-ride",*options,validate=lambda p:check_fixture(p,"ride"))
         game("map-transfers","perf-maps","--map-loops=2",*options,validate=lambda p:check_fixture(p,"maps"))
         game("gate-reuse","ride-ui","--perf-frames",*options,validate=lambda p:check_fixture(p,"gates"))
+        if not visible:
+            # The fixtures above check functional invariants, not presentation latency.
+            report.defer_window("display-performance")
     if "garage" in suites:
         for menu in ("assembly","trail-assembly","bike-lab","trail-lab"):
             game(menu,menu,london)
@@ -223,18 +286,22 @@ def run(suites,build=False):
             label="friends-"+name
             report.run(label,*ps_command("tools/friends/verify.ps1",
                        "-BuildDirectory",BUILD.relative_to(ROOT).as_posix(),
-                       "-CaseDirectory",(report.folder/label).relative_to(ROOT).as_posix(),*extra))
+                       "-CaseDirectory",(report.folder/label).relative_to(ROOT).as_posix(),
+                       *(["-Visible"] if visible else []),*extra))
     status=report.result()
     if not status:
-        rotate(report.folder, full=set(suites)==set(SUITES))
+        rotate(report.folder, full=set(suites)==set(FULL_SUITES),series="visible" if visible else "headless")
     return status
 
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("--build",action="store_true")
+    p.add_argument("--visible",action="store_true",help="Show game windows and run native window checks")
     group=p.add_mutually_exclusive_group()
     group.add_argument("--full",action="store_true")
     group.add_argument("--suite",choices=SUITES,nargs="+",default=["core","launch"])
     args=p.parse_args()
-    sys.exit(run(SUITES if args.full else args.suite,args.build))
+    if "renderer-window" in args.suite and not args.visible:
+        p.error("renderer-window requires explicit --visible")
+    sys.exit(run(FULL_SUITES if args.full else args.suite,args.build,args.visible))

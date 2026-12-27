@@ -1,13 +1,16 @@
 #pragma once
 #include "app/verify_ride_ui.hpp"
 #include "race/player_profile.hpp"
+#include "render/ride_font.hpp"
 #include "world/traffic.hpp"
 
 namespace forzero {
 
 class EnvironmentCheck : public RideUiCheck {
-    int stage = 0, graphics_step = 0, auto_motes_step = 0;
+    int stage = 0, graphics_step = 0, auto_motes_step = 0, fxaa_step = 0;
     bool opened=false,adjusted=false,compared=false,home_seen=false,reset_seen=false,dependency_seen=false;
+    bool bloom_seen=false;
+    unsigned full_generation=0;
     int first_tick = 0;
     int timeline_step=0,traffic_mode=-1;
     int version_step=0,notice_step=0;
@@ -219,11 +222,47 @@ public:
                 const int tab=graphics_step<7?1:graphics_step==7?0:graphics_step<14?2:0;
                 if(nav.graphics_tab!=tab) {
                     if(graphics_step==14 && !dependency_seen) { save("graphics-dependency.bmp"); dependency_seen=true; return; }
-                    if(graphics_step==0) key(SDL_SCANCODE_TAB);
+                    if(graphics_step==0) {
+                        // Reproduce a long session before the first visit to advanced graphics.
+                        full_generation=ride_font_sheet().generation;
+                        const auto missing=ride_glyph(0xfffd,Face::Body);
+                        for(char32_t cp=0x7000;cp<0x8000;++cp) {
+                            const auto g=ride_glyph(cp,Face::Body);
+                            if(g.u0==missing.u0 && g.v0==missing.v0) break;
+                        }
+                        key(SDL_SCANCODE_TAB);
+                    }
                     else {
                         if(tab==2) save("graphics-after.bmp");
                         click(nav,UiAction::GraphicsTab,true,width,height,tab);
                     }
+                    return;
+                }
+                if(graphics_step==0 && ride_font_sheet().generation==full_generation)
+                    throw std::runtime_error("Graphics menu did not recycle the full font atlas");
+                if(graphics_step==0) {
+                    using Q=FxaaQuality;
+                    constexpr Q cycle[]{Q::Medium,Q::High,Q::Ultra,Q::Off,Q::Low,Q::Medium,
+                                        Q::Low,Q::Off,Q::Ultra,Q::High,Q::Medium};
+                    PlayerProfile saved;
+                    if(!load_player_profile(profile,saved) || applied_render!=active_render ||
+                       active_render.details().fxaa!=cycle[fxaa_step] ||
+                       (fxaa_step && (saved.graphics.mode!=GraphicsMode::Custom ||
+                                      saved.graphics.custom!=active_render.details())))
+                        throw std::runtime_error("FXAA menu, renderer and saved level disagree");
+                    if(fxaa_step==2) save("graphics-fxaa.bmp");
+                    if(fxaa_step<10) {
+                        if(fxaa_step<5) tap(UiAction::Fxaa);
+                        else if(fxaa_step==5) click(nav,UiAction::GraphicsDecrease,true,width,height,0);
+                        else key(SDL_SCANCODE_LEFT);
+                        ++fxaa_step;
+                        return;
+                    }
+                }
+                if(graphics_step==5 && !bloom_seen) {
+                    click(nav,UiAction::GraphicsFocus,true,width,height,5);
+                    save("graphics-bloom.bmp");
+                    bloom_seen=true;
                     return;
                 }
                 if(graphics_step==8 && !compared) {
@@ -241,7 +280,7 @@ public:
             }
             PlayerProfile saved;
             GraphicsSettings expected{GraphicsMode::Custom,95,30};
-            expected.custom.fxaa=false;
+            expected.custom.fxaa=FxaaQuality::High;
             expected.custom.volume=false;
             expected.show_fps=expected.developer=true;
             expected.air_motes=false;

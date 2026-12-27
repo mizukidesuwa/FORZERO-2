@@ -32,7 +32,7 @@ static void run(std::string id,VehicleId vehicle,const SimParams& params) {
     TrafficSystem t;
     t.load("assets/traffic",id);
     MapWorldQuery world("assets/maps/"+id+"/world.fzwq",params.flyover_clearance);
-    Rider r=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{},params.cornering.landing_stability_cap),params,world);
+    Rider r=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{},params.cornering.landing_stability_cap), world);
     int start=work_start(t,world,r,params,"barrier-rewind");
     auto& w=r.traffic.work;
     auto clock=[&](int k){return (start+k)*params.clock.physics_step;};
@@ -180,7 +180,7 @@ static void cycles(std::string id,VehicleId vehicle,const SimParams& params) {
     TrafficSystem t;
     t.load("assets/traffic",id);
     MapWorldQuery world("assets/maps/"+id+"/world.fzwq",params.flyover_clearance);
-    auto r=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{},params.cornering.landing_stability_cap),params,world);
+    auto r=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{},params.cornering.landing_stability_cap), world);
     int start=work_start(t,world,r,params,"barrier");
     auto& a=t.actors().at(t.actors().front().responses->works.front().id);
     auto& state=r.traffic.work;
@@ -256,7 +256,7 @@ static void edges(const SimParams& params) {
         if(top && h!=0) continue;
         world.step=h;
         world.deckEnd=h==0?1.:-100.;
-        auto r=make_vehicle_rider(VehicleId::Bike,params.stock_bike,params,world);
+        auto r=make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), world);
         int start=work_start(traffic,world,r,params,"barrier",type);
         auto& a=traffic.actors().at(traffic.actors().front().responses->works.front().id);
         auto& state=r.traffic.work;
@@ -292,7 +292,7 @@ static void edges(const SimParams& params) {
 
 
 int main() {
-    auto p=load_sim_params("baselines/hk-dam-r5/params.json");
+    auto p=load_sim_params("assets/physics/ride.json");
     int failures=0;
     try { edges(p); } catch (const std::exception& e) {std::cerr<<e.what()<<std::endl;++failures;}
     for (auto map:{"whut","bloomsbury","gdut","zzu"}) for (auto v:{VehicleId::Bike,VehicleId::Trail})

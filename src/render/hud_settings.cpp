@@ -1,5 +1,4 @@
 #include "render/hud_canvas.hpp"
-#include "world/map_world_query.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,19 +22,19 @@ EffectNote explain(Action action) {
     case Action::AirMotes: return {"在近处绘制随风飘动的微粒。","不影响天气、风力或驾驶。"};
     case Action::Developer: return {"显示帧耗、内存和场景绘制信息。","日常骑行可单独开启显示帧率。"};
     case Action::ResetGraphics: return {"重置三个页面的画质选择和性能显示。","窗口、声音、操控与骑行环境都将保留。"};
-    case Action::Fxaa: return {"平滑车架、路缘和建筑轮廓的锯齿。","开启后画面会稍柔和。"};
+    case Action::Fxaa: return {"平滑车架、路缘和建筑轮廓的锯齿。","低档节省采样，高档和极致更细致地处理边缘。"};
     case Action::Shadows: return {"调整近处和远处阴影的分辨率。","看阳光下树枝和车轮的影子。"};
     case Action::Reflections: return {"改变水面反射的清晰度与刷新频率。","沿水岸骑行，留意岸边建筑的倒影。"};
     case Action::Occlusion: return {"为相邻表面和角落补上细小暗部。","留意墙根和栏杆脚下的层次。"};
     case Action::VolumeLight: return {"用光照网格表现环境中的反弹光。","关闭后，方向间接光的选择会保留但暂停生效。"};
     case Action::Bloom: return {"让高亮区域向周围散开柔光。","夜间观察灯光附近的亮边。"};
     case Action::Scenery: return {"调整远处装饰物逐渐淡出的距离。","沿长直道观察前方景物的出现位置。"};
-    case Action::SkyLighting: return {"云量影响天光，云影从山坡和路面经过。","看远山和坝面的明暗。",8,"大潭水坝    多云    15:30"};
-    case Action::SurfaceResponse: return {"加强材质差异和物件落地处的阴影。","看雨中的路面和建筑底部。",10,"布卢姆斯伯里    雨天    12:45"};
+    case Action::SkyLighting: return {"云量影响天光，云影从山坡和路面经过。","看远山和坝面的明暗。",0,"大潭水坝    多云    15:30"};
+    case Action::SurfaceResponse: return {"加强材质差异和物件落地处的阴影。","看雨中的路面和建筑底部。",2,"布卢姆斯伯里    雨天    12:45"};
     case Action::MotionFilter: return {"减轻骑行时远处细密纹理的闪烁。","匀速沿栅栏骑行，开关对比远处细线和路纹。"};
     case Action::Temporal: return {"结合连续帧，减少移动时轮廓的抖动。","缓慢转动视角，对比树梢和细杆的边缘。"};
-    case Action::PlaceDressing: return {"在有合适位置的地图补充街边物件。","留意人行道旁的细节。",12,"武理南湖    街景    10:00"};
-    case Action::TransferLighting: return {"结合预计算的遮挡方向，细化间接光。","开启高级画质中的间接光照后使用。",14,"武理南湖    天光开启    16:10"};
+    case Action::PlaceDressing: return {"在有合适位置的地图补充街边物件。","留意人行道旁的细节。",4,"武理南湖    街景    10:00"};
+    case Action::TransferLighting: return {"结合预计算的遮挡方向，细化间接光。","开启高级画质中的间接光照后使用。",6,"武理南湖    天光开启    16:10"};
     default: return {"操作即时生效。","选中项目查看说明。"};
     }
 }
@@ -79,12 +78,8 @@ void settings_home(Canvas& c,const HudState& s,const std::vector<MenuEntry>& row
     float qy=top+height-(wide?199:153);
     if(wide) {
         const float ph=qy-top-9;
-        const int pic=s.ride.world?travel_photo(s.ride.world->campus()):-1;
-        if(s.menu.photos && pic>=0) c.photo(pic,rx,top,rw,ph);
-        else {
-            c.gradient(rx,top,rw,ph,garage_selected,garage_slate);
-            icon(c,Action::CityMapOpen,rx+rw*.5f,top+ph*.36f,ice,2.6f);
-        }
+        c.gradient(rx,top,rw,ph,garage_selected,garage_slate);
+        icon(c,Action::CityMapOpen,rx+rw*.5f,top+ph*.36f,ice,2.6f);
         c.gradient(rx,top+ph-106,rw,106,{.02f,.04f,.07f,0},ink);
         c.text(rx+15,top+ph-39,22,s.ride.map_label,white,Face::Bold,0,rw-30);
         c.text(rx+15,top+ph-14,15,"当前    "+s.env.clock_label+"    "+weather_text(s)+"    "+mode_text(s)+"模式",white,Face::Body,0,rw-30);
@@ -111,7 +106,6 @@ void option_help(Canvas& c,const HudState& s,const MenuEntry& row,float x,float 
     const bool blocked=!actual.reason.empty() && (row.detail=="开启" || row.action==Action::Temporal);
     const bool compact=h<236;
     const bool compare=note.sample>=0 && m.photos;
-    const bool picture=compare || (h>=285 && s.menu.photos);
     const float header=compact?29.f:40.f;
     c.box(x,y,w,h,garage_worktop,10);
     x+=13; w-=26;
@@ -124,28 +118,23 @@ void option_help(Canvas& c,const HudState& s,const MenuEntry& row,float x,float 
     c.text(x,y+header+step-3,15,note.detail,white,Face::Body,0,w);
     c.text(x,y+header+2*step-3,15,blocked?actual.reason:note.suggestion,blocked?warning:dim,Face::Body,0,w);
     const float pre=y+header+step*2+(compact?5:12);
-    if(picture) {
-        const int sample=compare?note.sample+int(m.compare_after):s.ride.world?travel_photo(s.ride.world->campus()):-1;
-        const float ph=std::min(w*9/16,y+h-pre-(compare?10.f:51.f));
-        if(sample>=0 && ph>40) {
+    if(compare) {
+        const float ph=std::min(w*9/16,y+h-pre-10);
+        if(ph>40) {
             const float pw=std::min(w,ph*2.28f),left=x+(w-pw)*.5f;
-            c.photo(sample,left,pre,pw,ph);
-            if(compare) {
-                c.box(left+6,pre+6,std::min(104.f,pw-12),25,ink,5);
-                c.text(left+14,pre+24,14,m.compare_after?"示例    已开启":"示例    已关闭",m.compare_after?ice:white,Face::Bold,0,pw-26);
-                const auto hint=m.compare_after?"查看关闭效果":"查看开启效果";
-                if(y+h-pre-ph>62) {
-                    c.text(x,pre+ph+25,14,note.location,dim,Face::Body,0,w-150);
-                    c.box(x+w-141,pre+ph+8,141,42,garage_selected,7);
-                    c.text(x+w-70,pre+ph+35,16,hint,ice,Face::Bold,.5f);
-                    c.hit(Action::CompareEffect,m.focus,x,pre,w,ph+50);
-                } else {
-                    c.box(left+pw-110,pre+ph-33,104,28,ink,5);
-                    c.text(left+pw-58,pre+ph-14,14,hint,ice,Face::Bold,.5f);
-                    c.hit(Action::CompareEffect,m.focus,left,pre,pw,ph);
-                }
+            c.photo(note.sample+int(m.compare_after),left,pre,pw,ph);
+            c.box(left+6,pre+6,std::min(104.f,pw-12),25,ink,5);
+            c.text(left+14,pre+24,14,m.compare_after?"示例    已开启":"示例    已关闭",m.compare_after?ice:white,Face::Bold,0,pw-26);
+            const auto hint=m.compare_after?"查看关闭效果":"查看开启效果";
+            if(y+h-pre-ph>62) {
+                c.text(x,pre+ph+25,14,note.location,dim,Face::Body,0,w-150);
+                c.box(x+w-141,pre+ph+8,141,42,garage_selected,7);
+                c.text(x+w-70,pre+ph+35,16,hint,ice,Face::Bold,.5f);
+                c.hit(Action::CompareEffect,m.focus,x,pre,w,ph+50);
             } else {
-                c.text(x,pre+ph+23,14,"地图实拍    "+s.ride.map_label,dim,Face::Body,0,w);
+                c.box(left+pw-110,pre+ph-33,104,28,ink,5);
+                c.text(left+pw-58,pre+ph-14,14,hint,ice,Face::Bold,.5f);
+                c.hit(Action::CompareEffect,m.focus,left,pre,pw,ph);
             }
         }
     } else if(note.sample>=0 && !m.photos && h>138) {
@@ -212,7 +201,10 @@ void graphics_page(Canvas& c,const HudState& s,const std::vector<MenuEntry>& row
         }
     }
     const int focus=std::clamp(m.focus,0,n);
-    if(wide) option_help(c,s,rows[focus],x+left+20,body,width-left-20,space);
+    if(wide) {
+        const float help_height=explain(rows[focus].action).sample<0 ? std::min(space,146.f) : space;
+        option_help(c,s,rows[focus],x+left+20,body,width-left-20,help_height);
+    }
     else option_help(c,s,rows[focus],x,body+n*pitch+5,width,space-n*pitch-5);
 }
 
@@ -440,10 +432,10 @@ void draw_confirmation(Canvas& c,const HudState& s) {
 std::vector<MenuEntry> display_options(const HudState& s) {
     const auto& g=s.menu.graphics;
     const auto d=s.menu.actual_graphics.details();
-    constexpr const char* levels[]{"","低","中","高","极致"};
+    constexpr const char* levels[]{"关闭","低","中","高","极致"};
     constexpr const char* effects[]{"关闭","低","高"};
     if(s.menu.graphics_tab==1)
-        return {{Action::Fxaa,"抗锯齿",on_off(d.fxaa)},
+        return {{Action::Fxaa,"抗锯齿",levels[int(d.fxaa)]},
                 {Action::Shadows,"阴影质量",levels[int(d.shadows)]},
                 {Action::Reflections,"反射质量",levels[int(d.reflections)]},
                 {Action::Occlusion,"环境光遮蔽",effects[d.ao]},

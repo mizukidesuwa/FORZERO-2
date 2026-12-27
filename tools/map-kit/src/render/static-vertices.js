@@ -111,15 +111,3 @@ export function packStaticMesh(staging, indices, material, layers=null) {
   for (let i = 0; i < indices.length; i++) indices[i] = remap[indices[i]];
   return { data: bytes.subarray(0, used*width*4), stride: width*4 };
 }
-
-/** @param {WebGL2RenderingContext} gl @param {number} [stride] */
-export function enableStaticAttributes(gl, stride = staticStride) {
-  for (let index = 0; index < 3; index++) gl.enableVertexAttribArray(index);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
-  gl.vertexAttribPointer(1, 4, gl.BYTE, true, stride, 12);
-  gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, stride, 16);
-  if (stride === staticStride) {
-    gl.enableVertexAttribArray(3);
-    gl.vertexAttribPointer(3, 2, gl.FLOAT, false, stride, 20);
-  }
-}

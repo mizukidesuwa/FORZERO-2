@@ -12,7 +12,7 @@ import {shapeBounds} from '../src/render/bounds.js';
 import {createMapHierarchy} from '../src/render/hlod.js';
 import {uploadRidingScene,disposeRidingScene} from '../src/render/scene-upload.js';
 
-const dir=new URL('../dist-v2/six/',import.meta.url);
+const dir=new URL('../dist-v2/geometry/',import.meta.url);
 await mkdir(dir,{recursive:true});
 registerBundledMapPackage(JSON.parse(await readFile(new URL('../src/world/maps/packs/tai-tam-tuk.json',import.meta.url),'utf8')));
 const names=['solid','ground','foliage'];

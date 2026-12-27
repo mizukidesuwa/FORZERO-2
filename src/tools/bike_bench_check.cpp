@@ -15,7 +15,7 @@ void require(bool ok, const char* message) {
 }
 
 int main(int argc, char** argv) try {
-    auto params = load_sim_params(argc > 1 ? argv[1] : "baselines/hk-dam-r5/params.json");
+    auto params = load_sim_params(argc > 1 ? argv[1] : "assets/physics/ride.json");
     const auto dt = params.clock.physics_step;
     require(dt == 1.0 / 120.0, "v8 physics step");
     std::cout << "advanced 120 Hz, paved, no wind or traffic\n"
@@ -64,7 +64,6 @@ int main(int argc, char** argv) try {
     const auto climbing=run_vehicle_bench(params,VehicleId::Trail,{.gears="climb"},{});
     require(trail.flat_kmh>0 && trail.brake_30_m>0 && trail.wet_brake_30_m>0 &&
             trail.sprint_peak_kmh>0 && trail!=stock && climbing!=trail,"trail bench must run the selected vehicle");
-    params.course = {};
     require(stock == run_vehicle_bench(params, VehicleId::Bike, {}, {}), "course-independent repeat");
     params.surface_physics.paved_force = 0;
     params.weathers.erase("rain");

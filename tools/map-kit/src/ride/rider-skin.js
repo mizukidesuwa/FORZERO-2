@@ -1,19 +1,18 @@
 // @ts-check
-import { getStorage } from '../core/state.js';
-import sharedRules from '../data/shared-rules.cjs';
+import sharedRules from '../data/skin-rules.cjs';
 import {
   defaultRiderSkin, riderSkinRules, skinAccessories, skinAnimationProfiles,
   skinBoundsRules, skinClasses, skinHeadModes, skinLimbModes, skinProportionRules,
   skinGeometryRules, skinVehicles,
 } from '../data/rider-skins.js';
 
-const { SKIN_CONSTANTS: { riderHip: RIDER_HIP }, computeSkinSpecHash, skinModelEnvelope } = sharedRules;
+const { SKIN_CONSTANTS: { riderHip: RIDER_HIP }, skinModelEnvelope } = sharedRules;
 
 /**
- * @typedef {import('../data/shared-rules.cjs').SkinPrimitiveKind} SkinPrimitiveKind
+ * @typedef {import('../data/skin-rules.cjs').SkinPrimitiveKind} SkinPrimitiveKind
  * @typedef {{ width: number, height: number, depth: number }} SkinBounds
  * @typedef {{ type: string, anchor: string, scale: number, color?: string }} SkinAccessory
- * @typedef {import('../data/shared-rules.cjs').SkinModelPrimitive} SkinModelPrimitive
+ * @typedef {import('../data/skin-rules.cjs').SkinModelPrimitive} SkinModelPrimitive
  * @typedef {{ version: number, parts: readonly SkinModelPrimitive[] }} SkinModel
  * @typedef {object} SkinSpec
  * @property {number} schemaVersion
@@ -34,250 +33,7 @@ const { SKIN_CONSTANTS: { riderHip: RIDER_HIP }, computeSkinSpecHash, skinModelE
  * @property {string | null} unlock
  * @typedef {{path: string, reason: string, legacyPath?: string}} SkinDiagnostic
  * @typedef {{ valid: boolean, spec: Readonly<SkinSpec> | null, errors: string[], diagnostics: SkinDiagnostic[] }} SkinValidationResult
- * @typedef {{ spec: Readonly<SkinSpec>, confidence: number, unresolved: readonly string[], previewNotes: readonly string[] }} SkinProposal
- * @typedef {{ valid: boolean, proposal: Readonly<SkinProposal> | null, errors: string[], diagnostics: SkinDiagnostic[] }} SkinProposalValidationResult
- * @typedef {{
- *   id: string,
- *   schemaVersion: number,
- *   paint: string,
- *   palette: Record<string, string>,
- *   proportions: Record<string, number>,
- *   model: SkinModel | null,
- *   accessories: SkinAccessory[],
- *   bounds: SkinBounds,
- *   triangleBudget: number,
- *   headMode: string,
- *   limbMode: string,
- *   animationProfile: string,
- * }} SkinAppearance
  */
-
-/** @type {Readonly<Record<string, Readonly<SkinSpec>>>} */
-const BUILTIN_SKINS = Object.freeze({ default: defaultRiderSkin });
-const REMOVED_SKIN_IDS = new Set(sharedRules.SKIN_CONSTANTS.retiredIds);
-export const CUSTOM_SKIN_KEY = 'forzero-rider-skins-v1';
-export const DELETED_SKIN_KEY = 'forzero-deleted-rider-skins-v1';
-/** @type {Readonly<Record<string, Readonly<SkinSpec>>>} */
-let riderSkinRegistry = BUILTIN_SKINS;
-
-/** @returns {Readonly<SkinSpec>[]} */
-function readCustomSkinSpecs() {
-  const storage = getStorage();
-  if (!storage) return Object.values(riderSkinRegistry).filter(spec => spec.class === 'model');
-  try {
-    const deleted = mergeDeletedSkinIds(storage.getItem(DELETED_SKIN_KEY));
-    return parseCustomSkinSpecs(storage.getItem(CUSTOM_SKIN_KEY)).filter(spec => !deleted.has(spec.id));
-  } catch { return []; }
-}
-
-/**
- * @param {...(string | null | undefined)} records
- * @returns {Set<string>}
- */
-export function mergeDeletedSkinIds(...records) {
-  const ids = new Set();
-  for (const raw of records) {
-    try {
-      const value = JSON.parse(raw ?? '[]');
-      if (!Array.isArray(value)) continue;
-      for (const id of value) {
-        if (typeof id === 'string' && ID_PATTERN.test(id) && !Object.hasOwn(BUILTIN_SKINS, id)) ids.add(id);
-      }
-    } catch {}
-  }
-  return ids;
-}
-
-/**
- * @param {unknown} id
- * @returns {boolean}
- */
-export function isDeletedLocalSkin(id) {
-  if (typeof id !== 'string' || Object.hasOwn(BUILTIN_SKINS, id)) return false;
-  try { return mergeDeletedSkinIds(getStorage()?.getItem(DELETED_SKIN_KEY)).has(id); } catch { return false; }
-}
-
-/**
- * @param {string | null | undefined} raw
- * @returns {Readonly<SkinSpec>[]}
- */
-function parseCustomSkinSpecs(raw) {
-  try {
-    const value = JSON.parse(raw ?? '[]');
-    if (!Array.isArray(value)) return [];
-    /** @type {Readonly<SkinSpec>[]} */
-    const specs = [];
-    for (const item of value) {
-      const spec = normalizeSkinSpec(item);
-      if (spec?.class === 'model' && !REMOVED_SKIN_IDS.has(spec.id) && !Object.hasOwn(BUILTIN_SKINS, spec.id)) specs.push(spec);
-    }
-    return specs;
-  } catch { return []; }
-}
-
-/**
- * @param {readonly Readonly<SkinSpec>[]} [custom]
- * @returns {Readonly<Record<string, Readonly<SkinSpec>>>}
- */
-function rebuildRegistry(custom = readCustomSkinSpecs()) {
-  /** @type {Record<string, Readonly<SkinSpec>>} */
-  const next = { ...BUILTIN_SKINS };
-  for (const spec of custom) {
-    if (spec?.id && !Object.hasOwn(BUILTIN_SKINS, spec.id)) next[spec.id] = spec;
-  }
-  riderSkinRegistry = Object.freeze(next);
-  return riderSkinRegistry;
-}
-
-export { riderSkinRegistry };
-
-/** @returns {Readonly<Record<string, string>>} */
-export function riderSkinChoices() {
-  return Object.freeze(Object.fromEntries(Object.entries(riderSkinRegistry).map(([id, spec]) => [id, spec.label])));
-}
-
-/**
- * @param {unknown} value
- * @returns {string}
- */
-export function knownSkinId(value) {
-  return typeof value === 'string' && Object.hasOwn(riderSkinRegistry, value) ? value : 'default';
-}
-
-/**
- * Resolve the effective SkinSpec for a local/Ghost/online rider profile.
- * @param {{ skinId?: unknown, skinSpec?: unknown } | null | undefined} profile
- * @param {boolean} [allowPalette] Include embedded palette/accessory appearances used in older ghosts.
- * @returns {Readonly<SkinSpec>}
- */
-export function skinForProfile(profile, allowPalette = false) {
-  const id = knownSkinId(profile?.skinId);
-  const declared = normalizeSkinSpec(profile?.skinSpec);
-  if (declared && (allowPalette || declared.class === 'model') && !REMOVED_SKIN_IDS.has(declared.id) && profile?.skinId === declared.id) return declared;
-  return riderSkinRegistry[id] ?? defaultRiderSkin;
-}
-
-/**
- * Compute the deterministic `fnv1a-xxxxxxxx` hash for a validated SkinSpec.
- * @param {unknown} input
- * @returns {string | null}
- */
-export function skinSpecHash(input) {
-  const spec = normalizeSkinSpec(input);
-  return spec ? computeSkinSpecHash(spec) : null;
-}
-
-export function refreshRiderSkinRegistry() {
-  return rebuildRegistry();
-}
-
-/**
- * Merge a backed-up library and recover a selected model embedded in older saves.
- * @param {string | null | undefined} raw
- * @param {string | null | undefined} existing
- * @param {{skinId?: unknown, skinSpec?: unknown} | null} profile
- * @param {boolean} preferIncoming
- * @param {ReadonlySet<string>} [deleted]
- * @returns {string | null}
- */
-export function restoredRiderSkinLibrary(raw, existing, profile, preferIncoming, deleted = new Set()) {
-  const incoming = parseCustomSkinSpecs(raw);
-  const embedded = skinForProfile(profile);
-  const custom = new Map(parseCustomSkinSpecs(existing).map(spec => [spec.id, spec]));
-  for (const spec of incoming) if (preferIncoming || !custom.has(spec.id)) custom.set(spec.id, spec);
-  if (embedded.class === 'model' && embedded.id === profile?.skinId && !custom.has(embedded.id) && !Object.hasOwn(BUILTIN_SKINS, embedded.id)) {
-    custom.set(embedded.id, embedded);
-  }
-  for (const id of deleted) custom.delete(id);
-  return custom.size ? JSON.stringify([...custom.values()]) : null;
-}
-
-/**
- * @param {readonly Readonly<SkinSpec>[]} custom
- * @param {{id: string, deleted: boolean}} [deletion]
- * @returns {boolean}
- */
-function persistCustomSkinSpecs(custom, deletion) {
-  const storage = getStorage();
-  if (storage) {
-    let previous = null, changed = false;
-    try {
-      if (deletion) {
-        previous = storage.getItem(DELETED_SKIN_KEY);
-        const deleted = mergeDeletedSkinIds(previous);
-        if (deletion.deleted !== deleted.has(deletion.id)) {
-          if (deletion.deleted) deleted.add(deletion.id);
-          else deleted.delete(deletion.id);
-          if (deleted.size) storage.setItem(DELETED_SKIN_KEY, JSON.stringify([...deleted]));
-          else storage.removeItem(DELETED_SKIN_KEY);
-          changed = true;
-        }
-      }
-      if (custom.length) storage.setItem(CUSTOM_SKIN_KEY, JSON.stringify(custom));
-      else storage.removeItem(CUSTOM_SKIN_KEY);
-    } catch {
-      if (changed) {
-        try {
-          if (previous === null) storage.removeItem(DELETED_SKIN_KEY);
-          else storage.setItem(DELETED_SKIN_KEY, previous);
-        } catch { rebuildRegistry(); }
-      }
-      return false;
-    }
-  }
-  rebuildRegistry(custom);
-  return true;
-}
-
-/** @param {string} id @returns {boolean} */
-export function reservedSkinId(id) {
-  return REMOVED_SKIN_IDS.has(id) || Object.hasOwn(BUILTIN_SKINS,id);
-}
-
-/**
- * Validate and persist a custom model SkinSpec into localStorage and the active registry.
- * @param {unknown} input
- * @returns {Readonly<{ spec: Readonly<SkinSpec>, hash: string | null }> | null}
- */
-export function registerSkinSpec(input) {
-  const spec = normalizeSkinSpec(input);
-  if (!spec || spec.class !== 'model' || reservedSkinId(spec.id)) return null;
-  const custom = readCustomSkinSpecs().filter(item => item.id !== spec.id);
-  custom.push(spec);
-  if (!persistCustomSkinSpecs(custom, { id: spec.id, deleted: false })) return null;
-  return Object.freeze({ spec, hash: skinSpecHash(spec) });
-}
-
-/**
- * Rename a saved custom skin and recompute its canonical hash.
- * @param {unknown} id
- * @param {unknown} label
- * @returns {Readonly<{ spec: Readonly<SkinSpec>, hash: string | null }> | null}
- */
-export function renameSkinSpec(id, label) {
-  if (typeof id !== 'string' || Object.hasOwn(BUILTIN_SKINS, id) || typeof label !== 'string') return null;
-  const name = label.trim();
-  if (!name || name.length > riderSkinRules.maxLabelLength) return null;
-  const custom = readCustomSkinSpecs();
-  const index = custom.findIndex(spec => spec.id === id);
-  if (index === -1) return null;
-  const spec = Object.freeze({ ...custom[index], label: name });
-  custom[index] = spec;
-  if (!persistCustomSkinSpecs(custom)) return null;
-  return Object.freeze({ spec, hash: skinSpecHash(spec) });
-}
-
-/**
- * Remove a registered custom skin id from localStorage and the active registry.
- * @param {unknown} id
- * @returns {boolean}
- */
-export function removeSkinSpec(id) {
-  if (typeof id !== 'string' || Object.hasOwn(BUILTIN_SKINS, id)) return false;
-  const custom = readCustomSkinSpecs();
-  const remaining = custom.filter(spec => spec.id !== id);
-  return remaining.length < custom.length && persistCustomSkinSpecs(remaining, { id, deleted: true });
-}
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const ID_PATTERN = new RegExp(sharedRules.SKIN_CONSTANTS.skinIdPattern);
@@ -297,8 +53,6 @@ const FORBIDDEN_MODEL_PART = new RegExp(skinLimits.forbiddenPartPattern, 'i');
  * @returns {value is number}
  */
 const numberIn = (value, [min, max]) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
-/** @template T @param {T} value @returns {T} */
-const clone = value => JSON.parse(JSON.stringify(value));
 
 /**
  * @param {string} path
@@ -632,15 +386,6 @@ function parseSkinSpec(input) {
 }
 
 /**
- * Normalize and validate a declarative SkinSpec. Returns null for unsafe data.
- * @param {unknown} input
- * @returns {Readonly<SkinSpec> | null}
- */
-export function normalizeSkinSpec(input) {
-  return parseSkinSpec(input).spec;
-}
-
-/**
  * Validate a SkinSpec and return field-level validation errors.
  * @param {unknown} input
  * @returns {SkinValidationResult}
@@ -649,131 +394,3 @@ export function validateSkinSpec(input) {
   const { spec, errors } = parseSkinSpec(input);
   return { valid: spec !== null, spec, errors:formatDiagnostics(errors), diagnostics:errors };
 }
-
-/**
- * Validate the JSON envelope produced by an offline AI SkinModelSpec tool.
- * @param {unknown} input
- * @returns {SkinProposalValidationResult}
- */
-export function validateSkinProposal(input) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    const diagnostics = [error('', 'SkinProposal 必须是 JSON 对象')];
-    return { valid: false, proposal: null, errors:formatDiagnostics(diagnostics), diagnostics };
-  }
-  const raw = /** @type {Record<string, any>} */ (input);
-  /** @type {SkinDiagnostic[]} */
-  const errors = [];
-  const confidence = raw.confidence;
-  if (typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
-    errors.push(error('confidence', '必须在 0–1'));
-  }
-  const { spec, errors: specErrors } = parseSkinSpec(raw.spec);
-  errors.push(...specErrors.map(issue => error(issue.path ? 'spec.' + issue.path : 'spec', issue.reason, issue.legacyPath ?? issue.path)));
-  if (errors.length || !spec) {
-    return { valid: false, proposal: null, errors:formatDiagnostics(errors), diagnostics:errors };
-  }
-  const unresolved = Array.isArray(raw.unresolved) ? raw.unresolved.filter(item => typeof item === 'string').slice(0, riderSkinRules.maxUnresolvedEntries) : [];
-  const previewNotes = Array.isArray(raw.previewNotes) ? raw.previewNotes.filter(item => typeof item === 'string').slice(0, riderSkinRules.maxUnresolvedEntries) : [];
-  return {
-    valid: true,
-    proposal: Object.freeze({ spec, confidence, unresolved: Object.freeze(unresolved), previewNotes: Object.freeze(previewNotes) }),
-    errors: [], diagnostics: [],
-  };
-}
-
-/**
- * @param {unknown} input
- * @returns {Readonly<SkinProposal> | null}
- */
-export function normalizeSkinProposal(input) {
-  return validateSkinProposal(input).proposal;
-}
-
-/**
- * @param {unknown} input
- * @returns {boolean}
- */
-export function isSkinSpec(input) {
-  return normalizeSkinSpec(input) !== null;
-}
-
-/**
- * Build a cache key including schema version, spec digest, and render quality tier.
- * @param {unknown} input
- * @param {string} [quality]
- * @returns {string | null}
- */
-export function skinCacheKey(input, quality = 'default') {
-  const spec = normalizeSkinSpec(input);
-  return spec ? `${spec.id}@${spec.schemaVersion}:${skinSpecHash(spec)}:${String(quality).slice(0, 16)}` : null;
-}
-
-/**
- * Project a validated SkinSpec into mutable plain objects consumed by 3D mesh builders.
- * @param {unknown} input
- * @returns {SkinAppearance | null}
- */
-export function skinAppearance(input) {
-  const spec = normalizeSkinSpec(input);
-  if (!spec) return null;
-  return {
-    id: spec.id,
-    schemaVersion: spec.schemaVersion,
-    paint: spec.palette.body ?? defaultRiderSkin.palette.body,
-    palette: { ...spec.palette },
-    proportions: clone(spec.proportions),
-    model: spec.model ? clone(spec.model) : null,
-    accessories: clone(/** @type {SkinAccessory[]} */ (spec.accessories)),
-    bounds: clone(spec.bounds),
-    triangleBudget: spec.triangleBudget,
-    headMode: spec.headMode,
-    limbMode: spec.limbMode,
-    animationProfile: spec.animationProfile,
-  };
-}
-
-/**
- * Strip markdown fences, zero-width chars, and escaped newlines before JSON.parse.
- * @param {unknown} raw
- * @returns {string}
- */
-export function extractSkinJsonText(raw) {
-  if (typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  try {
-    JSON.parse(trimmed);
-    return trimmed;
-  } catch {}
-  const cleaned = trimmed
-    .replace(/^\uFEFF/, '')
-    .replace(/[\u200B-\u200D\u2060]/g, '')
-    .replace(/\u00A0/g, ' ')
-    .replace(/^(?:```[a-zA-Z0-9_-]*[ \t]*\r?\n)/, '')
-    .replace(/\r?\n```[ \t]*$/, '')
-    .replace(/&#x20;|&#32;|&nbsp;/gi, ' ')
-    .replace(/[ \t]*\\[ \t]*(\r?\n)/g, '$1')
-    .trim();
-  try {
-    JSON.parse(cleaned);
-    return cleaned;
-  } catch {}
-  const start = cleaned.indexOf('{');
-  const end = cleaned.lastIndexOf('}');
-  if (start >= 0 && end > start) return cleaned.slice(start, end + 1).trim();
-  return cleaned;
-}
-
-/**
- * @param {Readonly<SkinSpec> | null | undefined} skin
- * @param {string} vehicle
- * @returns {boolean}
- */
-export function skinAllowedOnVehicle(skin, vehicle) {
-  return Boolean(skin && skin.id !== 'default' && (!Array.isArray(skin.allowedVehicles) || skin.allowedVehicles.includes(vehicle)));
-}
-
-export { ACCESSORY_ANCHORS, MODEL_ANCHORS, MODEL_PRIMITIVES };
-
-// A saved library goes through the same validator as an imported skin.
-rebuildRegistry();

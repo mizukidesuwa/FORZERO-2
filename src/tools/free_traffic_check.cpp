@@ -18,8 +18,8 @@ struct Road final : WorldQuery {
     enum Shoulder { Clear, Wall, Drop } shoulder=Clear;
     const std::string& campus() const override {return id;}
     const std::string& map_revision() const override {return id;}
-    Vec3 course_ground(const CourseParams&,const Vec3& p) override {return p;}
-    std::string course_surface_kind(const CourseParams&,const Vec3&) override {return "paved";}
+    Vec3 course_ground(bool,const Vec3& p) override {return p;}
+    std::string course_surface_kind(bool,const Vec3&) override {return "paved";}
     std::optional<double> flyover_at(double,double) override {return {};}
     double ride_elevation(double,double) override {return 0;}
     double road_elevation(double,double z,Vec3) override {return shoulder==Drop && z<0?-4.5:0.;}

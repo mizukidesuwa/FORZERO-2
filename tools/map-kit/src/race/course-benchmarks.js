@@ -1,94 +1,30 @@
-// @ts-check
-import { ROAD_Y, add, clamp, cross, dot, lerpPoint, scale } from '../core/math.js';
-import { Shape } from '../core/shape.js';
-import { CORNER_SPEED_LIMIT, benchmarkRules, recordRules } from '../data/race.js';
-import { MAX_ROAD_SPEED, bicycleGravelSpeed, stockBike, vehicleChoices } from '../ride/vehicles.js';
-import { crossesGate, packPose, recordingRules, referenceCornerScores } from '../replay/replay-core.js';
-import { along, courseFrame, plannedSpeed, ribbon, timingSpan, travelTable } from '../world/geometry.js';
-import { createWorldQuery, safeToRide, surfaceAt } from '../world/query.js';
+// Static reference lines and medal targets for native course assets.
+import { add, clamp, cross, dot, scale } from '../core/math.js';
+import { benchmarkRules, recordRules, MEDAL_LABELS } from '../data/race.js';
+import { bicycleBase, trailBase } from '../data/vehicles.js';
+import { courseFrame, plannedSpeed } from '../world/geometry.js';
+import { createWorldQuery } from '../world/query.js';
 
-/**
- * Derive braking zones along a course from its target speed plan.
- * @param {any} event
- */
-export function brakingCorners(event) {
-  const { raw, spacing } = event.plan;
-  /** @type {{ start: number, end: number, speed: number }[]} */
-  const zones = [];
-  for (let i = 0; i < raw.length; i++) {
-    const distance = i * spacing;
-    const speed = raw[i];
-    if (speed > CORNER_SPEED_LIMIT || distance < 4 || distance > event.length - 3) continue;
-    const last = zones.at(-1);
-    if (last && distance - last.end <= 10.6) {
-      last.end = distance;
-      last.speed = Math.min(last.speed, speed);
-    } else zones.push({ start: distance, end: distance, speed });
-  }
-  /** @param {number} distance */
-  const waypoint = distance => {
-    const frame = courseFrame(event.path, distance);
-    return { ...frame, distance, ...timingSpan(frame, event.cityAccess, event.path.width, 0, event.campus) };
-  };
-  let previousExit = 0;
-  return zones.map((zone, index) => {
-    const brakeDistance = clamp((MAX_ROAD_SPEED ** 2 - zone.speed ** 2) / (2 * 4.65), 4, 14);
-    const entry = Math.max(previousExit + .45, zone.start - brakeDistance);
-    const exit = Math.min(event.length - .8, zone.end + 5.4);
-    const approach = Math.max(previousExit, entry - 6.1);
-    previousExit = exit;
-    return {
-      index, approach, entry: waypoint(entry), exit: waypoint(exit), speed: zone.speed,
-      holdUntil: zone.end + 2.1,
-      station: event.gates.find((/** @type {any} */ gate) => gate.distance >= exit).name,
-    };
-  });
+function packPose(t, r, heightAt) {
+  const q = (/** @type {number} */ x, /** @type {number} */ f) => Math.round(x * f) / f;
+  return [
+    q(t, 1000), q(r.position[0], 1000), q(r.position[1] - heightAt(r.position[0], r.position[2]), 1000), q(r.position[2], 1000),
+    q(r.heading, 10000), q(r.speed, 1000), q(r.travel, 1000), q(r.steering, 1000),
+  ];
 }
 
-/**
- * Emit ground racing/braking guideline ribbons for a course segment.
- * @param {any} event
- * @param {number} [from]
- * @param {number} [to]
- */
-export function brakingPaint(event, from = 0, to = event.length) {
-  const line = new Shape();
-  const styles = {
-    open: { width: .09, length: 1.25, color: '#a6e184' },
-    lift: { width: .15, length: .92, color: '#ffd172' },
-    brake: { width: .21, length: 1.65, color: '#ff8172' },
-  };
-  for (let d = Math.max(1.6, from); d < Math.min(event.length - 1.8, to); d += 2.28) {
-    const corner = event.corners.find((/** @type {any} */ c) => d >= c.approach && d < c.holdUntil);
-    const style = !corner ? styles.open : d < corner.entry.distance ? styles.lift : styles.brake;
-    const end = Math.min(event.length - .6, d + style.length);
-    const edge = style.width + .035;
-    ribbon(line, event.path, -edge, edge, ROAD_Y + .018, '#324736', d, end);
-    ribbon(line, event.path, -style.width, style.width, ROAD_Y + .020, style.color, d, end);
-  }
-  return line;
-}
-
-/**
- * Simulate deterministic pace-profile benchmark run for a course and vehicle class.
- * @param {any} event
- * @param {'bike' | 'ebike' | 'chair' | 'trail'} [vehicle]
- * @param {any} [drive]
- * @param {boolean} [useBuildPace]
- */
-export function makeBenchmark(event, vehicle = 'bike', drive = null, useBuildPace = false) {
+function makeBenchmark(event, vehicle = 'bike') {
   const samples = [], splits = [], dt = benchmarkRules.step, path = event.path;
-  const cycling = vehicle === 'bike', tuning = drive ?? (cycling ? stockBike : vehicleChoices[vehicle]);
-  const top = cycling ? (drive ? drive.roadSpeed * benchmarkRules.tunedBikeSpeedScale : benchmarkRules.stockBikeSpeed) : tuning.roadSpeed * benchmarkRules.poweredSpeedScale;
-  const acceleration = cycling ? benchmarkRules.bikeAcceleration * (drive?.force ?? 1) : benchmarkRules.poweredAcceleration * tuning.force;
+  const cycling = vehicle === 'bike';
+  const tuning = cycling ? bicycleBase : trailBase;
+  const top = cycling ? benchmarkRules.stockBikeSpeed : tuning.roadSpeed * benchmarkRules.poweredSpeedScale;
+  const acceleration = cycling ? benchmarkRules.bikeAcceleration : benchmarkRules.poweredAcceleration * tuning.force;
   const query = createWorldQuery(event.campus, event.mapRevision);
   const variedSurface = query.hasSurfaceKinds;
-  const gravelTop = cycling
-    ? (drive ? bicycleGravelSpeed(drive) : benchmarkRules.stockBikeGravelSpeed)
-    : tuning.gravelSpeed ?? Math.min(tuning.roadSpeed, tuning.grassSpeed * 1.18);
-  const interval = recordingRules(vehicle).interval;
-  const cornerPace = useBuildPace ? tuning.cornerPace : vehicle === 'trail' ? Math.sqrt(tuning.roadGrip / stockBike.roadGrip) : 1;
-  const braking = benchmarkRules.braking * (useBuildPace ? tuning.brakePower : 1);
+  const gravelTop = cycling ? benchmarkRules.stockBikeGravelSpeed : Math.min(tuning.roadSpeed, tuning.grassSpeed * 1.18);
+  const interval = 112;
+  const cornerPace = cycling ? 1 : Math.sqrt(tuning.roadGrip / bicycleBase.roadGrip);
+  const braking = benchmarkRules.braking;
   // Pre-compute backward braking envelope for high-speed vehicles so narrow hairpins are anticipated early.
   let plannedCap = null;
   if (!cycling && event.plan?.raw?.length) {
@@ -142,73 +78,64 @@ export function makeBenchmark(event, vehicle = 'bike', drive = null, useBuildPac
   }
   time = splits.at(-1) ?? 0;
   samples.push(pose(event.length, 0, time));
-  return { time, splits, samples, kind: '基准影子' };
+  return { time, splits, samples };
 }
 
-/**
- * Warm corners, stock benchmark replay, and medal target times on each course object.
- * @param {any[]} courseList
- */
 export function initCourseBenchmarks(courseList) {
   for (const event of courseList) {
-    event.corners = brakingCorners(event);
     event.benchmark = makeBenchmark(event);
-    event.benchmark.corners = referenceCornerScores(event, event.benchmark);
     event.medalTimes = Object.fromEntries(recordRules.medalOrder.map((m, i) =>
       [m, Math.round(event.benchmark.time * event.thresholds[i] / 10) * 10]));
   }
 }
 
-/**
- * Validate whether a straight shortcut line across a corner stays safely rideable.
- * @param {number[]} start
- * @param {number[]} end
- * @param {number} distance
- * @param {boolean} [cityAccess]
- * @param {string} [campus]
- */
-export function rideableCut(start, end, distance, cityAccess = false, campus) {
-  const steps = Math.ceil(distance / .82);
-  let totalVerge = 0, consecutiveVerge = 0;
-  for (let i = 0; i <= steps; i++) {
-    const [x, , z] = lerpPoint(start, end, i / steps);
-    if (!safeToRide(x, z, cityAccess, false, campus)) return false;
-    if (surfaceAt(x, z, cityAccess, campus)) consecutiveVerge = 0;
-    else {
-      totalVerge += distance / steps;
-      consecutiveVerge += distance / steps;
-      if (consecutiveVerge > 3.4 || totalVerge > Math.min(5, distance * .32)) return false;
-    }
+const motorBenchmarks = new WeakMap();
+
+export function vehicleBenchmark(event, vehicle) {
+  if (vehicle === 'bike') return { run: event.benchmark, medals: event.medalTimes };
+  if (vehicle !== 'trail') throw Error('Unsupported reference vehicle');
+  let cache = motorBenchmarks.get(event);
+  if (!cache) { cache = new Map(); motorBenchmarks.set(event, cache); }
+  if (!cache.has(vehicle)) {
+    const run = makeBenchmark(event, vehicle);
+    const medals = Object.fromEntries(recordRules.medalOrder.map((name, i) =>
+      [name, Math.round(run.time * recordRules.poweredMedalScales[i] / 10) * 10]));
+    cache.set(vehicle, { run, medals });
   }
-  return true;
+  return cache.get(vehicle);
 }
 
-/**
- * Generate viable high-risk racing corner-cut segments for AI/city routes.
- * @param {any} event
- */
-export function buildCornerCuts(event) {
-  const cuts = [];
-  const spacing = event.markerStep * .5;
-  for (const bend of event.corners) {
-    const first = Math.max(.5, bend.approach - spacing);
-    const last = Math.min(event.length - 1, bend.exit.distance + 11);
-    for (let from = first; from <= bend.holdUntil - 2; from += spacing) {
-      const start = along(event.path, from);
-      const gateIndex = event.gates.findIndex((/** @type {any} */ gate) => gate.distance > from);
-      for (let to = from + 4 * spacing; to <= Math.min(last, from + (event.campus === 'ucl' ? 48 : 40)); to += spacing) {
-        const end = along(event.path, to);
-        const direct = Math.hypot(end[0] - start[0], end[2] - start[2]);
-        const saved = to - from - direct;
-        if (direct < 4 || saved < Math.min(2.65, (to - from) * .075)) continue;
-        const gate = event.gates[gateIndex];
-        const crossesCheckpoint = to >= gate.distance;
-        if (crossesCheckpoint &&
-            (to >= event.gates[gateIndex + 1].distance || crossesGate(gate, start, end) === null)) continue;
-        if (!rideableCut(start, end, direct, event.cityAccess, event.campus)) continue;
-        cuts.push({ from, to, path: travelTable([start, end], 2.4) });
-      }
-    }
+export function deferCourseBenchmarks(event) {
+  for (const name of ['benchmark', 'medalTimes']) {
+    Object.defineProperty(event, name, {
+      configurable: true, enumerable: true,
+      get() {
+        initCourseBenchmarks([event]);
+        return event[name];
+      },
+      set(value) {
+        Object.defineProperty(event, name, { configurable: true, enumerable: true, writable: true, value });
+      },
+    });
   }
-  return cuts;
+}
+
+export function authorMedalTime(event, vehicle = 'bike') {
+  const { medals } = vehicleBenchmark(event, vehicle);
+  return Math.round(medals.gold * recordRules.authorScale / 10) * 10;
+}
+
+export function medalTier(event, ms, vehicle = 'bike') {
+  if (!Number.isFinite(ms)) return '';
+  const targets = courseMedalThresholds(event, vehicle);
+  return ['author','gold','silver','bronze'].find(tier => ms <= targets[tier]) ?? '';
+}
+
+export function courseMedalThresholds(event, vehicle = 'bike') {
+  const { medals } = vehicleBenchmark(event, vehicle);
+  return { author: authorMedalTime(event, vehicle), gold: medals.gold, silver: medals.silver, bronze: medals.bronze };
+}
+
+export function medalName(event, ms, vehicle = 'bike') {
+  return MEDAL_LABELS[medalTier(event, ms, vehicle)] ?? '';
 }

@@ -14,8 +14,9 @@ function convert(file,convertOnly) {
   if(statSync(file).size>mapAuthoringLimits.bytes+3) throw Error('地图超过字节限制');
   const text=new TextDecoder('utf-8',{fatal:true}).decode(readFileSync(file));
   const pack=parseMapPackage(text);
-  // Native v3 previews need the validated source. A baked mesh and world omit traffic.
-  if(!convertOnly && pack.schemaVersion===trafficMapPackageVersion) return resolve(file);
+  // A mesh and world alone omit traffic and author-supplied lighting.
+  if(!convertOnly && (pack.schemaVersion===trafficMapPackageVersion ||
+      Object.hasOwn(JSON.parse(text),'lightingTransfer'))) return resolve(file);
   if (pack.id==='tai-tam-tuk') {
     // The supplied Hong Kong example may be previewed, never overlaid on the official map.
     pack.id='preview-tai-tam-tuk';

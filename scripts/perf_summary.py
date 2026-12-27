@@ -13,6 +13,8 @@ from pathlib import Path
 from statistics import median
 import sys
 
+from measure_performance import summarize
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -30,6 +32,23 @@ def fmt_num(value, digits: int = 2) -> str:
     if isinstance(value, (int, float)):
         return f"{value:.{digits}f}"
     return str(value)
+
+
+def low_fps(row: dict, folder: Path) -> float | None:
+    value = row.get("one_percent_low_fps")
+    if isinstance(value, (int, float)):
+        return value
+    # Old reports retained only ten outliers. Recompute from the original
+    # stream when present, never estimate the tail from p99 or those ten rows.
+    name = row.get("log")
+    if not isinstance(name, str) or Path(name).name != name or not name.endswith(".log"):
+        return None
+    try:
+        log = (folder / name).read_text(encoding="utf8", errors="replace")
+        parsed = summarize(log, row["case"], len(row.get("hops", ())) // 2)
+    except (OSError, ValueError, KeyError, StopIteration, IndexError, TypeError):
+        return None
+    return parsed["one_percent_low_fps"] if parsed["wall"] == row.get("wall") else None
 
 
 def summarize_performance(limit: int, run_filter: str | None) -> None:
@@ -52,7 +71,7 @@ def summarize_performance(limit: int, run_filter: str | None) -> None:
 
     header = (
         f"{'run':26s} {'case':11s} {'adapter':16s} {'qual':8s} "
-        f"{'mean':>6s} {'p95':>6s} {'p99':>6s} {'max':>6s} "
+        f"{'mean ms':>7s} {'p95 ms':>6s} {'p99 ms':>6s} {'max ms':>6s} {'1% Low FPS':>10s} "
         f"{'draws':>6s} {'tris':>8s} {'ws':>6s} {'peak':>6s} {'priv':>6s} {'hopMax':>7s}"
     )
     print(header)
@@ -82,6 +101,8 @@ def summarize_performance(limit: int, run_filter: str | None) -> None:
             p95_ms = median(w["p95"] for w in walls if "p95" in w) if walls else None
             p99_ms = median(w["p99"] for w in walls if "p99" in w) if walls else None
             max_ms = median(w["max"] for w in walls if "max" in w) if walls else None
+            lows = [low_fps(r, report_path.parent) for r in items]
+            low = median(lows) if None not in lows else None
             draws_vals = [r["main_draws"] for r in items if isinstance(r.get("main_draws"), (int, float))]
             tris_vals = [r["main_tris"] for r in items if isinstance(r.get("main_tris"), (int, float))]
             ws_vals = [r["ws"] for r in items if isinstance(r.get("ws"), (int, float))]
@@ -90,7 +111,8 @@ def summarize_performance(limit: int, run_filter: str | None) -> None:
             hop_vals = [r["transition_max"] for r in items if isinstance(r.get("transition_max"), (int, float))]
             print(
                 f"{run_name[:26]:26s} {case[:11]:11s} {adapter[:16]:16s} {quality[:8]:8s} "
-                f"{fmt_num(mean_ms):>6s} {fmt_num(p95_ms):>6s} {fmt_num(p99_ms):>6s} {fmt_num(max_ms):>6s} "
+                f"{fmt_num(mean_ms):>7s} {fmt_num(p95_ms):>6s} {fmt_num(p99_ms):>6s} {fmt_num(max_ms):>6s} "
+                f"{fmt_num(low):>10s} "
                 f"{fmt_num(median(draws_vals) if draws_vals else None, 0):>6s} "
                 f"{fmt_num(median(tris_vals) if tris_vals else None, 0):>8s} "
                 f"{fmt_num(median(ws_vals) if ws_vals else None, 1):>6s} "

@@ -332,6 +332,11 @@ std::vector<TrafficDraw> prepare_traffic(const TrafficSystem& traffic, double ti
         // and signal mesh throughout the original visibility range.
         const auto mesh=car.mesh>=0 ? car_base+car.mesh : std::size_t(pose->mesh);
         result.push_back({mesh,matrix,opacity,0,car.paint});
+        if (!loose && !a.barrier) {
+            // Fleet IDs remain stable across culling and marker insertion.
+            const auto vehicle=static_cast<std::uint32_t>(&a-traffic.actors().data());
+            result.back().part={{traffic.generation(),vehicle,TrafficVehicle,1},static_cast<std::uint32_t>(mesh)};
+        }
         if (!loose && a.half_w>=.5)
             sample_motor_visuals(result.back(),a,time,d,car.mesh>=0 ? cars::bodies[car.mesh%cars::Count].wheel : 0);
         if (hints && !pose->orientation) {

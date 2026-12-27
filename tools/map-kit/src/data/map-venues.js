@@ -34,20 +34,6 @@ import { londonVenues } from './bloomsbury-life.js';
  *   enSummary: string,
  *   items: readonly VenueItem[],
  * }} MapVenueSpec
- */
-/**
- * @typedef {{
- *   venueId: string,
- *   venueName: string,
- *   enVenueName?: string,
- *   itemId: string,
- *   itemName: string,
- *   enItemName?: string,
- *   price: number,
- *   minute?: number,
- * }} VenuePurchase
- */
-/** @typedef {{ purchases: VenuePurchase[] }} VenueLedger */
 
 /** @type {Readonly<Record<VenueCategory, Readonly<{ color: string, zh: string, en: string, badge: string }>>>} */
 export const VENUE_CATEGORY_META = Object.freeze({
@@ -809,16 +795,6 @@ export function mapVenuesFor(mapId) {
   return MAP_VENUE_SPECS[mapId] ?? [];
 }
 
-/** @param {string} mapId @param {string} venueId @returns {MapVenueSpec | undefined} */
-export function mapVenueById(mapId, venueId) {
-  return mapVenuesFor(mapId).find(item => item.id === venueId);
-}
-
-/** @param {string} mapId @param {string} nodeId @returns {MapVenueSpec | undefined} */
-export function mapVenueByStoryNode(mapId, nodeId) {
-  return mapVenuesFor(mapId).find(item => item.storyNodes?.includes(nodeId));
-}
-
 /**
  * Find the closest enterable venue when the rider is stopped within its roadside trigger zone.
  * @param {string} mapId
@@ -847,37 +823,4 @@ export function venuePeriod(minute) {
   if (minute < 870) return 'noon';
   if (minute < 1140) return 'evening';
   return 'night';
-}
-
-/** @param {readonly VenuePurchase[] | undefined} [saved] @returns {VenueLedger} */
-export function createVenueLedger(saved) {
-  const purchases = Array.isArray(saved)
-    ? saved.filter(p => p && typeof p.venueId === 'string' && typeof p.itemId === 'string' && Number.isFinite(p.price))
-      .map(p => ({ ...p }))
-    : [];
-  return { purchases };
-}
-
-/** @param {VenueLedger} ledger @param {VenuePurchase} entry @returns {VenueLedger} */
-export function recordVenuePurchase(ledger, entry) {
-  ledger.purchases.push({ ...entry });
-  return ledger;
-}
-
-/** @param {string} mapId @param {number} amount */
-export function venueAmount(mapId,amount){
-  return mapId==='bloomsbury' ? '£'+amount.toFixed(2) : '¥'+amount;
-}
-
-/** @param {VenueLedger | undefined} ledger @param {boolean} en @param {string} [mapId] */
-export function venueLedgerSummary(ledger, en, mapId='') {
-  const purchases = ledger?.purchases ?? [];
-  const total = purchases.reduce((sum, item) => sum + (Number(item.price) || 0), 0);
-  const count = purchases.length;
-  const text = !count
-    ? ''
-    : en
-      ? `Spent ${venueAmount(mapId,total)} today (${count} item${count === 1 ? '' : 's'}).`
-      : `今日消费 ${venueAmount(mapId,total)}（${count} 项）。`;
-  return { count, total, text };
 }
