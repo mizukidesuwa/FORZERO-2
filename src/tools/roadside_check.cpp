@@ -31,7 +31,7 @@ constexpr ExpectedMap maps[] = {
     {"zzu", "zzu-1", 14, 46, 27, 9239, 0},
     {"whut", "whut-1", 12, 107, 84, 16797, 4213},
     {"yuehai", "yuehai-p6", 23, 148, 131, 15660, 0},
-    {"bloomsbury", "bloomsbury-p8", 12, 1113, 139, 736, 0},
+    {"bloomsbury", "bloomsbury-p8", 12, 1143, 143, 736, 0},
     {"tai-tam-tuk", "5", 8, 0, 0, 336, 0},
 };
 

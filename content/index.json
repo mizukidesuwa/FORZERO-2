@@ -22,12 +22,12 @@
         "c8c17fc844fe5f28cf9d117611921601daedace4f2f088213fcd744d1f93e369"
       ],
       "assets/maps/bloomsbury/scene.fzmesh": [
-        81290812,
-        "3727472d2705dad5a86ebff121f4d50bef64196c852af192bfa769aacdfb0721"
+        84385660,
+        "b2c8feb0cc4772a40bc22cab9019b18919b1ac081d2b0ad779ecb2524fb3c921"
       ],
       "assets/maps/bloomsbury/signs.fzsg": [
-        18428670,
-        "057269d1d354554f0617c9c0cb8527cce881cef261796451fec99eb798f7d80d"
+        18510318,
+        "e4990e4fe4020f1f6b5e84dc4ad72e05b2ae6f83b057eb23e941f4258fc76e9e"
       ],
       "assets/maps/bloomsbury/workshop.json": [
         4155231,
@@ -38,7 +38,7 @@
         "419c84ef62f1ebb65b581c763e7201e9ed4535eadcc830fa1c43e472a2ecaa63"
       ]
     },
-    "sha256": "6d314a6a7215dc10185af2e434702c732d268a893159f473cebdc6b87a6d619f"
+    "sha256": "bd10d1330b1db9b9f0489132f9cd77d66776049cb7d5c4ac2f38737a865acbe4"
   },
   "common": {
     "files": {

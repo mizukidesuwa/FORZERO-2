@@ -165,6 +165,9 @@ export const groundCover = Object.freeze({
 
 export const mapDetailPerformanceBudget = {
   maxTriangleMultiplier: 1.10,
+  // Fixed allowance for the London street markings, shopfronts and campus.
+  // Keep the original measured fixture and the shared mesh-cell limit.
+  triangleLimits: { bloomsbury: 840000 },
   maxMeshCellMultiplier: 1.10,
 };
 

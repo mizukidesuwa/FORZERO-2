@@ -7,7 +7,7 @@ import { emitCantedBay, emitFanlight, emitFrontageCourse, faceNormal, localModel
 import { facadeOf, finishSolidModels, indexStreets, inOutline, masonry, plate, streetCell } from '../geometry.js';
 import { elevation } from './bloomsbury-terrain.js';
 import { buildHospital } from './bloomsbury-hospital.js';
-import { bernardParade, bookElevation, storefront, tenant } from './bloomsbury-shops.js';
+import { bernardParade, bookElevation, shelving, storefront, tenant } from './bloomsbury-shops.js';
 import { drawApproach } from './bloomsbury-approaches.js';
 import { colleges } from '../../data/bloomsbury-university.js';
 import { buildChurch } from './bloomsbury-church.js';
@@ -214,7 +214,9 @@ function cruciform(roof) {
 }
 
 // Matching door paint and lettering share a single small mask per design.
-const shops=shopfronts.map(([caption,paint])=>({
+const paradeSigns=[...shopfronts,['W I N E','#622842'],['F R A M E S','#3a484b'],
+  ['B I S T R O','#844433'],['A R T   S U P P L I E S','#475436']];
+const shops=paradeSigns.map(([caption,paint])=>({
   paint,
   sign:signSource(384,48,(ctx,w,h,mask)=>{
     ctx.fillStyle=mask?'#000':paint;
@@ -227,13 +229,89 @@ const shops=shopfronts.map(([caption,paint])=>({
   },new Float32Array([...rgb(paint),...rgb('#f6deb0')])),
 }));
 
-/** @param {Wall} face @param {number} y @param {number} top @param {number} seed */
-function shopFront(face,y,top,seed) {
+// Store Street survey: use the trade without the name of a real operator.
+// Fill unnamed units with fictional neighbours distinct from either side.
+const paradeTrades=new Map([
+  [392671909,2],[392671910,3],[392671911,1],[392671913,6],[422540663,10],[422540670,10],
+  [422540671,11],[422540675,9],[422540676,7],[422540677,4],[422540680,8],[422540682,0],
+  [426232601,1],[426232604,5],
+]);
+const parades=new Set(['Store Street','Tottenham Court Road','Warren Street']);
+
+/** Narrow timber shopfront with a splayed door. The display uses the
+ * night interior material. All tall projections start above the glass.
+ * @param {Wall} face @param {number} left @param {number} right
+ * @param {number} y @param {number} top @param {number} trade @param {number} variation */
+function paradeUnit(face,left,right,y,top,trade,variation) {
+  const {panel,point,yaw}=face, {paint,sign}=shops[trade];
+  const head=top-.78, span=right-left, brass='#d3ac70', trim='#efe2c3';
+  const doorLeft=variation%2===0, mid=doorLeft?left+.97:right-.97;
+  const l=doorLeft?left+1.74:left+.13, r=doorLeft?right-.13:right-1.74;
+  const back=-.34, transom=y+2.09;
+  const radius=reveal(point,mid,.75,y,head,back,.126,'#8e7966');
+  panel(y,head,paint,mid-radius,mid+radius,back);
+  panel(y+.56,transom-.09,'#405660',mid-.51,mid+.51,back+.024);
+  panel(transom,head-.07,'#84928c',mid-.51,mid+.51,back+.024);
+  const handle=mid+(doorLeft?.43:-.43);
+  panel(y+.81,y+1.37,brass,handle-.035,handle+.035,back+.057);
+  for(const [a,b] of [[left,l],[r,right]]) {
+    if(a<mid-.75)panel(y,head,paint,a,Math.min(b,mid-.75));
+    if(b>mid+.75)panel(y,head,paint,Math.max(a,mid+.75),b);
+  }
+  panel(y,y+.43,paint,l,r);
+  panel(y+.38,y+.43,brass,l,r,.025);
+  emitFrontageCourse({face,left:l,right:r,base:y+.43,top:head,
+    bays:Math.max(1,Math.round((r-l)/2.28)),floors:1,family:finish.shop,color:paint,offset:0},{masonry});
+  if(trade===0 || trade===7 || trade===8) {
+    shelving(face,l,Math.min(r-l,2.5),y,variation);
+  } else if(trade===9 || trade===11) {
+    // Mount two differently proportioned prints inside the frame shop.
+    for(const side of [-1,1]){
+      const x=(l+r)/2+side*.53, w=side===1?.43:.35, base=y+(side===1?.78:.94);
+      panel(base,base+.91,brass,x-w,x+w,.046);
+      panel(base+.04,base+.87,trim,x-w+.04,x+w-.04,.068);
+      panel(base+.13,base+.78,side===1?'#82969c':'#b75640',x-w+.12,x+w-.12,.081);
+      panel(base+.13,base+.42,side===1?'#495859':'#c59467',x-w+.12,x+w-.12,.093);
+    }
+  } else {
+    const x=doorLeft?r-.62:l+.62;
+    panel(y+.74,y+1.72,trim,x-.38,x+.38,.052);
+    panel(y+.81,y+1.65,paint,x-.32,x+.32,.072);
+    for(let k=0;k<4;k++)panel(y+1.03+k*.12,y+1.06+k*.12,trim,x-.21,x+.21-k*.022,.091);
+  }
+  for(const x of [left+.068,right-.068,doorLeft?l:r]){
+    panel(y,head,paint,x-.066,x+.066,.083);
+    panel(head-.18,head,brass,x-.066,x+.066,.102);
+  }
+  panel(head,top,paint,left,right);
+  plate(sign,point((left+right)/2,head+.34,.065),Math.min(5.22,span-.14),.57,yaw);
+  if([1,2,3,6,10].includes(trade)) {
+    const n=2*Math.round(span/.95)+1, fall=.31;
+    const normal=[face.normal[0]*.296,.955,face.normal[2]*.296];
+    for(let j=0;j<n;j++){
+      const a=left+span*j/n,b=left+span*(j+1)/n,color=j%2?trim:paint;
+      masonry.quad(point(a,head),point(a,head-fall,1),point(b,head-fall,1),point(b,head),color,normal);
+      panel(head-fall-.11,head-fall,color,a,b,1);
+    }
+  } else if(variation%3===0){
+    const x=mid+(doorLeft?-.43:.43);
+    masonry.box(point(x,head+.25,.72),[.09,.45,1.46],paint,yaw);
+    for(const side of [-1,1])plate(sign,point(x+side*.063,head+.25,.72),1.38,.31,yaw+side*Math.PI/2);
+  }
+}
+
+/** @param {Wall} face @param {number} y @param {number} top @param {number} seed @param {number} id */
+function shopFront(face,y,top,seed,id) {
   const {point,panel,width}=face;
   const units=clamp(Math.round(width/8.3),1,6), span=width/units;
   for(let i=0;i<units;i++) {
-    const {paint,sign}=shops[(seed+3*i)%shops.length];
     const left=i*span, right=left+span, height=.62;
+    if(parades.has(face.street) && face.z<500 && top-y>=3.3 && span>=4.5){
+      const trade=paradeTrades.get(id) ?? ((seed>>>8)+3*i)%shops.length;
+      paradeUnit(face,left,right,y,top,trade,(seed>>>4)+i);
+      continue;
+    }
+    const {paint,sign}=shops[(seed+3*i)%shopfronts.length];
     emitFrontageCourse({face,left,right,base:y,top:top-height,bays:Math.max(2,Math.round(span/2.55)),
       floors:1,family:finish.shop,color:paint,offset:0},{masonry});
     panel(top-height,top,paint,left,right);
@@ -439,7 +517,7 @@ function facade(face,lot,style,seed,main,centre) {
   if(northParade) bernardParade(face,plinth,first);
   else if(brand) storefront(face,plinth,first,brand);
   else if(unit) goughShop(face,unit,plinth,first,bays,style);
-  else if(retail) shopFront(face,plinth,first,seed);
+  else if(retail) shopFront(face,plinth,first,seed,block.id);
   else {
     const pitch=width/bays;
     // Long terraces are surveyed as one outline for several houses.

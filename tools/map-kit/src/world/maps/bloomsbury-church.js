@@ -37,12 +37,39 @@ function wall(u,v,turn=0){
       }
     }
     f.box([x,y,depth+.09],[w+.52,.14,.28],chalk);
-    if(glass===oak)return;
     const bar=(/** @type {number} */ left,/** @type {number} */ bottom,/** @type {number} */ right,
       /** @type {number} */ top,/** @type {string} */ color,/** @type {number} */ d)=>
       masonry.quad(f.p(left,bottom,depth+d),f.p(right,bottom,depth+d),
         f.p(right,top,depth+d),f.p(left,top,depth+d),color,normal);
-    if(w>1.1 && h>3.8){
+    if(glass===oak){
+      // Continue each board up to the pointed head. The outer frame follows
+      // the same two arcs as the reveal, including the short west doorway.
+      const top=(/** @type {number} */ u)=>spring+1.7*r*Math.sin(Math.acos((1+Math.abs(u)/r)/2))/.866;
+      const edge=(/** @type {number} */ u,/** @type {number} */ d)=>f.p(x+u,top(u),depth+d);
+      for(const s of [-1,1]){
+        for(let i=0;i<7;i++){
+          const a=s*r*(i+.045)/7,b=s*r*(i+.94)/7;
+          masonry.quad(f.p(x+a,y,depth+.11),f.p(x+b,y,depth+.11),edge(b,.11),edge(a,.11),
+            ['#8b4a30','#824129','#914f33'][i%3],normal);
+          const l=s*r*i/7,k=s*r*(i+1)/7;
+          masonry.quad(edge(l,.14),edge(k,.14),f.p(x+k,top(k)+.128,depth+.14),
+            f.p(x+l,top(l)+.128,depth+.14),i%2?ashlar:chalk,normal);
+        }
+        for(const h of [.38,1.49]){
+          const end=x+s*r*.28;
+          bar(x+s*r,h-.056,end,h+.056,iron,.15);
+          for(const t of [-1,1])stroke(end+s*.24,h,end,h+t*.23,.027,iron,depth+.164);
+          for(const q of [.42,.7,.9])bar(x+s*q*r-.022,h-.022,x+s*q*r+.022,h+.022,trim,.166);
+        }
+        const u=x+s*.16;
+        bar(u-.087,.94,u+.087,1.33,iron,.144);
+        stroke(u,1.03,u,1.24,.034,'#ce9d60',depth+.184);
+        f.box([x+s*(r+.15),(spring+y)/2,depth+.096],[.14,spring-y,.18],chalk);
+      }
+      bar(x-.033,y,x+.033,y+h-.08,shadow,.15);
+      return;
+    }
+    if(w>=1 && h>3.8){
       // Two narrow stained lights leave a clear border under the tracery.
       for(let i=0;i<3;i++)for(const s of [-1,1]){
         const cx=x+s*r*.49,cy=y+(i+.5)*(spring-y)/3;
@@ -53,6 +80,15 @@ function wall(u,v,turn=0){
       }
       for(const s of [-1,1])masonry.quad(f.p(x,spring,depth+.14),f.p(x+s*r*.65,spring+.55*r,depth+.14),
         f.p(x+s*r*.65,spring+.66*r,depth+.14),f.p(x,spring+.11*r,depth+.14),chalk,normal);
+      // Small roundel between the forked mullion and the pointed head.
+      const centre=f.p(x,spring+.94*r,depth+.122);
+      for(let i=0;i<8;i++){
+        const pt=(/** @type {number} */ t,/** @type {number} */ q)=>
+          f.p(x+Math.cos(t)*q*r,spring+(.94+Math.sin(t)*q)*r,depth+.122);
+        const a=i*Math.PI/4,b=(i+1)*Math.PI/4;
+        masonry.triangle(centre,pt(a,.217),pt(b,.217),i%2?'#ac5846':'#c4925a',normal);
+        masonry.quad(pt(a,.217),pt(a,.29),pt(b,.29),pt(b,.217),chalk,normal);
+      }
     }
     bar(x-.036,y,x+.036,spring+.62*r,trim,.133);
     for(let j=1;j<=3;j++){
@@ -117,6 +153,18 @@ function buttress(f,x,h){
   masonry.tube([a,h,b],[a,h+1.75,b],.49,.064,ashlar,4);
 }
 
+/** @param {ReturnType<typeof wall>} f @param {number} x @param {number} h */
+function lantern(f,x,h){
+  f.box([x,h,.235],[.23,.66,.14],iron);
+  f.box([x,h,.43],[.265,.43,.27],'#ffe3a5');
+  for(const s of [-1,1]){
+    f.box([x,h+s*.252,.43],[.36,.078,.36],iron);
+    f.box([x+s*.108,h,.571],[.032,.44,.029],iron);
+  }
+  masonry.tube(f.p(x,h+.29,.43),f.p(x,h+.49,.43),.242,.046,iron,6,false);
+  addLampSite(f.p(x,h,.61));
+}
+
 /** @param {number} x @param {number} z */
 function kiosk(x,z){
   const f=localModel({x,z,yaw},{scenery:masonry}), red='#be2620';
@@ -152,7 +200,10 @@ export function buildChurch(){
     }
     f.rose(16.16,2.88);
     for(const h of [.72,6.89,13.15])f.box([0,h,.104],[12.6,.24,.31],chalk);
-    for(const i of [-1,1])buttress(f,i*4.69,12.27);
+    for(const i of [-1,1]){
+      buttress(f,i*4.69,12.27);
+      if(s===1)lantern(f,i*4.69,3.22);
+    }
     const top=wall(51.55,109.5+5.86*s,s>0?0:Math.PI);
     for(let i=-3;i<=3;i++)top.lancet(i*1.4,22.19,.87,2.22,trim);
   }
@@ -179,6 +230,15 @@ export function buildChurch(){
   west.box([0,8.15,0],[11,16.6,.16],'#985d43');
   for(let i=-1;i<=1;i++)west.lancet(i*2.8,5,1.69,7.8,'#414452',.1);
   west.lancet(0,.03,3.06,4.2,oak,.1);
+  for(const s of [-1,1]){
+    lantern(west,s*2.22,2.63);
+    west.lancet(s*7.22,1.44,1.63,5.23);
+  }
+  // The north court ends at the cloisters. Carry the sill and window
+  // rhythm around the west return, stopping before the adjoining range.
+  const north=wall(30.3,100.21,Math.PI);
+  for(let i=-2;i<=2;i++)north.lancet(i*3.91,1.45,1.66,5.12);
+  for(const h of [.67,7.84])north.box([0,h,.07],[20.7,.21,.32],chalk);
   const east=wall(86.62,104.38,half);
   for(const i of [-1,0,1])east.lancet(i*2.34,1.4,1.5,6.6);
   east.rose(10.5,1.75);
@@ -193,10 +253,13 @@ export function buildChurch(){
   door.rose(5.45,.7);
   for(const s of [-1,1])buttress(door,s*1.74,5.5);
   plate(namedSign('CHRIST THE KING','GORDON SQUARE',iron,chalk),east.p(0,.81,.19),3.62,.7,yaw+half);
-  addLampSite(door.p(0,3.57,.34));
+  for(const s of [-1,1])lantern(door,s*1.74,2.87);
   const corner=wall(74.11,115.09,half);
   corner.lancet(0,.06,2.43,4.52,oak);
-  for(const sign of [-1,1])buttress(corner,sign*2.14,7.5);
+  for(const sign of [-1,1]){
+    buttress(corner,sign*2.14,7.5);
+    lantern(corner,sign*2.14,2.91);
+  }
   for(const site of universityFurniture)if(site.kind==='phones'){
     for(const dx of [-1.13,0,1.13])kiosk(site.x+dx*Math.cos(yaw),site.z-dx*Math.sin(yaw));
   }

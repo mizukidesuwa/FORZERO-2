@@ -88,6 +88,32 @@ function courseFrame(face,roof,low,design){
 }
 /** @typedef {ReturnType<typeof courseFrame>} Courses */
 
+/** Side lights and a folded canopy. The ramp landing is higher than the
+ * street, so use the same local datum as its pair of doors.
+ * @param {Wall} f @param {number} x @param {number} y @param {number} w
+ * @param {boolean} west */
+function ioePorch(f,x,y,w,west){
+  const {panel,point,yaw}=f;
+  const fascia=west?'#733849':'#283840', metal='#b39f7a';
+  for(const s of [-1,1]){
+    const u=x+s*(w/2+.33);
+    masonry.box(point(u,y+1.86,.29),[.59,3.82,.42],bronze,yaw);
+    panel(y+.24,y+3.47,'#375264',u-.237,u+.237,.51);
+    for(let j=1;j<=7;j++)panel(y+.41*j,y+.41*j+.043,metal,u-.24,u+.24,.532);
+    masonry.box(point(u,y+2.14,.56),[.074,2.57,.08],'#ffe2a3',yaw);
+    // Narrow bronze rails over the glazing and matching kick plates.
+    for(const leaf of [1,3]){
+      const a=x+s*leaf*(w-.38)/8,b=(w-.38)/8-.05;
+      panel(y+.1,y+.33,bronze,a-b,a+b,.261);
+      panel(y+2.36,y+2.44,metal,a-b,a+b,.263);
+      panel(y+2.46,y+2.74,'#74929b',a-b,a+b,.26);
+    }
+  }
+  masonry.box(point(x,y+3.98,.6),[w+1.44,.19,1.39],'#c9bcaa',yaw);
+  masonry.box(point(x,y+3.82,1.17),[w+1.36,.17,.18],fascia,yaw);
+  for(let i=-5;i<=5;i++)masonry.box(point(x+i*.64,y+3.714,.72),[.048,.055,.91],bronze,yaw);
+}
+
 /** Lasdun's long east spine has five projecting stair cores. The rear
  * Library wing and the return to the concourse have a lower roof line.
  * @param {Wall} f @param {Courses} c @param {number} roof @param {College} design */
@@ -107,11 +133,27 @@ function institute(f,c,roof,design){
       relief(.52,(roof+y)/2,.12,roof-y,.031,bronze);
       if(width>5){
         relief(width-.52,(roof+y)/2,.12,roof-y,.031,bronze);
+        // Precast stair towers. Formwork joints continue down to the
+        // plinth and each landing has a recessed slit behind bronze fins.
+        const panels=Math.ceil((width-2)/1.66);
+        for(let j=1;j<panels;j++){
+          const a=1.51+(width-2.03)*j/panels;
+          relief(a,(roof+y)/2,.041,roof-y,.022,'#958c7c');
+        }
+        band(y+.47,.38,.12,'#877a6a');
+        band(y+.77,.11,.14,concrete);
         for(let i=1;i<=5;i++){
           const bottom=first+(i-1)*(roof-first)/5;
           panel(bottom+.11,bottom+1.61,ink,.86,1.34,.06);
           panel(bottom,bottom+.046,'#918a7f',0,width,.025);
+          panel(bottom+.19,bottom+1.53,'#5a6c71',.931,1.269,.074);
+          panel(bottom+.51,bottom+.57,bronze,.86,1.34,.084);
+          relief(1.1,bottom+.105,.72,.093,.18,concrete);
         }
+        const mid=width/2;
+        panel(y+1.12,y+2.45,ink,mid-1.17,mid+1.17,.056);
+        for(let j=0;j<9;j++)relief(mid,y+1.23+.14*j,2.22,.079,.12,'#907f6b');
+        relief(mid,y+2.51,2.49,.15,.22,concrete);
         band(roof+.5,.34,.29,concrete);
       }
     }
@@ -133,17 +175,31 @@ function institute(f,c,roof,design){
     relief(pos,(first+height)/2,i%3?.088:.23,height-first,i%3?.15:.41,i%3?bronze:concrete);
     if(i<bays)panel(y+.41,first-.22,i%2?'#40535a':'#323e47',pos+.06,pos+pitch-.06,.06);
     if(i%3===0)relief(pos,(y+first)/2,.43,first-y,.34,concrete);
+    if(i<bays && design.title==='IOE' && width>8){
+      // Closed blinds break up the long reflecting ribbon. Keep the main
+      // mullions in front of each panel on both elevations.
+      for(let j=0;j<floors;j++){
+        const h=(height-first)/floors,top=first+h*(j+1)-.16;
+        const shade=(i*7+j*3+Math.round(v))%13;
+        if(shade<5)panel(top-(.19+.066*shade)*h,top,shade%2?'#9f998d':'#85877e',
+          pos+.075,pos+pitch-.075,.091);
+      }
+      panel(y+2.86,first-.22,'#587278',pos+.06,pos+pitch-.06,.074);
+      panel(y+2.79,y+2.86,bronze,pos+.06,pos+pitch-.06,.087);
+    }
   }
   band(height,.41,.43,concrete);
   const ioe=design.title==='IOE';
   if(east && width>13 && (!ioe?v>164&&v<350:v>267&&v<300)){
     entrance(f,width*.5,y,6.55,ioe?'UCL    IOE':design.title,ioe?'20 BEDFORD WAY   /   LEVEL 3':
       design.title==='IALS'?'UNIVERSITY OF LONDON':'UCL    /    PSYCHOLOGY','#283840');
+    if(ioe)ioePorch(f,width*.5,y,6.55,false);
     for(const s of [-1,1])relief(width*.5+3.94*s,y+2.12,.64,4.24,.36,concrete);
   }
   if(!east && ioe && u>210 && u<212 && v>280 && v<300 && width>12){
     const [dx,,dz]=point(3.9,0);
     entrance(f,3.9,elevation(dx,dz),6.2,'UCL    IOE','LEVEL 4    /    LOGAN HALL','#733849');
+    ioePorch(f,3.9,elevation(dx,dz),6.2,true);
   }
   if(!east && ioe && width>8){
     // The library has deeper reading-room reveals. Above the concourse the
@@ -185,8 +241,21 @@ function senateWing(f,c,roof,design){
     relief((i+.5)*pitch,y+2.14,.062,2.69,.12,bronze);
     panel(y+2.86,y+2.96,bronze,left,right,.126);
   }
-  if(spine && width>5 && width<6 && Math.abs(Math.sin(f.yaw-yaw))>.94)
+  if(spine && width>5 && width<6 && Math.abs(Math.sin(f.yaw-yaw))>.94){
     entrance(f,width/2,y+.86,4.36,'SENATE HOUSE','UNIVERSITY OF LONDON','#413c33');
+    const mid=width/2,brass='#c7a06a';
+    for(const s of [-1,1]){
+      const x=mid+s*2.21;
+      relief(x,y+2.22,.27,2.94,.49,bronze);
+      relief(x,y+2.45,.12,2.27,.52,brass);
+      const u=mid+s*.995;
+      relief(u,y+1.12,1.85,.32,.28,bronze);
+      relief(u,y+1.33,1.85,.073,.28,brass);
+      for(let i=-1;i<=1;i++)relief(u+i*.46,y+2.96,.051,1.21,.285,brass);
+      for(const a of [2.47,3.41])relief(u,y+a,1.87,.052,.29,brass);
+    }
+    relief(mid,y+4.715,4.95,.12,1.16,brass);
+  }
 }
 
 /** Bridges span only the two breaks in the *upper* spine. Leave both
@@ -207,6 +276,17 @@ export function senateArcade(roof){
       }
       box([u,lintel-.24,v],[.39,.14,3.72],bronze);
       box([59.9+sign*2.8,lintel-.23,v],[1.27,.09,.54],'#ffdc94');
+      // Stone reveals around the through-route, with stepped caps and
+      // fluted bronze grilles facing the two approach courts.
+      for(const s of [-1,1]){
+        const z=v+s*2.23;
+        box([u,floor+2.47,z],[.58,5.23,.37],'#cdbda9');
+        box([u,floor+.34,z],[.69,.84,.48],'#a99b89');
+        box([u,floor+4.91,z],[.72,.34,.52],cream);
+        box([u+sign*.32,floor+2.85,z],[.14,2.79,.31],bronze);
+        box([u+sign*.41,floor+2.85,z],[.058,2.44,.21],'#efc684');
+        for(let j=-2;j<=2;j++)box([u+sign*.463,floor+2.85+j*.43,z],[.051,.058,.27],bronze);
+      }
     }
     addLampSite(p(59.9,lintel-.36,v));
     for(const u of [54.2,57.2,60,62.8,65.65]){

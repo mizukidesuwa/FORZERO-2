@@ -21,7 +21,7 @@ export function elevation(x,z) {
 /** Cut on each terrain axis and diagonal. Kerb vertices also carry a small
  * height above the road which follows the same cuts as the surveyed sheets.
  * @param {string} color @param {number} lift */
-function drape(color,lift) {
+export function drape(color,lift) {
   /** @param {number[][]} poly @param {number} [axis] @param {number} [step] */
   function cut(poly,axis=0,step=surveyGrid.pitch) {
     for (;axis<3;axis++) {

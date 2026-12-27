@@ -11,7 +11,17 @@ from runtime_content import MAPS, ROOT, checked, digest
 from verify_rain import approach, controls
 
 
-def rides(build, dest, *, riders=False, atlas=False, landmarks=False, university=False, portable=False):
+def straight_inputs(path, last_tick, pressure):
+    with (ROOT/'tools/render/ride.jsonl').open(encoding='utf8') as source:
+        start_input = json.loads(source.readline())
+    with path.open('x', encoding='utf8') as out:
+        for tick in range(last_tick+1):
+            row = dict(start_input, tick=tick, tMs=tick*1000/120, gasPressure=pressure)
+            print(json.dumps(row), file=out)
+
+
+def rides(build, dest, *, riders=False, atlas=False, landmarks=False, university=False,
+          london_streets=False, portable=False):
     dest.mkdir(parents=True, exist_ok=False)
     runtime = (ROOT / build).resolve() if portable else ROOT
     assets = runtime / 'assets'
@@ -34,6 +44,49 @@ def rides(build, dest, *, riders=False, atlas=False, landmarks=False, university
             actual = [json.loads(row)['tick'] for row in trace]
         if actual != list(range(2, ticks[-1]+1, 2)):
             raise ValueError(f'Incomplete ride in {output}')
+
+    if london_streets:
+        # Straight runs on the surveyed streets. Each target is beyond the
+        # crossing or shopfront, so a rider stopped by a prop cannot pass.
+        streets = (
+            ('gower-north', (-170.1, -124.9), (-91, -7), 1600),
+            ('gower-quad', (-76.1, 15.2), (11.2, 145.3), 1750),
+            ('gower-south', (104.2, 282.4), (188.3, 406.5), 1680),
+            ('euston', (-42, -268.3), (44, -313.3), 1140),
+            ('woburn', (193.3, 45), (238.2, 110.8), 970),
+            ('torrington', (13, 178.2), (95.7, 124.7), 1160),
+            ('tottenham-market', (-330.2, -57), (-292.8, 32.5), 1140),
+            ('tottenham-shops', (-288.2, 43.4), (-219.9, 162.4), 1550),
+            ('tottenham-south', (-124, 326), (-54.4, 433), 1480),
+            ('warren', (-466.9, -11), (-350.3, -52.8), 1400),
+            ('store', (29.8, 509.7), (155, 424), 1700),
+        )
+        inputs = dest/'straight.jsonl'
+        straight_inputs(inputs, max(route[-1] for route in streets), 1)
+        for street, (x, z), target, last in streets:
+            heading = math.atan2(target[1]-z, target[0]-x)
+            start = f'--script-start={x},{z},{heading}'
+            ticks = (10, 360, 600, (last//8)*6, last)
+            for suffix, camera, time, sky in [('', 'first', '11:00', 'clear'),
+                                              ('-wet', 'third', '20:15', 'rain')]:
+                name = street+suffix
+                ride(name, ticks, site='bloomsbury', camera=camera, time=time, sky=sky,
+                     options=[*dressed, start], inputs=inputs)
+                path = dest/name/'motion.jsonl'
+                # Samples are 1/60 s apart. A 40 cm step already implies
+                # 86 km/h on a straight urban bicycle run without sprint.
+                previous = None
+                with path.open(encoding='utf8') as trace:
+                    for line in trace:
+                        row = json.loads(line)
+                        pos = row['position']
+                        step = math.dist(pos, previous) if previous else math.dist(pos[::2], (x, z))
+                        if not (step <= .4 and row['paved'] and row['terrainContact']['groundedSupport']):
+                            raise ValueError(f"Broken street ride at tick {row['tick']} in {path}")
+                        previous = pos
+                if previous is None or math.dist(previous[::2], target) > 3:
+                    raise ValueError(f'Street exit missed in {path}')
+        return
 
     if university:
         # Follow both street approaches and the reverse faces of the campus.
@@ -93,12 +146,7 @@ def rides(build, dest, *, riders=False, atlas=False, landmarks=False, university
         # Straight, partial throttle to the landing, in addition to the
         # standard full-speed ride. Exercise the ordinary contact solver.
         inputs = dest/'concourse.jsonl'
-        with (ROOT/'tools/render/ride.jsonl').open(encoding='utf8') as source:
-            start_input = json.loads(source.readline())
-        with inputs.open('x', encoding='utf8') as out:
-            for tick in range(1325):
-                row = dict(start_input, tick=tick, tMs=tick*1000/120, gasPressure=.385)
-                print(json.dumps(row), file=out)
+        straight_inputs(inputs, 1324, .385)
         ride('ioe-walkway', (10, 840, 1180, 1324), site='bloomsbury', time='09:15', camera='first',
              inputs=inputs, options=[*dressed, '--script-start=308.8,140.8,-.97909'])
         for name in ('ioe-ramp', 'ioe-walkway', 'north-arch', 'south-arch'):
@@ -227,12 +275,13 @@ if __name__ == '__main__':
     group.add_argument('--atlas', action='store_true', help='Compare all official maps in chase and first-person views')
     group.add_argument('--landmarks', action='store_true', help='Local approaches in daylight, dawn, dusk and rain')
     group.add_argument('--university', action='store_true', help='Bloomsbury street and courtyard approaches')
+    group.add_argument('--london-streets', action='store_true', help='Ride London crossings and shopfronts in sun and rain')
     parser.add_argument('--out', required=True, type=Path, help='A new folder for the native captures')
     parser.add_argument('--compare', type=Path, help='Earlier capture directory to check for motion changes')
     args = parser.parse_args()
     out = args.out.resolve()
     rides(args.portable.resolve() if args.portable else args.build, out,
           riders=args.riders, atlas=args.atlas, landmarks=args.landmarks,
-          university=args.university, portable=bool(args.portable))
+          university=args.university, london_streets=args.london_streets, portable=bool(args.portable))
     if args.compare:
         compare_views(args.compare.resolve(), out)

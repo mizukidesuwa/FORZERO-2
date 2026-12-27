@@ -219,8 +219,10 @@ for (const [campus, expected] of expectations) {
     assert.ok(cells <= previous.cells * 1.05, campus + ' exceeds 5% cell growth');
   }
   assert.equal(triangles.length, shapeNames.length, campus + ' shape order');
-  assert.ok(currentTotal <= baselineTotal * mapDetailPerformanceBudget.maxTriangleMultiplier,
-    campus + ' triangle budget exceeded');
+  const triangleLimit = mapDetailPerformanceBudget.triangleLimits[campus] ??
+    Math.floor(baselineTotal * mapDetailPerformanceBudget.maxTriangleMultiplier);
+  assert.ok(currentTotal <= triangleLimit,
+    campus + ' triangle budget exceeded: ' + currentTotal + ' > ' + triangleLimit);
   assert.ok(cells <= expected.meshCells * mapDetailPerformanceBudget.maxMeshCellMultiplier,
     campus + ' mesh-cell budget exceeded');
   console.log(campus + ': ' + currentTotal + ' triangles, ' + cells + ' mesh cells, baseline ' + baselineTotal + '/' + expected.meshCells);

@@ -114,6 +114,12 @@ function exterior(){
   box([-3.28,3.27,9.16],[5.76,1.18,.21],shadow);
   plate(namedSign('UCL Engineering','MALET PLACE   >',shadow,'#fff5df'),p(-3.28,3.27,9.29),5.65,1.10,yaw);
   box([-3.28,2.69,9.28],[5.76,.086,.071],'#ef531d');
+  // Downlights on the street fascia, separate from the recessed door canopy.
+  for(const u of [-5.06,-1.50]){
+    box([u,3.91,9.5],[1.15,.10,.37],iron);
+    box([u,3.854,9.55],[1.04,.03,.21],'#fff1cb');
+    addLampSite(p(u,3.76,9.64));
+  }
   doors();
 }
 

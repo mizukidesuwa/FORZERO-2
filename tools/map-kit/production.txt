@@ -122,6 +122,7 @@ src/world/maps/bloomsbury-network.js
 src/world/maps/bloomsbury-scene.js
 src/world/maps/bloomsbury-shops.js
 src/world/maps/bloomsbury-stations.js
+src/world/maps/bloomsbury-streets.js
 src/world/maps/bloomsbury-terrain.js
 src/world/maps/bloomsbury-traffic.js
 src/world/maps/bloomsbury-university.js

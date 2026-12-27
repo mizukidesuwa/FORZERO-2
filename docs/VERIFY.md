@@ -289,9 +289,14 @@ node --test tools/roadside/reservoir.test.mjs tools/roadside/shore.test.mjs tool
 
 ```powershell
 python -B -X utf8 scripts/verify_scenery.py --university --out build/scratch/university-review
+python -B -X utf8 scripts/verify_scenery.py --london-streets --out build/scratch/london-streets-before
+# 更新同一修订的美术资源后，保持客户端、输入和天气一致
+python -B -X utf8 scripts/verify_scenery.py --london-streets --out build/scratch/london-streets-after --compare build/scratch/london-streets-before
 ```
 
 每次选一个新目录。39 个起点各骑晴天第一人称和雨晚第三人称，另有 16 组近景和通行检查，包括教堂、广场、大学入口、IOE 东门和西侧两档骑速、Senate House 两条穿廊，共 94 组、286 帧。按[大学区说明](../tools/map-kit/src/world/maps/campus-plan/BLOOMSBURY-CAMPUS.md#大学区连续外景)沿街复看转角、门牌和树冠遮挡。脚本检查运动采样完整、两档骑速都到达高处平台、常速全程接地、两条穿廊都从对侧驶出。仅同地图修订且输入相同时用 `--compare`。p6 到 p7 改了 IOE 地面，p8 增加花园设施碰撞。跨修订的旧帧仅在相同起点、时间、视角和天气下做目视对照。
+
+`--london-streets` 沿 11 条街段各骑两次，晴天第一人称和雨晚跟车各采 5 帧，共 110 帧。每 1/60 秒检查铺装、接地与连续位移，末点距目标不超过 3 米。重点查看 Euston Road 站区地绘、Gower Street 过街提示、Torrington Place 自行车道，以及 Tottenham Court Road、Warren Street 和 Store Street 橱窗。比较时逐条核对运动和镜头记录，并确认两组采图时刻与光照设置相同。
 
 `ctest --test-dir build -R "city_map|roadside|playback|workshop" --output-on-failure` 检查 27 个大学区地点的通行与高程、两侧入口高差、楼内封闭、园内设施和跨版本记录隔离。全图导出与赛线复查沿用 `scripts/map_production.py --checks`。后台画面不覆盖真实窗口、全屏切换或移动设备实机触控。
 
