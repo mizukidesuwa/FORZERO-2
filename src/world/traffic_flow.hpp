@@ -2,6 +2,7 @@
 
 #include "world/traffic.hpp"
 #include "sim/traffic_clearance.hpp"
+#include "sim/rider.hpp"
 
 namespace forzero {
 
@@ -123,6 +124,22 @@ struct FreeTraffic {
     std::vector<Block> blocks;
     std::vector<int> gates;
     std::vector<Vec3> admitted;
+    struct Guest {
+        int seat=-1;
+        Rider rider;
+        std::vector<TrafficMotion::Occupancy> seen;
+        TrafficVisitor observed{};
+        std::optional<TrafficVisitor> before_hit;
+    };
+    std::vector<Guest> guests;
+    bool replica=false;
+    double last_snapshot=-INFINITY;
+    double nearest(Vec3 p,Vec3 host) const {
+        auto square=[&](Vec3 q){ double x=p.x-q.x,z=p.z-q.z; return x*x+z*z; };
+        double d=square(host);
+        for (auto& g:guests) d=std::min(d,square(g.rider.position));
+        return d;
+    }
 };
 
 } // namespace forzero

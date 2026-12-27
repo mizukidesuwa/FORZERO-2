@@ -89,7 +89,7 @@ void markers(WorkState& state,WorkAssembly& g,light::State& cones,const TrafficR
 } // namespace
 
 void advance(WorkState& state,TrafficResponses& history,const std::vector<TrafficActor>& actors,
-             Rider& r,WorldQuery& world,Vec3 from,Vec3 to,double time,double dt,double gravity,double kg,bool collide,NearTraffic* cars) {
+             Rider& host,WorldQuery& world,std::span<const Sweep> sweeps,double time,double dt,double gravity,NearTraffic* cars) {
     if (history.works.empty()) return;
     auto expired=[&](int id,int period){
         auto& a=actors[id];
@@ -97,7 +97,6 @@ void advance(WorkState& state,TrafficResponses& history,const std::vector<Traffi
     };
     state.retired+=int(std::erase_if(state.groups,[&](auto& g){return expired(g.id,g.cycle);}));
     std::erase_if(state.suppressed,[&](auto& item){return expired(item.first,item.second);});
-    double radius=r.traffic_radius(),c=std::cos(r.heading),h=std::sin(r.heading);
     int awake=0;
     for (auto& track:history.works) {
         auto& a=actors[track.id];
@@ -111,8 +110,9 @@ void advance(WorkState& state,TrafficResponses& history,const std::vector<Traffi
         auto step=[&] {
             if (!route || hidden) return;
             auto p=anchor(a,*route);
-            double range=2+std::sqrt(norm2(to-from));
-            if (!live && std::hypot(p.point.x-to.x,p.point.z-to.z)>range+1) {
+            if (!live && std::none_of(sweeps.begin(),sweeps.end(),[&](const auto& u){
+                return std::hypot(p.point.x-u.to.x,p.point.z-u.to.z)<=3+std::sqrt(norm2(u.to-u.from));
+            })) {
                 bool close=false;
                 if (cars) for (int i=0;i<cars->count;++i) {
                     const auto& car=cars->cars[i];
@@ -124,60 +124,69 @@ void advance(WorkState& state,TrafficResponses& history,const std::vector<Traffi
             WorkAssembly trial{a.index,period};
             if (!live) {
                 trial.bodies[0]=placed(p,world,s);
-                if (p.entering && (p.opacity<.02 || time+a.start-period*a.schedule->period+dt>=a.advance) && norm2(trial.bodies[0].center-r.position)<1.8*1.8) {
+                if (p.entering && (p.opacity<.02 || time+a.start-period*a.schedule->period+dt>=a.advance) &&
+                    std::any_of(sweeps.begin(),sweeps.end(),[&](const auto& u){
+                        return norm2(trial.bodies[0].center-u.rider->position)<1.8*1.8;
+                    })) {
                     state.suppressed.push_back(key);
                     hidden=true;
                     return;
                 }
             }
-            bool solid=collide && !p.entering && p.opacity>=a.collision_opacity;
+            bool solid=!p.entering && p.opacity>=a.collision_opacity;
             auto& g=live?*live:trial;
             double remaining=dt;
-            const bool split=g.broken;
-            if (solid) for (int slot=0;slot<=(split?1:0);++slot) {
-                auto& body=g.bodies[slot];
-                if (norm2(body.center-to)>std::pow(range+std::sqrt(norm2(body.velocity))*dt,2)) continue;
-                light::Hit best{};
-                int hit=-1;
-                for (int i:{0,1}) {
-                    if (split && i!=slot) continue;
-                    auto b=piece(g,i,s);
-                    for (int low:{0,1}) {
-                        light::Hit test;
-                        Vec3 dy{0,-.4*low,0};
-                        if (light::sweep(s.part[i],b,from+dy,to+dy-b.velocity*dt,radius-.2*low,test)
-                            && (hit<0 || test.fraction<best.fraction)) {
-                            hit=i;
-                            best=test;
+            if (solid) for (auto& sweep:sweeps) {
+                auto [subject,from,to,c,h,kg,radius,collide]=sweep;
+                if (!collide) continue;
+                auto& r=*subject;
+                const double range=2+std::sqrt(norm2(to-from));
+                const bool split=g.broken;
+                for (int slot=0;slot<=(split?1:0);++slot) {
+                    auto& body=g.bodies[slot];
+                    if (norm2(body.center-to)>std::pow(range+std::sqrt(norm2(body.velocity))*dt,2)) continue;
+                    light::Hit best{};
+                    int hit=-1;
+                    for (int i:{0,1}) {
+                        if (split && i!=slot) continue;
+                        auto b=piece(g,i,s);
+                        for (int low:{0,1}) {
+                            light::Hit test;
+                            Vec3 dy{0,-.4*low,0};
+                            if (light::sweep(s.part[i],b,from+dy,to+dy-b.velocity*dt,radius-.2*low,test)
+                                && (hit<0 || test.fraction<best.fraction)) {
+                                hit=i;
+                                best=test;
+                            }
                         }
                     }
+                    if (hit<0) continue;
+                    if (!live && state.groups.size()>=WorkState::capacity) {
+                        ++state.rejected;
+                        state.suppressed.push_back(key);
+                        hidden=true;
+                        return;
+                    }
+                    auto center=r.position+(to-from-body.velocity*dt)*best.fraction;
+                    contact::Body bike{{center.x,center.z},{c*r.speed-h*r.lateral_speed,h*r.speed+c*r.lateral_speed},
+                                       r.yaw_rate,kg,contact::Body::rectangle(kg,1.02,radius)};
+                    bool fresh=time-g.last[slot]>.2;
+                    auto before=body;
+                    auto surface=s.sections[hit].surface;
+                    auto j=strike(bike,body,split?s.part[slot].material:s.whole.material,best.point,best.normal,
+                                  fresh?surface.restitution:0,surface.friction,best.rise);
+                    if (j.normal<1e-8) {body=before;continue;}
+                    if (!live) remaining*=1-best.fraction;
+                    else if (before.sleeping) ++state.wakes;
+                    ++state.strikes;
+                    g.last[slot]=time;
+                    if (fresh && j.approach>=.25) ++r.traffic.impacts;
+                    r.speed=c*bike.velocity.x+h*bike.velocity.z;
+                    r.lateral_speed=c*bike.velocity.z-h*bike.velocity.x;
+                    r.yaw_rate=bike.spin;
+                    if (!split) assess(state,g,before,hit,s);
+                    if (!live) live=&state.groups.emplace_back(g);
                 }
-                if (hit<0) continue;
-                if (!live && state.groups.size()>=WorkState::capacity) {
-                    ++state.rejected;
-                    state.suppressed.push_back(key);
-                    hidden=true;
-                    return;
-                }
-                auto center=r.position+(to-from-body.velocity*dt)*best.fraction;
-                contact::Body bike{{center.x,center.z},{c*r.speed-h*r.lateral_speed,h*r.speed+c*r.lateral_speed},
-                                   r.yaw_rate,kg,contact::Body::rectangle(kg,1.02,radius)};
-                bool fresh=time-g.last[slot]>.2;
-                auto before=body;
-                auto surface=s.sections[hit].surface;
-                auto j=strike(bike,body,split?s.part[slot].material:s.whole.material,best.point,best.normal,
-                              fresh?surface.restitution:0,surface.friction,best.rise);
-                if (j.normal<1e-8) {body=before;continue;}
-                if (!live) remaining*=1-best.fraction;
-                else if (before.sleeping) ++state.wakes;
-                ++state.strikes;
-                g.last[slot]=time;
-                if (fresh && j.approach>=.25) ++r.traffic.impacts;
-                r.speed=c*bike.velocity.x+h*bike.velocity.z;
-                r.lateral_speed=c*bike.velocity.z-h*bike.velocity.x;
-                r.yaw_rate=bike.spin;
-                if (!split) assess(state,g,before,hit,s);
-                if (!live) live=&state.groups.emplace_back(g);
             }
             if (solid && cars) for (int k=0;k<cars->count;++k) {
                 auto& car=cars->cars[k];
@@ -223,12 +232,15 @@ void advance(WorkState& state,TrafficResponses& history,const std::vector<Traffi
                 light::integrate(b[i],shape,remaining,gravity,LightGround{world});
             }
             if (!p.entering && p.opacity>=a.collision_opacity)
-                markers(state,*live,r.traffic.objects,history,actors,world,time,s);
+                markers(state,*live,host.traffic.objects,history,actors,world,time,s);
             if (live->broken) joint::separate(s,b[0],b[1]);
             auto project=[&](int i) {
                 const auto initial=b[i].center;
-                light::project(b[i],live->broken?s.part[i]:s.whole,to,radius,
-                               LightGround{world},solid && norm2(b[i].center-to)<4);
+                for (auto& u:sweeps) {
+                    bool touch=solid && u.collide && norm2(b[i].center-u.to)<4;
+                    if (touch || u.rider==&host) light::project(b[i],live->broken?s.part[i]:s.whole,u.to,u.radius,
+                                                               LightGround{world},touch);
+                }
                 return b[i].center-initial;
             };
             const auto delta=project(0);
@@ -245,7 +257,7 @@ void advance(WorkState& state,TrafficResponses& history,const std::vector<Traffi
             awake+=!b[0].sleeping;
         };
         step();
-        if (!r.traffic.replaying) record(track,int(std::lround(time*TrafficResponses::hz)),period,live,hidden,s);
+        if (!host.traffic.replaying) record(track,int(std::lround(time*TrafficResponses::hz)),period,live,hidden,s);
     }
     state.peak=std::max(state.peak,awake);
 }

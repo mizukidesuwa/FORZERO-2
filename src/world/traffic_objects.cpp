@@ -82,10 +82,11 @@ void TrafficSystem::step_objects(Rider& rider,double x,double z,double time,Worl
     rider.traffic.bind(generation_);
     if (!responses_ || responses_->objects.empty()) return;
     auto& state=rider.traffic.objects;
-    if (calendar_ && calendar_->local && !rider.traffic.replaying) {
+    if (calendar_ && calendar_->local && !rider.traffic.replaying && !(free_ && free_->replica)) {
         // 280 m encloses the largest draw range (232 m), chase camera
         // and the straight approach. Test detached parts independently.
         auto near=[&](Vec3 p) {
+            if (free_) return free_->nearest(p,rider.position)<=280*280;
             double dx=p.x-rider.position.x,dz=p.z-rider.position.z;
             return dx*dx+dz*dz<=280*280;
         };
@@ -110,19 +111,38 @@ void TrafficSystem::step_objects(Rider& rider,double x,double z,double time,Worl
         return i.cycle!=works::cycle(a,time) || !std::isfinite(traffic_distance(a,time));
     };
     state.retire(expired);
-    const double c=std::cos(rider.heading),h=std::sin(rider.heading);
-    const double kg=params.chassis_for(rider.vehicle).mass, radius=rider.traffic_radius();
+    // All rider sweeps are tested before the single integration per body.
+    std::array<works::Sweep,4> inputs;
+    int count=0;
+    auto add=[&](Rider& r,bool local,const TrafficVisitor* before=nullptr) {
+        const double c=std::cos(r.heading),h=std::sin(r.heading),radius=r.traffic_radius();
+        auto from=r.position+Vec3{c*.5,radius+.20,h*.5};
+        Vec3 to=local ? Vec3{x+c*.5,from.y,z+h*.5} : from+Vec3{c*r.speed*dt,0,h*r.speed*dt};
+        if (before) {
+            // Test the actual path between observations when the client
+            // reports a strike missed during extrapolation. No body state
+            // or impulse is accepted from the visitor.
+            to=from;
+            r.position=before->position;
+            r.speed=before->speed;
+            from=r.position+Vec3{c*.5,radius+.20,h*.5};
+        }
+        inputs[count++]={&r,from,to,c,h,params.chassis_for(r.vehicle).mass,radius,local?collide:true};
+    };
+    add(rider,true);
+    if (free_) for (auto& g:free_->guests) add(g.rider,false,g.before_hit ? &*g.before_hit : nullptr);
+    std::span<const works::Sweep> sweeps(inputs.data(),count);
     // Rounded leading envelope and narrower low tyre contact. Select the
     // earliest feature; both volumes refer to one chassis, never two hits.
-    const auto from=rider.position+Vec3{c*.5,radius+.20,h*.5};
-    const Vec3 to{x+c*.5,from.y,z+h*.5};
     const Vec3 low{0,-.4,0};
-    const double range=radius+s.radius+std::sqrt(norm2(to-from));
     for (auto& track:responses_->objects) {
         const auto& a=actors_[track.id];
         auto live=state.find(track.id);
         double remaining=dt;
-        auto step=[&] {
+        auto step=[&](const works::Sweep& sweep) {
+            auto [subject,from,to,c,h,kg,radius,collide]=sweep;
+            auto& rider=*subject;
+            const double range=radius+s.radius+std::sqrt(norm2(to-from));
             if (!collide || (live && live->hidden)) return;
             auto p=traffic_route_pose(a,time,live ? nullptr : &to);
             if (!p || p->opacity<=0) return;
@@ -165,7 +185,7 @@ void TrafficSystem::step_objects(Rider& rider,double x,double z,double time,Worl
             rider.lateral_speed=c*bike.velocity.z-h*bike.velocity.x;
             rider.yaw_rate=bike.spin;
         };
-        step();
+        for (auto& sweep:sweeps) step(sweep);
         if (cars && cars->count && (!live || !live->hidden)) {
             auto pose=traffic_route_pose(a,time);
             if (pose && !pose->entering && pose->opacity>=a.collision_opacity) {
@@ -203,15 +223,24 @@ void TrafficSystem::step_objects(Rider& rider,double x,double z,double time,Worl
         if (live) light::integrate(live->body,s,remaining,params.terrain_contact.gravity,
                                   LightGround{world});
     }
-    works::advance(rider.traffic.work,*responses_,actors_,rider,world,from,to,time,dt,params.terrain_contact.gravity,kg,collide,cars);
+    works::advance(rider.traffic.work,*responses_,actors_,rider,world,sweeps,time,dt,params.terrain_contact.gravity,cars);
     neighbours(state,s,actors_,responses_->objects,time,world);
     for (auto& object:state.slots) {
         auto& b=object.body;
-        light::project(b,s,to,radius,LightGround{world},collide && norm2(b.center-to)<range*range);
+        for (auto& sweep:sweeps) {
+            const double range=sweep.radius+s.radius+std::sqrt(norm2(sweep.to-sweep.from));
+            bool touch=sweep.collide && norm2(b.center-sweep.to)<range*range;
+            if (touch || sweep.rider==&rider) light::project(b,s,sweep.to,sweep.radius,LightGround{world},touch);
+        }
     }
     if (!rider.traffic.replaying)
         for (auto& track:responses_->objects)
             record(track,tick,state.find(track.id),actors_[track.id].schedule->duration());
     state.peak=std::max(state.peak,state.awake());
+    if (free_) for (auto& g:free_->guests) if (g.before_hit) {
+        g.rider.position=g.observed.position;
+        if (!g.rider.traffic.impacts) g.rider.speed=g.observed.speed;
+        g.before_hit.reset();
+    }
 }
 } // namespace forzero

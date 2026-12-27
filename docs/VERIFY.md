@@ -91,6 +91,16 @@ python -X utf8 scripts/verify.py --suite launch rides
 - 雨天对照使用游戏天气预设。自测在三档操控下分别以自行车 14 m/s、摩托车 20 m/s 进入平弯，保持四成转向、两成刹车半秒，比较晴天、小雨、大雨、大雨减速两成入弯和小雨经过积水的抓地负载峰值。动态晴雨另测雨停后恢复。车库的雨地抓地和刹停按小雨计算。
 - Windows 实景脚本使用专业档。从大潭 `(-186, -62)` 同一处约 119% 的草坡分别朝上、朝下松开操作，在坝面检查摩托车带刹入弯后反打、甩过 90° 后仍能横滑。在 `--sky=clear|showers|rain` 下重复约 70 km/h 入弯，检查第 330 至 390 步的 `gripLoad` 和 `puddleDepth`。检查报告目录里的连续画面、`controls.jsonl` 和 `motion.jsonl`。复查时可用报告内的命令换到新采图目录。只有 `--script-inputs` 可以搭配 `--script-mode=standard|advanced|pro` 和 `--script-start=x,z,heading`，朝向用弧度。脚本不加载个人档案。
 
+### 驾驶配装与自由探索
+
+在 Windows 后台对照大潭连续弯的刹车时机、粤海同预算传动和武理同起终点的两条路线。配装检查每次使用新的输出目录。武理导航检查需要对应的静态库和 MinGW g++，按客户端轨迹核对导航结果，不覆盖界面点选。
+
+```powershell
+python -B -X utf8 scripts/verify_ride_pairs.py --out build/scratch/ride-pairs/check-01
+python -B -X utf8 scripts/verify_whut_exploration.py
+ctest --test-dir build -R '^activities$' --output-on-failure
+```
+
 ## 构建整套交付物
 
 ```powershell
@@ -436,3 +446,17 @@ node tools/render/check-report.mjs build/scratch/native-scenes-01
 ```
 
 结果见本次目录的 `index.html` 和 `report.json`。采集使用新目录。可用 `--maps tai-tam-tuk bloomsbury` 缩小范围，省略 `--lighting` 只跑晴雨。已有采集时沿用 `--out`，去掉 `--capture` 即可重建离线画廊。可加 `--film` 附上已有实录，或 `--bundle` 生成归档。性能数据仍由独立的测速入口采集。
+
+## 同游与作品实骑
+
+以下命令在 Windows 后台运行。双客户端使用本机回环网络和隔离存档。先让房主与访客使用不同的本地车流设置，比较两端实际生成的车辆、路线和施工分配，再检查集合、断线重连和房主关闭车流。碰撞与留存由同一交通求解器的测试逐步对照。实体局域网仍需在两台设备分别验证同游与竞赛。
+
+```powershell
+./tools/friends/verify.ps1 -Cruise
+./tools/friends/verify.ps1 -Cruise -SameMap
+./build/forzero_free_traffic_check.exe --shared-map whut bloomsbury gdut shunde shunde2 tai-tam-tuk yuehai zzu
+ctest --test-dir build -R '^(friends|free_traffic|traffic|traffic_objects|barrier|activities|package|story|story_standalone|story_economy)$' --output-on-failure
+& './build/FORZERO 2.exe' --headless --no-audio --map=whut --verify-story-economy --save-dir=build/scratch/story-ride/saves --capture-dir=build/scratch/story-ride/shots
+```
+
+[驾驶与配装](RIDE_PAIRS.md)和[武理两条路线](EXPLORATION.md)分别保留实骑方法与测量结果。[作品经济与作者调试](CAREER_STORIES.md)共用骑行社示例，检查五笔收支、装车实骑、退出恢复、写入失败、进度隔离和分段重试。

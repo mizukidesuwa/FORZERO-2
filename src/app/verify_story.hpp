@@ -5,8 +5,12 @@
 namespace forzero {
 struct StoryCheck : RideUiCheck {
     int step=0;
+    bool economy=false;
+    BikeParts original;
+    VehicleId vehicle{};
+    double start_distance=0;
     void advance(const RideNavigation& nav,const Journey& j,const TimeTrialSession& trial,
-                 int w,int h,const std::string& dir,double ms) {
+                 int w,int h,const std::string& dir,double ms,const Rider& rider,const BikeParts& parts) {
         using A=UiAction;
         auto expect=[&](bool ok) {
             if (!ok) throw std::runtime_error("Story UI failed at "+std::to_string(step)+" "+j.view.page.body);
@@ -14,7 +18,11 @@ struct StoryCheck : RideUiCheck {
         auto pick=[&](const std::string& id) {
             auto& rows=j.view.page.rows;
             auto it=std::find_if(rows.begin(),rows.end(),[&](auto& row){return row.id==id;});
-            expect(it!=rows.end() && it->enabled);
+            if(it==rows.end() || !it->enabled) {
+                std::string message="Expected "+id+" at step "+std::to_string(step)+" "+j.view.page.title+" "+j.view.page.body;
+                for(const auto& row:rows) message+=" ["+row.id+"]";
+                throw std::runtime_error(message);
+            }
             int i=int(it-rows.begin());
             if (j.view.sheets.at(i)!=j.view.sheet) {
                 click(nav,A::JourneyTurn,true,w,h,j.view.sheets.at(i)>j.view.sheet?1:-1);
@@ -29,11 +37,73 @@ struct StoryCheck : RideUiCheck {
         capture.clear();
         expect(ms<30000);
         switch(step) {
-        case 0: key(SDL_SCANCODE_I); break;
+        case 0: original=parts; vehicle=rider.vehicle; key(SDL_SCANCODE_I); break;
         case 1: if (!pick("story")) return; break;
         case 2: if (!pick("workshop")) return; break;
         case 3: if (!pick("file:0")) return; break;
-        case 4: if (!pick("trial")) return; shot("01-ride-club"); break;
+        case 4:
+            if (!pick("trial")) return;
+            if (economy) {step=40;return;}
+            shot("01-ride-club"); break;
+        case 40: if(!pick("shop")) return;break;
+        case 41: if(!pick("buy:bike")) return;break;
+        case 42: if(!pick("equip:bike")) return;break;
+        case 43: if(!pick("buy:bike:1:short")) return;break;
+        case 44: if(!pick("equip:bike:1:short")) return;break;
+        case 45:
+            expect(parts.gears=="short" && rider.vehicle==VehicleId::Bike);
+            shot("01-build");break;
+        case 46: if(!pick("ledger")) return;break;
+        case 47:
+            expect(j.view.page.subtitle.find("260")!=std::string::npos);
+            shot("02-ledger");break;
+        case 48: case 49: click(nav,A::Back,true,w,h);break;
+        case 50: if(!pick("debug")) return;break;
+        case 51: if(!pick("debug:conditions")) return;break;
+        case 52: shot("03-conditions");break;
+        case 53: if(!pick("debug:")) return;break;
+        case 54: if(!pick("retry:signup")) return;break;
+        case 55:
+            expect(!j.story.equipment() && parts==original && rider.vehicle==vehicle);
+            if(!pick("resume-trial")) return;
+            break;
+        case 56:
+            expect(parts.gears=="short");
+            if(!pick("choice:join")) return;
+            break;
+        case 57: case 58: if(!pick("start")) return;break;
+        case 59:
+            if(j.story.running()) return;
+            expect(j.view.page.body.find("已获得 1 项奖励")!=std::string::npos);
+            if(!pick("shop")) return;
+            break;
+        case 60: if(!pick("ledger")) return;break;
+        case 61:
+            expect(j.view.page.subtitle.find("400")!=std::string::npos && j.view.page.rows.size()==5);
+            shot("04-rewards");break;
+        case 62: case 63: click(nav,A::Back,true,w,h);break;
+        case 64:
+            if(!pick("ride")) return;
+            break;
+        case 65: expect(!j.open());start_distance=rider.travel;key(SDL_SCANCODE_W,true);break;
+        case 66:
+            if(rider.travel-start_distance<1.) return;
+            expect(rider.speed>0 && parts.gears=="short");
+            shot("05-ride");break;
+        case 67:
+            if(rider.travel-start_distance<4.) return;
+            shot("06-ride");break;
+        case 68:
+            key(SDL_SCANCODE_W);
+            key(SDL_SCANCODE_I);break;
+        case 69: if(!pick("story")) return;break;
+        case 70: if(!pick("workshop")) return;break;
+        case 71: if(!pick("exit")) return;break;
+        case 72:
+            expect(!j.story.playing() && parts==original && rider.vehicle==vehicle);
+            passed=true;
+            std::cout<<"[PASS] story purchase, kit, ledger, isolated debug, ride and restore\n";
+            break;
         case 5:
             expect(j.view.page.format==JourneyPage::Message);
             if(!pick("schedule"))return;

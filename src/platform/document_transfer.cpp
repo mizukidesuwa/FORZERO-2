@@ -230,7 +230,7 @@ std::optional<string> DocumentTransfer::poll() {
         }
     } catch(const std::exception& e) {
         SDL_Log("File transfer: %s",e.what());
-        if(req->type==Type::Story && std::string_view(e.what()).starts_with("请先安装地图")) req->notice=e.what();
+        if(req->type==Type::Story) req->notice=string("剧情导入失败  ")+e.what();
         else if(req->type==Type::Map && !req->saving) req->notice=string("地图导入失败  ")+e.what();
         else if(req->type==Type::Music) req->notice="请检查 MP3 是否可播放，限 64 MiB、1 小时";
         else if(req->type==Type::SoundPack) req->notice=string("音效包操作失败  ")+e.what();

@@ -146,6 +146,8 @@ int main(int argc, char** argv) {
         std::string world_path;
         std::string shader_dir = paths.shaders;
         std::string script_inputs_path;
+        std::optional<SharedLoadout> script_loadout;
+        std::optional<BudgetClass> script_budget;
         std::optional<RideMode> script_mode;
         struct ScriptStart { double x, z, heading; };
         std::optional<ScriptStart> script_start;
@@ -238,6 +240,16 @@ int main(int argc, char** argv) {
             else if (arg.rfind("--world=", 0) == 0) world_path = arg.substr(8);
             else if (arg.rfind("--shader-dir=", 0) == 0) shader_dir = arg.substr(13);
             else if (arg.rfind("--script-inputs=", 0) == 0) script_inputs_path = arg.substr(16);
+            else if (arg.starts_with("--script-loadout=")) {
+                script_loadout = read_shared_loadout(arg.substr(17));
+                if (!script_loadout) throw std::runtime_error("Invalid shared loadout JSON");
+            }
+            else if (arg.starts_with("--script-budget=")) {
+                const auto name = arg.substr(16);
+                script_budget = parse_budget_class(name);
+                if (budget_class_name(*script_budget) != name)
+                    throw std::runtime_error("--script-budget expects 400, 700, open or party");
+            }
             else if (arg.starts_with("--script-mode=")) {
                 const auto name = arg.substr(14);
                 script_mode = parse_ride_mode(name);
@@ -322,8 +334,9 @@ int main(int argc, char** argv) {
         }
 
         verification.validate(show_version,endurance.enabled(),!script_inputs_path.empty());
-        if ((script_mode || script_start || isolate_script_input) && script_inputs_path.empty())
+        if ((script_mode || script_start || isolate_script_input || script_loadout || script_budget) && script_inputs_path.empty())
             throw std::runtime_error("Script settings require --script-inputs");
+        if (script_budget && !script_loadout) throw std::runtime_error("--script-budget requires --script-loadout");
         if (show_version) {
             std::cout << "FORZERO 2 " FZ_VERSION " (build " << FZ_BUILD << ")\n";
             return 0;
@@ -439,6 +452,11 @@ int main(int argc, char** argv) {
         PlayerProfile profile;
         const ProfileFile profile_file(interactive_profile ? profile_path : "", profile);
         if (task==Check::TrafficRace) profile.traffic=check_density;
+        if (verify_friends) {
+            std::ifstream scenario(fs::path(capture_dir)/"scenario.txt");
+            std::string name;
+            if (scenario>>name && name=="cruise") profile.traffic=friends_check.host?3:0;
+        }
         const bool had_profile = profile_file.loaded();
         RideBindings bindings;
         bindings.load(profile.ride_bindings);
@@ -671,6 +689,19 @@ int main(int argc, char** argv) {
         auto active_cost=[&](BudgetClass budget) {
             return build_cost(active_vehicle,active_parts_ref(),budget,driving_tuning);
         };
+        if (script_loadout) {
+            if (script_loadout->vehicle != active_vehicle) throw std::runtime_error("Script loadout vehicle mismatch");
+            const auto& kit = script_loadout->build;
+            active_parts_ref() = kit.parts;
+            driving_tuning = kit.tuning;
+            profile.paint_for(active_vehicle) = kit.paint_id;
+            profile.look_for(active_vehicle) = kit.look;
+            budget_class = script_budget.value_or(BudgetClass::Open);
+            const auto cost = active_cost(budget_class);
+            if (!cost.valid) throw std::runtime_error("Script loadout rejected by budget");
+            std::cout << "[SCRIPT] budget=" << budget_class_name(budget_class) << " price=" << cost.total_price
+                      << " loadout=" << share_loadout(active_vehicle, kit) << '\n';
+        }
         auto compatible_budget = [&] {
             if (!active_cost(budget_class).valid)
                 budget_class = active_cost(BudgetClass::Open).valid
@@ -678,6 +709,14 @@ int main(int argc, char** argv) {
         };
         compatible_budget();
         BudgetClass applied_budget = budget_class;
+        struct PersonalBuild {
+            VehicleId vehicle;
+            BikeParts bike,trail;
+            DrivingTuning tuning;
+            BudgetClass budget,applied;
+            std::string paint;
+        };
+        std::optional<PersonalBuild> personal;
         GarageState garage_state;
         auto award_scan=std::async(std::launch::async,[save_dir,interactive_profile]{
             PaintAwards awards;
@@ -910,10 +949,12 @@ int main(int argc, char** argv) {
             relocate_rider(rider,start,std::atan2(g.forward.z,g.forward.x),params);
             camera.reset();
         }
-        if (task==Check::Story) {
+        if (task==Check::Story || task==Check::StoryEconomy) {
             if (world->campus()!="whut") throw std::runtime_error("Use --map=whut for --verify-story");
             fs::create_directories(fs::path(save_dir)/"stories");
-            fs::copy_file("tools/story/example.json",fs::path(save_dir)/"stories"/"example.json");
+            story_check.economy=task==Check::StoryEconomy;
+            fs::copy_file(story_check.economy?"tools/story/economy.json":"tools/story/example.json",
+                          fs::path(save_dir)/"stories"/"example.json");
             for (auto& p:roadside_landmarks("whut",world->map_revision())) if (p.id=="canteen") {
                 relocate_rider(rider,{p.x,world->ride_elevation(p.x,p.z)+kRoadY,p.z},0,params);
                 camera.reset();
@@ -1093,12 +1134,14 @@ int main(int argc, char** argv) {
             }
             profile.is_rain = ride_sky.sample().wet>=.32f;
             profile.ride_mode = ride_mode;
-            profile.vehicle = active_vehicle;
-            profile.parts = bike_parts;
-            profile.trail_parts = trail_parts;
-            profile.budget_class = applied_budget;
-            profile.paint_for(active_vehicle) = paint_id;
-            (active_vehicle==VehicleId::Bike?profile.tuning:profile.trail_tuning)=driving_tuning;
+            if (!personal) {
+                profile.vehicle = active_vehicle;
+                profile.parts = bike_parts;
+                profile.trail_parts = trail_parts;
+                profile.budget_class = applied_budget;
+                profile.paint_for(active_vehicle) = paint_id;
+                (active_vehicle==VehicleId::Bike?profile.tuning:profile.trail_tuning)=driving_tuning;
+            }
             profile.ghost_enabled = ghost_enabled;
             profile.touch_joystick = actions.joystick();
             profile.touch_swapped = actions.swapped();
@@ -1148,6 +1191,7 @@ int main(int argc, char** argv) {
             persist_profile();
         };
         auto switch_vehicle = [&](VehicleId next_v) {
+            if (personal) { show_toast("请在作品车库里换车"); return; }
             if (next_v == active_vehicle) return;
             if (next_v == VehicleId::Trail && !renderer.has_vehicle_pack(VehicleId::Trail)) {
                 show_toast("摩托车模型缺失或版本过旧，请更新车辆资源");
@@ -1190,6 +1234,49 @@ int main(int argc, char** argv) {
             show_toast(std::string("切换车辆  ") + vehicle_display_name(active_vehicle));
         };
 
+        // The workshop owns its parts. Use the normal tuned rider and physics
+        // without depositing either vehicle's temporary kit in the profile.
+        auto equip_story=[&] {
+            const auto kit=journey.story.equipment();
+            if (!kit && !personal) return;
+            if (kit) {
+                if (personal && active_vehicle==kit->vehicle && active_parts_ref()==kit->parts) return;
+                if (kit->vehicle==VehicleId::Trail && !renderer.has_vehicle_pack(VehicleId::Trail)) {
+                    show_toast("摩托车模型不可用，请更新车辆资源");
+                    return;
+                }
+                if (!personal) {
+                    persist_profile();
+                    personal.emplace(active_vehicle,bike_parts,trail_parts,driving_tuning,budget_class,applied_budget,paint_id);
+                }
+                active_vehicle=kit->vehicle;
+                active_parts_ref()=kit->parts;
+                driving_tuning={};
+                budget_class=BudgetClass::Open;
+                compatible_budget();
+                applied_budget=budget_class;
+                paint_id=profile.paint_for(active_vehicle);
+            } else {
+                active_vehicle=personal->vehicle;
+                bike_parts=personal->bike;
+                trail_parts=personal->trail;
+                driving_tuning=personal->tuning;
+                budget_class=personal->budget;
+                applied_budget=personal->applied;
+                paint_id=personal->paint;
+                personal.reset();
+            }
+            audio.select_vehicle(active_vehicle==VehicleId::Trail);
+            time_trial.set_vehicle(active_vehicle);
+            time_trial.set_tuning(driving_tuning);
+            auto replacement=make_vehicle_rider(active_vehicle,build_tuned_vehicle(active_vehicle,
+                active_parts_ref(),driving_tuning,params.cornering.landing_stability_cap),*world);
+            relocate_rider(replacement,rider.position,rider.heading,params);
+            replacement.traffic=std::move(rider.traffic);
+            rider=std::move(replacement);
+            practice.clear_history();
+            camera.reset();
+        };
         SceneCheck scene_check;
         SceneStudio studio;
         const ExternalInstance studio_origin{};
@@ -1259,7 +1346,9 @@ int main(int argc, char** argv) {
             stopped.setup(traffic,*world,rider,params,sim_ticks);
             camera.reset();
         }
-        bool traffic_racing=false, reset_traffic=false;
+        bool traffic_racing=false, reset_traffic=false, shared_traffic=false;
+        double parked_time=0;
+        Rider parked;
         const auto free_traffic_time=[&](int tick) {
             return practice.traffic_time(tick*params.clock.physics_step+free_traffic_offset);
         };
@@ -2268,6 +2357,7 @@ int main(int argc, char** argv) {
                     [&](const std::string& text){ if (verify_friends) { friends_check.clipboard=text; return true; } return SDL_SetClipboardText(text.c_str()); },
                     std::move(maps)
                 }));
+                if (!journey.prior && !story.running()) equip_story();
             };
             apply_journey(journey.update_frame({
                 budget_context(),rider,current_setup(),ride_mode,free_ride(),
@@ -2543,6 +2633,12 @@ int main(int argc, char** argv) {
                 if (story.running() && action==A::Leave && !events.bus.active()) {
                     dismiss();
                     story_result("cancelled");
+                    return;
+                }
+                if (personal && (action==A::Friends || action==A::Garage || action==A::Routes ||
+                    action==A::Activities || action==A::Challenges || action==A::Start ||
+                    action==A::Rewind || action==A::Section || action==A::Playback)) {
+                    show_toast("请先在剧情工坊保存并离开作品");
                     return;
                 }
                 if (story.running() && (action==A::Routes || action==A::Activities || action==A::Challenges ||
@@ -3784,7 +3880,10 @@ int main(int argc, char** argv) {
             if(transfer) {
                 if(studio.editing()) studio.file_result(*transfer);
                 else if(!transfer->empty()) show_toast(*transfer,3);
-                if(journey.screen==Journey::Workshop && !story.playing()) story.browse(save_dir);
+                if(journey.screen==Journey::Workshop && !story.playing()) {
+                    story.browse(save_dir);
+                    if (transfer->starts_with("剧情导入失败")) story.error(*transfer);
+                }
                 if(journey.screen==Journey::Music) music.page(journey.view);
                 else if(journey.open()) journey.refresh(budget_context(),rider);
                 nav.invalidate();
@@ -3854,8 +3953,8 @@ int main(int argc, char** argv) {
                 case Check::BikeLab: case Check::TrailLab:
                     advance(lab_check,nav,garage_state,profile,profile_path,sim_ticks,win_w,win_h,capture_dir,rider,practice,elapsed_ms);
                     break;
-                case Check::Story:
-                    advance(story_check,nav,journey,time_trial,win_w,win_h,capture_dir,elapsed_ms);
+                case Check::Story: case Check::StoryEconomy:
+                    advance(story_check,nav,journey,time_trial,win_w,win_h,capture_dir,elapsed_ms,rider,active_parts_ref());
                     break;
                 case Check::Pin:
                     advance(pin_check,nav,events,win_w,win_h,capture_dir,elapsed_ms);
@@ -3875,7 +3974,7 @@ int main(int argc, char** argv) {
                     advance(playback_check,nav,journey,time_trial,win_w,win_h,capture_dir,elapsed_ms);
                     break;
                 case Check::Host: case Check::Guest:
-                    advance(friends_check,nav,journey,time_trial,*world,library,paused,sim_ticks,win_w,win_h,capture_dir,elapsed_ms);
+                    advance(friends_check,nav,journey,time_trial,*world,library,paused,sim_ticks,win_w,win_h,capture_dir,elapsed_ms,traffic);
                     break;
                 case Check::Skin:
                     advance(skin_check,nav,journey,time_trial,win_w,win_h,capture_dir,elapsed_ms);
@@ -4869,11 +4968,21 @@ int main(int argc, char** argv) {
 
             const bool racing_now=time_trial.phase()==TrialPhase::Countdown ||
                 time_trial.phase()==TrialPhase::Racing || time_trial.phase()==TrialPhase::Finished;
-            if (racing_now!=traffic_racing || reset_traffic) {
-                traffic_racing=racing_now;
-                reset_traffic=false;
+            double room_seconds=free_traffic_time(sim_ticks);
+            const auto generation=traffic.generation();
+            const bool sharing=!racing_now && room.active() && room.sync_traffic(traffic,rider,room_seconds);
+            if (sharing) {
+                free_traffic_offset=room_seconds-sim_ticks*params.clock.physics_step;
+                if (generation!=traffic.generation()) {
+                    time_trial.set_traffic_density(traffic.density());
+                    practice.clear_history();
+                }
+            } else if (racing_now!=traffic_racing || reset_traffic || shared_traffic) {
                 seed_traffic(racing_now,sim_ticks*params.clock.physics_step);
             }
+            shared_traffic=sharing;
+            traffic_racing=racing_now;
+            reset_traffic=false;
             if (!time_trial.team() && !events.pack.poses().empty()) events.pack.clear();
             if (!free_ride() && !practice.is_section_drill() && events.city.destination) {
                 events.city.clear_destination();
@@ -4915,6 +5024,38 @@ int main(int argc, char** argv) {
             // Measure from the first consumed input to render_frame's return.
             // This deliberately excludes hardware polling and display scanout.
             PerformanceCheck::Clock::time_point input_start{};
+            // The host's menu freezes their controls, while visitors continue
+            // riding. Advance the same solver and keep contact feedback local.
+            if (frozen && sharing && room.seat()==0 && traffic.density()) {
+                const double dt=params.clock.physics_step;
+                parked_time+=frame_dt;
+                parked.position=rider.position;
+                parked.vehicle=rider.vehicle;
+                parked.heading=rider.heading;
+                parked.traffic.bind(traffic.generation());
+                rider.traffic.bind(traffic.generation());
+                auto exchange_world=[&] {
+                    using std::swap;
+                    swap(parked.traffic.active,rider.traffic.active);
+                    swap(parked.traffic.bodies,rider.traffic.bodies);
+                    swap(parked.traffic.work,rider.traffic.work);
+                    swap(parked.traffic.objects,rider.traffic.objects);
+                    swap(parked.traffic.region,rider.traffic.region);
+                };
+                exchange_world();
+                while (parked_time>=dt) {
+                    room.observe_traffic(traffic);
+                    parked.speed=parked.lateral_speed=parked.yaw_rate=0;
+                    double x=parked.position.x,z=parked.position.z;
+                    const double t=free_traffic_time(sim_ticks);
+                    traffic.sync_events(t+dt,sky_frame.minute);
+                    traffic.advance_free(t,parked,*world);
+                    traffic.resolve(parked,x,z,t+dt,*world,params,[](double,double){return false;});
+                    free_traffic_offset+=dt;
+                    parked_time-=dt;
+                }
+                exchange_world();
+            } else parked_time=0;
             if (!frozen) {
                 if (!scripted_inputs.empty()) {
                     for (int k = 0; k < 2; ++k) {
@@ -4946,6 +5087,7 @@ int main(int argc, char** argv) {
                     const auto& practice_ctx=practice_setup.key(world->campus(),active_vehicle,ride_sky.mode,ride_mode,
                                                                   active_parts_ref(),driving_tuning);
                     while (accumulator >= params.clock.physics_step) {
+                        if (sharing) room.observe_traffic(traffic);
                         advance_sky();
                         const double sample_ms = elapsed_ms - (accumulator - params.clock.physics_step) * 1000.;
                         const DriveInput in = endurance.enabled()

@@ -51,6 +51,12 @@ inline const TrafficResponses::WorkPose* sample(const TrafficActor& a,double tim
     if (it!=h.begin() && (--it)->cycle==cycle(a,time)) return &*it;
     return nullptr;
 }
+struct Sweep {
+    Rider* rider;
+    Vec3 from,to;
+    double c,h,kg,radius;
+    bool collide;
+};
 void advance(WorkState&,TrafficResponses&,const std::vector<TrafficActor>&,Rider&,WorldQuery&,
-             Vec3 from,Vec3 to,double time,double dt,double gravity,double kg,bool collide,NearTraffic* cars=nullptr);
+             std::span<const Sweep>,double time,double dt,double gravity,NearTraffic* cars=nullptr);
 }

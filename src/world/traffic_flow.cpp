@@ -250,7 +250,7 @@ bool gate_blocked(FreeTraffic& local,const std::vector<TrafficActor>& fleet,cons
     auto entry=a.path->along(d),f=a.path->forward(d);
     entry.x-=f.z*a.offset;
     entry.z+=f.x*a.offset;
-    if (std::hypot(entry.x-rider.position.x,entry.z-rider.position.z)>280) return false;
+    if (local.nearest(entry,rider.position)>280*280) return false;
     const double ground=world.road_elevation(entry.x,entry.z,f);
     auto occupies=[&](Vec3 p,double y,double l,double w) {
         const double x=p.x-entry.x,z=p.z-entry.z;
@@ -259,6 +259,8 @@ bool gate_blocked(FreeTraffic& local,const std::vector<TrafficActor>& fleet,cons
                front>-(l+a.half_l+1) && front<l+a.half_l+1.25*a.speed+1;
     };
     if (occupies(rider.position,rider.position.y,1.02,rider.traffic_radius())) return true;
+    for (auto& g:local.guests)
+        if (occupies(g.rider.position,g.rider.position.y,1.02,g.rider.traffic_radius())) return true;
     for (auto& b:local.blocks)
         if (occupies(b.center,b.center.y,1,1)) return true;
     for (auto& b:local.decisions.nearby) {
@@ -350,7 +352,8 @@ void drive_nearby(FreeTraffic& local,const std::vector<TrafficActor>& fleet,Agen
 
 // The rider never reserves an intersection or a lateral channel. Treat only
 // sustained occupancy ahead as a leader, after all vehicle priority decisions.
-double follow_rider(Agent& me,const TrafficActor& car,const Rider& rider,double fx,double fz,int tick) {
+double follow_rider(Agent& me,const TrafficActor& car,const Rider& rider,double fx,double fz,int tick,
+                    TrafficMotion::Occupancy* guest=nullptr) {
     const double x=rider.position.x-me.pose.point.x,z=rider.position.z-me.pose.point.z;
     const double front=x*me.fx+z*me.fz,side=z*me.fx-x*me.fz;
     const double dot=fx*me.fx+fz*me.fz,cross=fz*me.fx-fx*me.fz;
@@ -361,14 +364,17 @@ double follow_rider(Agent& me,const TrafficActor& car,const Rider& rider,double 
         std::abs(lateral)>1 || speed<-.1) return 0;
     auto& m=*car.motion;
     auto& seen=m.rider_ahead;
-    if (seen.empty() || seen.back().last!=tick-1) {
+    if (guest) {
+        if (guest->last!=tick-1) guest->first=tick;
+        guest->last=tick;
+    } else if (seen.empty() || seen.back().last!=tick-1) {
         // At most one new interval every other decision. Keep the full
         // rewind window and the start of any interval spanning its edge.
         if (seen.size()>=128) seen.erase(seen.begin(),seen.begin()+32);
         seen.push_back({tick,tick});
     } else seen.back().last=tick;
     constexpr int settle=3; // Four observations spanning 0.6 seconds at 5 Hz.
-    if (tick-seen.back().first<settle || speed>=car.speed*m.cruise*.01) return 0;
+    if (tick-(guest?guest->first:seen.back().first)<settle || speed>=car.speed*m.cruise*.01) return 0;
 
     const clearance::Driver driver{car.half_l,car.half_w,me.speed,me.limit,0,0,0,m.headway};
     const clearance::Obstacle leader{front,side,0,1.02,rider.traffic_radius(),std::max(0.,speed)};
@@ -433,7 +439,7 @@ void decide(RaceFlow& flow, const std::vector<TrafficActor>& fleet, int tick, co
             continue;
         }
         double dx = pose->point.x - rider.position.x, dz = pose->point.z - rider.position.z;
-        double square = dx*dx+dz*dz;
+        double square = local ? local->nearest(pose->point,rider.position) : dx*dx+dz*dz;
         if (square>280*280) {
             if (local) {
                 double shift=m.shift(time);
@@ -487,7 +493,7 @@ void decide(RaceFlow& flow, const std::vector<TrafficActor>& fleet, int tick, co
         m.reason=hold?"entrance":"cruise";
     }
     for (auto& agent:agents) {
-        if (local && std::hypot(agent.pose.point.x-rider.position.x,agent.pose.point.z-rider.position.z)>280)
+        if (local && local->nearest(agent.pose.point,rider.position)>280*280)
             continue;
         auto& a = fleet[agent.id];
         auto& m = *a.motion;
@@ -495,8 +501,13 @@ void decide(RaceFlow& flow, const std::vector<TrafficActor>& fleet, int tick, co
             double room=std::max(0.,(m.wait_at-agent.distance)*a.direction);
             agent.limit=std::min({agent.limit,std::sqrt(5*room),1.7*room});
         }
-        const double brake=follow_rider(agent,a,rider,fx,fz,tick);
+        double brake=follow_rider(agent,a,rider,fx,fz,tick);
         if (local) {
+            for (auto& g:local->guests) {
+                auto& r=g.rider;
+                brake=std::max(brake,follow_rider(agent,a,r,std::cos(r.heading),std::sin(r.heading),
+                                                 tick,&g.seen[agent.id]));
+            }
             // Dwell duration is timetable time, even when a driver has
             // reached the stop late. Restart from the first moving segment.
             if (agent.base<=0) {apply(a,m.cruise); continue;}
@@ -513,8 +524,48 @@ void decide(RaceFlow& flow, const std::vector<TrafficActor>& fleet, int tick, co
 }
 } // namespace
 
+void TrafficSystem::share_riders(std::span<const TrafficVisitor> peers) {
+    if (!free_ || free_->replica) return;
+    auto& guests=free_->guests;
+    std::erase_if(guests,[&](const auto& g) {
+        return std::none_of(peers.begin(),peers.end(),[&](auto& p){return p.seat==g.seat;});
+    });
+    for (auto& p:peers) {
+        if (p.seat<0 || p.seat>3) continue;
+        auto it=std::find_if(guests.begin(),guests.end(),[&](const auto& g){return g.seat==p.seat;});
+        if (it==guests.end()) {
+            if (guests.size()>=3) continue;
+            auto& g=guests.emplace_back();
+            g.seat=p.seat;
+            g.seen.resize(actors_.size(),{0,-2});
+            it=guests.end()-1;
+        }
+        auto& r=it->rider;
+        it->before_hit.reset();
+        if (p.sample) {
+            if (p.sample==it->observed.sample) {
+                // The same 15 Hz packet can be sampled eight times. After a
+                // contact keep the solved velocity until a new observation.
+                if (r.traffic.impacts || r.traffic.contacts) continue;
+            } else {
+                auto& old=it->observed;
+                if (old.sample && p.impacts>old.impacts && !r.traffic.impacts && old.moto==p.moto &&
+                    std::hypot(p.position.x-old.position.x,p.position.z-old.position.z)<10)
+                    it->before_hit=old;
+                old=p;
+                r.traffic.impacts=r.traffic.contacts=0;
+            }
+        }
+        r.position=p.position;
+        r.heading=p.heading;
+        r.speed=p.speed;
+        r.lateral_speed=r.yaw_rate=0;
+        r.vehicle=p.moto?VehicleId::Trail:VehicleId::Bike;
+    }
+}
+
 void TrafficSystem::advance_free(double seconds,const Rider& rider,WorldQuery& world) const {
-    if (!free_ || rider.traffic.replaying || !std::isfinite(seconds)) return;
+    if (!free_ || free_->replica || rider.traffic.replaying || !std::isfinite(seconds)) return;
     auto& local=*free_;
     const int step=int(std::lround(seconds*TrafficResponses::hz));
     constexpr int stride=TrafficResponses::hz/hz;

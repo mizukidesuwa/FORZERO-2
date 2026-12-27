@@ -22,7 +22,7 @@ python -B scripts/emulator_suite.py --full --directions --endurance-seconds=1801
 | 专项 | 验证 |
 |---|---|
 | exploration-portrait | 720×1280，伦敦自由发现、收藏、挑战、成绩、重试，检查实际采图方向 |
-| friends-speed | 内置伦敦图，Windows 房主、Android 访客，专用 `FZ2-C1` 邀请、断线续赛及双方同一结算 |
+| friends-speed | 内置伦敦图，Windows 房主、Android 访客，专用 `FZ2-C2` 邀请、断线续赛及双方同一结算 |
 | friends-speed-map | 临时玩家图 cycle-crossing，另检查访客退房回武理且地图库没有新增作品 |
 | visual-street | 武理路边视角、交通与六项新视觉功能组合 |
 | visual-ride | 武理 1800 帧实骑和手机页面，检查大道上的实际移动距离 |

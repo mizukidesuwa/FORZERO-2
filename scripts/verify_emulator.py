@@ -123,7 +123,7 @@ class TestDevice:
             "challenge":host_key,"standings":host_results,
             "hostBestMs":host_best,"guestBestMs":guest_best,
             "temporaryMapReturned":True if shared_map else None},indent=2),encoding="utf-8")
-        print("[PASS] FZ2-C1 standings, reconnect and activity profiles",host_results,flush=True)
+        print("[PASS] FZ2-C2 standings, reconnect and activity profiles",host_results,flush=True)
 
     def run(self, args: list[str], friends=False, timeout=160, *, shared_map=False, speed=False, picker=None,
             stream_logs=False):
@@ -162,7 +162,7 @@ class TestDevice:
                     if invite.exists() and invite.stat().st_size: break
                     time.sleep(.08)
                 invitation=invite.read_text(encoding="ascii")
-                prefix="FZ2-C1" if speed else "FZ2-1"
+                prefix="FZ2-C2" if speed else "FZ2-2"
                 match=re.fullmatch(prefix+r" 127\.0\.0\.1:(\d+)#[A-Z2-9]{8}\s*",invitation)
                 if not match: raise RuntimeError("Invalid local host invitation")
                 target="tcp:"+match.group(1)

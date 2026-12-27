@@ -797,6 +797,9 @@ void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, con
         guide_.distance += distance_xz(prev,p);
         if (direct <= 17 || guide_.turn != 0 || guide_.distance > limit || i+1 == line.size()) continue;
         const auto next = line[i+1];
+        // An on-road pin may differ from its projection by roundoff alone.
+        // Such a final leg has no meaningful bearing for a turn prompt.
+        if (i+2 == line.size() && distance_sq(next,p) < 1e-12) continue;
         const double turn = wrap_angle(std::atan2(next.z-p.z,next.x-p.x) - std::atan2(p.z-prev.z,p.x-prev.x));
         if (std::abs(turn) >= .38) {
             guide_.turn = turn;

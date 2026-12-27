@@ -1,6 +1,8 @@
 #include "sim/rider.hpp"
 #include "world/map_traffic.hpp"
+#include "world/map_world_query.hpp"
 #include "world/traffic_flow.hpp"
+#include "world/work_barrier.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -323,11 +325,248 @@ void isolation(Road& road) {
         require(t.actors().empty(),"disabled flow");
     }
 }
+
+// Compare independent maps and independent riders, including the first
+// packet after a gap. A guest must not inherit the host's rider state.
+std::string transfer(const TrafficSystem& host,const Rider& owner,TrafficSystem& replica,Rider& guest,double t) {
+    auto packet=host.free_snapshot(owner,t);
+    const auto speed=guest.speed;
+    const auto position=guest.position;
+    require(!packet.empty() && replica.apply_free_snapshot(guest,t,packet),"shared traffic frame rejected");
+    require(guest.speed==speed && guest.position.x==position.x && guest.position.z==position.z,
+            "traffic frame overwrote rider");
+    require(replica.free_snapshot(guest,t)==packet,"shared traffic frame did not round-trip");
+    auto same=[](Vec3 p,Vec3 q){return std::hypot(p.x-q.x,p.y-q.y,p.z-q.z)<.001;};
+    for (auto& a:host.actors()) {
+        auto& b=replica.actors().at(a.index);
+        auto x=traffic_position(a,t),y=traffic_position(b,t);
+        require(bool(x)==bool(y),"shared traffic visibility mismatch");
+        if (x) require(same(x->point,y->point) && same(x->forward,y->forward) && x->entering==y->entering &&
+                       std::abs(x->opacity-y->opacity)<.001 && std::abs(traffic_speed(a,t)-traffic_speed(b,t))<.001,
+                       "shared traffic motion mismatch");
+        if (!a.barrier || !traffic_route_pose(a,t)) continue;
+        auto m=works::sample(a,t),n=works::sample(b,t);
+        require(bool(m)==bool(n),"shared barrier visibility mismatch");
+        if (m) for (int i:{0,1})
+            require(same(m->centers[i],n->centers[i]) && same(m->axes[i].x,n->axes[i].x) &&
+                    m->broken==n->broken && m->hidden==n->hidden,"shared barrier motion mismatch");
+    }
+    return packet;
+}
+
+SimParams contact_params() {
+    SimParams p{};
+    p.bike_chassis.mass=80;
+    p.trail_chassis.mass=150;
+    p.terrain_contact.gravity=9.81;
+    return p;
+}
+
+void shared_flow(Road& road) {
+    auto fleet=[] {return fixture(1.6,{{-30,8},{-54,8}});};
+    auto host=fleet(),guest=fleet(),late=fleet();
+    Rider owner,remote;
+    owner.position={0,kRoadY,600};
+    remote.position={0,kRoadY,0};
+    TrafficVisitor player{1,remote.position,0,0,false};
+    host.share_riders({&player,1});
+    for (int k=0;k<=10*hz;++k) {
+        const double t=double(k)/hz;
+        host.advance_free(t,owner,road);
+        if (k%12==0) {
+            transfer(host,owner,guest,remote,t);
+            for (auto& a:host.actors())
+                require(std::abs(traffic_speed(a,t-.30)-traffic_speed(guest.actors()[a.index],t-.30))<1e-6,
+                        "sharing lost brake light history");
+        }
+        guest.advance_free(t,remote,road);
+    }
+    require(traffic_speed(host.actors()[0],10)<.2,"far guest failed to hold queue");
+    auto packet=transfer(host,owner,late,remote,10);
+    host.share_riders({});
+    for (int k=10*hz+1;k<=16*hz;++k) host.advance_free(double(k)/hz,owner,road);
+    require(at(host,0,16).x>15,"departed guest still in queue");
+    auto resumed=transfer(host,owner,late,remote,16);
+    require(!late.apply_free_snapshot(remote,10,packet),"out-of-order frame accepted");
+    require(!late.apply_free_snapshot(remote,16,resumed+"x"),"extra frame bytes accepted");
+    for (std::size_t n=0;n<resumed.size();++n)
+        require(!late.apply_free_snapshot(remote,16,std::string_view(resumed).substr(0,n)),"incomplete frame accepted");
+    require(late.free_snapshot(remote,16)==resumed,"rejected frame modified traffic");
+    auto incompatible=fleet();
+    incompatible.reset("rush",{},false,0,"course",3,91,3,"day",0,720,true);
+    require(!incompatible.apply_free_snapshot(remote,16,resumed),"wrong fleet seed accepted");
+    incompatible.reset("off",{},false);
+    require(incompatible.free_snapshot(remote,16).empty() && !incompatible.apply_free_snapshot(remote,16,resumed),
+            "disabled world shared traffic");
+    // A one-way player route may not draw an actor this session, despite
+    // a valid, enabled traffic definition.
+    auto sparse=fixture(1.6,{{-3,4}}),other=fixture(1.6,{{-3,4}});
+    for (int nonce=0;nonce<64 && !sparse.actors().empty();++nonce)
+        for (auto t:{&sparse,&other}) t->reset("sparse",{},false,0,"course",3,nonce,3,"day",0,720,true);
+    require(sparse.density()==1 && sparse.actors().empty(),"empty session fixture");
+    auto empty=sparse.free_snapshot(owner,0);
+    require(!empty.empty() && other.apply_free_snapshot(remote,0,empty),"enabled empty fleet rejected");
+    std::cout<<"remote queue, late arrival and reconnect bytes="<<resumed.size()<<std::endl;
+}
+
+void shared_impact(Road& road) {
+    const auto params=contact_params();
+    for (bool moto:{false,true}) {
+        auto fleet=[] {return fixture(1.6,{{-4,4}});};
+        auto host=fleet(),guest=fleet();
+        Rider owner,remote;
+        owner.position={0,kRoadY,600};
+        TrafficVisitor player{2,{-2.55,kRoadY,0},0,16,moto};
+        host.share_riders({&player,1});
+        auto step=[&](double t) {
+            auto p=owner.position;
+            host.resolve(owner,p.x,p.z,t,road,params,[](double,double){return true;});
+        };
+        step(1);
+        require(owner.traffic.active==1 && owner.traffic.bodies[0].velocity.x>4 && !owner.traffic.contacts &&
+                !owner.traffic.impacts && !owner.speed,"visitor did not independently strike car");
+        transfer(host,owner,guest,remote,1);
+        player.position.z=10;
+        host.share_riders({&player,1});
+        for (int k=1;k<=24;++k) step(1+double(k)/hz);
+        require(at(host,0,1.2).x>.8,"far visitor car response retired");
+        transfer(host,owner,guest,remote,1.2);
+        std::cout<<"remote strike moto="<<moto<<" car_x="<<at(host,0,1.2).x<<std::endl;
+    }
+}
+
+// 15 Hz rider observations, 10 Hz world updates and a 120 Hz solver.
+// A single strike can fall on either side of a packet boundary. Check
+// every phase, including a post-impact observation arriving before the
+// host has seen the contact. Extrapolation must never multiply the hit.
+void packet_cadence(Road& road) {
+    const auto params=contact_params();
+    int cases=0;
+    for (int lag:{0,2,4}) for (int phase=0;phase<8;++phase) for (bool moto:{false,true}) {
+        auto fleet=[] {return fixture(1.6,{{0,4}});};
+        auto host=fleet(),guest=fleet();
+        Rider owner,r;
+        owner.position={0,kRoadY,600};
+        r.position={-8,kRoadY,0};
+        r.speed=16;
+        r.vehicle=moto?VehicleId::Trail:VehicleId::Bike;
+        TrafficVisitor observed{2,r.position,0,r.speed,moto,1,0};
+        auto pending=observed;
+        double peak=0,local=0;
+        for (int k=1;k<=hz;++k) {
+            const double t=double(k)/hz;
+            if ((k+phase)%8==0) pending={2,r.position,0,r.speed,moto,k+1,r.traffic.impacts};
+            if ((k+phase)%8==lag) observed=pending;
+            host.share_riders({&observed,1});
+            auto p=owner.position;
+            host.resolve(owner,p.x,p.z,t,road,params,[](double,double){return true;});
+            if (owner.traffic.active) peak=std::max(peak,owner.traffic.bodies[0].velocity.x);
+            double x=r.position.x+r.speed/hz,z=r.position.z;
+            guest.resolve(r,x,z,t,road,params,[](double,double){return true;});
+            r.position={x,kRoadY,z};
+            if (!local && r.traffic.contacts && r.traffic.active) local=r.traffic.bodies[0].velocity.x;
+            if (k%12==0) transfer(host,owner,guest,r,t);
+            observed.position.x+=observed.speed/hz;
+        }
+        require(local>4 && std::abs(peak-local)<.001,"remote impact dropped or repeated");
+        ++cases;
+    }
+    std::cout<<"visitor contact cadence cases="<<cases<<std::endl;
+}
+
+void shared_site(Road& road) {
+    const auto params=contact_params();
+    for (bool barrier:{false,true}) {
+        auto fleet=[] {return fixture(5.5,{{-90,8}},true,true);};
+        auto host=fleet(),guest=fleet();
+        Rider owner,remote;
+        owner.position={0,kRoadY,600};
+        const auto& tracks=*host.actors()[0].responses;
+        const auto& marker=host.actors()[barrier?tracks.works.front().id:tracks.objects.front().id];
+        const double start=std::ceil(marker.advance+3-marker.start);
+        auto target=traffic_route_pose(marker,start).value();
+        if (barrier) target=works::anchor(marker,target);
+        TrafficVisitor player{3,{target.point.x-2,kRoadY,target.point.z},0,13,false};
+        auto step=[&](double t) {
+            host.share_riders({&player,1});
+            host.step_objects(owner,owner.position.x,owner.position.z,t,road,params,false);
+        };
+        for (int k=0;k<2*hz;++k) {
+            const double t=start+double(k)/hz;
+            step(t);
+            player.position.x+=player.speed/hz;
+            if (k%12==0) transfer(host,owner,guest,remote,t);
+        }
+        require(barrier?owner.traffic.work.strikes>0:owner.traffic.objects.strikes>0,
+                "visitor missed works object");
+        require(!owner.traffic.impacts && owner.speed==0,"visitor impact changed host rider");
+        const double retained=std::ceil(marker.schedule->duration()-marker.start+10);
+        step(retained);
+        require(traffic_position(marker,retained).has_value(),"visitor did not retain far site");
+        auto late=fleet();
+        auto packet=transfer(host,owner,late,remote,retained);
+        for (std::size_t n=0;n<packet.size();++n)
+            require(!late.apply_free_snapshot(remote,retained,std::string_view(packet).substr(0,n)),
+                    "incomplete works packet accepted");
+        require(late.free_snapshot(remote,retained)==packet,"broken packet changed live site");
+        player.position.z=500;
+        step(retained+1);
+        transfer(host,owner,late,remote,retained+1);
+        require(!traffic_position(marker,retained+1),"departed visitor retained site");
+        std::cout<<"remote site barrier="<<barrier<<" bytes="<<packet.size()<<std::endl;
+    }
+}
+
+// Optional content check. Cross a commute band with three separate visitors.
+void shared_map(const std::string& id) {
+    auto params=load_sim_params("assets/physics/ride.json");
+    MapWorldQuery world("assets/maps/"+id+"/world.fzwq",params.flyover_clearance);
+    Rider r,guest;
+    r.position=world.default_start().spawn;
+    TrafficSystem source;
+    source.load("assets/traffic",id);
+    auto host=source,replica=source;
+    for (auto t:{&host,&replica}) t->reset("rush",r.position,false,0,"course",3,736,-1,"day",0,802,true);
+    if (!host.density()) {
+        require(!replica.density() && host.actors().empty() && replica.actors().empty() &&
+                host.free_snapshot(r,0).empty() && !replica.apply_free_snapshot(guest,0,{}),
+                "empty map accepted shared traffic");
+        std::cout<<id<<" no traffic data, empty fleet"<<std::endl;
+        return;
+    }
+    require(!host.actors().empty(),"enabled traffic has no fleet");
+    std::array<TrafficVisitor,3> visitors{};
+    for (std::size_t i=0;i<visitors.size();++i) {
+        auto& road=*host.actors()[i*host.actors().size()/visitors.size()].path;
+        auto p=road.along(road.length*.5);
+        p.y=world.ride_elevation(p.x,p.z)+kRoadY;
+        visitors[i]={int(i+1),p,0,0,i==1};
+    }
+    host.share_riders(visitors);
+    std::size_t peak=0;
+    for (int k=1;k<=120*hz;++k) {
+        const double time=double(k)/hz;
+        host.sync_events(time,802+time*.2);
+        host.advance_free(time-1./hz,r,world);
+        auto p=r.position;
+        host.resolve(r,p.x,p.z,time,world,params,[](double,double){return true;});
+        if (k%12==0) {
+            auto packet=transfer(host,r,replica,guest,time);
+            peak=std::max(peak,packet.size());
+            require(host.commute_band(time)==replica.commute_band(time),"commute band mismatch");
+        }
+    }
+    std::cout<<id<<" fleet="<<host.actors().size()<<" frames=1200 peak_bytes="<<peak<<std::endl;
+}
 } // namespace
 
 int main(int argc,char** argv) try {
+    if (argc>=3 && std::string_view(argv[1])=="--shared-map") {
+        for (int i=2;i<argc;++i) shared_map(argv[i]);
+        return 0;
+    }
     const bool braking=argc==2 && std::string_view(argv[1])=="--braking-only";
-    require(argc==1 || braking,"expected --braking-only or no arguments");
+    require(argc==1 || braking,"expected --braking-only, --shared-map <map...> or no arguments");
     Road road;
     isolation(road);
     following(road);
@@ -335,6 +574,10 @@ int main(int argc,char** argv) try {
     queue(road);
     work_zone(road);
     if (braking) return 0;
+    shared_flow(road);
+    shared_impact(road);
+    packet_cadence(road);
+    shared_site(road);
     passing(road,true,false);
     passing(road,false,false);
     passing(road,false,true);

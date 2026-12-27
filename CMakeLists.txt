@@ -167,6 +167,7 @@ add_library(forzero_sim STATIC
     src/race/career.cpp
     src/race/package_reader.cpp
     src/race/story_workshop.cpp
+    src/race/story_economy.cpp
     src/race/phone.cpp
     src/race/school_story.cpp
     src/race/venues.cpp
@@ -345,6 +346,7 @@ if(WIN32)
     target_link_libraries(forzero_asset_probe PRIVATE psapi dxgi)
 endif()
 add_content_check(story tools/story/example.json)
+add_content_check(story_economy tools/story/economy.json)
 add_executable(forzero_career_runtime_check src/tools/career_runtime_check.cpp)
 target_include_directories(forzero_career_runtime_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_test(NAME career_runtime COMMAND forzero_career_runtime_check)

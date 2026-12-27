@@ -32,7 +32,7 @@ CONTRACTS={"atomic_file","binary_reader","engine_standalone","motion_standalone"
            "friends","bike_mechanics","bike_bench","assembly_ride","trail_assembly","garage",
            "archive","profile","playback","map_package","scenery","environment","client_launch",
            "baked_scenes","baked_paints","font","style","roadside","skin","support_motion","career","career_runtime",
-           "phone","story","story_standalone","package","venues","rivals","activities","city_map","traffic","planar_contact",
+           "phone","story","story_economy","story_standalone","package","venues","rivals","activities","city_map","traffic","planar_contact",
            "light_body","traffic_objects","traffic_clearance","free_traffic","frame_prepare","breakable","barrier"}
 FLAGS=getattr(subprocess,"CREATE_NO_WINDOW",0)
 
@@ -266,7 +266,7 @@ def run(suites,build=False,visible=False):
         game("style","style","--try-bedford",london)
         game("skin","skin",london,size=portrait)
     if "stories" in suites:
-        for name in ("phone","arcade","story"): game(name,name,whut,size=portrait)
+        for name in ("phone","arcade","story","story-economy"): game(name,name,whut,size=portrait)
         game("budget","budget",london)
     if "activities" in suites:
         game("exploration","explore",london)
@@ -281,7 +281,7 @@ def run(suites,build=False,visible=False):
             saved=workshop_save(report.folder/("workshop-"+campus+".log"),report.folder)
             game("reopen-"+campus,"workshop-reopen="+saved,"--map="+campus)
     if "friends" in suites:
-        for name in ("default","Custom","Chase","District","SharedMap","Speed","SpeedMap"):
+        for name in ("Cruise","default","Custom","Chase","District","SharedMap","Speed","SpeedMap"):
             extra=[] if name=="default" else ["-Speed","-SharedMap"] if name=="SpeedMap" else ["-"+name]
             label="friends-"+name
             report.run(label,*ps_command("tools/friends/verify.ps1",

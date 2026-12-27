@@ -196,6 +196,27 @@ void workshop_chase(MapWorldQuery& world, const WorkshopNetwork& network) {
     check(!session.step(dt,rider,world,progress,&wrong).save && !session.active(), "discard stale navigation");
 }
 
+void check_final_straight(MapWorldQuery& world, const WorkshopNetwork& network) {
+    const auto route = network.build({"circle","portal","mouth","main","eastGate"});
+    check(route.status == WorkshopRoute::Status::Ready, "navigation approach route");
+    const auto& end = route.path.back();
+    const auto approach = std::find_if(route.path.rbegin(), route.path.rend(), [&](const auto& p) {
+        return end.distance - p.distance >= 45;
+    });
+    check(approach != route.path.rend(), "navigation approach length");
+    const Vec3 goal = end.p;
+    Rider rider;
+    rider.position = approach->p;
+    rider.speed = 10;
+    ActivitySession session;
+    session.guide_to(rider,world,&network,goal);
+    const auto& g = session.guide();
+    check(g.line.size() > 2 && g.distance > 44 && g.distance < 47, "straight route to on-road pin");
+    check(g.turn == 0 && g.turn_distance == 0 && !g.turn_now, "false turn at on-road destination");
+    session.guide_to(rider,world,&network,{goal.x,goal.y,goal.z+6});
+    check(g.turn > 1 && g.turn_distance > 44, "preserve turn to off-road pin");
+}
+
 void check_guidance(MapWorldQuery& world, const WorkshopNetwork* network, const JsonValue& guides) {
     Rider rider;
     ActivitySession s;
@@ -344,6 +365,7 @@ int main() try {
             if (data.at("id").as_string()==world.campus()) recover(world,*course,network ? &*network : nullptr,data);
         if (world.campus()=="shunde") contact_and_save(world,*course);
         if (world.campus()=="zzu") workshop_chase(world,network.value());
+        if (world.campus()=="whut") check_final_straight(world,network.value());
         check_guidance(world,network ? &*network : nullptr,guides);
     }
     check(recoveries == 104 && samples == 80 && legs == 32 && instructions == 404, "fixture coverage");

@@ -10,7 +10,9 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace forzero {
@@ -204,6 +206,15 @@ rigid::Plane traffic_ground(WorldQuery&, Vec3);
 bool traffic_impact(Rider&, const std::string& kind, double vx, double vz, double nx, double nz, bool supported);
 void advance_traffic_impact(Rider&, double& dx, double& dz, double dt, bool grounded);
 
+// Borrowed room observations. The host alone owns the traffic solver.
+struct TrafficVisitor {
+    int seat;
+    Vec3 position;
+    double heading, speed;
+    bool moto;
+    std::int64_t sample=0;
+    int impacts=0;
+};
 struct NearTraffic;
 class TrafficSystem {
   public:
@@ -223,6 +234,9 @@ class TrafficSystem {
                     const std::string& suffix, std::uint32_t nonce);
     void advance(double race_seconds, const Rider&, WorldQuery&);
     void advance_free(double seconds,const Rider&,WorldQuery&) const;
+    void share_riders(std::span<const TrafficVisitor>);
+    std::string free_snapshot(const Rider&,double seconds) const;
+    bool apply_free_snapshot(Rider&,double seconds,std::string_view);
     std::string race_record() const;
     bool restore_race(const std::string& data);
     void fork_contacts();

@@ -20,7 +20,7 @@ int TrafficCalendar::band(double minute) {
 }
 
 void TrafficSystem::sync_events(double time,double minute) {
-    if (!calendar_ || !std::isfinite(time) || !std::isfinite(minute)) return;
+    if (!calendar_ || (free_ && free_->replica) || !std::isfinite(time) || !std::isfinite(minute)) return;
     minute=wrap(minute,1440);
     auto& changes=calendar_->changes;
     while (!changes.empty() && changes.back().seconds>time) changes.pop_back();
@@ -908,6 +908,8 @@ void TrafficSystem::reset(const std::string& mode, Vec3 spawn, bool racing, doub
     if (timed && local_ride) {
         free_=std::make_shared<FreeTraffic>();
         auto& flow=*free_;
+        flow.decisions.seed=Stream(seed).state;
+        flow.decisions.revision=scene_->extended?scene_->combined:scene_->revision;
         flow.decisions.nearby.reserve(actors_.size());
         flow.obstacles.reserve(actors_.size()+8);
         for (auto& a:actors_) if (a.role!=TrafficActor::Cone) {
@@ -922,3 +924,5 @@ void TrafficSystem::reset(const std::string& mode, Vec3 spawn, bool racing, doub
     }
 }
 } // namespace forzero
+
+#include "world/traffic_share.inc"

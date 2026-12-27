@@ -303,6 +303,158 @@ void independent_story() {
     }
 }
 
+void author_debug() {
+    const string source=R"({
+      "format":"forzero-story","schemaVersion":3,"id":"draft","version":"1",
+      "economy":{"initialBalance":30},
+      "chapters":[{"id":"sun","entry":"signup","nodes":[
+        {"id":"signup","type":"choice","income":5,"setFacts":{"weather":"dry"},"options":[
+          {"optionId":"paid","text":"Race","when":{"weather":"wet","team":"yes"},"minBalance":60,"next":"done"},
+          {"optionId":"skip","text":"Ride","fee":10,"income":2,"next":"done"}]},
+        {"id":"done","type":"end","rewards":[{"id":"finish","scope":"chapter"}],"nextChapter":"moon"}]},
+        {"id":"moon","entry":"night","nodes":[
+          {"id":"night","type":"dialogue","text":"After dark","next":"home"},
+          {"id":"home","type":"end"}]}]})";
+    Library lib("draft!1",source);
+    StoryWorkshop run;
+    lib.open(run);
+    const auto regular=to_json_string(lib.progress());
+    check(!offered(run,"debug"),"author tools in regular story");
+    run.choose("debug");
+    run.choose("retry:home");
+    check(offered(run,"choice:skip") && !offered(run,"resume-trial"),"debug commands escaped trial");
+    lib.open(run,true);
+    pick(run,"debug");
+    pick(run,"debug:facts");
+    check(run.page().body.find("weather = dry")!=string::npos && run.back(),"debug variables");
+    pick(run,"debug:conditions");
+    const auto body=run.page().body;
+    for (const auto* fragment:{"paid","wet","dry","team","未设置","余额不足","60","35"})
+        check(body.find(fragment)!=string::npos,string("missing condition diagnostic ")+fragment);
+    pick(run,"debug:");
+    check(run.back(),"read trial");
+    pick(run,"choice:skip");
+    const auto trial=to_json_string(lib.progress(true));
+    pick(run,"debug");
+    pick(run,"debug:rewards");
+    check(run.page().body.find("finish")!=string::npos && run.back(),"reward source");
+    pick(run,"debug:ledger");
+    const auto ledger=run.page();
+    check(ledger.rows.size()>=2 && ledger.rows.front().title.find("signup:skip")!=string::npos &&
+          ledger.rows.front().detail.find("27")!=string::npos && run.back(),"debug ledger");
+    pick(run,"debug:chapters");
+    pick(run,"debug:chapter:sun");
+    run.choose("retry:home");
+    pick(run,"retry:signup");
+    check(offered(run,"resume-trial") && !offered(run,"exit"),"chapter retry persisted");
+    pick(run,"debug");
+    pick(run,"debug:conditions");
+    check(run.page().body.find("35")!=string::npos && run.back(),"chapter did not restart funds");
+    pick(run,"debug:chapters");
+    pick(run,"debug:chapter:moon");
+    pick(run,"retry:home");
+    pick(run,"debug");
+    pick(run,"debug:facts");
+    check(run.page().body.find("weather")==string::npos && run.back(),"node inherited trial variables");
+    pick(run,"retry:home");
+    pick(run,"resume-trial");
+    check(offered(run,"next") && !offered(run,"resume-trial"),"restore trial location");
+    run.pause();
+    check(to_json_string(lib.progress())==regular && to_json_string(lib.progress(true))==trial,
+          "debug altered a saved run");
+
+    auto reject=[&](const string& token,const string& replacement,std::initializer_list<string> details) {
+        auto broken=source;
+        broken.replace(broken.find(token),token.size(),replacement);
+        Library bad("draft!1",broken);
+        StoryWorkshop test;
+        test.browse(bad.root.string());
+        pick(test,"file:0");
+        check(!offered(test,"play") && !offered(test,"trial"),"accepted "+replacement);
+        const auto message=test.page().body;
+        for (const auto& detail:details)
+            check(message.find(detail)!=string::npos,"missing "+detail+" in "+message);
+    };
+    reject(R"("schemaVersion":3)",R"("schemaVersion":2)",{"第三版"});
+    reject(R"("economy":{"initialBalance":30},)","",{"sun","signup","income"});
+    reject(R"("income":5)",R"("fee":5)",{"sun","signup","fee"});
+    reject(R"("minBalance":60)",R"("minBalance":-1)",{"sun","signup","paid","minBalance"});
+    reject(R"("fee":10)",R"("fee":2.5)",{"sun","signup","skip","fee"});
+    reject(R"("fee":10)",R"("fee":1,"fee":1)",{"signup","skip","fee"});
+    reject(R"("next":"done")",R"("next":"missing")",{"sun","signup","paid","missing"});
+    reject(R"("entry":"night")",R"("entry":"missing")",{"moon","entry","missing"});
+    reject(R"("nextChapter":"moon")",R"("nextChapter":"bad")",{"sun","done","bad"});
+}
+
+void debug_club_run() {
+    std::ifstream input("tools/story/economy.json",std::ios::binary);
+    check(bool(input),"missing club story");
+    const string source(std::istreambuf_iterator<char>(input),{});
+    Library lib("club-run!V3_1",source);
+    StoryWorkshop run;
+    lib.open(run);
+    pick(run,"shop");
+    pick(run,"buy:trail");
+    pick(run,"equip:trail");
+    check(run.back() && pick(run,"exit")=="close","regular club shop");
+    const auto original=to_json_string(lib.progress());
+
+    lib.open(run,true);
+    pick(run,"choice:join");
+    start(run,"travel");
+    check(!offered(run,"debug") && run.settle("completed"),"debug during activity");
+    pick(run,"debug");
+    pick(run,"debug:facts");
+    check(run.page().body.find("signup = yes")!=string::npos && run.back(),"club signup");
+    pick(run,"debug:conditions");
+    check(run.page().body.find("150")!=string::npos && run.back() && run.back(),"club income preview");
+    run.start();
+    check(!run.running(),"personal vehicle used for club ride");
+    pick(run,"shop");
+    pick(run,"buy:bike");
+    pick(run,"equip:bike");
+    check(run.back(),"club kit");
+    start(run,"visit");
+    check(run.target() && run.step(1,*run.target(),0),"club arrival");
+    const auto trial=to_json_string(lib.progress(true));
+    pick(run,"debug");
+    pick(run,"debug:rewards");
+    check(run.page().body.find("leader")!=string::npos && run.back(),"club chapter receipt");
+    pick(run,"debug:ledger");
+    const auto ledger=run.page();
+    check(ledger.rows.size()==5 && ledger.rows[0].title.find("done")!=string::npos &&
+          ledger.rows[0].detail.find("540")!=string::npos && ledger.rows[1].title.find("delivery:1")!=string::npos &&
+          ledger.rows[1].detail.find("500")!=string::npos && ledger.rows[3].title.find("signup:join")!=string::npos &&
+          ledger.rows[3].detail.find("450")!=string::npos && run.back(),"club debug ledger sources");
+    pick(run,"debug:chapters");
+    pick(run,"debug:chapter:first");
+    pick(run,"retry:delivery");
+    pick(run,"debug");
+    pick(run,"debug:conditions");
+    const auto missing=run.page().body;
+    check(missing.find("signup")!=string::npos && missing.find("未设置")!=string::npos &&
+          missing.find("500")!=string::npos && run.back() && run.back(),"isolated club retry condition");
+    pick(run,"resume-trial");
+    run.pause();
+    check(to_json_string(lib.progress(true))==trial && to_json_string(lib.progress())==original,
+          "club debug affected saved runs");
+    lib.open(run);
+    check(run.equipment() && run.equipment()->vehicle==VehicleId::Trail && !offered(run,"choice:tour"),
+          "club debug affected regular equipment or balance");
+
+    auto broken=source;
+    const string ref=R"("travel")";
+    broken.replace(broken.find(ref),ref.size(),R"("missing-node")");
+    Library invalid("club-run!V3_1",broken);
+    StoryWorkshop rejected;
+    rejected.browse(invalid.root.string());
+    pick(rejected,"file:0");
+    check(!offered(rejected,"play"),"invalid club reference accepted");
+    const auto message=rejected.page().body;
+    for (const auto* part:{"first","signup","join","missing-node"})
+        check(message.find(part)!=string::npos,"club reference diagnostic "+message);
+}
+
 void activity_reply() {
     Library lib;
     const auto path=lib.root/"stories/example.json";
@@ -334,11 +486,13 @@ void activity_reply() {
 int main(int argc,char** argv) try {
     if (argc==2 && std::string_view(argv[1])=="--standalone") {
         independent_story();
-        std::cout<<"Standalone story queue, conditions, replies, expiry, validation and journal isolation passed\n";
+        author_debug();
+        std::cout<<"Standalone story queue, conditions, replies, expiry, author debug, validation and journal isolation passed\n";
         return 0;
     }
     if (argc!=1) throw std::runtime_error("Usage: forzero_story_check [--standalone]");
     playable_sample();
+    debug_club_run();
     activity_reply();
     journey();
     alternatives();
