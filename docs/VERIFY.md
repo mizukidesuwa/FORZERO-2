@@ -207,6 +207,17 @@ python -B -X utf8 scripts/measure_performance.py --name fsr-dam --fsr quality --
 
 客户端参数为 `--fsr=off|ultra-quality|quality|balanced|performance|custom` 和 `--fsr-sharpness=0..100`。自定义档可搭配 `--render-scale=75`。检查退出日志中的 `render`、`fsrActive`、`fsrSharpness`，连续帧检查路面、窗格、护栏与轮辐。核对同图轨迹、高速 P99 和峰值工作集。后台 `--verify-environment` 覆盖横竖屏菜单切档和设置读写，尺寸分别传 1280 × 720、414 × 896。另测真实窗口、全屏切换、移动真机持续负载及功耗。
 
+### iOS 真机性能报告
+
+在同一路段固定镜头、画质、渲染比例和帧率上限。先关帧生成骑 30 秒，开帧生成骑 30 秒，再关掉骑 30 秒。用同一台设备、同一次启动，尽量保持相近的速度、天气和视角。暂停进入「设置 → 显示与画质 → 基础画质」，点右上方「导出性能报告」。在「文件 → 浏览 → 我的 iPhone → FORZERO 2」取出 `FORZERO-performance-*.csv`。导出不清空记录，重启应用前先保存。设备只是样机，测试结果不作为硬件准入条件。
+
+- 内存只保留最近 600 组。常规约每秒一组，暂停、切档和自动调节都会提前分组。菜单、加载和回放不计入骑行。按 `segment` 区分暂停前后，排除每段起步和结束的短组。档位改变时核对实际分辨率。
+- `real_frames` 与 `generated_submits` 分别是完成渲染的原始帧和提交的中间帧。用原始帧合计除以 `elapsed_ms` 合计并乘 1000 得原始 FPS。检查 `fg_request`、`fg_available_frames` 和中间帧数，区分关闭、不可用和实际提交。菜单的 FPS 只算原始帧。
+- 增强版 iOS 用呈现回调统计 `presented` 与时间戳为零的 `dropped`，`display_fps` 由同组首次和末次上屏时间差计算。回调尚未抵达、样本不足或不支持时，速率留空。分别看 `work_ms`、`swap_wait_ms`、`p95_ms` 与 `worst_ms`，前两项是每原始帧的主循环工作时间和其中等待可显示纹理的时间，后两项是帧间隔。
+- `gpu_sum_ms` 累加这组带呈现请求的命令缓冲区 GPU 时间，结合 `gpu_samples` 判断采样是否完整。这个值不能当作整机 GPU 占用率。`thermal` 从 0 到 3 代表正常、略热、严重、危急。报告只记状态和数值，不含录音、轨迹或设备标识。
+- 用静音拨片、游戏静音和车铃交叉检查。游戏未静音且媒体音量正常时，切换拨片应仍能听到车铃。开启游戏静音应无声。`audio_open`、`audio_running` 和 `audio_signal` 分别表示音频流打开、未暂停、该组曾成功送出有信号的音频，不能证明扬声器实际出声。
+- 自由骑行暂停后点「返回赛道」，应回到附近路面。正在计时则保留当前尝试与检查门，增加 2 秒并中断保速。另测「重新开始」能重新发车。后台用 `--verify-ride-ui` 查看 `08-race-menu.bmp` 与 `08a-return.bmp`，用 `--verify-environment --sky=showers --time=20:00` 检查导出文件和自由骑行返回。
+
 ### 远处建筑闪烁
 
 先运行 `build/forzero_frame_prepare_check.exe --projection` 验证通用深度排序和距离还原，再从游戏入口连续采集武理「佰港城夜归」。需要 Pillow。检查每扇窗与窗框的对比度及相邻帧变化，结果写入 `build/scratch/scene-depth-*/report.json`。两条命令按可用显卡选择，实际设备见各场景的 `capture.log`。定位与数据见[渲染对照](RENDER_PROBES.md#专题二远景与实骑)。

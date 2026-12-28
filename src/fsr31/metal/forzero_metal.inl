@@ -4,6 +4,22 @@
 
 #ifdef SDL_PLATFORM_IOS
 #import <Foundation/Foundation.h>
+#import <TargetConditionals.h>
+#if TARGET_OS_SIMULATOR
+// The simulator SDK omits MTLDrawable presentation callbacks. A missing
+// serial exports empty Metal fields, never a fabricated display count.
+void FZ_SelectPresentationWindow(Uint64 serial) { (void)serial; }
+FZ_Presentation FZ_ReadPresentationWindow(Uint64 serial)
+{
+    (void)serial;
+    return (FZ_Presentation){0};
+}
+void FZ_ObservePresent(id<MTLCommandBuffer> command, id<CAMetalDrawable> drawable)
+{
+    (void)command;
+    (void)drawable;
+}
+#else
 #include <pthread.h>
 
 // Keep only numeric counters. A late callback may outlive its ride or even
@@ -61,6 +77,7 @@ void FZ_ObservePresent(id<MTLCommandBuffer> command, id<CAMetalDrawable> drawabl
         pthread_mutex_unlock(&fz_lock);
     }];
 }
+#endif
 #endif
 
 void *FZ_GetMetalDevice(SDL_GPUDevice *device)
