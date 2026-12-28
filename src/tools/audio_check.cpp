@@ -108,6 +108,15 @@ int main(int argc, char** argv) {
     try {
         require(argc == 3, "Expected test output directory and targets.jsonl");
         check_targets(argv[2]);
+        {
+            audio::OutputStage stage;
+            auto quiet=ios_playback(stage,{.01f,-.02f},{.01f,0},1,false);
+            require(quiet.left==.08f && quiet.right==-.08f,"iOS quiet playback gain");
+            auto loud=ios_playback(stage,{1,-.5f},{},1,true);
+            require(std::abs(loud.left-.84f)<1e-6f && loud.right==-.5f*loud.left,"iOS linked peak ceiling");
+            auto silent=ios_playback(stage,{1,1},{1,1},0,true);
+            require(!silent.left && !silent.right,"iOS master zero");
+        }
         const std::filesystem::path dir(argv[1]);
         std::filesystem::create_directories(dir);
         Rider rider{};

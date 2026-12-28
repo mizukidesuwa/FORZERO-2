@@ -105,6 +105,22 @@ void check_menu() {
     check_hud(s,UiAction::Phone);
     check_hud(s,UiAction::Explore);
     check_hud(s,UiAction::Honors);
+    check_hud(s,UiAction::ReturnToTrack);
+    {
+        auto warning=s;
+        warning.menu.options_open=true;
+        warning.menu.section=SettingsPage::Graphics;
+        warning.menu.generation_available=true;
+        warning.menu.generation_caution=true;
+        check_hud(warning,UiAction::FrameGeneration);
+        warning.menu.pending_confirmation=UiAction::FrameGeneration;
+        check_hud(warning,UiAction::ConfirmChoice);
+        std::vector<UiButton> buttons;
+        build_game_hud(warning,1194,834,&buttons);
+        check(buttons.size()==2 && buttons[0].action==UiAction::ConfirmChoice && buttons[0].index==0 &&
+              buttons[1].action==UiAction::ConfirmChoice && buttons[1].index==1 &&
+              !warning.menu.confirm_selected,"frame generation warning must offer cancel and enable");
+    }
     s.menu.section=SettingsPage::RideTools;
     check_hud(s,UiAction::Playback);
     check_hud(s,UiAction::Section);

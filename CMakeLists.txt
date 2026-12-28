@@ -433,7 +433,7 @@ if(SDL3_FOUND)
     add_library(forzero_audio STATIC src/platform/audio_engine.cpp src/platform/ride_synth.cpp
                 src/platform/music_stream.cpp src/platform/sound_pack.cpp)
     target_include_directories(forzero_audio SYSTEM PRIVATE third_party/dr_mp3)
-    # Embed mono 16 kHz riding and planar stereo 12 kHz ambience (S16LE).
+    # Embed mono 16/24/48 kHz riding and planar stereo 24 kHz ambience (S16LE).
     set(ride_bank "")
     foreach(layer road stones chain pawls airflow scrub splash contact idle cruise pull bell shift pads
                   leaves nightfield streetair waterside rainbed)

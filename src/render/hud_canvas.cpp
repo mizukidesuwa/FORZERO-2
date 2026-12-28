@@ -410,6 +410,14 @@ void icon(Canvas& c, Action a, float x, float y, Color col, float scale) {
         l(-3, 0, 9, 0);
         c.chevron(x + 6, y, 1, col);
         break;
+    case Action::ReturnToTrack:
+    case Action::EventRecover:
+        // Road edges converge towards the horizon. The arrow merges from the right.
+        l(-10,9,-6,-9); l(9,9,8,5); l(6,-9,7,-5);
+        l(10,1,4,1); l(4,1,0,-3); l(0,-3,0,-9);
+        l(-3.5f,-5.5f,0,-9); l(0,-9,3.5f,-5.5f);
+        l(0,2,0,3); l(0,7,0,9);
+        break;
     case Action::Retry:
     case Action::Rewind:
         l(-8, -4, 6, -4);

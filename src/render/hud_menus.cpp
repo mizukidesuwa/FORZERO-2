@@ -163,7 +163,7 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
         } else if (s.events.active) {
             rows.push_back({Action::Retry, "重新开始", "R"});
             if (s.events.active->running()) rows.push_back({Action::CityMapOpen, "查看大地图", ""});
-            if (s.events.active->phase() == ActivityPhase::Chasing) rows.push_back({Action::EventRecover, "返回赛道  +2 秒", ""});
+            if (s.events.active->phase() == ActivityPhase::Chasing) rows.push_back({Action::EventRecover, "返回赛道", "+2 秒"});
         } else if (s.race.phase == TrialPhase::Workshop) {
             rows.push_back({Action::Place, "放置检查门", "C"});
             rows.push_back({Action::Undo, "撤销上一道门", "Shift+C"});
@@ -171,7 +171,7 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
             rows.push_back({Action::SaveRoute, "仅保存路线，不发车", ""});
         } else if (s.practice.phase == PracticePhase::Off || s.practice.is_section) {
             if (s.race.phase==TrialPhase::Racing && s.practice.phase==PracticePhase::Off)
-                rows.push_back({Action::ReturnToTrack,"返回赛道  +2 秒",""});
+                rows.push_back({Action::ReturnToTrack,"返回赛道","+2 秒"});
             if (s.practice.is_section) {
                 rows.push_back({Action::Section, "调整区间", "F3"});
                 rows.push_back({Action::Garage, "改车再试", "Tab"});
@@ -418,18 +418,18 @@ void ride_home(Canvas& c, const HudState& s, const std::vector<MenuEntry>& rows)
     const float header = Y + (tall ? 35.f : top - Y > 114 ? 56.f : 42.f);
     const float logo = tall ? std::min(25.f, (W - 177) / 9.2f) : tight ? 25.f : 32.f;
     wordmark(c, X, header - logo * .5f, logo);
-    const float phone = tall ? 48.f : 115.f,
-                resume = tall ? 107.f : 172.f;
+    const bool compact_header=tall || W<875;
+    const float phone = compact_header ? 48.f : 115.f,
+                resume = compact_header ? 107.f : 172.f;
     const float phoneX = R - resume - phone - 10;
-    const float quickW=tall?79.f:tight?82.f:low?105.f:94.f;
-    const float quickX=(tall?R+10:phoneX)-2*(quickW+10);
-    const float returnW=tall?96.f:tight?108.f:137.f;
-    const float returnX=quickX-10-returnW;
+    const float quickW=tall?76.f:tight?82.f:low?105.f:94.f;
+    const float quickSize=low?19.f:16.f;
+    const float quickX=(tall?R+10:phoneX)-3*(quickW+10)-2*quickSize;
     const float quickY=tall?header+52:header;
     {
         const float loc = tall ? X : X + 1.67f * logo + c.measure("FORZERO2", 1.37f * logo, Face::Sport) + 49,
                     mid = tall ? quickY-9 : header;
-        const float available = returnX-loc-12;
+        const float available = quickX-loc-12;
         if (available>60) {
             if (!tall) c.rect(loc - 20, mid - 14, 1, 28, {1, 1, 1, .32f});
             c.disc(loc + 6, mid - 2, 5.8f, ice);
@@ -452,36 +452,33 @@ void ride_home(Canvas& c, const HudState& s, const std::vector<MenuEntry>& rows)
         else c.box(x - 1, y - 1, w + 2, h + 2, {.85f, .93f, 1, .17f}, radius + 1);
         c.hit(rows[i].action, i, x, y, w, h);
     };
-    const float bh = low ? 57.f : 46.f;
-    const float rh=tall?44.f:s.input.touch_ui?std::min(76.f,top-Y-12):bh;
-    frame(13,returnX,quickY-rh/2,returnW,rh,9);
-    c.box(returnX,quickY-rh/2,returnW,rh,s.menu.focus==13?lit:surface,9);
-    c.text(returnX+returnW/2,quickY+7,tall?17.f:tight?20.f:23.f,rows[13].name,ice,Face::Bold,.5f);
-    for(int i=11;i<=12;++i) {
-        const float qx=quickX+(i-11)*(quickW+10);
-        const float qh=tall?44.f:bh;
+    const float bh = s.input.touch_ui && !tall ? std::min(76.f,top-Y-12) : low ? 57.f : 46.f;
+    float qx=quickX;
+    for(int i:{13,11,12}) {
+        const float qw=quickW+(i==13?2*quickSize:0),qh=tall?44.f:bh;
         const bool active=s.menu.focus==i;
-        frame(i,qx,quickY-qh/2,quickW,qh,9);
-        c.box(qx,quickY-qh/2,quickW,qh,active?lit:surface,9);
+        frame(i,qx,quickY-qh/2,qw,qh,9);
+        c.box(qx,quickY-qh/2,qw,qh,active?lit:surface,9);
         icon(c,rows[i].action,qx+quickW*.25f,quickY,active?accent:ice,low?1.17f:.97f);
-        c.text(qx+quickW*.44f,quickY+(low?7:6),low?19.f:16.f,rows[i].name,white,Face::Bold);
+        c.text(qx+quickW*.44f,quickY+(low?7:6),quickSize,rows[i].name,white,Face::Bold);
+        qx+=qw+10;
     }
     frame(10, phoneX, header - bh * .5f, phone, bh, 9);
     c.box(phoneX, header - bh * .5f, phone, bh, s.menu.focus == 10 ? lit : surface, 9);
-    icon(c, Action::Phone, phoneX + (tall ? 24.f : low && !keys ? 28.f : 20.f), header, white, low ? 1.18f : 1.f);
-    if (!tall) c.text(phoneX + (low && !keys ? 49.f : 36.f), header + (low ? 7.f : 6.f), low && !keys ? 20.f : 16.f, "手机", white, Face::Bold);
-    if (!tall && keys) keycap(c, phoneX + phone - 11, header, rows[10].detail);
-    if (s.journey.unread > 0) c.disc(phoneX + (tall ? 31.f : 27.f), header - 9, 4, accent);
+    icon(c, Action::Phone, phoneX + (compact_header ? 24.f : low && !keys ? 28.f : 20.f), header, white, low ? 1.18f : 1.f);
+    if (!compact_header) c.text(phoneX + (low && !keys ? 49.f : 36.f), header + (low ? 7.f : 6.f), low && !keys ? 20.f : 16.f, "手机", white, Face::Bold);
+    if (!compact_header && keys) keycap(c, phoneX + phone - 11, header, rows[10].detail);
+    if (s.journey.unread > 0) c.disc(phoneX + (compact_header ? 31.f : 27.f), header - 9, 4, accent);
     frame(0, R - resume, header - bh * .5f, resume, bh, 9);
     const bool live = s.menu.focus == 0;
     c.box(R - resume, header - bh * .5f, resume, bh, live ? accent : surface, 9);
     const Color back = live ? ink : white;
-    const float play = R - resume + (tall || s.input.controller ? 13.f : low && !keys ? 28.f : 19.f);
+    const float play = R - resume + (compact_header || s.input.controller ? 13.f : low && !keys ? 28.f : 19.f);
     c.verts.insert(c.verts.end(), {c.point(play, header - 7, back), c.point(play + 11, header, back), c.point(play, header + 7, back)});
-    c.text(play + 19, header + (low ? 7.f : 6.f), tall ? 15.f : low && !keys ? 20.f : 17.f,
+    c.text(play + 19, header + (low ? 7.f : 6.f), compact_header ? 15.f : low && !keys ? 20.f : 17.f,
            s.ride.paused ? "返回暂停" : "返回骑行", back, Face::Bold);
-    if (keys && !tall) keycap(c, R - 12, header, rows[0].detail);
-    if (s.input.controller && !tall) keycap(c, R - 10, header, "B");
+    if (keys && !compact_header) keycap(c, R - 12, header, rows[0].detail);
+    if (s.input.controller && !compact_header) keycap(c, R - 10, header, "B");
 
     frame(1, X, top, posterW, posterH, 13);
     race_poster(c, s, X, top, posterW, posterH, tall, s.menu.focus == 1, keys ? rows[1].detail : "");
@@ -828,8 +825,10 @@ void draw_menu(Canvas& c, const HudState& s) {
             if (active) c.gradient(left, top + 3, column, pitch - 6, {1, .566f, .29f, 1}, accent, 10);
             else c.rect(left + 14, top + pitch - 1, column - 28, 1, hair);
             icon(c, row.action, left + 30, mid, active ? ink : ice, 1.1f);
-            const bool key = !s.input.touch_ui && !s.input.controller && !row.detail.empty();
-            c.text(left + 59, mid + 7, 20, row.name, active ? ink : white, Face::Bold, 0, column - (key ? 158 : 98));
+            const bool penalty=row.action==Action::ReturnToTrack || row.action==Action::EventRecover;
+            const bool key = !penalty && !s.input.touch_ui && !s.input.controller && !row.detail.empty();
+            c.text(left + 59, mid + 7, 20, row.name, active ? ink : white, Face::Bold, 0, column - (key || penalty ? 158 : 98));
+            if(penalty) c.text(left+column-46,mid+6,16,row.detail,active?ink:dim,Face::Bold,1);
             if (key) keycap(c, left + column - 16, mid, row.detail);
             else c.chevron(left + column - 24, mid, 1, active ? ink : dim);
             c.hit(row.action, i, left, top, column, pitch);

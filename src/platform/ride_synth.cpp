@@ -96,16 +96,23 @@ struct Biquad {
 
 #include "ride_bank.inc"
 
+constexpr int fieldRate=24000;
+static_assert(std::size(chain_pcm)==56*kRate/10 && std::size(bell_pcm)==16*kRate/10);
+static_assert(std::size(airflow_pcm)==85*fieldRate/10);
+static_assert(std::size(leaves_pcm)==116*fieldRate/5 && std::size(nightfield_pcm)==99*fieldRate/5 &&
+              std::size(streetair_pcm)==74*fieldRate/5 && std::size(waterside_pcm)==108*fieldRate/5 &&
+              std::size(rainbed_pcm)==114*fieldRate/5);
+
 // Loops are crossfaded offline. Keep fractional positions across SDL blocks.
 struct Loop {
     double position = 0;
-    double next(std::span<const std::uint16_t> pcm, double rate) {
+    double next(std::span<const std::uint16_t> pcm, double rate, int source_rate=16000) {
         const auto i = static_cast<std::size_t>(position);
         const auto j = i + 1 == pcm.size() ? 0 : i + 1;
         const double a = std::bit_cast<std::int16_t>(pcm[i]);
         const double b = std::bit_cast<std::int16_t>(pcm[j]);
         const double value = a + (b - a) * (position - i);
-        position += rate / 3;
+        position += rate / (kRate/source_rate);
         if (position >= pcm.size()) position -= pcm.size();
         return value / 32768;
     }
@@ -149,10 +156,10 @@ struct Impact {
 };
 
 // One-shots have silent endpoints and use the same 16 -> 48 kHz reader as loops.
-std::vector<float> one_shot(std::span<const std::uint16_t> pcm, double gain) {
+std::vector<float> one_shot(std::span<const std::uint16_t> pcm, double gain, int source_rate=16000) {
     Loop reader;
-    std::vector<float> samples(pcm.size() * 3);
-    for (float& sample : samples) sample = float(gain * reader.next(pcm, 1));
+    std::vector<float> samples(pcm.size() * (kRate/source_rate));
+    for (float& sample : samples) sample = float(gain * reader.next(pcm, 1, source_rate));
     return samples;
 }
 
@@ -167,7 +174,7 @@ std::vector<float> freehub_tick(std::size_t take) {
 }
 
 std::vector<float> bicycle_bell() {
-    return one_shot(bell_pcm,.043);
+    return one_shot(bell_pcm,.10,kRate);
 }
 
 std::vector<float> splash_sound() {
@@ -265,7 +272,7 @@ struct RideSynth::State {
             grass_low += .12 * (grass.next(stones_pcm, .66 * speed) - grass_low);
             sample += h * grass_low;
         }
-        if (c) sample += c * chain.next(chain_pcm, chain_speed);
+        if (c) sample += c * 2.5 * chain.next(chain_pcm, chain_speed, kRate);
         if(const double brake=brake_gain.next()) sample+=pads.next(pads_pcm,.55+.40*speed)*brake;
         const double r = revs.next(), power = load.next(), gain = engine.next(), coast=overrun.next();
         if (gain) {
@@ -303,8 +310,8 @@ void RideSynth::render(float* samples, int count, const RideAudioTargets& target
         // continuous through speed changes and separate from the tyre noise.
         const double air_gain = s.wind_gain.next();
         const double air_rate = .67 + .0004 * s.wind.frequency.value;
-        const double air = air_gain ? s.airflow.next(airflow_pcm, air_rate) : 0;
-        const double wind = s.wind.process(air, lut) * air_gain;
+        const double air = air_gain ? s.airflow.next(airflow_pcm, air_rate, fieldRate) : 0;
+        const double wind = (.85 * s.wind.process(air, lut) + .25 * air) * air_gain;
         sample += s.slip.process(noise, lut) * s.slip_gain.next();
         if (const double scrub = s.scrub_gain.next())
             sample += scrub * s.scrub.next(scrub_pcm, .68 + .00042 * s.slip.frequency.value);
@@ -336,14 +343,15 @@ struct Atmosphere {
         const auto gain=level.next(.00009f);
         if(!gain.left && !gain.right) return {};
         const std::size_t length=pcm.size()/2;
-        const auto i=index/4,j=i+1==length?0:i+1;
-        const float t=float(index%4)*.25f;
+        constexpr auto stride=kRate/fieldRate;
+        const auto i=index/stride,j=i+1==length?0:i+1;
+        const float t=float(index%stride)/stride;
         auto linear=[&](std::size_t channel) {
             const float a=std::bit_cast<std::int16_t>(pcm[channel+i]);
             const float b=std::bit_cast<std::int16_t>(pcm[channel+j]);
             return (a+(b-a)*t)/32768.f;
         };
-        if(++index==length*4) index=0;
+        if(++index==length*stride) index=0;
         return {linear(0)*gain.left,linear(length)*gain.right};
     }
 };
@@ -416,8 +424,8 @@ void WorldSynth::update(const WorldSound& scene) {
     s.field[0].level.goal=audio::centre*(.0065f*outside*dry*scene.trees*(.28f+.72f*day)*(.65f+.35f*scene.wind));
     s.field[1].level.goal=audio::centre*(.0048f*outside*dry*scene.night*scene.trees);
     s.field[2].level.goal=audio::centre*(.0045f*scene.city*(.48f+.52f*day)*(.6f+.4f*outside));
-    s.field[3].level.goal=audio::spatial_gain(0,scene.shore_pan)*(.0075f*outside*scene.shore);
-    s.field[4].level.goal=audio::centre*(.0105f*scene.rain*outside);
+    s.field[3].level.goal=audio::spatial_gain(0,scene.shore_pan)*(.0136f*outside*scene.shore);
+    s.field[4].level.goal=audio::centre*(.057f*scene.rain*outside);
     float sum=0;
     for(int i=0;i<scene.count;++i) {
         const auto& v=scene.near[i];

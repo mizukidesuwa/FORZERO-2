@@ -219,6 +219,11 @@ int main(int argc, char** argv) {
         bool cli_weather_set = false;
         EnvironmentOptions sky_options;
         GraphicsOptions graphics_options;
+#ifdef SDL_PLATFORM_IOS
+        constexpr bool generation_caution=true;
+#else
+        constexpr bool generation_caution=false;
+#endif
         bool cli_preset_set = false;
         bool cli_vehicle_set = false;
         int init_w = 1280;
@@ -2552,6 +2557,8 @@ int main(int argc, char** argv) {
                     action=pending;
                     if(action==A::EditorCommand) index=RouteEditor::Reset;
                 } else if(action==A::ResetGraphics || action==A::ResetBindings || action==A::ResetSizes ||
+                    (action==A::FrameGeneration && generation_caution && !profile.graphics.frame_generation &&
+                     renderer.generation_available()) ||
                     (action==A::EditorCommand && index==RouteEditor::Reset && prep.editing && prep.has_draft()) ||
                     (action==A::OpenEditor && index==1 && routes_open && route_cursor>=0 &&
                      route_cursor<int(route_entries.size()) && prep.would_replace(route_entries[route_cursor].route)) ||
@@ -5836,6 +5843,7 @@ int main(int argc, char** argv) {
                 hs.menu.fsr_available=renderer.fsr_available();
                 hs.menu.fsr31_available=renderer.fsr31_available();
                 hs.menu.generation_available=renderer.generation_available();
+                hs.menu.generation_caution=generation_caution;
                 hs.menu.fsr31_active=renderer.fsr31_active();
                 hs.menu.temporal_available=renderer.temporal_available();
                 hs.menu.transfer_active=renderer.transfer_ready();
