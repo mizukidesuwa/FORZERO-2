@@ -226,7 +226,7 @@ void graphics_page(Canvas& c,const HudState& s,const std::vector<MenuEntry>& row
             c.text(a+14,mid-2,split?21:16,row.name,white,Face::Bold,0,label);
             c.text(a+14,mid+(split?19:16),split?17:14,"部分设备支持可能不佳",warning,Face::Body,0,label);
         } else {
-            c.text(a+14,mid+(split?8:6),split?22:17,caution?"FSR 帧生成 · 部分设备支持可能不佳":row.name,
+            c.text(a+14,mid+(split?8:6),split?22:17,caution?"FSR 帧生成（部分设备支持可能不佳）":row.name,
                    white,Face::Bold,0,label);
         }
         c.hit(Action::GraphicsFocus,i,a,y,left-range,pitch);
