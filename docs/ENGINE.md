@@ -63,7 +63,7 @@ cmake --build build/scratch/gpu-consumer
 
 [静态速度](../src/gpu/include/gpu/velocity.hpp)与[物体速度](../src/gpu/include/gpu/object_velocity.hpp)属于一级 GPU 扩展，单独开启 `FORZERO_GPU_VELOCITY` 即可使用。前者根据有限反向深度和相机变换输出不含投影抖动的 RG16F 位移，单位为内部像素，方向由当前指向上一帧。后者按视图持有上次成功提交的对象变换，按可见深度补写刚体速度。动态生成的几何可以只跟踪父坐标系，不假定前后帧顶点序号一致。
 
-独立的 [forzero::fsr31](../src/fsr31/include/fsr31/fsr31.hpp) 依赖 GPU 扩展，在 Windows 通过私有 SDL 接口借用原生 Vulkan 资源。每个视图拥有一个超分上下文。二级渲染器提供相机、车流与骑手绘制列表、雨丝遮罩、视图连续性及提交结果，接收超分后的颜色纹理并绘制 HUD。存档、作品、回放与联机无新增字段。[独立验证与游戏入口](../tools/fsr31/README.md)列出复建方法和未覆盖的动态效果。
+独立的 [forzero::fsr31](../src/fsr31/include/fsr31/fsr31.hpp) 依赖 GPU 扩展，在 Windows 和 Android 通过私有 SDL 接口借用原生 Vulkan 资源。Windows 加载 AMD 签名库，Android 使用独立编译的静态超分库。每个视图拥有一个超分上下文。二级渲染器提供相机、车流与骑手绘制列表、雨丝遮罩、视图连续性及提交结果，接收超分后的颜色纹理并绘制 HUD。存档、作品、回放与联机无新增字段。[独立验证与游戏入口](../tools/fsr31/README.md)列出复建方法和未覆盖的动态效果。
 
 ## 游戏接入
 

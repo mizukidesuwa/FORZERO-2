@@ -1,6 +1,6 @@
 # SDL GPU 与 Vulkan 离屏互操作实验
 
-仅用于 Windows x64 的可选原型。项目正常构建继续使用原有 SDL。以下命令需要 MSYS2 UCRT64 的 GCC、CMake、Ninja、GLSLang、Vulkan 导入库以及项目缓存的官方 `build/mobile-tools/SDL3-3.4.18.tar.gz`。解压使用 Python 3.12 或更高版本的 `tarfile` 数据过滤器。
+Windows x64 与 Android 可选构建共用 Vulkan 接口。[Android 构建](../README.md)使用独立的 NDK 工程。项目正常构建继续使用原有 SDL。以下命令需要 MSYS2 UCRT64 的 GCC、CMake、Ninja、GLSLang、Vulkan 导入库以及项目缓存的官方 `build/mobile-tools/SDL3-3.4.18.tar.gz`。解压使用 Python 3.12 或更高版本的 `tarfile` 数据过滤器。
 
 ```powershell
 $env:Path = "D:\MSYS2\ucrt64\bin;" + $env:Path

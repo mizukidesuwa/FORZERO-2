@@ -29,6 +29,11 @@ typedef bool (*FZ_DispatchVulkanFn)(SDL_GPUCommandBuffer *, SDL_GPUTexture *cons
                                     SDL_GPUTexture *, FZ_VulkanCallback, void *);
 
 #ifndef FORZERO_SDL_BACKEND
+#ifdef __ANDROID__
+extern "C" bool FZ_GetVulkanDevice(SDL_GPUDevice*, FZ_VulkanDevice*);
+extern "C" bool FZ_DispatchVulkan(SDL_GPUCommandBuffer*, SDL_GPUTexture* const*, Uint32,
+                                  SDL_GPUTexture*, FZ_VulkanCallback, void*);
+#endif
 // Keep this object in place until SDL_CreateGPUDeviceWithProperties returns.
 // Failure to create the experimental device should fall back to stock options.
 typedef struct FZ_VulkanOptions {
@@ -42,6 +47,14 @@ typedef struct FZ_VulkanOptions {
 static inline bool FZ_ConfigureVulkan(SDL_PropertiesID props, FZ_VulkanOptions *v)
 {
     SDL_zero(*v);
+#ifdef __ANDROID__
+    // The mobile provider has fixed FP32 shaders. It uses core Vulkan 1.1
+    // entry points and does not require desktop FP16 or subgroup size control.
+    v->options.vulkan_api_version = VK_API_VERSION_1_1;
+    v->features.shaderStorageImageExtendedFormats = VK_TRUE;
+    v->features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+    v->options.vulkan_10_physical_device_features = &v->features;
+#else
     v->options.vulkan_api_version = VK_API_VERSION_1_3;
     v->features.shaderStorageImageExtendedFormats = VK_TRUE;
     v->features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
@@ -59,6 +72,7 @@ static inline bool FZ_ConfigureVulkan(SDL_PropertiesID props, FZ_VulkanOptions *
     v->extensions[1] = VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME;
     v->options.device_extension_count = 2;
     v->options.device_extension_names = v->extensions;
+#endif
     return SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, &v->options);
 }
 #endif

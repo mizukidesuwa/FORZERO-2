@@ -398,9 +398,17 @@ endif()
 
 if(ANDROID AND FORZERO_SDL_AAR)
     set(prefab "${FORZERO_SDL_AAR}/prefab/modules")
+    if(FORZERO_FSR31_DIR)
+        if(NOT EXISTS "${FORZERO_ANDROID_SDL_LIBRARY}")
+            message(FATAL_ERROR "Android FSR 3.1 requires an ABI-matched SDL3 Vulkan bridge")
+        endif()
+        set(android_sdl "${FORZERO_ANDROID_SDL_LIBRARY}")
+    else()
+        set(android_sdl "${prefab}/SDL3-shared/libs/android.${ANDROID_ABI}/libSDL3.so")
+    endif()
     add_library(SDL3::SDL3 SHARED IMPORTED)
     set_target_properties(SDL3::SDL3 PROPERTIES
-        IMPORTED_LOCATION "${prefab}/SDL3-shared/libs/android.${ANDROID_ABI}/libSDL3.so"
+        IMPORTED_LOCATION "${android_sdl}"
         INTERFACE_INCLUDE_DIRECTORIES "${prefab}/SDL3-Headers/include")
     set(SDL3_FOUND TRUE)
 elseif(IOS AND FORZERO_SDL_SOURCE)

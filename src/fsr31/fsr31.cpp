@@ -1,13 +1,17 @@
 #include "fsr31/fsr31.hpp"
 
+#ifdef SDL_PLATFORM_ANDROID
+#include <ffx31_android.h>
+#else
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <forzero_vk.h>
 #include <ffx_upscale.h>
 #include <vk/ffx_api_vk.h>
+#endif
+#include <forzero_vk.h>
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -15,47 +19,64 @@
 
 namespace forzero::gpu {
 namespace {
+constexpr auto write_usage=SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+#ifdef SDL_PLATFORM_ANDROID
+Ffx31Image resource(const FZ_VulkanImage& image) {
+    return {image.image,image.info};
+}
+#else
 template<class T> T symbol(HMODULE module,const char* name) {
     return module ? std::bit_cast<T>(GetProcAddress(module,name)) : nullptr;
 }
-constexpr auto write_usage=SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
 FfxApiResource resource(const FZ_VulkanImage& image,bool output=false) {
     auto desc=ffxApiGetImageResourceDescriptionVK(image.image,image.info,0);
     return ffxApiGetResourceVK(image.image,desc,output ? FFX_API_RESOURCE_STATE_UNORDERED_ACCESS
                                                       : FFX_API_RESOURCE_STATE_COMPUTE_READ);
 }
+#endif
 }
 
 struct Fsr31::State {
-    HMODULE library{};
     FZ_DispatchVulkanFn bridge{};
     FZ_VulkanDevice vk{};
     SDL_GPUDevice* gpu{};
+#ifdef SDL_PLATFORM_ANDROID
+    Ffx31* context{};
+    Ffx31Frame args{};
+#else
+    HMODULE library{};
     PfnFfxCreateContext create{};
     PfnFfxDestroyContext destroy{};
     PfnFfxQuery query{};
     PfnFfxDispatch dispatch{};
     ffxContext context{};
+    ffxDispatchDescUpscale args{};
+#endif
     SDL_GPUTexture *output{}, *mask{};
     Uint32 w{},h{},ow{},oh{},phase{},phases{};
-    bool valid{},pending{};
-    ffxDispatchDescUpscale args{};
+    bool valid{},pending{},abandoned{};
 
     ~State() {
         release();
+#ifndef SDL_PLATFORM_ANDROID
         if (library) FreeLibrary(library);
+#endif
     }
     void release() {
         if (context) {
             // The SDK owns internal images referenced by submitted commands.
             SDL_WaitForGPUIdle(gpu);
+#ifdef SDL_PLATFORM_ANDROID
+            ffx31_destroy(context);
+#else
             destroy(&context,nullptr);
+#endif
             context=nullptr;
         }
         if (output) SDL_ReleaseGPUTexture(gpu,output);
         if (mask) SDL_ReleaseGPUTexture(gpu,mask);
         output=mask=nullptr;
-        valid=pending=false;
+        valid=pending=abandoned=false;
         phase=0;
     }
     static bool run(VkCommandBuffer commands,const FZ_VulkanImage* in,Uint32 count,
@@ -70,14 +91,20 @@ struct Fsr31::State {
             if (in[i].info.extent.width!=s.w || in[i].info.extent.height!=s.h)
                 return SDL_SetError("Unexpected FSR input dimensions");
         auto& a=s.args;
-        a.commandList=commands;
         a.color=resource(in[0]);
         a.depth=resource(in[1]);
-        a.motionVectors=resource(in[2]);
         if (count==4) a.reactive=resource(in[3]);
+#ifdef SDL_PLATFORM_ANDROID
+        a.velocity=resource(in[2]);
+        a.output=resource(*out);
+        const auto code=ffx31_dispatch(s.context,commands,&a);
+#else
+        a.commandList=commands;
+        a.motionVectors=resource(in[2]);
         a.output=resource(*out,true);
         auto code=s.dispatch(&s.context,&a.header);
-        return !code || SDL_SetError("FSR dispatch failed (%u)",code);
+#endif
+        return !code || SDL_SetError("FSR dispatch failed (%u)",unsigned(code));
     }
 };
 
@@ -89,6 +116,10 @@ void Fsr31::release() noexcept { if (state_) state_->release(); }
 bool Fsr31::open(Device& device,SDL_Window* window,PresentMode mode,bool low_power) {
     if (state_ || device.get()) return SDL_SetError("FSR needs an unopened device");
     auto s=std::make_unique<State>();
+#ifdef SDL_PLATFORM_ANDROID
+    auto get=FZ_GetVulkanDevice;
+    s->bridge=FZ_DispatchVulkan;
+#else
     auto sdl=GetModuleHandleW(L"SDL3.dll");
     auto get=symbol<FZ_GetVulkanDeviceFn>(sdl,"FZ_GetVulkanDevice");
     s->bridge=symbol<FZ_DispatchVulkanFn>(sdl,"FZ_DispatchVulkan");
@@ -105,6 +136,7 @@ bool Fsr31::open(Device& device,SDL_Window* window,PresentMode mode,bool low_pow
     s->dispatch=symbol<PfnFfxDispatch>(s->library,"ffxDispatch");
     if (!s->create || !s->destroy || !s->query || !s->dispatch)
         return SDL_SetError("Incomplete FidelityFX API");
+#endif
     FZ_VulkanOptions options{};
     auto props=SDL_CreateProperties();
     if (!props) return false;
@@ -127,8 +159,13 @@ bool Fsr31::prepare(Uint32 w,Uint32 h,Uint32 ow,Uint32 oh) {
     if (!state_ || !w || !h || w>ow || h>oh || ow>3ull*w || oh>3ull*h || state_->pending)
         return SDL_SetError("Invalid FSR dimensions or pending submission");
     auto& s=*state_;
-    if (s.output && s.w==w && s.h==h && s.ow==ow && s.oh==oh) return true;
+    if (!s.abandoned && s.output && s.w==w && s.h==h && s.ow==ow && s.oh==oh) return true;
     s.release();
+#ifdef SDL_PLATFORM_ANDROID
+    const auto code=ffx31_create(&s.context,s.vk.device,s.vk.physicalDevice,s.vk.getDeviceProcAddr,w,h,ow,oh);
+    if (code) return SDL_SetError("FSR create failed (%d)",code);
+    const char* provider="3.1.4";
+#else
     uint64_t ids[16]{}, count=16;
     const char* names[16]{};
     ffxQueryDescGetVersions versions{{FFX_API_QUERY_DESC_TYPE_GET_VERSIONS,nullptr},
@@ -152,6 +189,8 @@ bool Fsr31::prepare(Uint32 w,Uint32 h,Uint32 ow,Uint32 oh) {
         s.release();
         return SDL_SetError("FSR provider did not match 3.1.4");
     }
+    const char* provider=actual.versionName;
+#endif
     SDL_GPUTextureCreateInfo tex{};
     tex.type=SDL_GPU_TEXTURETYPE_2D;
     tex.format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -163,7 +202,7 @@ bool Fsr31::prepare(Uint32 w,Uint32 h,Uint32 ow,Uint32 oh) {
     s.w=w; s.h=h; s.ow=ow; s.oh=oh;
     const float ratio=float(ow)/w;
     s.phases=Uint32(8.f*ratio*ratio);
-    SDL_Log("FSR provider %s, %ux%u -> %ux%u",actual.versionName,w,h,ow,oh);
+    SDL_Log("FSR provider %s, %ux%u -> %ux%u",provider,w,h,ow,oh);
     return true;
 }
 
@@ -197,6 +236,16 @@ SDL_GPUTexture* Fsr31::record(SDL_GPUCommandBuffer* cmd,const Fsr31Frame& f) {
     auto& s=*state_;
     auto& a=s.args;
     a={};
+#ifdef SDL_PLATFORM_ANDROID
+    a.jitter_x=f.jitter.x;
+    a.jitter_y=f.jitter.y;
+    a.near_z=f.near_z;
+    a.far_z=f.far_z;
+    a.vertical_radians=f.vertical_radians;
+    a.elapsed_ms=std::clamp(f.elapsed_ms,1.f,200.f);
+    a.sharpness=f.sharpness;
+    a.reset=f.reset || !s.valid;
+#else
     a.header.type=FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
     a.renderSize={s.w,s.h};
     a.upscaleSize={s.ow,s.oh};
@@ -212,18 +261,22 @@ SDL_GPUTexture* Fsr31::record(SDL_GPUCommandBuffer* cmd,const Fsr31Frame& f) {
     a.cameraFovAngleVertical=f.vertical_radians;
     a.viewSpaceToMetersFactor=1;
     a.flags=FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB;
+#endif
     SDL_GPUTexture* inputs[]{f.color,f.depth,f.velocity,f.reactive};
+    s.pending=true;
     if (!s.bridge(cmd,inputs,f.reactive ? 4 : 3,s.output,State::run,&s)) {
         finish(false);
         return nullptr;
     }
-    s.pending=true;
     return s.output;
 }
 
 void Fsr31::finish(bool submitted) noexcept {
     if (!state_) return;
     auto& s=*state_;
+    // A cancelled command list can contain the SDK's first-use barriers.
+    // Recreate on the next prepare, after the host retired the command list.
+    if (!submitted && s.pending) s.abandoned=true;
     s.valid=submitted && s.pending;
     s.phase=s.valid ? ((s.args.reset ? 0u : s.phase)+1)%s.phases : 0;
     s.pending=false;
