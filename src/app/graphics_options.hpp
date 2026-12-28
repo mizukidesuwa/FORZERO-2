@@ -11,7 +11,7 @@ namespace forzero {
 
 // Apply only specified fields, leaving the other saved preferences intact.
 class GraphicsOptions {
-    int tier_=-1,scale_=-1,fps_=-1,fxaa_=-1,fsr_=-1,sharpness_=-1;
+    int tier_=-1,scale_=-1,fps_=-1,fxaa_=-1,fsr_=-1,sharpness_=-1,algorithm_=-1;
     bool sky_lighting_=false,surface_response_=false;
     bool temporal_=false,motion_filter_=false,place_dressing_=false;
     bool transfer_lighting_=false;
@@ -38,6 +38,10 @@ public:
             auto it=std::find(fsr_names.begin(),fsr_names.end(),arg.substr(6));
             if(it==fsr_names.end()) throw std::runtime_error("Use --fsr=off|ultra-quality|quality|balanced|performance|custom");
             fsr_=int(it-fsr_names.begin());
+        } else if(arg.starts_with("--fsr-algorithm=")) {
+            auto it=std::find(fsr_algorithm_names.begin(),fsr_algorithm_names.end(),arg.substr(16));
+            if(it==fsr_algorithm_names.end()) throw std::runtime_error("Use --fsr-algorithm=fsr1|fsr31");
+            algorithm_=int(it-fsr_algorithm_names.begin());
         } else if(arg.starts_with("--fsr-sharpness=")) {
             sharpness_=number(arg.substr(16));
             if(sharpness_<0 || sharpness_>100) throw std::runtime_error("Use --fsr-sharpness=0..100");
@@ -59,6 +63,7 @@ public:
         if(tier_>=0) s.mode=GraphicsMode(tier_);
         if(scale_>=0) s.scale=scale_;
         if(fsr_>=0) s.fsr=FsrMode(fsr_);
+        if(algorithm_>=0) s.fsr_algorithm=FsrAlgorithm(algorithm_);
         if(sharpness_>=0) s.sharpness=sharpness_;
         if(fps_>=0) s.fps=fps_;
         if(sky_lighting_) s.sky_lighting=true;
@@ -112,6 +117,9 @@ inline void adjust_graphics(GraphicsSettings& s,UiAction action,int direction,co
     }
     case UiAction::FsrSharpness:
         s.sharpness=std::clamp(s.sharpness+direction*5,0,100);
+        break;
+    case UiAction::FsrAlgorithm:
+        s.fsr_algorithm=s.fsr_algorithm==FsrAlgorithm::Fsr1 ? FsrAlgorithm::Fsr31 : FsrAlgorithm::Fsr1;
         break;
     case UiAction::RenderScale:
         if(fsr_ratio(s.fsr)) {

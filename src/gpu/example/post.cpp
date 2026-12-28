@@ -6,6 +6,15 @@ using namespace forzero::gpu;
 using gpu_example::require;
 using Color=std::array<float,4>;
 
+static_assert(select_upscaler(Upscaler::None,true,true,true)==Upscaler::None);
+static_assert(select_upscaler(Upscaler::Fsr1,true,true,true)==Upscaler::Fsr1);
+static_assert(select_upscaler(Upscaler::Fsr1,false,true,true)==Upscaler::None);
+static_assert(select_upscaler(Upscaler::Fsr31,true,true,true)==Upscaler::Fsr31);
+static_assert(select_upscaler(Upscaler::Fsr31,false,true,true)==Upscaler::Fsr31);
+static_assert(select_upscaler(Upscaler::Fsr31,true,true,false)==Upscaler::Fsr1);
+static_assert(select_upscaler(Upscaler::Fsr31,false,true,false)==Upscaler::None);
+static_assert(select_upscaler(Upscaler::Fsr31,true,false,false)==Upscaler::None);
+
 static void run(Device& device,const std::filesystem::path& dir) {
     auto* d=device.get();
     PostProcess post;

@@ -188,6 +188,8 @@ python -X utf8 scripts/emulator_suite.py --endurance-seconds=1801
 
 ### FSR 1 空间超分
 
+[双算法复建与验证](../tools/fsr31/README.md)覆盖 Windows 可选构建。三端共用画质菜单。用 `--fsr-algorithm=fsr1|fsr31` 指定偏好，对照结束日志中的 `fsrAlgorithm` 和 `fsrApplied`，后者反映实际生效的算法。
+
 先运行独立样例，再用客户端。下列命令按 1600 × 900 输出，复测时更换报告名。计时组不采图。相同内部比例比较放大与锐化的开销，原生组用于观察降低内部比例的整体收益。
 
 ```powershell

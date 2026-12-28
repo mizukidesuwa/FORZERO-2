@@ -835,6 +835,12 @@ void GpuRenderer::init(
     } catch (const std::runtime_error& e) {
         throw std::runtime_error(android_gpu::startup_error("初始化图形设备", e.what()));
     }
+#elif defined(FORZERO_FSR31)
+    fsr31_available_=fsr31_.open(gpu_,window,present_mode,prefer_low_power);
+    if (!fsr31_available_) {
+        SDL_Log("FSR 3.1 unavailable, using standard device: %s",SDL_GetError());
+        gpu_.open(window,present_mode,prefer_low_power);
+    }
 #else
     gpu_.open(window, present_mode, prefer_low_power);
 #endif
@@ -870,6 +876,20 @@ void GpuRenderer::init(
     };
 
     SDL_GPUShader* post_vs             = load_shader(spv("post.vert.spv"),             SDL_GPU_SHADERSTAGE_VERTEX,   0, 0);
+#ifdef FORZERO_FSR31
+    if (fsr31_available_) {
+        try {
+            auto* frag=load_shader(spv("velocity.frag.spv"),SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
+            if (!velocity_.create(device_,post_vs,frag)) throw std::runtime_error(SDL_GetError());
+            auto* vert=load_shader(spv("object_velocity.vert.spv"),SDL_GPU_SHADERSTAGE_VERTEX,1,0);
+            auto* pixel=load_shader(spv("object_velocity.frag.spv"),SDL_GPU_SHADERSTAGE_FRAGMENT,0,0);
+            object_velocity_.create(device_,vert,pixel,11*sizeof(float));
+        } catch (const std::exception& e) {
+            SDL_Log("FSR 3.1 velocity pipelines unavailable: %s",e.what());
+            fsr31_available_=false;
+        }
+    }
+#endif
     SDL_GPUShader* cloud_bake_fs       = load_shader(spv("cloud_bake.frag.spv"),       SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
     SDL_GPUShader* sky_vs              = load_shader(spv("sky.vert.spv"),              SDL_GPU_SHADERSTAGE_VERTEX,   0, 0);
     SDL_GPUShader* sky_fs              = load_shader(spv("lit_sky.frag.spv"),              SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
@@ -900,6 +920,19 @@ void GpuRenderer::init(
     SDL_GPUShader* rad_transfer_fs     = load_shader(spv("rad_transfer.frag.spv"),     SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 2);
     SDL_GPUShader* rain_vs             = load_shader(spv("rain.vert.spv"),             SDL_GPU_SHADERSTAGE_VERTEX,   1, 0);
     SDL_GPUShader* rain_fs             = load_shader(spv("rain.frag.spv"),             SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+#ifdef FORZERO_FSR31
+    if (fsr31_available_) {
+        try {
+            auto* mask=load_shader(spv("rain_response.frag.spv"),SDL_GPU_SHADERSTAGE_FRAGMENT,0,0);
+            gpu::SurfacePipelineInfo info{rain_vs,mask,{},SDL_GPU_TEXTUREFORMAT_R8_UNORM,
+                                          SDL_GPU_TEXTUREFORMAT_D32_FLOAT,gpu::SurfaceMode::Transparent};
+            info.primitive=SDL_GPU_PRIMITIVETYPE_LINELIST;
+            rain_response_.create(device_,info);
+        } catch (const std::exception& e) {
+            SDL_Log("FSR 3.1 optional rain mask unavailable: %s",e.what());
+        }
+    }
+#endif
     SDL_GPUShader* mote_vs             = load_shader(spv("mote.vert.spv"),             SDL_GPU_SHADERSTAGE_VERTEX,   1, 0);
     SDL_GPUShader* mote_fs             = load_shader(spv("mote.frag.spv"),             SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
     SDL_GPUShader* puddle_vs           = load_shader(spv("puddle.vert.spv"),           SDL_GPU_SHADERSTAGE_VERTEX,   1, 0);
@@ -1779,7 +1812,8 @@ void GpuRenderer::configure(RenderChoice choice) {
         post_.invalidate();
     }
     if (!choice.temporal) post_.enable_history(false);
-    if (choice.fsr!=choice_.fsr || choice.scale!=choice_.scale) fsr_failed_=false;
+    if (choice.fsr!=choice_.fsr || choice.scale!=choice_.scale ||
+        choice.fsr_algorithm!=choice_.fsr_algorithm) fsr_failed_=false;
     choice_=choice;
     if (transfer_changed) refresh_transfer();
 }
@@ -1866,7 +1900,12 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         throw std::invalid_argument("RenderFrameInput requires cam and rider");
     }
     view_history::begin_frame(previous_frame_,input.view_key,map_generation_,input.reset_history || arcade_time_>=0);
+#ifdef FORZERO_FSR31
+    CameraFrame cam=*input.cam;
+    const auto& unjitteredVP=input.cam->vp;
+#else
     const CameraFrame& cam = *input.cam;
+#endif
     const Rider& rider = *input.rider;
     if (transfer_jobs_.pending()) transfer_jobs_.advance(rider.position,rider.heading,rider.speed);
     const WeatherKind weather = input.weather;
@@ -1950,7 +1989,41 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     display_w_=sw_w;
     display_h_=sw_h;
     ensure_targets(choice_.scene_edge(sw_w),choice_.scene_edge(sw_h));
-    if (choice_.fsr!=FsrMode::Off && fsr_available() && (target_w_!=sw_w || target_h_!=sw_h)) {
+    const bool scaled=target_w_!=sw_w || target_h_!=sw_h;
+    const auto request=choice_.fsr==FsrMode::Off ? gpu::Upscaler::None :
+        choice_.fsr_algorithm==FsrAlgorithm::Fsr31 ? gpu::Upscaler::Fsr31 : gpu::Upscaler::Fsr1;
+    auto backend=gpu::select_upscaler(request,scaled,fsr_available(),
+                                      fsr31_available() && !per_stage && arcade_time_<0);
+#ifdef FORZERO_FSR31
+    bool use31=backend==gpu::Upscaler::Fsr31;
+    if (use31 && post_.fsr_active()) post_.disable_fsr();
+    if (use31 && (!velocity_.resize(target_w_,target_h_) ||
+                  !fsr31_.prepare(target_w_,target_h_,sw_w,sw_h))) {
+        SDL_Log("FSR 3.1 allocation failed, using legacy scaling: %s",SDL_GetError());
+        fsr31_available_=use31=false;
+        backend=gpu::select_upscaler(request,scaled,fsr_available(),false);
+    }
+    if (!use31 && velocity_.texture()) {
+        fsr31_.release();
+        velocity_.release_target();
+        object_velocity_.invalidate();
+        SDL_Log("FSR 3.1 targets released");
+        fsr31_reported_=false;
+    }
+    if (use31!=fsr31_active_) previous_frame_={};
+    struct UpscaleGuard {
+        gpu::Fsr31& fsr;
+        gpu::ObjectVelocity& objects;
+        bool& active;
+        bool committed=false;
+        ~UpscaleGuard() {
+            if (!committed) { fsr.finish(false); objects.invalidate(); active=false; }
+        }
+    } upscale_guard{fsr31_,object_velocity_,fsr31_active_};
+#else
+    constexpr bool use31=false;
+#endif
+    if (backend==gpu::Upscaler::Fsr1) {
         if (!post_.prepare_fsr(sw_w,sw_h,float(choice_.sharpness)/100.f)) {
             fsr_failed_=true;
             SDL_Log("FSR 1 textures unavailable, using ordinary scaling: %s",SDL_GetError());
@@ -1976,7 +2049,21 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
                 ? "RGBA16F render and sampling unsupported" : history_pipeline_error_.c_str());
         history_failed_=true;
     }
-    bool temporal=choice_.temporal && temporal_available() && arcade_time_<0;
+    bool temporal=!use31 && choice_.temporal && temporal_available() && arcade_time_<0;
+#ifdef FORZERO_FSR31
+    gpu::PixelJitter jitter{};
+    bool reuse31=false;
+    bool rain_mask=false;
+    Uint32 object_draws=0;
+    if (use31) {
+        post_.enable_history(false);
+        pending_frame={input.view_key,map_generation_,target_w_,target_h_,time_sec,
+            {cam.eye.x,cam.eye.y,cam.eye.z},{cam.back.x,cam.back.y,cam.back.z},input.reset_history};
+        reuse31=fsr31_active_ && view_history::reusable(previous_frame_,pending_frame);
+        jitter=fsr31_.jitter(reuse31);
+        gpu::jitter_projection(cam.vp.m,target_w_,target_h_,jitter);
+    }
+#endif
     bool history_reused=false;
     bool submissions_ok=true;
     std::uint32_t transfer_bytes=0;
@@ -1990,7 +2077,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         temporal=false;
         SDL_Log("Temporal history unavailable: %s",SDL_GetError());
     }
-    if (!temporal) {
+    if (!temporal && !use31) {
         previous_frame_={};
         post_.invalidate();
     }
@@ -2136,7 +2223,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
                 item.use_mesh_cull && it->second.back_cull};
     };
 
-    const FrustumPlanes cam_frustum = extract_frustum_planes_zo(cam.vp);
+    const FrustumPlanes cam_frustum = extract_frustum_planes_zo(input.cam->vp);
     // Route gates upload
     std::vector<float> gv;
     std::vector<std::uint32_t> gi;
@@ -2702,6 +2789,12 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     std::memcpy(sky.sun_glow, wp.sun_glow, 12);
     sky.params[0] = static_cast<float>(cam.tan_half_fov_x);
     sky.params[1] = static_cast<float>(cam.tan_half_fov_y);
+#ifdef FORZERO_FSR31
+    if (use31) for (int i=0;i<3;++i) {
+        sky.forward[i]-=sky.right[i]*sky.params[0]*(2*jitter.x/target_w_);
+        sky.forward[i]+=sky.up[i]*sky.params[1]*(2*jitter.y/target_h_);
+    }
+#endif
     sky.params[2] = wp.storm;
     sky.params[3] = static_cast<float>(time_sec);
     sky.params2[0] = wp.cloud_alpha;
@@ -3189,6 +3282,9 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
             {6,static_cast<std::uint32_t>(glow_count),nullptr,&glow,sizeof(glow)});
     };
 
+    RainUBO rubo{};
+    const float precipitation = environment ? environment->rain : float(wp.rain);
+    const auto rain_vertices=precipitation>.001f ? std::uint32_t(736*precipitation)*2 : 0u;
     auto draw_rain_or_motes = [&](SDL_GPUCommandBuffer* c, SDL_GPURenderPass* pass) {
         if (rider_draw_list_.draw_grips && limb_vb_ && limb_ib_) {
             SDL_GPUViewport viewport{0, 0, float(target_w_), float(target_h_), .9f, 1.f};
@@ -3201,15 +3297,13 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
             viewport.min_depth = 0;
             SDL_SetGPUViewport(pass, &viewport);
         }
-        const float precipitation = environment ? environment->rain : float(wp.rain);
         if (precipitation > .001f) {
-            RainUBO rubo{};
             std::memcpy(rubo.vp, cam.vp.m.data(), sizeof(rubo.vp));
             rubo.wind[0]=vubo.wind[0];
             rubo.wind[1]=vubo.wind[1];
             rubo.eye_time[0] = static_cast<float>(cam.eye.x); rubo.eye_time[1] = static_cast<float>(cam.eye.y); rubo.eye_time[2] = static_cast<float>(cam.eye.z); rubo.eye_time[3] = static_cast<float>(time_sec);
             gpu::record_primitives(c,pass,rain_pipeline_,
-                {std::uint32_t(736*precipitation)*2,1,nullptr,&rubo,sizeof(rubo)});
+                {rain_vertices,1,nullptr,&rubo,sizeof(rubo)});
         } else if (choice_.air_motes && wp.headlight < 0.5f) {
             MoteUBO mubo{};
             std::memcpy(mubo.vp, cam.vp.m.data(), sizeof(mubo.vp));
@@ -3425,6 +3519,51 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         tubo.ao_params[0] = budget_.ao_step ? wp.ao_strength : 0.f;
         tubo.ao_params[1] = budget_.far_focus ? wp.daylight : 0.f;
         post_.record(c,gpu::PostStage::Tone,tone_target_,tbinds,gpu::PostUniform(tubo));
+#ifdef FORZERO_FSR31
+        if (use31) {
+            try {
+                auto axis=[](Vec3 v,double scale=1.) {
+                    return std::array<float,3>{float(v.x*scale),float(v.y*scale),float(v.z*scale)};
+                };
+                gpu::VelocityFrame vf{fsr31_previous_.m,axis(cam.eye),axis(cam.right,cam.tan_half_fov_x),
+                    axis(cam.up,cam.tan_half_fov_y),axis(cam.back,-1.),float(cam.near_z),float(cam.far_z),jitter,reuse31};
+                auto* velocity_texture=velocity_.record(c,depth_target_,nearest_sampler_,vf);
+                if (!velocity_texture) throw std::runtime_error(SDL_GetError());
+                object_velocity_.begin(c,velocity_texture,depth_target_,cam.vp.m,unjitteredVP.m,
+                                       target_w_,target_h_,reuse31);
+#include "object_velocity.inl"
+                object_draws=object_velocity_.end();
+                SDL_GPUTexture* reactive=nullptr;
+                if (rain_vertices && rain_response_.get()) {
+                    reactive=fsr31_.reactive_target();
+                    if (!reactive) throw std::runtime_error(SDL_GetError());
+                    SDL_GPUColorTargetInfo mask{};
+                    mask.texture=reactive;
+                    mask.load_op=SDL_GPU_LOADOP_CLEAR;
+                    mask.store_op=SDL_GPU_STOREOP_STORE;
+                    SDL_GPUDepthStencilTargetInfo depth{};
+                    depth.texture=depth_target_;
+                    depth.load_op=SDL_GPU_LOADOP_LOAD;
+                    depth.store_op=SDL_GPU_STOREOP_STORE;
+                    auto* pass=SDL_BeginGPURenderPass(c,&mask,1,&depth);
+                    if (!pass) throw std::runtime_error(SDL_GetError());
+                    gpu::record_primitives(c,pass,rain_response_,{rain_vertices,1,nullptr,&rubo,sizeof(rubo)});
+                    SDL_EndGPURenderPass(pass);
+                    rain_mask=true;
+                }
+                const float elapsed=reuse31 ? float((time_sec-previous_frame_.seconds)*1000.) : 16.67f;
+                auto* result=fsr31_.record(c,{tone_target_,depth_target_,velocity_texture,jitter,
+                    vf.near_z,vf.far_z,float(2*std::atan(cam.tan_half_fov_y)),elapsed,
+                    float(choice_.sharpness)/100.f,!reuse31,reactive});
+                if (!result) throw std::runtime_error(SDL_GetError());
+                display_source=result;
+            } catch (const std::exception& e) {
+                SDL_Log("FSR 3.1 dispatch failed, reverting to ordinary scaling: %s",e.what());
+                fsr31_available_=use31=false;
+                pending_frame={};
+            }
+        }
+#endif
         if (temporal) {
             const view_history::Frame current{
                 input.view_key,map_generation_,target_w_,target_h_,time_sec,
@@ -3480,6 +3619,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         .625f+.375f*travel*travel*(3.f-2.f*travel) : 0.f;
     FxaaUBO fubo{{1.f/float(target_w_),1.f/float(target_h_),float(choice_.details().fxaa),upscale},
                  {display_source!=tone_target_?1.f:0.f,spatial}};
+    if (use31) fubo={{1.f/float(sw_w),1.f/float(sw_h),0,0},{0,0}};
     const bool motion=fubo.filters[0]>0 || fubo.filters[1]>0;
     if (history_probe && display_source!=tone_target_) {
         fubo.params[2]=fubo.params[3]=fubo.filters[1]=0;
@@ -3546,6 +3686,20 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         return stats;
     }
     post_.finish(true);
+#ifdef FORZERO_FSR31
+    if (use31) {
+        fsr31_.finish(true);
+        object_velocity_.commit();
+        fsr31_previous_=unjitteredVP;
+        fsr31_active_=true;
+        upscale_guard.committed=true;
+        if (reuse31 && !fsr31_reported_) {
+            SDL_Log("FSR 3.1 active: %ux%u -> %ux%u, object draws=%u, rain mask=%d",
+                    target_w_,target_h_,sw_w,sw_h,object_draws,int(rain_mask));
+            fsr31_reported_=true;
+        }
+    }
+#endif
     history_guard.committed=true;
     previous_frame_=pending_frame;
     stats.transfer_bytes=transfer_bytes;
@@ -3629,6 +3783,13 @@ void GpuRenderer::shutdown() {
     wake_mesh_.reset();
     invalidate_dynamic_uploads();
 
+#ifdef FORZERO_FSR31
+    fsr31_.reset();
+    rain_response_.reset();
+    object_velocity_.reset();
+    velocity_.reset();
+    fsr31_active_=fsr31_available_=fsr31_reported_=false;
+#endif
     post_.reset();
     reflection_.reset();
     previous_frame_={};

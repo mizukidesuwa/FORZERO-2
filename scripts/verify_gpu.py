@@ -36,6 +36,9 @@ def main():
                      'example/post.vert.glsl', 'example/post.frag.glsl',
                      'example/post_output.frag.glsl', 'example/post_temporal.frag.glsl',
                      'include/gpu/motion.hpp', 'example/motion.cpp',
+                     'include/gpu/velocity.hpp', 'velocity.cpp', 'velocity.frag.glsl', 'example/velocity.cpp',
+                     'include/gpu/object_velocity.hpp', 'object_velocity.cpp', 'object_velocity.vert.glsl',
+                     'object_velocity.frag.glsl', 'example/object_velocity.cpp',
                      'include/gpu/caster.hpp', 'caster.cpp', 'example/caster.cpp',
                      'example/caster.vert.glsl', 'example/caster.frag.glsl',
                      'include/gpu/reflection.hpp', 'reflection.cpp', 'example/reflection.cpp',
@@ -58,7 +61,7 @@ def main():
             for mode, project in [('standalone', source), ('consumer', source/'example/consumer')]:
                 build = base / (mode+'-build')
                 run(['cmake', '-S', str(project), '-B', str(build), '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
-                     '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'], base, report, mode+'-configure', env)
+                     '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON', '-DFORZERO_GPU_VELOCITY=ON'], base, report, mode+'-configure', env)
                 run(['cmake', '--build', str(build), '--parallel', '2'], base, report, mode+'-build', env)
                 commands = json.loads((build/'compile_commands.json').read_bytes())
                 for entry in commands:
@@ -68,7 +71,8 @@ def main():
                     log = run(['ctest', '--test-dir', str(build), '--no-tests=error', '-V'],
                               base, report, 'standalone-tests', env)
                     tests = (b'gpu_upload', b'gpu_first_frame', b'gpu_indexed_draw', b'gpu_surface',
-                             b'gpu_dynamic', b'gpu_post', b'gpu_motion', b'gpu_shadow', b'gpu_reflection', b'gpu_caster', b'gpu_light_field')
+                             b'gpu_dynamic', b'gpu_post', b'gpu_motion', b'gpu_shadow', b'gpu_reflection', b'gpu_caster', b'gpu_light_field',
+                             b'gpu_velocity', b'gpu_object_velocity')
                     passed = set(re.findall(rb'(?m)^\s*\d+/\d+ Test\s+#\d+: (gpu_\w+)\s+\.+\s+Passed\b', log))
                     missing = set(tests) - passed
                     if missing:

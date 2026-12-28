@@ -3,6 +3,10 @@
 #include "race/time_trial.hpp"
 #include "engine/view_history.hpp"
 #include "gpu/post.hpp"
+#ifdef FORZERO_FSR31
+#include "fsr31/fsr31.hpp"
+#include "gpu/object_velocity.hpp"
+#endif
 #include "gpu/device.hpp"
 #include "gpu/dynamic.hpp"
 #include "gpu/indexed_draw.hpp"
@@ -278,7 +282,21 @@ public:
     void configure(RenderChoice choice);
     RenderChoice choice() const { return choice_; }
     bool fsr_available() const { return post_.supports_fsr() && !fsr_failed_; }
-    bool fsr_active() const { return post_.fsr_active(); }
+    bool fsr31_available() const {
+#ifdef FORZERO_FSR31
+        return fsr31_available_;
+#else
+        return false;
+#endif
+    }
+    bool fsr31_active() const {
+#ifdef FORZERO_FSR31
+        return fsr31_active_;
+#else
+        return false;
+#endif
+    }
+    bool fsr_active() const { return fsr31_active() || post_.fsr_active(); }
     bool temporal_available() const { return post_.supports_history() && !history_failed_; }
     bool temporal_supported() const { return post_.supports_history(); }
     void set_transfer_storage(const std::filesystem::path& root) { transfer_jobs_.set_storage(root); }
@@ -384,6 +402,14 @@ private:
     gpu::SurfacePipeline wake_pipeline_;
     gpu::SurfacePipeline glow_pipeline_;
     gpu::PostProcess post_;
+#ifdef FORZERO_FSR31
+    gpu::Fsr31 fsr31_;
+    gpu::VelocityPass velocity_;
+    gpu::ObjectVelocity object_velocity_;
+    gpu::SurfacePipeline rain_response_;
+    Mat4 fsr31_previous_{};
+    bool fsr31_available_=false,fsr31_active_=false,fsr31_reported_=false;
+#endif
     bool fsr_failed_=false;
     bool history_failed_=false, history_reported_=false;
     std::string history_pipeline_error_;

@@ -1,0 +1,90 @@
+name: iOS Metal builds
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches: ['codex/ios-fsr-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-metal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare host tools and configure SDL for the shader target
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends glslc ninja-build spirv-tools
+          python3 -B - <<'PY'
+          import sys
+          sys.path.insert(0, "scripts")
+          from ios_kit import SDL, SDL_SHA, TOOLS, obtain
+          name = "SDL3-3.4.18.tar.gz"
+          obtain(SDL + name, TOOLS / name, SDL_SHA)
+          PY
+          tar -xzf build/mobile-tools/SDL3-3.4.18.tar.gz -C build/mobile-tools
+          cmake -G Ninja -S build/mobile-tools/SDL3-3.4.18 -B build/host-sdl \
+            -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_ALSA=OFF \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF
+          cmake -G Ninja -S . -B build/ios-host -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF -DFORZERO_REQUIRE_GAME=ON -DSDL3_DIR="$PWD/build/host-sdl"
+      - name: Bake maps and convert Metal shaders once
+        id: pack
+        run: |
+          python3 -B -X utf8 scripts/ios_kit.py --prepare -j 3 --build "$PWD/build/ios-host"
+          mv build/delivery/FORZERO-2-*-iOS-source.zip kit.zip
+          echo "sha256=$(sha256sum kit.zip | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-kit-${{ github.sha }}
+          path: kit.zip
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  build:
+    needs: kit
+    runs-on: macos-15
+    timeout-minutes: 40
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ios-kit-${{ github.sha }}
+          digest-mismatch: error
+      - name: Verify the offline kit
+        env:
+          KIT_SHA256: ${{ needs.kit.outputs.sha256 }}
+        run: |
+          echo "$KIT_SHA256  kit.zip" | shasum -a 256 -c -
+          unzip -q kit.zip -d kit
+          xcodebuild -version
+          cmake --version
+      - name: Build unsigned iPhone and iPad app
+        run: sh kit/platform/ios/build-unsigned.sh iphoneos
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: kit/build-ios/FORZERO-2-iphoneos-arm64-unsigned.zip
+          archive: false
+          retention-days: 5
+          if-no-files-found: error
+      - name: Build Apple Silicon simulator app
+        run: sh kit/platform/ios/build-unsigned.sh iphonesimulator
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: kit/build-ios-simulator/FORZERO-2-iphonesimulator-arm64-unsigned.zip
+          archive: false
+          retention-days: 5
+          if-no-files-found: error

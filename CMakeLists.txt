@@ -469,6 +469,13 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
     # The four dominant map materials share one source with the general
     # opaque path. Keep their base and enhanced sampler layouts identical.
     set(MAP_SHADERS "")
+    if(FORZERO_FSR31_DIR)
+        list(APPEND MAP_SHADERS
+            "rain_response.frag.glsl:frag:rain_response.frag.spv:-O"
+            "../src/gpu/velocity.frag.glsl:frag:velocity.frag.spv:-O"
+            "../src/gpu/object_velocity.frag.glsl:frag:object_velocity.frag.spv:-O"
+            "../src/gpu/object_velocity.vert.glsl:vert:object_velocity.vert.spv:-DFORZERO_OBJECT_DEFORMATION=1")
+    endif()
     foreach(material IN ITEMS 0 1 2 3)
         list(APPEND MAP_SHADERS
             "world.frag.glsl:frag:surface${material}.frag.spv:-DOPAQUE_PASS"
@@ -545,6 +552,11 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
         set(SRC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${SRC_NAME}")
         set(OUT_PATH "${SHADER_OUT_DIR}/${OUT_NAME}")
         set(SHADER_DEPS "${SRC_PATH}")
+        if(OUT_NAME STREQUAL "object_velocity.vert.spv")
+            list(APPEND DEFINES "-I${CMAKE_CURRENT_SOURCE_DIR}/src/render" -O)
+            list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/render/tyre_contact.h"
+                                    "${CMAKE_CURRENT_SOURCE_DIR}/src/render/object_velocity.inl")
+        endif()
         if(SRC_NAME MATCHES "/fsr1/")
             list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/fsr1/ffx_a.h"
                                     "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/fsr1/ffx_fsr1.h")
@@ -644,6 +656,9 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
         add_dependencies(forzero_app forzero_paints)
     endif()
     target_link_libraries(forzero_app PRIVATE forzero_sim forzero::gpu forzero_audio)
+    if(FORZERO_FSR31_DIR)
+        target_link_libraries(forzero_app PRIVATE forzero::fsr31)
+    endif()
     if(WIN32)
         option(FORZERO_WINDOWS_GUI "Build the portable client without a console window" OFF)
         # Console and GUI builds share the same Windows file identity.

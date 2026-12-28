@@ -7,6 +7,15 @@
 
 namespace forzero::gpu {
 
+// Pick one backend before allocating targets. A temporal upscaler can also
+// resolve at native size. A spatial pass only runs for a real upscale.
+enum class Upscaler { None, Fsr1, Fsr31 };
+constexpr Upscaler select_upscaler(Upscaler request, bool scaled, bool spatial, bool temporal) {
+    if (request==Upscaler::Fsr31 && temporal) return Upscaler::Fsr31;
+    if (request!=Upscaler::None && scaled && spatial) return Upscaler::Fsr1;
+    return Upscaler::None;
+}
+
 // Shaders and samplers are supplied by the host. Slots are numbered from zero.
 // The vertex shader generates a full-screen triangle from the vertex index.
 enum class PostStage : unsigned { Occlusion, Filter, Prefilter, Down, Up, Tone, Temporal,

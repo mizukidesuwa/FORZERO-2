@@ -22,7 +22,7 @@ cmake --build build --target forzero_app --parallel 4
 & "build/FORZERO 2.exe" --verify-three-maps --headless --no-audio --ride-frames=90 --save-dir=build/scratch/gpu-check/profiles
 ~~~
 
-[仓库外验证](../scripts/verify_gpu.py) 只复制扩展和样例到临时目录，构建静态库并运行九项无窗口 GPU 测试和索引绘制、运动输入两项纯数据测试，再从[外部应用](../src/gpu/example/consumer/CMakeLists.txt)重新构建并链接同一目标。消费工程独立编译自己的着色器，不读取测试工程的编译产物。日志写入 `build/scratch/gpu-<UTC>/`，失败时保留复建目录。首帧样例回读两种尺寸的中心与背景像素。上传样例验证分页顶点与双层 RGBA 数据、行回调、阻塞和非阻塞提交。候选上传中断或解码失败后回读原资源，安装新场景后回读新数据，再以空场景清退。索引样例核对近远切换、间断区间、不同基顶点、空网格和两遍回放。[材质样例](../src/gpu/example/surface.cpp)以两个透视面片检查遮挡、重绑纹理、深度预写和续画后的等深着色，回读并检查前景、背景墙和空白处的像素。[阴影样例](../src/gpu/example/shadow.cpp)记录无投射物的远近深度通道，检查选择性重建、锚点边界、光照版本、关闭缓存和中止恢复。[投射物样例](../src/gpu/example/caster.cpp) 回读真实 D32 深度，验证实例偏移、16/32 位索引、遮挡和基顶点。[反射样例](../src/gpu/example/reflection.cpp) 验证剪裁方向与边界、视角移动、光照变更、重建、停用与中止。[光场样例](../src/gpu/example/light_field.cpp) 验证采集、上传、双目标注入、两次传播、关闭与重建，回读 RGBA。[动态样例](../src/gpu/example/dynamic.cpp)回读顶点、索引、实例和局部字形更新。[运动输入样例](../src/gpu/example/motion.cpp)检查重排、换代和历史失效。[后处理样例](../src/gpu/example/post.cpp)实测时域首帧、跨帧混合、取消后重新播种、缩放、最终输出和离屏截图回读。正式客户端另验投射物、湿路与水面、切图回滚、重试和设备重建。
+[仓库外验证](../scripts/verify_gpu.py) 只复制扩展和样例到临时目录，构建静态库并运行十一项无窗口 GPU 测试（含静态与动态运动矢量）和索引绘制、运动输入两项纯数据测试，再从[外部应用](../src/gpu/example/consumer/CMakeLists.txt)重新构建并链接同一目标。消费工程独立编译自己的着色器，不读取测试工程的编译产物。日志写入 `build/scratch/gpu-<UTC>/`，失败时保留复建目录。首帧样例回读两种尺寸的中心与背景像素。上传样例验证分页顶点与双层 RGBA 数据、行回调、阻塞和非阻塞提交。候选上传中断或解码失败后回读原资源，安装新场景后回读新数据，再以空场景清退。索引样例核对近远切换、间断区间、不同基顶点、空网格和两遍回放。[材质样例](../src/gpu/example/surface.cpp)以两个透视面片检查遮挡、重绑纹理、深度预写和续画后的等深着色，回读并检查前景、背景墙和空白处的像素。[阴影样例](../src/gpu/example/shadow.cpp)记录无投射物的远近深度通道，检查选择性重建、锚点边界、光照版本、关闭缓存和中止恢复。[投射物样例](../src/gpu/example/caster.cpp) 回读真实 D32 深度，验证实例偏移、16/32 位索引、遮挡和基顶点。[反射样例](../src/gpu/example/reflection.cpp) 验证剪裁方向与边界、视角移动、光照变更、重建、停用与中止。[光场样例](../src/gpu/example/light_field.cpp) 验证采集、上传、双目标注入、两次传播、关闭与重建，回读 RGBA。[动态样例](../src/gpu/example/dynamic.cpp)回读顶点、索引、实例和局部字形更新。[运动输入样例](../src/gpu/example/motion.cpp)检查重排、换代和历史失效。[后处理样例](../src/gpu/example/post.cpp)实测时域首帧、跨帧混合、取消后重新播种、缩放、最终输出和离屏截图回读。正式客户端另验投射物、湿路与水面、切图回滚、重试和设备重建。
 
 [外部应用的完整一帧](../src/gpu/example/consumer/main.cpp)使用静态背景和带透视的移动面板。应用持有几何、镜头、采样器与着色器，一级场景管理静态缓冲和贴图，动态上传更新面板，主场景按深度遮挡，后处理管理历史。连续三次回读核对前后物体、跨帧混合、改变尺寸时历史清空和二倍输出。独立项目可直接构建，依赖 SDL3、C++20 和 glslc。正式游戏仍通过 GpuRenderer 选择材质、光源和后处理参数。
 
@@ -43,7 +43,7 @@ cmake --build build/scratch/gpu-consumer
 | [gpu::IndexedDrawList](../src/gpu/include/gpu/indexed_draw.hpp) | 输入按网格顺序排列的索引、分块与可见性和远景判定，输出合并后的起点、长度和基顶点。连续八块可预建保守包围盒，粗筛后仍逐块细筛。几何变动后须重建。返回的区间在下一次修改前有效 | 主相机每帧构建一次，深度与颜色两遍复用。反射和阴影通过独立视锥即时提交，视距和材质策略仍归二级 |
 | [gpu::SurfacePipeline 与 SurfacePass](../src/gpu/include/gpu/surface.hpp) | 管线持有由调用方的着色器、顶点布局、颜色与深度格式、剔除及深度模式创建的对象，重建失败保留旧对象。通道借用命令、目标、采样器和网格，清空或续画两附件，支持 16/32 位索引、实例、非索引三角形与线段、透明叠加和加色，返回绘制与三角形计数。原生绘制后须重绑，结束通道后再提交 | GpuRenderer 决定预写顺序、着色器、材质参数和湿路采集时机。主视角静态网格与实例复用同一套接口，基础与扩展光照共享深度管线 |
 | [gpu::DynamicUpload 与 DynamicBuffer](../src/gpu/include/gpu/dynamic.hpp) | 借用一批顶点、可选索引、追加段和 R8 脏矩形，每个缓冲目标只写一次。上传器持有循环暂存，目标持有按需增长的设备缓冲。返回含对齐的字节数，不提交或等待。设备释放前重置 | GpuRenderer 负责骑手、幽灵、实例、特效与 HUD 数据，保留关卡和字形的更新判定。放弃命令时须重传未生效的数据 |
-| [gpu::MotionPart 与 motion_input](../src/gpu/include/gpu/motion.hpp) | 按域、对象、代次、部件、网格来源和顶点对应关系检查可选前帧变换。调用方定义视角历史有效性并持有数据，接口不缓存 | 二级区分本车、其他骑手、幽灵和车流。R4 只传递标识及当前数据，不新增矢量输出、历史缓存或协议字段 |
+| [gpu::MotionPart 与 motion_input](../src/gpu/include/gpu/motion.hpp) | 按域、对象、代次、部件、网格来源和顶点对应关系检查可选前帧变换。调用方定义视角历史有效性并持有数据，接口不缓存 | 二级区分本车、其他骑手、幽灵和车流。普通路径只传递标识及当前数据。实验路径另由 ObjectVelocity 持有上一帧状态，无新增协议字段 |
 | [gpu::PostProcess](../src/gpu/include/gpu/post.hpp) | 接收借用的全屏三角形着色器、HDR 与显示格式、尺寸、AO 步长和泛光档位。持有管线、场景颜色、深度、湿路、AO、泛光、色调和按需创建的双 RGBA16F 历史。重建成功后替换。录制阶段借用采样器、纹理及一个片元参数块 | GpuRenderer 提供材质参数、视角连续性、运动遮罩与当前投影，成功提交才调用 `finish(true)` 推进矩阵和历史槽位。中断时失效，禁用时释放。保留原有分段诊断，不新增正常帧等待 |
 | [gpu::Device::acquire_output](../src/gpu/include/gpu/device.hpp) 与 [gpu::Capture](../src/gpu/include/gpu/post.hpp) | 借用窗口或复用离屏目标，返回命令与输出尺寸。已取得窗口图像时须提交。输出保留开放通道供叠加，之后由调用方结束。截图对象持有临时目标、下载缓冲和映射，等栅栏成功再读取 RGBA8，销毁前用完 | 游戏在原生尺寸画 HUD、安排提交并保存 BMP 和光照元数据。窗口截图先画 RGBA8 再回送显示目标。离屏直接下载 |
 | [gpu::ShadowMaps](../src/gpu/include/gpu/shadow.hpp) | 持有近远两张可采样 D32 纹理、远影锚点与版本。按尺寸单独替换，失败保留原件。借用命令，接收锚点、阈值、光照版本、缓存开关和强制刷新位，返回刷新判定与深度通道。中止通道用 `abort()`，放弃提交或提交失败须 `invalidate()`。关闭设备前重置 | GpuRenderer 传入画质预算和光照变化，决定投射物与矩阵，命中时复用旧远影矩阵，换场主动失效 |
@@ -58,6 +58,12 @@ cmake --build build/scratch/gpu-consumer
 [PostProcess](../src/gpu/include/gpu/post.hpp) 的宿主可提供两个额外的片元着色器 [EASU](../src/gpu/fsr1/easu.frag.glsl) 和 [RCAS](../src/gpu/fsr1/rcas.frag.glsl)。两者使用 [AMD 官方源码](https://github.com/GPUOpen-Effects/FidelityFX-FSR/tree/a21ffb8f6c13233ba336352bdff293894c706575/ffx-fsr) 的 FP32 路径。每个着色器接收一个采样器和一个常量块。未提供时保留普通输出。
 
 场景尺寸由 `resize` 指定。用 `prepare_fsr` 传入目标宽高和 0 到 1 的线性锐化强度。输入是覆盖完整场景的色调映射颜色或时域结果，采样器须钳制到边缘。调用 `fsr_output` 时关闭原有缩放过滤，先在场景尺寸完成抗锯齿，再放大，返回可继续绘制原生界面的渲染通道。每个视图独占场景尺寸的 RGBA8 抗锯齿纹理，只有开启锐化时才申请输出尺寸的 RGBA8 中间纹理。尺寸改变、关闭或释放时由模块回收。二级 [GpuRenderer](../src/render/gpu_renderer.cpp) 管理档位、回退和 HUD。扩展不读取游戏设置、地图或运动矢量。
+
+### 运动矢量与可选 FSR 3.1
+
+[静态速度](../src/gpu/include/gpu/velocity.hpp)与[物体速度](../src/gpu/include/gpu/object_velocity.hpp)属于一级 GPU 扩展，单独开启 `FORZERO_GPU_VELOCITY` 即可使用。前者根据有限反向深度和相机变换输出不含投影抖动的 RG16F 位移，单位为内部像素，方向由当前指向上一帧。后者按视图持有上次成功提交的对象变换，按可见深度补写刚体速度。动态生成的几何可以只跟踪父坐标系，不假定前后帧顶点序号一致。
+
+独立的 [forzero::fsr31](../src/fsr31/include/fsr31/fsr31.hpp) 依赖 GPU 扩展，在 Windows 通过私有 SDL 接口借用原生 Vulkan 资源。每个视图拥有一个超分上下文。二级渲染器提供相机、车流与骑手绘制列表、雨丝遮罩、视图连续性及提交结果，接收超分后的颜色纹理并绘制 HUD。存档、作品、回放与联机无新增字段。[独立验证与游戏入口](../tools/fsr31/README.md)列出复建方法和未覆盖的动态效果。
 
 ## 游戏接入
 

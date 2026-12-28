@@ -8,7 +8,8 @@
 
 namespace forzero::gpu {
 
-void Device::open(SDL_Window* window, PresentMode requested, bool prefer_low_power) {
+void Device::open(SDL_Window* window, PresentMode requested, bool prefer_low_power,
+                  SDL_PropertiesID backend_properties) {
     if (device_) throw std::logic_error("GPU device already open");
     if (!window && requested != PresentMode::Offscreen)
         throw std::invalid_argument("GPU presentation requires a window");
@@ -19,7 +20,7 @@ void Device::open(SDL_Window* window, PresentMode requested, bool prefer_low_pow
 #else
     constexpr auto shader_property = SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN;
 #endif
-    const bool configured = props &&
+    const bool configured = props && (!backend_properties || SDL_CopyProperties(backend_properties, props)) &&
         SDL_SetBooleanProperty(props, shader_property, true) &&
         SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false) &&
 #ifdef SDL_PLATFORM_ANDROID

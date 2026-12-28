@@ -2,6 +2,12 @@
 
 从 `FORZERO-2-v<版本号>-iOS-source.zip` 完整解压后，在包根目录使用 macOS、Xcode 和 CMake。包里有 SDL 3 源码压缩包、八张地图、中文字体、两种车、公共内容与转换后的 Metal 着色器。Mac 上构建不依赖浏览器、Node 或 Vulkan SDK。
 
+## 无签名构建
+
+在 GitHub Actions 的「iOS Metal builds」里选择分支并手动运行。推送到 `codex/ios-fsr-*` 会自动运行，`main` 仅在改动 iOS 工作流或 `platform/ios/` 时自动运行。Linux 主机校验并打包 SDL 源码、转换 Metal 着色器、烘焙八图。macOS 校验源包摘要，再用同一个源包依次编译两个 arm64 应用，检查平台、架构、地图、FSR 1 着色器和每一项资源内容。源包保留一天，应用 ZIP 保留五天。工作流不需要签名证书和开发者账户。
+
+在解压后的源包内运行 `sh platform/ios/build-unsigned.sh iphoneos` 或 `sh platform/ios/build-unsigned.sh iphonesimulator` 可复现。两种试包都以 iOS 16.3 为最低版本，以便使用 Apple libc++ 提供的浮点 `std::to_chars`。超分沿用 Metal 上的 FSR 1，未链接 Windows 的 AMD DLL。构建通过只表示编译、链接和资源检查成功。模拟器包面向 Apple Silicon Mac，真机包仍需签名后安装。
+
 ## 先验模拟器
 
 启动一台已安装 iOS 16 或更高版本运行时的模拟器。运行 `sh platform/ios/check-simulator.sh`。有多个设备时在命令末尾传目标模拟器的 UDID。脚本在单独的 `build-ios-simulator` 配置和构建工程，使用独立标识 `org.forzero.ride.simcheck`，只替换该模拟器的测试应用。每次检查由客户端在自己的临时目录写出结束状态和原始截图。脚本检查该状态，随后关闭测试应用，把日志和画面复制到本次报告目录。

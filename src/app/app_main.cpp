@@ -3663,10 +3663,11 @@ int main(int argc, char** argv) {
                 case A::SkyLighting: case A::SurfaceResponse:
                 case A::MotionFilter: case A::PlaceDressing: case A::Temporal:
                 case A::TransferLighting:
-                case A::Fsr: case A::FsrSharpness:
+                case A::Fsr: case A::FsrAlgorithm: case A::FsrSharpness:
                 case A::Quality: case A::RenderScale: case A::FrameLimit: case A::ResetGraphics:
-                    if(action==A::Fsr && !renderer.fsr_available() && profile.graphics.fsr==FsrMode::Off) {
-                        show_toast("FSR 1 不可用，使用普通缩放");
+                    if(action==A::Fsr && !renderer.fsr_available() && profile.graphics.fsr==FsrMode::Off &&
+                       !(profile.graphics.fsr_algorithm==FsrAlgorithm::Fsr31 && renderer.fsr31_available())) {
+                        show_toast("所选超分不可用，使用普通缩放");
                         break;
                     }
                     if(action==A::Temporal && !renderer.temporal_available() && !profile.graphics.temporal) {
@@ -4142,7 +4143,7 @@ int main(int argc, char** argv) {
                 case Check::Environment:
                     advance(environment_check,nav,ride_sky,sim_ticks,win_w,win_h,capture_dir,profile_path,elapsed_ms,
                     rider,active_parts_ref(),driving_tuning,ext_inst.visible,map_loader.state()==AsyncLoadState::Loading,
-                    graphics.choice(),renderer.choice(),renderer.temporal_available(),traffic,profile.traffic,show_version_link);
+                    graphics.choice(),renderer,traffic,profile.traffic,show_version_link);
                     break;
                 case Check::TrailAssembly:
                     advance(trail_assembly_check,nav,garage_state,profile,profile_path,sim_ticks,win_w,win_h,capture_dir,rider,practice,time_trial,elapsed_ms);
@@ -5794,11 +5795,14 @@ int main(int argc, char** argv) {
                 hs.menu.graphics=profile.graphics;
                 hs.menu.actual_graphics=renderer.choice();
                 hs.menu.fsr_available=renderer.fsr_available();
+                hs.menu.fsr31_available=renderer.fsr31_available();
+                hs.menu.fsr31_active=renderer.fsr31_active();
                 hs.menu.temporal_available=renderer.temporal_available();
                 hs.menu.transfer_active=renderer.transfer_ready();
                 if(nav.section==SettingsPage::Graphics) {
                     using Status=TransferCache::Status;
-                    if(!renderer.temporal_supported()) hs.menu.temporal_reason="设备不支持时域管线";
+                    if(renderer.fsr31_active()) hs.menu.temporal_reason="FSR 3.1 正在处理时域画面";
+                    else if(!renderer.temporal_supported()) hs.menu.temporal_reason="设备不支持时域管线";
                     else if(!renderer.temporal_available()) hs.menu.temporal_reason="历史画面资源不可用";
                     else if(profile.graphics.temporal && !history_reused) hs.menu.temporal_reason="正在准备连续画面";
                     if(!traffic_pack) hs.menu.place_reason="布景模型尚未载入";
@@ -6293,6 +6297,8 @@ int main(int argc, char** argv) {
                   << " quality=" << graphics_names[int(renderer.choice().quality)] << " scale=" << renderer.choice().scale
                   << " fsr=" << fsr_names[int(renderer.choice().fsr)] << " fsrActive=" << renderer.fsr_active()
                   << " fsrSharpness=" << renderer.choice().sharpness
+                  << " fsrAlgorithm=" << fsr_algorithm_names[int(renderer.choice().fsr_algorithm)]
+                  << " fsrApplied=" << (renderer.fsr31_active()?"fsr31":renderer.fsr_active()?"fsr1":"off")
                   << " fxaaQuality=" << fxaa_names[int(renderer.choice().details().fxaa)]
                   << " weather=" << sky_names[int(ride_sky.mode)] << " time=" << ride_sky.time_label()
                   << " validFrames=" << valid_frames

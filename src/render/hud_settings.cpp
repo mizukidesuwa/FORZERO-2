@@ -16,8 +16,9 @@ EffectNote explain(Action action) {
     switch(action) {
     case Action::Quality: return {"自动档会根据骑行时的帧耗调整画质和比例。","切换档位会保留六项独立效果的选择。"};
     case Action::Fsr: return {"超高质量保留更多细节，性能档降低渲染负担。","自定义可调渲染比例，锐化在高级画质中设置。"};
-    case Action::FsrSharpness: return {"仅在 FSR 1 放大时生效，设为 0% 可关闭锐化。","高速骑行时若护栏或轮辐闪烁，可降低锐化。"};
-    case Action::RenderScale: return {"只改变场景分辨率，文字保持清晰。","调整固定档的比例会切到 FSR 1 自定义。"};
+    case Action::FsrAlgorithm: return {"FSR 1 放大单帧，FSR 3.1 结合前后帧细节。","选择算法后，在 FSR 档位中开启。"};
+    case Action::FsrSharpness: return {"仅在 FSR 生效时使用，设为 0% 可关闭锐化。","高速骑行时若护栏或轮辐闪烁，可降低锐化。"};
+    case Action::RenderScale: return {"只改变场景分辨率，文字保持清晰。","调整固定档的比例会切到 FSR 自定义。"};
     case Action::FrameLimit: return {"限制每秒绘制的画面数，最高跟随屏幕刷新率。","降低上限可以节约电量，减少发热。"};
     case Action::Fullscreen: return {"在全屏与窗口之间切换。","恢复默认画质不会改变窗口状态。"};
     case Action::ShowFps: return {"骑行时显示实时帧率。","可在同一路段比较调整画质前后的流畅度。"};
@@ -49,7 +50,9 @@ Applied applied(const HudMenu& m,Action a) {
     switch(a) {
     case Action::SkyLighting: return {r.sky_lighting,{}};
     case Action::SurfaceResponse: return {r.surface_response,{}};
-    case Action::MotionFilter: return {r.motion_filter,{}};
+    case Action::MotionFilter:
+        if(m.fsr31_active) return {false,"FSR 3.1 生效时暂停运动细节过滤"};
+        return {r.motion_filter,{}};
     case Action::Temporal: return {r.temporal && m.temporal_available && m.temporal_reason.empty(),m.temporal_reason};
     case Action::PlaceDressing: return {m.graphics.place_dressing && m.place_reason.empty(),m.place_reason};
     case Action::TransferLighting: return {r.transfer_lighting && m.transfer_active && m.transfer_reason.empty(),m.transfer_reason};
@@ -103,14 +106,23 @@ void settings_home(Canvas& c,const HudState& s,const std::vector<MenuEntry>& row
 void option_help(Canvas& c,const HudState& s,const MenuEntry& row,float x,float y,float w,float h) {
     const auto& m=s.menu;
     auto note=explain(row.action);
-    if(row.action==Action::Fsr && !m.fsr_available)
-        note={"当前设备无法使用 FSR 1，已使用普通缩放。","可关闭 FSR 1 并手动调整渲染比例。"};
-    else if(row.action==Action::Fsr && m.graphics.fsr==FsrMode::Custom) {
+    const bool selected31=m.graphics.fsr_algorithm==FsrAlgorithm::Fsr31;
+    if((row.action==Action::FsrAlgorithm || (row.action==Action::Fsr && selected31)) && !m.fsr31_available) {
+        note={"当前版本或设备无法使用 FSR 3.1。",m.fsr_available?
+              "放大时改用 FSR 1，100% 比例保持原生。":"可手动调整渲染比例，使用普通缩放。"};
+    } else if(row.action==Action::Fsr && !selected31 && !m.fsr_available) {
+        note={"当前设备无法使用 FSR 1，已使用普通缩放。","可关闭 FSR 并手动调整渲染比例。"};
+    } else if((row.action==Action::FsrAlgorithm || row.action==Action::Fsr) && selected31 &&
+              m.graphics.fsr!=FsrMode::Off) {
+        note={"FSR 3.1 接管抗锯齿和时域稳定。","自定义比例达到 100% 时启用原生抗锯齿。"};
+    } else if(row.action==Action::Fsr && m.graphics.fsr==FsrMode::Custom) {
         note.detail=m.actual_graphics.scale==100?"当前为原生比例，降低渲染比例可启用超分。":"按当前渲染比例放大画面，仪表保持清晰。";
         note.suggestion="自动画质会在比例上限内调节，锐化在高级画质中设置。";
     }
     if(row.action==Action::Quality && fsr_ratio(m.graphics.fsr))
-        note.detail="使用 FSR 1 固定档时，自动画质只调节特效。";
+        note.detail="使用 FSR 固定档时，自动画质只调节特效。";
+    if(row.action==Action::Fxaa && m.fsr31_active)
+        note={"FSR 3.1 正在处理抗锯齿。","停用 FSR 3.1 后恢复这里的设置。"};
     if(row.action==Action::RenderScale && !fsr_ratio(m.graphics.fsr))
         note.suggestion="自动档使用这个比例作为上限。";
     const bool optional=m.graphics_tab==2 && row.action!=Action::Back;
@@ -425,7 +437,7 @@ void draw_confirmation(Canvas& c,const HudState& s) {
         b="保留转向位置与触屏操控方式。";
     } else {
         title="恢复默认画质？";
-        a="切回自动档，关闭 FSR 1，比例上限 100%。";
+        a="切回自动档，关闭 FSR，比例上限 100%。";
         b="重置高级细项，开启空气粒子，关闭六项独立效果。";
         d="帧率跟随屏幕，关闭帧率显示和开发者模式。";
     }
@@ -454,7 +466,7 @@ std::vector<MenuEntry> display_options(const HudState& s) {
                 {Action::VolumeLight,"间接光照",on_off(d.volume)},
                 {Action::Bloom,"泛光效果",effects[d.bloom]},
                 {Action::Scenery,"远景细节",levels[int(d.scenery)]},
-                {Action::FsrSharpness,"FSR 1 锐化",std::to_string(g.sharpness)+"%"},
+                {Action::FsrSharpness,"FSR 锐化",std::to_string(g.sharpness)+"%"},
                 {Action::Back,"返回",""}};
     if(s.menu.graphics_tab==2)
         return {{Action::SkyLighting,"动态天光与云影",on_off(g.sky_lighting)},
@@ -464,10 +476,19 @@ std::vector<MenuEntry> display_options(const HudState& s) {
                 {Action::PlaceDressing,"场所布景",on_off(g.place_dressing)},
                 {Action::TransferLighting,"方向间接光",on_off(g.transfer_lighting)},
                 {Action::Back,"返回",""}};
+    const bool selected31=g.fsr_algorithm==FsrAlgorithm::Fsr31;
+    const bool fallback=selected31 && !s.menu.fsr31_available;
+    const bool native=g.fsr==FsrMode::Custom && s.menu.actual_graphics.scale==100;
+    const char* preset=fsr_labels[int(g.fsr)];
+    if(g.fsr!=FsrMode::Off) {
+        if(native) preset=selected31 && s.menu.fsr31_active?"原生抗锯齿":"原生比例";
+        else if((!selected31 || fallback) && !s.menu.fsr_available) preset="普通缩放";
+    }
     return {{Action::Quality,"画质档位",graphics_labels[int(g.mode)]},
             {Action::RenderScale,g.mode==GraphicsMode::Auto && !fsr_ratio(g.fsr)?"比例上限":"渲染比例",
                 std::to_string(fsr_percent(g.fsr,g.scale))+"%"},
-            {Action::Fsr,"AMD FSR 1",s.menu.fsr_available?fsr_labels[int(g.fsr)]:g.fsr==FsrMode::Off?"不可用":"普通缩放"},
+            {Action::FsrAlgorithm,"超分算法",fallback?"3.1 不可用":selected31?"FSR 3.1":"FSR 1"},
+            {Action::Fsr,fallback && s.menu.fsr_available && !native?"FSR 1 档位":"FSR 档位",preset},
             {Action::FrameLimit,"帧率上限",g.fps?std::to_string(g.fps)+" FPS":"跟随屏幕"},
             {Action::Fullscreen,"全屏显示",on_off(s.menu.fullscreen)},
             {Action::ShowFps,"显示帧率",on_off(g.show_fps)},

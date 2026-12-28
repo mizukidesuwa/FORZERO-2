@@ -33,6 +33,7 @@ struct RenderChoice {
     bool transfer_lighting=false;
     FsrMode fsr=FsrMode::Off;
     int sharpness=25;
+    FsrAlgorithm fsr_algorithm=FsrAlgorithm::Fsr1;
     unsigned scene_edge(unsigned edge) const {
         const unsigned ratio=fsr_ratio(fsr);
         return std::max(1u,ratio ? (edge*10u+ratio/2)/ratio : (edge*unsigned(scale)+50u)/100u);
@@ -76,7 +77,8 @@ public:
         current_={settings.mode==GraphicsMode::Auto?GraphicsMode::Clear:settings.mode,
                   fsr_percent(settings.fsr,settings.scale),
                   settings.custom,settings.air_motes,settings.sky_lighting,settings.surface_response,
-                  settings.temporal,settings.motion_filter,settings.transfer_lighting,settings.fsr,settings.sharpness};
+                  settings.temporal,settings.motion_filter,settings.transfer_lighting,settings.fsr,settings.sharpness,
+                  settings.fsr_algorithm};
         slow_=spare_=0;
         cooldown_=1.;
     }

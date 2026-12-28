@@ -1,6 +1,7 @@
 #pragma once
 #include "app/verify_ride_ui.hpp"
 #include "race/player_profile.hpp"
+#include "render/gpu_renderer.hpp"
 #include "render/ride_font.hpp"
 #include "world/traffic.hpp"
 
@@ -9,7 +10,7 @@ namespace forzero {
 class EnvironmentCheck : public RideUiCheck {
     int stage = 0, graphics_step = 0, auto_motes_step = 0, fxaa_step = 0, fsr_step = 0, sharpness_step = 0;
     bool opened=false,adjusted=false,compared=false,home_seen=false,reset_seen=false,dependency_seen=false;
-    bool bloom_seen=false;
+    bool bloom_seen=false,fsr31_ready=false;
     unsigned full_generation=0;
     int first_tick = 0;
     int timeline_step=0,traffic_mode=-1;
@@ -26,8 +27,9 @@ public:
     void advance(const RideNavigation& nav, const RideSky& sky, int ticks,
                  int width, int height, const std::string& dir, const std::string& profile,
                  double elapsed,const Rider& rider,const BikeParts& equipped,const DrivingTuning& tune,
-                 bool obstacle,bool loading,const RenderChoice& active_render,const RenderChoice& applied_render,
-                 bool temporal_available,const TrafficSystem& traffic,int traffic_setting,bool release_reminder) {
+                 bool obstacle,bool loading,const RenderChoice& active_render,const GpuRenderer& renderer,
+                 const TrafficSystem& traffic,int traffic_setting,bool release_reminder) {
+        const auto applied_render=renderer.choice();
         if (elapsed > 20000) throw std::runtime_error("Environment menu timed out");
         capture.clear();
         auto tap=[&](UiAction action){ click(nav,action,true,width,height); };
@@ -207,17 +209,32 @@ public:
         case 19: tap(UiAction::FrameLimit); break;
         case 20: {
             PlayerProfile saved;
-            constexpr FsrMode cycle[]{FsrMode::Off,FsrMode::Off,FsrMode::UltraQuality,FsrMode::Quality,
-                FsrMode::Quality,FsrMode::Balanced,FsrMode::Performance,FsrMode::Custom,FsrMode::Off};
-            GraphicsSettings prefs{GraphicsMode::Standard,95,30};
-            prefs.fsr=cycle[fsr_step];
+            using M=FsrMode;
+            using A=UiAction;
+            struct Step { M mode; A next; bool use31=false; int scale=95; const char* shot=nullptr; };
+            constexpr Step cycle[]{
+                {M::Off,A::None,false,95,"graphics.bmp"}, {M::Off,A::Fsr}, {M::UltraQuality,A::Fsr},
+                {M::Quality,A::None,false,95,"graphics-fsr.bmp"}, {M::Quality,A::FsrAlgorithm},
+                {M::Quality,A::None,true,95,"graphics-fsr31.bmp"}, {M::Quality,A::FsrAlgorithm,true},
+                {M::Quality,A::Fsr}, {M::Balanced,A::Fsr}, {M::Performance,A::Fsr},
+                {M::Custom,A::FsrAlgorithm}, {M::Custom,A::RenderScale,true},
+                {M::Custom,A::None,true,100,"graphics-native-aa.bmp"}, {M::Custom,A::GraphicsDecrease,true,100},
+                {M::Custom,A::FsrAlgorithm,true}, {M::Custom,A::Fsr}, {M::Off,A::None}};
+            if(!fsr_step) fsr31_ready=renderer.fsr31_available();
+            const auto step=cycle[fsr_step];
+            GraphicsSettings prefs{GraphicsMode::Standard,step.scale,30};
+            prefs.fsr=step.mode;
+            if(step.use31) prefs.fsr_algorithm=FsrAlgorithm::Fsr31;
+            const bool actual31=step.use31 && fsr31_ready;
+            const bool active=actual31 || (step.mode!=M::Off && step.scale<100 && renderer.fsr_available());
             if(!load_player_profile(profile,saved) || saved.graphics!=prefs ||
-               active_render!=AutoGraphics(prefs).choice() || applied_render!=active_render)
+               active_render!=AutoGraphics(prefs).choice() || applied_render!=active_render ||
+               renderer.fsr31_active()!=actual31 || renderer.fsr_active()!=active)
                 throw std::runtime_error("FSR menu, renderer or profile mismatch at "+std::to_string(fsr_step));
             if(fsr_step<int(std::size(cycle))-1) {
-                if(fsr_step==0) save("graphics.bmp");
-                else if(fsr_step==3) save("graphics-fsr.bmp");
-                else tap(UiAction::Fsr);
+                if(step.shot) save(step.shot);
+                else if(step.next==A::GraphicsDecrease) click(nav,step.next,true,width,height,1);
+                else tap(step.next);
                 ++fsr_step;
                 return;
             }
@@ -309,7 +326,7 @@ public:
             expected.air_motes=false;
             expected.sky_lighting=expected.surface_response=true;
             expected.motion_filter=expected.place_dressing=true;
-            expected.temporal=temporal_available;
+            expected.temporal=renderer.temporal_available();
             expected.transfer_lighting=true;
             if(!active_render.sky_lighting || !active_render.surface_response ||
                !active_render.motion_filter || !active_render.transfer_lighting ||

@@ -17,7 +17,10 @@ public:
     Device& operator=(const Device&) = delete;
     ~Device() { close(); }
 
-    void open(SDL_Window* window, PresentMode requested, bool prefer_low_power = false);
+    // Optional backend properties are copied for creation only. Pointers in
+    // them are borrowed until open returns. The caller owns the property set.
+    void open(SDL_Window* window, PresentMode requested, bool prefer_low_power = false,
+              SDL_PropertiesID backend_properties = 0);
     void close() noexcept;
     SDL_GPUDevice* get() const { return device_; }
     const char* present_name() const;

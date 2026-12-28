@@ -14,10 +14,13 @@ inline constexpr std::array frame_limits{0,30,60,90,120,144};
 enum class FxaaQuality : int { Off, Low, Medium, High, Ultra };
 inline constexpr std::array fxaa_names{"off","low","medium","high","ultra"};
 
+// Persist the user's choice independently of the current device's support.
+enum class FsrAlgorithm : int { Fsr1, Fsr31 };
+inline constexpr std::array fsr_algorithm_names{"fsr1","fsr31"};
 enum class FsrMode : int { Off, UltraQuality, Quality, Balanced, Performance, Custom };
 inline constexpr std::array fsr_names{"off","ultra-quality","quality","balanced","performance","custom"};
 inline constexpr std::array fsr_labels{"关闭","超高质量","质量","均衡","性能","自定义"};
-// Fixed FSR 1 presets use the exact per-axis ratio, independent of the saved manual scale.
+// Both algorithms share the exact per-axis ratios and saved manual scale.
 constexpr int fsr_ratio(FsrMode mode) {
     switch(mode) {
     case FsrMode::UltraQuality: return 13;
@@ -51,6 +54,7 @@ struct GraphicsSettings {
     bool transfer_lighting=false;
     FsrMode fsr=FsrMode::Off;
     int sharpness=25;
+    FsrAlgorithm fsr_algorithm=FsrAlgorithm::Fsr1;
     bool operator==(const GraphicsSettings&) const = default;
 
     void load(double tier,double percent,double limit) {
