@@ -1,0 +1,24 @@
+name: Metal compiler check
+on: [push]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Inspect Metal and the Apple SDKs
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --find metal
+          xcrun simctl list runtimes
+          swift -e 'import Metal; print("Metal device", MTLCreateSystemDefaultDevice()?.name ?? "unavailable")'
+          echo '#include <metal_stdlib>' > probe.metal
+          echo 'kernel void probe(device uint *p [[buffer(0)]], uint i [[thread_position_in_grid]]) { p[i] = i; }' >> probe.metal
+          xcrun -sdk iphoneos metal -std=ios-metal2.4 -c probe.metal -o probe.air
+      - name: Build and run standalone
+        run: |
+          if test -f check.sh; then bash check.sh; fi
