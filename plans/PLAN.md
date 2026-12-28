@@ -12,7 +12,7 @@
 
 2026-12-28 本地预览沿用 v0.1.0-beta.15 构建 19。Windows 后台 87 项通过，其中 CTest 65 项通过。八图重建 99 项一致，两车型各通过 164 条官方路线。解压后的 Windows 包通过 24 项检查。60 组机位的 23,675 个运动采样与美术调整前一致，解压包复拍的 251 张画面与定稿逐字节相同。Android 模拟器通过 37 项。真实窗口、实体手柄、移动真机和 iOS 本轮未测。
 
-[超分设置](../tools/fsr31/README.md)分开选择算法与档位。Windows 与 Android 可选构建支持 FSR 1、FSR 3.1.4 和原生抗锯齿。普通构建与 iOS 保留 FSR 1，界面标明 3.1 不可用。iOS 可用 [GitHub Actions](../platform/ios/README.md) 构建设备包与模拟器包。
+[超分设置](../tools/fsr31/README.md)分开选择算法与档位。Windows、Android 的 Vulkan 与 iOS 的 Metal 可选构建均支持 FSR 1、FSR 3.1.4 超分和原生抗锯齿。普通构建保留 FSR 1，界面标明 3.1 不可用。iOS 的 [GitHub Actions](../platform/ios/README.md) 构建设备包和模拟器包，检查 Metal 独立回读和 Mac 后台骑行。模拟器按 GPU 能力决定能否实跑。
 
 本轮待办仅剩 [iOS 验收](../platform/ios/README.md)。在 Mac 上先检查模拟器，再用 Xcode 签名并在 iPhone 和 iPad 上实测。
 

@@ -34,7 +34,7 @@ cmake --build "$dir/app" --target forzero_app --parallel 6
 
 - 在固定画质下使用 `--fsr-algorithm=fsr31 --fsr=custom --render-scale=100` 开启原生抗锯齿。自动画质会随帧耗调整自定义比例。检查退出日志的 `fsrAlgorithm`（请求）和 `fsrApplied`（实际）。切换算法时释放上一个算法的专用纹理并重置历史。
 - Windows 在上述工具链就绪后运行 `python -B -X utf8 scripts/package_windows.py --fsr31`，生成带 `-FSR31` 后缀的独立 ZIP。解压测试会检查 3.1.4 提供方及历史帧复用。默认打包命令继续使用普通 SDL 和 FSR 1。
-- iOS Metal 和未安装 3.1 后端的构建共用回退逻辑。选择 3.1 时界面说明不可用，缩放时优先用 FSR 1，100% 时保留原生渲染。iOS 构建见[平台说明](../../platform/ios/README.md)。
+- 未安装 3.1 后端的构建共用回退逻辑。选择 3.1 时界面说明不可用，缩放时优先用 FSR 1，100% 时保留原生渲染。iOS 构建见[平台说明](../../platform/ios/README.md)。
 
 ## Android Vulkan 可选包
 
@@ -60,3 +60,11 @@ python -B -X utf8 tools/fsr31/android/verify.py
 - [游戏渲染器](../../src/render/gpu_renderer.cpp)决定哪些对象参与，提交后才推进历史。使用 FSR 3.1 时旁路原时域合成、FXAA 和 FSR 1，HUD 在超分后按原生分辨率绘制。复用当前雨丝顶点和深度测试生成响应遮罩。生成式身体和第一人称手把只跟踪父坐标系的整体位移，手把沿用原绘制的深度范围。局部关节形变、透明幽灵、风动植被与反射仍缺少完整的独立运动描述。
 - 通过一级 `gpu::select_upscaler` 选择单一后端。分阶段 GPU 计时、街机画面暂时旁路。调度失败的当帧直接缩放，后续恢复原路径。配置增加可选的 `fsrAlgorithm`，缺失时按 FSR 1 读取。既有档位、锐化值、驾驶、作品、回放和联机规则不变。
 - 私有 SDL 的 ABI 只面向当前固定版本。上游 Vulkan 亮度历史格式的[已知问题](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/issues/161)尚需验证层复查。请勿把私有运行库复制进正式客户端或系统目录。
+
+## iOS Metal
+
+GitHub Actions 使用 `-DFORZERO_IOS_FSR31_SHADERS=ON` 配置主机工程，再运行 `python3 -B -X utf8 scripts/ios_kit.py --prepare --fsr31 --build build/ios-host`。具体主机依赖、SDL 选项见[工作流](../../.github/workflows/ios.yml)。不启用 3.1 的工程省略这两个选项，仍可制作基础包。
+
+[转换脚本](metal/shaders.py)与 Android 共用 SDK 1.1.4 源码摘要和 FSR 3.1.4 编译选项。脚本把 11 个计算着色器转换成 MSL 2.4，校验反射绑定，生成一次性编译检查用的独立源码与运行时内嵌头。重建深度和 SPD 计数使用原子缓冲。iOS 使用静态链接的 AMD 主机代码和项目自己的 [Metal 后端](../../src/fsr31/metal/ffx31_metal.mm)，要求设备支持读写纹理 Tier 2。SDL 3.4.18 的[私有接口补丁](metal/patch_sdl.py)只修改离线包中解压的副本。
+
+按[平台说明](../../platform/ios/README.md)先执行独立回读，再在同一源包中验证客户端。回读覆盖奇数尺寸、历史重置、响应遮罩和锐化。Mac 后台与支持 Metal 要求的模拟器骑行须核对实际应用的算法、渲染尺寸和连续画面。设备包尚需签名和真机验收。

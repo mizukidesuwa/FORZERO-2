@@ -171,7 +171,7 @@ int main(int argc, char** argv) {
 #endif
         CheckRequest verification;
         bool headless=false;
-#ifdef SDL_PLATFORM_WINDOWS
+#if defined(SDL_PLATFORM_WINDOWS) || defined(SDL_PLATFORM_MACOS)
         bool visible=false;
 #endif
         bool show_version=false, simulate_cutout=false;
@@ -291,7 +291,7 @@ int main(int argc, char** argv) {
             else if (arg.rfind("--height=", 0) == 0) init_h = std::max(240, std::stoi(arg.substr(9)));
             else if (arg.starts_with("--endurance-seconds=")) endurance.configure(std::stoi(arg.substr(20)));
             else if (arg == "--fullscreen") start_fullscreen = true;
-#ifdef SDL_PLATFORM_WINDOWS
+#if defined(SDL_PLATFORM_WINDOWS) || defined(SDL_PLATFORM_MACOS)
             else if (arg == "--headless") headless=true;
             else if (arg == "--visible") visible=true;
 #endif
@@ -370,7 +370,7 @@ int main(int argc, char** argv) {
             throw std::runtime_error("Traffic overrides require --verify-traffic-race, except density 0..3 for scripted --perf-frames");
         const bool work_play=task==Check::Light &&
             (verification.source()=="barrier-play" || verification.source()=="ballast-play");
-#ifdef SDL_PLATFORM_WINDOWS
+#if defined(SDL_PLATFORM_WINDOWS) || defined(SDL_PLATFORM_MACOS)
         // Hide automated runs at creation. An interactive ride must always be reachable.
         const bool automated=(task!=Check::None && !work_play) || endurance.enabled() ||
                              exit_after_ticks>0 || exit_after_frames>0;
@@ -6370,7 +6370,10 @@ int main(int argc, char** argv) {
         // A scripted run reports to the caller and the device log. A blocking
         // native alert here would leave automation waiting for a human tap.
         bool checking=false;
-        for(int i=1;i<argc;++i) if(std::string_view(argv[i]).starts_with("--verify-")) checking=true;
+        for(int i=1;i<argc;++i) {
+            const std::string_view arg=argv[i];
+            if(arg.starts_with("--verify-") || arg.starts_with("--endurance-seconds=")) checking=true;
+        }
         if(!checking) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "FORZERO 2", ex.what(), nullptr);
 #elif defined(SDL_PLATFORM_WINDOWS)
         if(argc==1) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"FORZERO 2",

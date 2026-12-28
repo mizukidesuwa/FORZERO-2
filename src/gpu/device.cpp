@@ -15,7 +15,7 @@ void Device::open(SDL_Window* window, PresentMode requested, bool prefer_low_pow
         throw std::invalid_argument("GPU presentation requires a window");
 
     const auto props = SDL_CreateProperties();
-#ifdef SDL_PLATFORM_IOS
+#if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_MACOS)
     constexpr auto shader_property = SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN;
 #else
     constexpr auto shader_property = SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN;
@@ -125,7 +125,7 @@ SDL_GPUShader* Device::load_shader(std::filesystem::path path, SDL_GPUShaderStag
                                     std::uint32_t storage_buffers) const {
     if (!device_) throw std::logic_error("GPU device not open");
     SDL_GPUShaderCreateInfo info{};
-#ifdef SDL_PLATFORM_IOS
+#if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_MACOS)
     path.replace_extension(".msl");
     info.entrypoint = "main0";
     info.format = SDL_GPU_SHADERFORMAT_MSL;

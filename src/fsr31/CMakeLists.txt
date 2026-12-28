@@ -1,4 +1,4 @@
-if(IOS)
+if(APPLE)
     add_subdirectory(metal)
     add_library(forzero_fsr31 STATIC metal/fsr31_metal.mm)
     target_compile_options(forzero_fsr31 PRIVATE -fobjc-arc)

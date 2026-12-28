@@ -65,6 +65,8 @@ jobs:
             output: build-ios
           - sdk: iphonesimulator
             output: build-ios-simulator
+          - sdk: macosx
+            output: build-metal-client
     runs-on: macos-15
     timeout-minutes: 40
     permissions: {}
@@ -84,23 +86,35 @@ jobs:
       - name: Compile all Metal kernels and check GPU readbacks
         run: sh kit/platform/ios/check-metal.sh
       - name: Build unsigned ${{ matrix.sdk }} app
+        if: matrix.sdk != 'macosx'
         run: sh kit/platform/ios/build-unsigned.sh "${{ matrix.sdk }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.sdk != 'macosx'
         with:
           path: kit/${{ matrix.output }}/FORZERO-2-${{ matrix.sdk }}-arm64-unsigned.zip
           archive: false
           retention-days: 5
           if-no-files-found: error
-      - name: Ride with FSR 3.1 and Native AA in iOS Simulator
+      - name: Ride with the same Metal backend and iOS assets on macOS
+        if: matrix.sdk == 'macosx'
+        run: sh kit/platform/ios/check-fsr31.sh --mac-check
+      - name: Check iOS Simulator capabilities and ride when supported
         if: matrix.sdk == 'iphonesimulator'
         timeout-minutes: 12
-        run: sh kit/platform/ios/check-fsr31.sh
+        run: |
+          status=0
+          sh kit/platform/ios/check-fsr31.sh || status=$?
+          if [ "$status" -eq 77 ]; then
+            echo 'iOS Simulator rides **skipped** due to missing Metal features. See capabilities.log. The separate macOS client test is mandatory.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            exit "$status"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && matrix.sdk == 'iphonesimulator'
+        if: always() && matrix.sdk != 'iphoneos'
         with:
-          name: ios-metal-evidence-${{ github.sha }}
+          name: ios-metal-evidence-${{ matrix.sdk }}-${{ github.sha }}
           path: |
             kit/build-metal-check/Testing/Temporary/LastTest.log
-            kit/build-ios-simulator/fsr31-report/
+            kit/${{ matrix.output }}/fsr31-report/
           retention-days: 5
           if-no-files-found: warn
