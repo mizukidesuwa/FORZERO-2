@@ -16,7 +16,7 @@ struct Fsr31Frame {
     SDL_GPUTexture* reactive{}; // optional R8 at scene resolution
 };
 
-// Optional Vulkan extension. One owner per view. The host owns Device,
+// Optional GPU extension. One owner per view. The host owns Device,
 // input images and submission. Reset this object before closing the device.
 class Fsr31 {
 public:

@@ -1,16 +1,27 @@
 # iPhone 与 iPad
 
-从 `FORZERO-2-v<版本号>-iOS-source.zip` 完整解压后，在包根目录使用 macOS、Xcode 和 CMake。包里有 SDL 3 源码压缩包、八张地图、中文字体、两种车、公共内容与转换后的 Metal 着色器。Mac 上构建不依赖浏览器、Node 或 Vulkan SDK。
+从 `FORZERO-2-v<版本号>-iOS-source-FSR31.zip` 完整解压后，在包根目录使用 macOS、Xcode 和 CMake。包里有 SDL 3 源码压缩包、八张地图、中文字体、两种车、公共内容与转换后的 Metal 着色器。Mac 上构建不依赖浏览器、Node 或 Vulkan SDK。
 
 ## 无签名构建
 
-在 GitHub Actions 的「iOS Metal builds」里选择分支并手动运行。推送到 `codex/ios-fsr-*` 会自动运行，`main` 仅在改动 iOS 工作流或 `platform/ios/` 时自动运行。Linux 主机校验并打包 SDL 源码、转换 Metal 着色器、烘焙八图。macOS 校验源包摘要，再用同一个源包依次编译两个 arm64 应用，检查平台、架构、地图、FSR 1 着色器和每一项资源内容。源包保留一天，应用 ZIP 保留五天。工作流不需要签名证书和开发者账户。
+在 GitHub Actions 的「iOS Metal builds」里选择分支并手动运行。推送到 `codex/ios-fsr-*` 会自动运行，`main` 仅在改动 iOS 工作流或 `platform/ios/` 时自动运行。Linux 主机校验并打包 SDL 源码、转换 Metal 着色器、烘焙八图。两台 macOS 主机校验同一个源包，分别构建 arm64 设备包和模拟器包，检查平台、架构、地图、超分着色器和资源内容。源包保留一天，应用 ZIP 与测试报告保留五天。工作流无需开发者账户。
 
-在解压后的源包内运行 `sh platform/ios/build-unsigned.sh iphoneos` 或 `sh platform/ios/build-unsigned.sh iphonesimulator` 可复现。两种试包都以 iOS 16.3 为最低版本，以便使用 Apple libc++ 提供的浮点 `std::to_chars`。超分沿用 Metal 上的 FSR 1，未链接 Windows 的 AMD DLL。构建通过只表示编译、链接和资源检查成功。模拟器包面向 Apple Silicon Mac，真机包仍需签名后安装。
+两种试包最低支持 iOS 16.3，使用 Apple libc++ 的浮点 `std::to_chars`。带 FSR31 的源包同时提供 FSR 1 和 FSR 3.1.4 超分与原生抗锯齿，不含插帧。配置时自动识别随包的 SDK 和 Metal 内核，并在解压后的 SDL 源码上接入纹理和命令缓冲接口。不带 SDK 的基础包沿用 FSR 1。设备包须签名后安装。
+
+在 Apple Silicon Mac 的源包根目录复现 GitHub 构建和专项检查。
+
+```sh
+sh platform/ios/check-metal.sh
+sh platform/ios/build-unsigned.sh iphoneos
+sh platform/ios/build-unsigned.sh iphonesimulator
+sh platform/ios/check-fsr31.sh
+```
+
+首项用 macOS Metal 独立执行内核并检查回读。末项需要已安装 iOS 17 或 18 模拟器运行时，在新建的临时 iPhone 上安装临时签名的应用副本，在武理各骑行 30 秒。质量档和原生抗锯齿均须满足 `fsrApplied=fsr31`、分辨率、位移与两次不同的非空采图要求。日志和画面位于 `build-ios-simulator/fsr31-report/`。模拟器测试不能替代真机的画质、功耗和兼容性验收。
 
 ## 先验模拟器
 
-启动一台已安装 iOS 16 或更高版本运行时的模拟器。运行 `sh platform/ios/check-simulator.sh`。有多个设备时在命令末尾传目标模拟器的 UDID。脚本在单独的 `build-ios-simulator` 配置和构建工程，使用独立标识 `org.forzero.ride.simcheck`，只替换该模拟器的测试应用。每次检查由客户端在自己的临时目录写出结束状态和原始截图。脚本检查该状态，随后关闭测试应用，把日志和画面复制到本次报告目录。
+启动一台已安装 iOS 16.3 或更高版本运行时的模拟器。运行 `sh platform/ios/check-simulator.sh`。有多个设备时在命令末尾传目标模拟器的 UDID。脚本在单独的 `build-ios-simulator` 配置和构建工程，使用独立标识 `org.forzero.ride.simcheck`，只替换该模拟器的测试应用。每次检查由客户端在自己的临时目录写出结束状态和原始截图。脚本检查该状态，随后关闭测试应用，把日志和画面复制到本次报告目录。
 
 自动检查包括骑行、环境、存档、八图、场景、摩托车改装、伦敦自建路线、剧情、皮肤，以及自由发现、收藏、保速挑战和重试。存档与作品检查使用隔离目录，不经过“文件”应用。分别用 iPhone、iPad 运行，留意横竖屏切换、刘海和手势区域、骑行视野、返回后的声音与按键。
 
@@ -57,4 +68,4 @@
 
 在 Xcode 控制台保留 `[RIDE]` 每分钟与末尾记录，核对 `second`、`metres`、`p95`、`p99`、`ws`、`peak`、`staticGPU`、`Temporal history active:` 和 `FORZERO client completed result=0`。记录设备型号、系统、画面、实际运行时间、发热或降频情况；在 Instruments 的 Metal System Trace 和内存工具中单独观察 GPU 与内存负载。长测结束后移除 Scheme 的启动参数。正常骑行、离线、触摸与系统前后台恢复仍按前文手动检查。
 
-Windows 侧检查范围为内容、SPIR-V、Metal 源文件入口、资源绑定与包结构。没有运行 Xcode 构建、苹果签名或设备验证。
+Windows 侧检查范围为内容、SPIR-V、Metal 源文件入口、资源绑定与包结构。Xcode 构建与模拟器结果以对应 GitHub Actions 记录为准。
