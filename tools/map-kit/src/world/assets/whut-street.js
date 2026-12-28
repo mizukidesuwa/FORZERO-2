@@ -1,7 +1,7 @@
 // @ts-check
 import { emitCycleShelter,emitParkBench } from './street-furniture.js';
 import { emitAcademicWing } from './campus-architecture.js';
-import { emitAzaleaBed } from './trees.js';
+import { emitAzaleaBed, emitPlaneTree } from './trees.js';
 import { emitLowHedgeBorder } from './rail-fence.js';
 
 /** @typedef {import('../../core/shape.js').Shape} Mesh */
@@ -55,29 +55,10 @@ function rack(index,mesh) {
   }
 }
 
-/** Forked plane tree, broad high crowns preserve views underneath.
- * @param {number} index @param {Mesh} mesh */
-function planeTree(index,mesh) {
-  const lean=.27*(index-1);
-  const stem=[lean,3.5,0],wood=['#938e7d','#9e9684','#827b6d'][index];
-  mesh.tube([0,-.14,0],stem,.41,.26,wood,7,false);
-  mesh.tube([0,.1,0],[lean*.31,1.08,0],.415,.37,'#d4cfc1',7,false);
-  const leaf=[['#3a6f52','#568450','#6c9650'],['#557841','#779045','#91a950'],['#3b6d57','#508557','#719653']][index];
-  for(let k=0;k<4;k++){
-    const a=k*1.57+index*.93,dx=Math.cos(a),dz=Math.sin(a);
-    const fork=[lean+dx*1.6,5.15+Math.sin(a)*.6,dz*1.6],end=[dx*3.22,7.78+Math.cos(a),dz*3.22];
-    mesh.tube(stem,fork,.215,.154,wood,5,false);
-    mesh.tube(fork,end,.156,.055,wood,5,false);
-    mesh.tube(fork,[dx,8.46,dz],.096,.049,wood,4,false);
-    mesh.ellipsoid(end,[3.7,2.6,3.44],leaf[k%2],7,4,.25*dx,a);
-    mesh.ellipsoid([dx*5.15,7.05+Math.sin(a),dz*5.15],[2.38,1.79,2.36],leaf[1],6,3,0,a);
-  }
-  mesh.ellipsoid([lean,9.69,0],[4.55,3.37,4.51],leaf[2],8,4);
-}
-
 /** @param {{mode:string,index:number}} spec @param {{scenery:Mesh}} sinks */
-export function emitCampusStreetLife({mode,index},{scenery:m}) {
-  if(mode==='plane')planeTree(index,m);
+export function emitCampusStreetLife(spec,sinks) {
+  const {mode,index}=spec,{scenery:m}=sinks;
+  if(mode==='plane')emitPlaneTree(spec,sinks);
   else if(mode==='tower') {
     const floors=11+index*6;
     emitAcademicWing({x:0,z:0,w:37,depth:19,floors,storey:3.12,

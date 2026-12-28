@@ -42,10 +42,9 @@
 ```powershell
 cmake --build build --target forzero_audio_check forzero_app --parallel 8
 ctest --test-dir build -R '^ride_audio$' --output-on-failure
-node tools/audio-reference/check.mjs
 $d='build/scratch/ride-samples'
 New-Item -ItemType Directory -Force $d | Out-Null
-Get-Content baselines/hk-dam-r5/drive_inputs.jsonl -TotalCount 360 | Set-Content "$d/start.jsonl" -Encoding ascii
+Get-Content tools/render/ride.jsonl -TotalCount 360 | Set-Content "$d/start.jsonl" -Encoding ascii
 foreach ($v in 'bike','trail') {
     & 'build/FORZERO 2.exe' "--vehicle=$v" --map=tai-tam-tuk --width=640 --height=360 "--script-inputs=$d/start.jsonl" --capture-ride --capture-ticks=180,480,830 "--capture-dir=$d/$v-coast" "--save-dir=$d/save-$v" --exit-after-frames=420
 }

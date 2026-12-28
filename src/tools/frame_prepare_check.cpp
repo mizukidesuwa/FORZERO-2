@@ -1,7 +1,10 @@
 #include "race/official_courses.hpp"
 #include "render/gate_mesh.hpp"
 #include "render/scene_depth.h"
+#include "render/ssao_kernel.h"
 #include "render/hud_overlay.hpp"
+#include "render/mesh_pack.hpp"
+#include "render/street_markers.hpp"
 #include "render/traffic.hpp"
 #include "world/map_library.hpp"
 #include "world/map_traffic.hpp"
@@ -47,6 +50,15 @@ void require(bool ok,const char* message) {
 // Use the same float matrix and reconstruction as the scene and its post passes.
 // A wall and its trim must remain ordered when the camera is far from the origin.
 void check_scene_projection() {
+    // For nonnegative normal Z, height*n.z - radius*length(n.xy) is a
+    // lower bound for each rotated tap. Verify the shader's entire envelope.
+    require(ssao::radiusB > ssao::radiusA, "Invalid SSAO kernel radius interval");
+    for (auto tap : ssao::kernel) {
+        const double r=std::hypot(tap.x,tap.y);
+        const double t=std::max(0.,(r-ssao::radiusA)/(ssao::radiusB-ssao::radiusA));
+        require(t<=1. && tap.z>=ssao::heightA+t*(ssao::heightB-ssao::heightA),
+                "SSAO kernel escaped near-plane bound");
+    }
     for (double near_z : {.08,.2,.56}) {
         CameraFrame cam;
         cam.near_z=near_z;
@@ -265,10 +277,88 @@ void check_replacement(MapWorldQuery& first,MapWorldQuery& second) {
 
 bool same_traffic(const std::vector<TrafficDraw>& a,const std::vector<TrafficDraw>& b) {
     return a.size()==b.size() && std::equal(a.begin(),a.end(),b.begin(),[](const auto& p,const auto& q) {
-        return p.mesh==q.mesh && p.opacity==q.opacity && p.brake==q.brake && p.paint==q.paint &&
+        return p.part==q.part && p.mesh==q.mesh && p.opacity==q.opacity && p.brake==q.brake && p.paint==q.paint &&
                p.spoke_cos==q.spoke_cos && p.spoke_sin==q.spoke_sin &&
                std::memcmp(p.model.m.data(),q.model.m.data(),p.model.m.size()*sizeof(float))==0;
     });
+}
+
+void check_egrets() {
+    StreetMarkers markers;
+    const auto meshes=load_mesh_pack("assets/traffic/vehicles.fzms").submeshes.size();
+    markers.load("assets/traffic/markers.json",meshes);
+    const auto& birds=markers.egrets;
+    require(!birds.circuits.empty(),"missing flight paths");
+    std::vector<TrafficDraw> draws;
+    draws.reserve(15*birds.circuits.size());
+    for(const auto& path:birds.circuits) {
+        MapWorldQuery world("assets/maps/"+path.campus+"/world.fzwq");
+        require(world.map_revision()==path.revision,"bird placement belongs to an older map");
+        CameraFrame camera;
+        camera.eye=path.centre;
+        SkySample sky;
+        auto sample=[&](double time){
+            draws.clear();
+            birds.append(draws,path.campus,path.revision,camera,sky,time);
+        };
+        sample(.18);
+        const auto initial=draws;
+        require(initial.size()>=3,"incomplete flock");
+        sample(7.25);
+        require(!same_traffic(draws,initial),"stationary birds");
+        sample(.18);
+        require(same_traffic(draws,initial),"seeking changed bird poses");
+        draws.clear();
+        birds.append(draws,path.campus,"other map revision",camera,sky,.18);
+        birds.append(draws,"other map",path.revision,camera,sky,.18);
+        require(draws.empty(),"unrelated scene inherited bird poses");
+        sky.rain=1;
+        sample(.18);
+        require(draws.empty(),"birds in a downpour");
+        sky.rain=0;
+        sky.minute=1220;
+        sample(.18);
+        require(draws.empty(),"birds at night");
+        sky.minute=720;
+        const double lap=2*kPi/std::abs(path.rate);
+        bool gliding=false,beating=false;
+        for(int i=0;i<600;++i) {
+            sample(lap*i/600.);
+            int visible=0;
+            for(std::size_t j=0;j<draws.size();) {
+                ++visible;
+                const auto p=mat4_transform_point(draws[j].model,{});
+                if(world.in_bounds(p.x,p.z)) {
+                    require(p.y>world.ride_elevation(p.x,p.z)+3.5,"flight intersects terrain or riders");
+                    require(!world.is_camera_blocked(p.x,p.z,1.,p.y-1.),"flight intersects structures");
+                }
+                if(draws[j].mesh==birds.model.glide) {
+                    gliding=true;
+                    ++j;
+                    continue;
+                }
+                require(draws[j].mesh==birds.model.body && j+4<draws.size(),"missing bird body");
+                beating=true;
+                for(int side=0;side<2;++side) {
+                    const auto& arm=draws[j+1+side*2];
+                    const auto& hand=draws[j+2+side*2];
+                    require(arm.mesh==birds.model.arm[side] && hand.mesh==birds.model.hand[side],"wrong wing");
+                    const auto end=mat4_transform_point(arm.model,{0,0,(side?1.:-1.)*birds.model.wrist});
+                    const auto start=mat4_transform_point(hand.model,{});
+                    require(std::hypot(end.x-start.x,end.y-start.y,end.z-start.z)<.00005,"wing separated");
+                }
+                j+=5;
+            }
+            require(visible>=3,"bird disappeared over the circuit");
+        }
+        require(gliding && beating,"birds did not switch between flapping and gliding");
+        allocation_probe::count=0;
+        allocation_probe::enabled=true;
+        for(int i=0;i<600;++i) sample(lap*i/600.);
+        allocation_probe::enabled=false;
+        require(allocation_probe::count==0,"sampling allocates in a reserved buffer");
+    }
+    std::cout<<"[PASS] bird poses, clearance and playback, circuits="<<birds.circuits.size()<<"\n";
 }
 
 struct StreetFrame { CameraFrame camera; Rider rider; double time; };
@@ -346,7 +436,9 @@ void check_response(MapWorldQuery& world,const TrafficSystem& traffic) {
     require(same_traffic(a,b),"displaced historical vehicle culled");
     require(std::any_of(b.begin(),b.end(),[&](const TrafficDraw& d) {
         const auto origin=mat4_transform_point(d.model,{});
-        return std::hypot(origin.x-pose.point.x,origin.z-pose.point.z)<.002 &&
+        return d.part.key.domain==TrafficVehicle && d.part.key.generation==traffic.generation() &&
+               d.part.key.object==std::uint32_t(actor.index) &&
+               std::hypot(origin.x-pose.point.x,origin.z-pose.point.z)<.002 &&
                std::hypot(origin.x-original.point.x,origin.z-original.point.z)>1000;
     }),"displaced historical vehicle missing");
     data->affected[actor.index]=affected;
@@ -467,6 +559,8 @@ int main(int argc,char** argv) try {
         std::cout<<"Scene depth projection and distance reconstruction passed\n";
         return 0;
     }
+    check_egrets();
+    if (argc==2 && std::string_view(argv[1])=="--flights") return 0;
     bool bench=false;
     std::string player_traffic;
     for(int i=1;i<argc;++i) {

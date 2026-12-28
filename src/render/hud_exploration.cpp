@@ -1,5 +1,5 @@
 #include "render/hud_canvas.hpp"
-#include "app/exploration_map.hpp"
+#include "app/ride_links.hpp"
 
 namespace forzero::hud {
 namespace {
@@ -16,6 +16,36 @@ void compass(Canvas& c,CityMap::Point p,float dx,float dz,float r,Color color) {
     c.quad(c.point(p.x+dx,p.y+dz,color),c.point(p.x-dx*.7f-dz*.7f,p.y-dz*.7f+dx*.7f,color),
            c.point(p.x-dx*.32f,p.y-dz*.32f,color),c.point(p.x-dx*.7f+dz*.7f,p.y-dz*.7f-dx*.7f,color));
 }
+}
+
+void draw_ride_links(Canvas& c,const HudState& s) {
+    if(!s.events.links || !s.events.links->open) return;
+    const auto& links=*s.events.links;
+    if(c.buttons) c.buttons->clear();
+    c.rect(0,0,c.w,c.h,{0,.016f,.033f,.62f});
+    c.hit(Action::Back,0,0,0,c.w,c.h);
+    const float w=std::min(c.w-30,504.f),x=(c.w-w)*.5f;
+    const float h=116+links.count*77,y=(c.h-h)*.5f;
+    c.box(x,y,w,h,sheet,15);
+    c.hit(Action::None,0,x,y,w,h);
+    c.text(x+20,y+30,15,links.exploring?"路段玩法":"地点玩法",ice,Face::Bold);
+    c.text(x+20,y+62,22,links.title,white,Face::Bold,0,w-126);
+    race_button(c,Action::Back,0,x+w-92,y+17,74,44,"返回");
+    for(int i=0;i<links.count;++i) {
+        const auto& r=links.rows[i];
+        const float line=y+79+i*77;
+        const bool selected=i==links.cursor;
+        const auto tone=selected?ice:white;
+        const char* mode=r.kind==RideLinks::Trial?"计时":r.kind==RideLinks::Road?"探索":"闪送";
+        c.box(x+14,line,w-28,69,selected?garage_selected:garage_slate,9);
+        c.text(x+30,line+29,16,mode,selected?ice:dim,Face::Bold);
+        c.text(x+79,line+29,18,r.name,white,Face::Bold,0,w-132);
+        c.text(x+79,line+53,14,r.note,dim,Face::Body,0,w-132);
+        c.chevron(x+w-34,line+35,1,tone);
+        c.hit(Action::PickRideLink,i,x+14,line,w-28,69);
+    }
+    c.text(x+21,y+h-16,14,s.input.touch_ui?"点选查看详情，发车前还可调整":
+           s.input.controller?"上下选择    A 查看    B 返回":"↑ ↓ 选择    Enter 查看    Esc 返回",dim,Face::Body,0,w-42);
 }
 
 void draw_exploration(Canvas& c,const HudState& s) {
@@ -93,8 +123,8 @@ void draw_exploration(Canvas& c,const HudState& s) {
     }
     if(wide) {
         c.text(w+17,c.h-20,14,s.input.touch_ui ? "点选路段查看方向，双指缩放" :
-            s.input.controller ? "上下选路段    Y 筛选    A 定位    Start 导航" :
-            "上下选路段    Tab 筛选    Enter 定位    N 导航",dim,Face::Body,0,c.w-w-32);
+            s.input.controller ? (s.events.links?"上下选路段    Y 筛选    A 玩法    Start 导航":"上下选路段    Y 筛选    A 定位    Start 导航") :
+            (s.events.links?"上下选路段    Tab 筛选    J 玩法    N 导航":"上下选路段    Tab 筛选    Enter 定位    N 导航"),dim,Face::Body,0,c.w-w-32);
     }
     const float y=wide ? v.top+8 : v.bottom+5;
     c.text(x,y+29,19,total ? fmt("已发现 %d 段    共 %d 段",list.found,total) : "路段发现",white,Face::Bold,0,inner-115);
@@ -111,7 +141,8 @@ void draw_exploration(Canvas& c,const HudState& s) {
         return;
     }
     const float tabs=y+(wide?92:58), stride=(inner+6)/4;
-    if(wide) c.text(x,y+74,15,"自由骑行沿路通过，正反方向分开记录",dim,Face::Body,0,inner);
+    const bool recording=s.events.record_roads;
+    if(wide) c.text(x,y+74,15,recording?"单机骑行和比赛共用进度，方向分开记录":"可以查看已有记录，本次骑行不计发现",dim,Face::Body,0,inner);
     for(int i=0;i<4;++i) {
         constexpr const char* names[]{"附近","未发现","已发现","全部"};
         const bool active=i==list.filter;
@@ -120,7 +151,7 @@ void draw_exploration(Canvas& c,const HudState& s) {
         c.hit(A::ExploreFilter,i,x+stride*i,tabs,stride-6,42);
     }
     if(!list.current()) {
-        c.text(x,tabs+82,16,list.filter==ExplorationMap::Known ? "沿道路连续骑完一段，即可记录发现" :
+        c.text(x,tabs+82,16,list.filter==ExplorationMap::Known ? (recording?"沿道路连续骑完一段，即可记录发现":"暂无已发现路段") :
             list.found==total ? "本图可发现的路段已全部骑过" : "附近没有未发现的路段",white,Face::Bold,0,inner);
         return;
     }
@@ -153,7 +184,7 @@ void draw_exploration(Canvas& c,const HudState& s) {
         c.rect(x,detail-12,inner,1,hair);
     } else {
         c.text(x,tabs+67,14,fmt("第 %d 项，共 %d 项",list.cursor+1,count),dim);
-        c.text(w-x,tabs+67,14,"沿路骑完，方向分开记录",dim,Face::Body,1,inner-133);
+        c.text(w-x,tabs+67,14,recording?"沿路骑完，方向分开记录":"本次不记发现",dim,Face::Body,1,inner-133);
     }
     step(-1,x,detail); step(1,w-x-45,detail);
     c.text(w/2,detail+28,17,part.name,white,Face::Bold,.5f,inner-110);
@@ -161,7 +192,10 @@ void draw_exploration(Canvas& c,const HudState& s) {
     c.text(x,detail+67,15,fmt("向%s    %.0f 米    平均坡度 %+.1f%%",bearing(start.forward),part.features.length,
             part.features.grade*100),dim,Face::Body,0,inner-65);
     c.text(w-x,detail+67,15,cur.discovered?"已发现":"未发现",cur.discovered?known:hidden,Face::Bold,1);
-    if(wide) c.text(x,detail+101,15,"到入口后，顺着箭头骑完整段才算发现",dim,Face::Body,0,inner);
-    race_button(c,A::ExploreGuide,0,x,bottom-51,inner,51,cur.distance<1?"沿箭头出发":fmt("导航到入口    %.0f 米",cur.distance),true);
+    if(wide) c.text(x,detail+101,15,recording?"顺着箭头骑过入口，无需停车":"仅导航到入口，停稳后结束导航",dim,Face::Body,0,inner);
+    const float link=s.events.links?std::min(118.f,inner*.36f):0;
+    if(link) race_button(c,A::ShowRideLinks,0,x,bottom-51,link-7,51,
+        s.input.touch_ui?"路段玩法":s.input.controller?"A 玩法":"J 玩法",false,ice);
+    race_button(c,A::ExploreGuide,0,x+link,bottom-51,inner-link,51,cur.distance<1 && recording?"沿箭头出发":fmt("导航到入口    %.0f 米",cur.distance),true);
 }
 } // namespace forzero::hud

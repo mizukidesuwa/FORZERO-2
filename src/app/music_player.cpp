@@ -15,9 +15,9 @@ namespace fs=std::filesystem;
 using J=JsonValue;
 using std::string;
 using std::string_view;
-constexpr int official=3, per_page=3, max_local=256;
+constexpr int official=4, per_page=3, max_local=256;
 constexpr float soundtrack_level=.16f;
-constexpr char soundtrack_credit[]="FORZERO 2  OpenAI Sound";
+constexpr char soundtrack_credit[]="官方音乐";
 bool contains(const std::vector<string>& items,string_view id) {
     return std::find(items.begin(),items.end(),id)!=items.end();
 }
@@ -74,7 +74,8 @@ MusicPlayer::MusicPlayer(audio::MusicStream& stream,fs::path assets,fs::path lib
     :stream_(stream),assets_(std::move(assets)),library_(std::move(library)),
     tracks_{{"firstlight","第一束晨光",soundtrack_credit,{103.6}},
             {"coastline","沿水慢行",soundtrack_credit,{114.4}},
-            {"slipstream","风从身后过",soundtrack_credit,{96.35}}},
+            {"slipstream","风从身后过",soundtrack_credit,{96.35}},
+            {"reservoir","水坝暮色",soundtrack_credit,{59.4}}},
     readonly_(read_only || library_.empty()) {
     if(!library_.empty() && !load()) {
         tracks_.resize(official);
@@ -265,15 +266,26 @@ void MusicPlayer::step(int dir,bool ended) {
     start(find(order_[(at+n+delta)%n]));
 }
 
-void MusicPlayer::update(Scene scene,double dt,bool audible,bool outside) {
+void MusicPlayer::update(Scene scene,double dt,bool audible,bool outside,string_view map_music) {
     scene_=scene;
+    int track=-1;
+    if(!map_music.empty())
+        for(int i=0;i<official;++i) if(tracks_[i].id==map_music) track=i;
+    if(track!=map_track_) {
+        if(automatic_ && started_ && current_==map_track_) {stream_.stop(); started_=false; gap_=0;}
+        map_track_=track;
+        map_pending_=track>=0;
+    }
     audible_=audible;
     external_=outside;
     banner_=std::max(0.,banner_-dt);
     const bool blocked=!audible || (outside && !explicit_play_) || startup_==Off;
     if(started_) stream_.pause(paused_ || blocked);
     if(!blocked && !paused_) {
-        if(started_ && stream_.ended()) {
+        if(automatic_ && scene==Scene::Ride && map_pending_) {
+            map_pending_=false;
+            if(!started_ || current_!=map_track_) start(map_track_);
+        } else if(started_ && stream_.ended()) {
             if(stream_.failed()) {
                 notice_="这首音乐无法读取，文件已保留";
                 paused_=true;
@@ -287,7 +299,8 @@ void MusicPlayer::update(Scene scene,double dt,bool audible,bool outside) {
             if(automatic_) {
                 // Let a piece finish across menu, map and short race transitions.
                 int next=int(scene);
-                if(stream_.ended() && next==current_) next=(next+1+int(random()%2))%official;
+                if(scene==Scene::Ride && map_track_>=0 && current_!=map_track_) next=map_track_;
+                else if(stream_.ended() && next==current_) next=(next+1+int(random()%2))%3;
                 start(next);
             } else start(current_,last_);
         }
@@ -352,6 +365,7 @@ void MusicPlayer::command(string_view id) {
         if(automatic_ && !paused_ && started_) return;
         order_.clear();
         automatic_=true;
+        map_pending_=map_track_>=0;
         paused_=explicit_play_=false;
         gap_=0;
         if(started_ && current_!=int(scene_)) {started_=false;stream_.stop();}

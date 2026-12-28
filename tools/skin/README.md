@@ -4,7 +4,7 @@
 
 模型可以是完整的一代 SkinSpec v1、自定义 QSS 2 模型、基础配方，或带有 confidence 和 spec 的提案。导入只接受声明式模型。模型限定车型时，在未列出的车上显示标准骑手。二代当前实骑支持自行车和摩托车。
 
-选择「切换角度」依次查看正面、左侧、右侧、背面、斜后方和脸部特写。前五张同时展示骑手和整车。自行车会采用当前车架、涂装、把位和轮组。「定格动作」使用一代的 0.7 秒姿态，定格时仍能切换角度。选「恢复动作」后可继续切换到自动旋转。「导出六视图」将六个角度排成三列两行，按当前预览车型在 `skins/exports` 写入 1536×1024 PNG，文件名带有模型编号、哈希和车型。同一皮肤和车型重复导出时会覆盖上次联图。
+选择「切换角度」依次查看正面、左侧、右侧、背面、斜后方和脸部特写。前五张同时展示骑手和整车。自行车会采用当前车架、涂装、把位和轮组。「定格动作」固定在 0.7 秒的姿态，定格时仍能切换角度。选「恢复动作」后可继续切换到自动旋转。「导出六视图」将六个角度排成三列两行，按当前预览车型在 `skins/exports` 写入 1536×1024 PNG，文件名带有模型编号、哈希和车型。同一皮肤和车型重复导出时会覆盖上次联图。
 
 自由骑行按 V 或 K 看第一人称。手部、腕饰和前臂来自当前骑手皮肤，摩托车右手跟随油门，刹车拉杆随刹压转动。车把会随轮胎接触和路面粗糙度振动，落地和悬挂受压时前臂随之弯曲。没有手臂的模型只显示车辆控件。
 
@@ -27,10 +27,8 @@ ctest --test-dir build -R '^skin$' -V
 & '.\build\FORZERO 2.exe' --verify-skin --map=bloomsbury --vehicle=trail --capture-dir=build/skin-trail
 ```
 
-`forzero_skin_check` 对照 [一代样本](reference.json) 校验两车网格、六视图、修订保护与握把近景；振动与握把位移对照一代 `src/ride/ride-feedback.js`（`createRideFeedback(true)`）、`src/data/ride-controls.js` 与 `src/render/rider-view.js`。
+原生检查使用 [11 份固定样本](reference.json) 核对两车网格、六视图、修订保护与握把近景。
 
 ## 数据来源
 
-`node tools/skin/export.mjs` 从同级一代工作区读取公开源码。它调用一代 `skin-bases.cjs` 生成各组合选项的数据，按部件组去重，并将 2048 组配方与原生成器逐项比较。生成的 `src/race/skin_data.inc` 包含基础部件、选项、约束、示例和提示词。样本数据来自一代 `scripts/fixtures/rider-skin-reference.mjs`、五种基础款和本目录示例的原始校验结果。只在明确更新来源时重新生成并审阅差异。
-
-原生实现按一代 `src/data/shared-rules.cjs`、`skin-v2.cjs`、`skin-surfaces.cjs`、`src/ride/rider-skin.js`、`skin-animation.js`、`skin-studio.js` 和 `models.js` 迁移。当前 HUD 使用按深度排序的三角形预览，材质和遮挡以实骑为准。
+在二代根目录运行 `node tools/skin/export.mjs --check`。导出器从本地模型定义、[示例](example.json)和[中英文创作提示词](prompts.json)生成数据，逐项比较 2,048 组配方，并核对固定样本的哈希和三角面数。去掉 `--check` 只更新 `src/race/skin_data.inc`，样本保持独立。

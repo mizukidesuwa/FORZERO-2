@@ -237,7 +237,7 @@ void check_trial(const WorkshopRoute& route, MapWorldQuery& world, const JsonVal
         throw std::runtime_error("Could not delete imported network route");
     if(world.campus()=="bloomsbury" && number==1) {
         RouteLibraryEntry hand;
-        hand.route=make_starter_route(world,SimParams{});
+        hand.route=make_starter_route(world);
         hand.route.name="手放门";
         auto received_manual=other.collect_route(RouteStore::share_route(hand),world,{},{});
         if(received_manual.selected.empty()) throw std::runtime_error("Manual gate import: "+received_manual.message);
@@ -331,7 +331,7 @@ void check_network(const std::filesystem::path& file, bool demo, const std::stri
     const auto& campus = data.at("campus").as_string();
     const bool london = campus == "bloomsbury";
     std::cout << "Checking " << campus << " " << data.at("mapRevision").as_string() << '\n';
-    if ((!expected.empty() && campus != expected) || (london && data.at("mapRevision").as_string() != "bloomsbury-p6")
+    if ((!expected.empty() && campus != expected) || (london && data.at("mapRevision").as_string() != "bloomsbury-p8")
         || data.at("revision").as_string() != campus + "-network-v1")
         throw std::runtime_error("Unexpected workshop revision");
     const auto dir = "assets/maps/" + campus + "/";
@@ -433,6 +433,35 @@ void check_route_store_crud() {
         auto r3 = store.create_manual_route("whut", "whut-rev", {0, 0, 0}, 0, gates);
         if (!r3 || r3->id != "custom-3")
             throw std::runtime_error("Deleted manual route ID was reused despite existing PB");
+
+        // A visible PB and a reusable build do not imply eligibility for current medals.
+        RouteLibraryEntry entry;
+        entry.route = *r1;
+        auto best = orphan;
+        best.route_id = r1->id;
+        best.tuning.tyre_pressure = .25;
+        auto check_best = [&](BudgetClass budget, double ms, bool ranked, const char* label) {
+            best.budget_class = budget_class_name(budget);
+            best.time_ms = best.splits_ms.back() = best.samples.back().t_ms = ms;
+            if (!store.save_best(entry.route, best, budget, "day", VehicleId::Bike))
+                throw std::runtime_error("Cannot stage route library PB");
+            store.refresh_best(entry, budget, "day", VehicleId::Bike);
+            if (entry.pb_ms != ms || entry.pb_ranked != ranked || entry.best_parts != best.parts ||
+                entry.best_tuning != best.tuning || entry.pb_build_summary.empty())
+                throw std::runtime_error(label);
+        };
+        check_best(BudgetClass::Open, 6000, true, "Current legal PB lost ranking");
+        store.refresh_best(entry, BudgetClass::Open, "rain", VehicleId::Bike);
+        if (entry.pb_ms || entry.pb_ranked || entry.best_parts || entry.best_tuning || !entry.pb_build_summary.empty())
+            throw std::runtime_error("Empty weather slot retained the previous PB");
+        check_best(BudgetClass::Party, 5900, true, "Legal Party build lost ranking");
+        best.parts.tyres = "glue";
+        check_best(BudgetClass::Party, 5800, false, "Party tyre PB must remain visible without ranking");
+        best.parts = {};
+        best.map_revision = "earlier-revision";
+        check_best(BudgetClass::Open, 5700, false, "Earlier map PB must remain visible without ranking");
+        best.map_revision.clear();
+        check_best(BudgetClass::Open, 5600, false, "Unversioned PB must remain visible without ranking");
     } catch (...) {
         std::error_code ec;
         fs::remove_all(dir, ec);
@@ -470,7 +499,6 @@ void check_record_path_lengths() {
     };
     try {
         MapWorldQuery world("assets/maps/bloomsbury/world.fzwq");
-        const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
         CustomRoute route;
         route.id="network-1798194318825983";
         route.campus=world.campus();
@@ -506,7 +534,11 @@ void check_record_path_lengths() {
             RouteStore store((test.relative?leaf:root).string());
             const auto path=fs::absolute(store.record_path(route,BudgetClass::Cap400,"day",VehicleId::Bike,1));
             if(test.length) require(path.native().size()==std::size_t(test.length+66),"Record filename length changed");
-            require(path.filename()=="bloomsbury_network-1798194318825983_400_day_traffic1.json","Record filename changed");
+            require(path.filename()=="london@p08_network-1798194318825983_400_day_traffic1.json","Record filename changed");
+            auto previous=route;
+            previous.map_revision="bloomsbury-p6";
+            require(fs::path(store.record_path(previous,BudgetClass::Cap400,"day",VehicleId::Bike,1)).filename()==
+                    "bloomsbury_network-1798194318825983_400_day_traffic1.json","Old PB path reused");
             require(store.save_best(route,record,BudgetClass::Cap400,"day",VehicleId::Bike,1),"Cannot save record at path boundary");
             const auto loaded=store.load_best(route,BudgetClass::Cap400,"day",VehicleId::Bike,1);
             require(loaded && loaded->time_ms==record.time_ms && loaded->route_id==route.id,"Cannot reload record at path boundary");
@@ -519,7 +551,7 @@ void check_record_path_lengths() {
             require(entry.pb_ms==record.time_ms,"Cannot refresh PB at path boundary");
             if(test.listing) {
                 require(store.save_route(route,false),"Cannot stage route at portable path boundary");
-                const auto rows=store.list_routes(world,params,BudgetClass::Cap400,"day",VehicleId::Bike,1);
+                const auto rows=store.list_routes(world,BudgetClass::Cap400,"day",VehicleId::Bike,1);
                 const auto found=std::find_if(rows.begin(),rows.end(),[&](const auto& row){return row.route.id==route.id;});
                 require(found!=rows.end() && found->pb_ms==record.time_ms,"Cannot list PB at portable path boundary");
             }
@@ -589,32 +621,35 @@ void check_record_path_lengths() {
     std::cout<<"[PASS] RouteStore Windows absolute, relative, Unicode and MAX_PATH record I/O\n";
 }
 #endif
+
+void check_route_storage_and_gates() {
+    check_route_store_crud();
+#ifdef _WIN32
+    check_record_path_lengths();
+#endif
+    const GateDraw original{{},true,false,false};
+    const auto edit=[&](auto change){
+        auto current=original;
+        if (current!=original) throw std::runtime_error("Stationary gate not reusable");
+        change(current);
+        if (current==original) throw std::runtime_error("Stale timing gate mesh");
+    };
+    edit([](auto& g){g.terminal=false;});
+    edit([](auto& g){g.active=true;});
+    edit([](auto& g){g.workshop=true;});
+    edit([](auto& g){g.finish=true;});
+    edit([](auto& g){g.gate.pos.x+=.001;});
+    edit([](auto& g){g.gate.forward.z+=.01;});
+    edit([](auto& g){g.gate.side.y+=.01;});
+    edit([](auto& g){g.gate.half_width+=1;});
+    edit([](auto& g){g.gate.rise+=1;});
+    edit([](auto& g){g.gate.left_dy+=.1;});
+    edit([](auto& g){g.gate.right_dy+=.1;});
+}
 } // namespace
 
 int main(int argc, char** argv) {
     try {
-        check_route_store_crud();
-#ifdef _WIN32
-        check_record_path_lengths();
-#endif
-        const GateDraw original{{},true,false,false};
-        const auto edit=[&](auto change){
-            auto current=original;
-            if (current!=original) throw std::runtime_error("Stationary gate not reusable");
-            change(current);
-            if (current==original) throw std::runtime_error("Stale timing gate mesh");
-        };
-        edit([](auto& g){g.terminal=false;});
-        edit([](auto& g){g.active=true;});
-        edit([](auto& g){g.workshop=true;});
-        edit([](auto& g){g.finish=true;});
-        edit([](auto& g){g.gate.pos.x+=.001;});
-        edit([](auto& g){g.gate.forward.z+=.01;});
-        edit([](auto& g){g.gate.side.y+=.01;});
-        edit([](auto& g){g.gate.half_width+=1;});
-        edit([](auto& g){g.gate.rise+=1;});
-        edit([](auto& g){g.gate.left_dy+=.1;});
-        edit([](auto& g){g.gate.right_dy+=.1;});
         const bool demo = argc == 3 && std::string(argv[2]) == "--demo";
         if (argc != 2 && !demo) throw std::runtime_error("Usage: forzero_workshop_check <snapshot.json|--all> [--demo]");
         if (std::string(argv[1]) == "--all") {
@@ -622,6 +657,7 @@ int main(int argc, char** argv) {
             for (const std::string campus : {"shunde2", "gdut", "zzu", "whut", "yuehai", "bloomsbury"})
                 check_network("build/route-workshop/" + campus + ".json", demo, campus);
         } else {
+            check_route_storage_and_gates();
             check_network(argv[1], demo);
         }
         return 0;

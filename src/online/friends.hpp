@@ -72,6 +72,10 @@ public:
     std::vector<std::pair<int,Vec3>> take_contacts();
     bool changed();
     Vec3 traffic_spawn() const;
+    // While cruising, the room owns the traffic clock and fleet. Returns
+    // false when the caller should resume normal local/race traffic.
+    bool sync_traffic(TrafficSystem&,Rider&,double& seconds);
+    void observe_traffic(TrafficSystem&) const;
     struct Equipment { BikeParts parts; DrivingTuning tuning; };
     std::optional<Equipment> rival() const;
     std::optional<BikeParts> rival_parts() const;

@@ -31,7 +31,8 @@ MAP_SOURCE = REPO_ROOT / "tools/map-kit"
 def parse_fzwq(path: Path) -> Dict:
     data = path.read_bytes()
     magic, version, crc = struct.unpack_from("<4sII", data, 0)
-    assert magic == b"FZWQ", f"Bad FZWQ magic in {path}"
+    if magic != b"FZWQ":
+        raise ValueError(f"Bad FZWQ magic in {path}")
     off = 12
     map_id = data[off : off + 32].split(b"\0", 1)[0].decode("utf-8")
     off += 32
@@ -145,7 +146,8 @@ def parse_fzwq(path: Path) -> Dict:
     if version >= 3:
         n_tp = struct.unpack_from("<I", data, off)[0]
         off += 4
-        assert n_tp == len(trees), f"Tree profile count mismatch: {n_tp} vs {len(trees)}"
+        if n_tp != len(trees):
+            raise ValueError(f"Tree profile count mismatch: {n_tp} vs {len(trees)}")
         for i in range(n_tp):
             lx, lz, rt, ty = struct.unpack_from("<4f", data, off)
             off += 16
@@ -154,7 +156,8 @@ def parse_fzwq(path: Path) -> Dict:
             trees[i]["r_top"] = rt
             trees[i]["top_y"] = ty
 
-    assert off == len(data), f"Trailing bytes in {path}: {off} vs {len(data)}"
+    if off != len(data):
+        raise ValueError(f"Trailing bytes in {path}: {off} vs {len(data)}")
 
     def elev(x: float, z: float) -> float:
         if interp == 1:
@@ -198,7 +201,8 @@ def parse_fzwq(path: Path) -> Dict:
 def parse_fzpr_avenue_trees(path: Path) -> List[Dict]:
     data = path.read_bytes()
     magic, version, crc, count = struct.unpack_from("<4sIII", data, 0)
-    assert magic == b"FZPR" and version == 1
+    if magic != b"FZPR" or version != 1:
+        raise ValueError(f"Expected FZPR v1 in {path}, got {magic!r} v{version}")
     out = []
     for i in range(count):
         eo = 16 + i * 112
@@ -443,10 +447,13 @@ def audit_tai_tam_tuk(svg_dir: Optional[Path]) -> bool:
     pack = json.loads((MAP_SOURCE / "src/world/maps/packs/tai-tam-tuk.json").read_text(encoding="utf-8"))
     cliffs = [a for a in pack["assets"] if a["id"] == "cliff-outcrop" and a.get("collides")]
     print(f"\n=== 5A tai-tam-tuk (FZWQ v{w['version']}, {w['size']} B, {len(w['poly_lots'])} PolyLots, {len(w['footprints'])} Footprints) ===")
-    assert w["version"] == 1, f"Expected tai-tam-tuk at FZWQ v1, got v{w['version']}"
-    assert len(w["poly_lots"]) == len(cliffs) * 3, f"Expected {len(cliffs)*3} PolyLots, got {len(w['poly_lots'])}"
+    if w["version"] != 1:
+        raise ValueError(f"Expected tai-tam-tuk at FZWQ v1, got v{w['version']}")
+    if len(w["poly_lots"]) != len(cliffs) * 3:
+        raise ValueError(f"Expected {len(cliffs)*3} PolyLots, got {len(w['poly_lots'])}")
     multi_ring = sum(1 for lot in w["poly_lots"] if len(lot["rings"]) != 1)
-    assert multi_ring == 0, f"Found {multi_ring} multi-ring PolyLots (rings[1..] are holes!)"
+    if multi_ring != 0:
+        raise ValueError(f"Found {multi_ring} multi-ring PolyLots (rings[1..] are holes!)")
     avg_verts = sum(len(lot["rings"][0]) for lot in w["poly_lots"]) / len(w["poly_lots"])
     max_verts = max(len(lot["rings"][0]) for lot in w["poly_lots"])
     print(f"  cliff-outcrop PolyLots: {len(w['poly_lots'])} (all single-ring), avg_verts={avg_verts:.1f}, max_verts={max_verts}")
@@ -521,8 +528,10 @@ def audit_tai_tam_tuk(svg_dir: Optional[Path]) -> bool:
 def audit_shunde() -> bool:
     w = parse_fzwq(REPO_ROOT / "assets/maps/shunde/world.fzwq")
     print(f"\n=== 5A shunde (FZWQ v{w['version']}, {w['size']} B, {len(w['poly_lots'])} PolyLots, {len(w['footprints'])} Footprints) ===")
-    assert w["version"] == 1
-    assert len(w["poly_lots"]) >= 2
+    if w["version"] != 1:
+        raise ValueError(f"Expected shunde at FZWQ v1, got v{w['version']}")
+    if len(w["poly_lots"]) < 2:
+        raise ValueError(f"Expected at least two shunde PolyLots, got {len(w['poly_lots'])}")
     for i, lot in enumerate(w["poly_lots"]):
         print(f"  PolyLot[{i}] center=({lot['x']:.1f},{lot['z']:.1f}) w={lot['w']:.1f} d={lot['d']:.1f} verts={len(lot['rings'][0])}")
     return True
@@ -532,7 +541,8 @@ def audit_whut(svg_dir: Optional[Path]) -> bool:
     w = parse_fzwq(REPO_ROOT / "assets/maps/whut/world.fzwq")
     ave_protos = parse_fzpr_avenue_trees(REPO_ROOT / "assets/maps/whut/props.fzpr")
     print(f"\n=== 5B whut (FZWQ v{w['version']}, {w['size']} B, {len(w['trees'])} trees, {len(w['tunnels'])} tunnels) ===")
-    assert w["version"] == 3, f"Expected whut at FZWQ v3, got v{w['version']}"
+    if w["version"] != 3:
+        raise ValueError(f"Expected whut at FZWQ v3, got v{w['version']}")
     # Spatial lookup for world.fzwq trees by root position
     by_key: Dict[Tuple[int, int], List[Dict]] = {}
     for tr in w["trees"]:
@@ -569,7 +579,8 @@ def audit_whut(svg_dir: Optional[Path]) -> bool:
         for inst in proto["instances"]:
             ix, iy, iz, scale, meta_yaw, phase, tint, kind = inst
             tr, d = find_tree(ix, iz)
-            assert tr is not None and d < 0.01, f"Missing WHUT tree at ({ix},{iz}) d={d}"
+            if tr is None or not d < 0.01:
+                raise ValueError(f"Missing WHUT tree at ({ix},{iz}) d={d}")
             matched += 1
             max_pos_err = max(max_pos_err, d)
             c, s = math.cos(meta_yaw), math.sin(meta_yaw)
@@ -578,7 +589,8 @@ def audit_whut(svg_dir: Optional[Path]) -> bool:
                 ck = (sc_key, yw)
                 if ck not in loc_cache:
                     hull_loc = slice_local_tris_at_y(proto["trunk_tris"], yw / scale)
-                    assert len(hull_loc) >= 3, f"Empty slice at y={yw} scale={scale}"
+                    if len(hull_loc) < 3:
+                        raise ValueError(f"Empty slice at y={yw} scale={scale}")
                     lcx, lcz, lr = min_enclosing_circle(hull_loc)
                     loc_cache[ck] = (lcx, lcz, lr, hull_loc)
                 lcx, lcz, lr, hull_loc = loc_cache[ck]

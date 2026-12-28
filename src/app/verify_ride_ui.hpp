@@ -119,38 +119,6 @@ public:
         default: return false;
         }
     }
-    static void verify_contacts(InputActions& input, const SimParams& params) {
-        input.configure_touch(true, false);
-        auto finger = [&](Uint32 type, SDL_FingerID id, int x, int y) {
-            SDL_Event e{};
-            e.type = type;
-            e.tfinger.fingerID = id;
-            e.tfinger.x = x / 1024.f;
-            e.tfinger.y = y / 1024.f;
-            input.handle_event(e, 0, 1024, 1024, params);
-        };
-        auto expect = [&](double steer, double throttle, bool sprint) {
-            const auto in = input.sample(0, 0, params);
-            if (std::abs(in.steering - steer) > 1e-10 ||
-                std::abs(in.gas_pressure.value_or(-1.) - throttle) > 1e-10 || in.sprint != sprint ||
-                in.brake_pressure.value_or(-1.) != 0.)
-                throw std::runtime_error("Touch axes / finger ownership divergence");
-        };
-        finger(SDL_EVENT_FINGER_DOWN, 1, 150, 800);
-        finger(SDL_EVENT_FINGER_MOTION, 1, 158, 792);
-        expect(0, 0, false);
-        finger(SDL_EVENT_FINGER_MOTION, 1, 172, 782);
-        expect(.5, .5, false);
-        finger(SDL_EVENT_FINGER_DOWN, 2, 900, 800);
-        expect(.5, 1, true);
-        finger(SDL_EVENT_FINGER_CANCELED, 2, 900, 800);
-        expect(.5, .5, false);
-        finger(SDL_EVENT_FINGER_DOWN, 2, 900, 800);
-        finger(SDL_EVENT_FINGER_CANCELED, 1, 172, 782);
-        expect(0, 1, true);
-        finger(SDL_EVENT_FINGER_UP, 2, 900, 800);
-        expect(0, 0, false);
-    }
     inline static RideViewport viewport;
     std::string capture;
     std::string expected_route;

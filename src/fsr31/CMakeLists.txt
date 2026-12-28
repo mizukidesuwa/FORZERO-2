@@ -1,0 +1,6 @@
+add_library(forzero_fsr31 STATIC fsr31.cpp)
+add_library(forzero::fsr31 ALIAS forzero_fsr31)
+target_link_libraries(forzero_fsr31 PUBLIC forzero::gpu)
+target_compile_definitions(forzero_fsr31 PUBLIC FORZERO_FSR31=1)
+target_include_directories(forzero_fsr31 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(forzero_fsr31 SYSTEM PRIVATE "${FORZERO_FSR31_DIR}")

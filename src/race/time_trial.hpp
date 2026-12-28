@@ -129,6 +129,7 @@ enum class TrialPhase {
     Countdown,
     Racing,
     Finished,
+    ResultPractice,  // Local only. The completed run remains read-only.
 };
 
 struct TrialStepEvent {
@@ -158,7 +159,7 @@ std::optional<GhostPose> sample_ghost_at(
     MapWorldQuery& world);
 
 RouteGate make_gate_from_pose(const Vec3& pos, double heading, double half_width = 5.5);
-CustomRoute make_starter_route(MapWorldQuery& world, const SimParams& params);
+CustomRoute make_starter_route(MapWorldQuery& world);
 
 bool save_route_json(const CustomRoute& route, const std::string& path);
 std::optional<CustomRoute> load_route_json(const std::string& path);
@@ -172,6 +173,7 @@ struct RouteLibraryEntry {
     std::string pb_build_summary;
     std::optional<BikeParts> best_parts;
     std::optional<DrivingTuning> best_tuning{};
+    bool pb_ranked = false; // A legacy time can still be shown without awarding a current medal.
 };
 
 class TimeTrialSession {
@@ -186,6 +188,17 @@ public:
     const std::string& save_root() const { return save_root_; }
 
     TrialPhase phase() const { return phase_; }
+    bool can_practice_result() const {
+        return phase_==TrialPhase::Finished && !team_ && !isolated_ && last_record_.has_value();
+    }
+    void practice_result() {
+        if(can_practice_result()) phase_=TrialPhase::ResultPractice;
+    }
+    bool return_to_result() {
+        if(phase_!=TrialPhase::ResultPractice) return false;
+        phase_=TrialPhase::Finished;
+        return true;
+    }
     const CustomRoute& active_route() const { return route_; }
     std::uint64_t attempt_serial() const { return attempt_serial_; }
     const std::vector<RouteGate>& workshop_gates() const { return workshop_gates_; }
@@ -246,11 +259,6 @@ public:
     std::optional<GhostPose> current_ghost(MapWorldQuery& world) const;
     std::optional<double> ghost_gap_meters(const Rider& rider, MapWorldQuery& world) const;
 
-    std::vector<RouteLibraryEntry> list_routes_for_map(
-        MapWorldQuery& world,
-        const SimParams& params,
-        BudgetClass budget_cls,
-        const std::string& weather) const;
     void refresh_best(RouteLibraryEntry& entry, BudgetClass budget, const std::string& weather) const;
     bool delete_custom_route(const std::string& campus, const std::string& route_id);
 

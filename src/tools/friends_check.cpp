@@ -109,7 +109,7 @@ struct RoomGroup {
 };
 
 std::pair<std::string, std::uint16_t> parse_invite_addr(const std::string& invite, std::string& code) {
-    check(invite.starts_with("FZ2-1 "), "invite prefix");
+    check(invite.starts_with("FZ2-3 "), "invite prefix");
     const auto colon = invite.find(':', 6);
     const auto hash = invite.find('#', colon);
     check(colon != std::string::npos && hash != std::string::npos, "invite shape");
@@ -141,7 +141,7 @@ void test_wire_motion_validation(const BudgetContext& ctx) {
     auto open_raw_peer = [&]() -> std::unique_ptr<FriendsConnection> {
         auto conn = raw_transport->dial(ip, port);
         check(conn != nullptr, "raw dial");
-        send_all(*conn, "HELLO4 " + code + " " + ctx.world.campus() + " " + ctx.world.map_revision() + " -\n");
+        send_all(*conn, "HELLO6 " + code + " " + ctx.world.campus() + " " + ctx.world.map_revision() + " -\n");
         for (int i = 0; i < 8; ++i) {
             host.room.update(ctx, host.rider, host.trial);
             char buf[4096];
@@ -153,19 +153,11 @@ void test_wire_motion_validation(const BudgetContext& ctx) {
         throw std::runtime_error("raw peer handshake");
     };
 
-    // Legacy RIDE without 8-field motion suffix must default motion to zero.
     {
         auto conn = open_raw_peer();
-        send_all(*conn, "RIDE 1 1 0 1 2 3 0 5 10 0 0\n");
-        host.room.update(ctx, host.rider, host.trial);
-        check(host.room.poses().size() == 1, "legacy pose accepted");
-        const auto& m = host.room.poses().front().motion;
-        check(m.lean == 0 && m.pitch == 0 && m.stand == 0 && m.tuck == 0 &&
-              m.pedal == 0 && m.front == 0 && m.rear == 0 && m.foot == 0, "legacy pose defaults");
-
         // Full valid motion extension must round-trip cleanly.
         env.clock->advance_ms(100);
-        send_all(*conn, "RIDE 1 1 0 1 2 3 0 5 10 0 0 0.5 -0.25 0.1 0.2 1.5 0.05 -0.05 0.4\n");
+        send_all(*conn, "RIDE 1 1 0 0 1 2 3 0 5 10 0 0 0.5 -0.25 0.1 0.2 1.5 0.05 -0.05 0.4\n");
         host.room.update(ctx, host.rider, host.trial);
         env.clock->advance_ms(150);
         host.room.update(ctx, host.rider, host.trial);
@@ -176,9 +168,9 @@ void test_wire_motion_validation(const BudgetContext& ctx) {
     }
 
     // Malformed or out-of-range motion extensions must be rejected and drop the peer.
-    for (const char* bad : {"0 0", "0 0 0 0 0 0 0 0 0", "0 0 2 0 0 0 0 0", "0 0 0 0 999 0 0 0"}) {
+    for (const char* bad : {"", "0 0", "0 0 0 0 0 0 0 0 0", "0 0 2 0 0 0 0 0", "0 0 0 0 999 0 0 0"}) {
         auto conn = open_raw_peer();
-        send_all(*conn, std::string("RIDE 1 1 0 1 2 3 0 5 10 0 0 ") + bad + "\n");
+        send_all(*conn, std::string("RIDE 1 1 0 0 1 2 3 0 5 10 0 0 ") + bad + "\n");
         host.room.update(ctx, host.rider, host.trial);
         check(host.room.hud().find("1 人") != std::string::npos, std::string("invalid motion rejected: ") + bad);
     }
@@ -260,7 +252,9 @@ void test_free_ride_and_skins(const BudgetContext& ctx, const BudgetContext& own
         }, "mixed vehicle ride without a race");
     };
     roll(3.);
+    const auto track=host.poses().front().display_track;
     roll(7.);
+    check(track && host.poses().front().display_track==track,"continuous peer track changed identity");
     check(!host.racing() && !guest.take_launch() && g[1].enabled(visitor, "meet"), "free ride started a round");
     guest.leave();
     g.pump_until(ctx_for, [&] { return host.poses().empty() && host.radar().empty(); }, "stale co-rider after leave");
@@ -391,7 +385,7 @@ void test_four_player_bo3_and_rematch(MapWorldQuery& world,
 
     host.select("host", ctx);
     const auto invitation = host.invite();
-    check(invitation.starts_with("FZ2-1 127.0.0.1:"), "default listener must be loopback");
+    check(invitation.starts_with("FZ2-3 127.0.0.1:"), "default listener must be loopback");
     g[1].room.select("join", ctx, "invalid invitation");
     check(!g[1].room.active(), "invalid invitation");
     auto wrong = invitation;
@@ -504,6 +498,11 @@ void test_four_player_bo3_and_rematch(MapWorldQuery& world,
 
         // Reconnect inside 15s grace (including an extended 10s outage via virtual clock!).
         const int seat = g[1].room.seat();
+        const auto peer_track=[&]() -> std::uint64_t {
+            for (const auto& peer : host.poses()) if (peer.seat==seat) return peer.display_track;
+            return 0;
+        };
+        const auto old_track=peer_track();
         g.env.hub->block_dials = true;
         g[1].room.reconnect();
         g.pump_until(ctx_for, [&] {
@@ -517,6 +516,7 @@ void test_four_player_bo3_and_rematch(MapWorldQuery& world,
             return !g[1].room.reconnecting() && host.poses().size() == 3 && g[1].room.poses().size() == 3;
         }, "restore live race");
         check(g[1].room.seat() == seat && !g[1].room.take_launch() && g[1].room.racing(), "resume without new launch");
+        check(old_track && peer_track() && old_track!=peer_track(),"reconnected seat reused old display track");
 
         g[3].room.retire();
         g.advance_to(ctx_for, race_go + 50ms, 100);
@@ -677,11 +677,14 @@ void test_speed_invites(const BudgetContext& ctx) {
         g.pump_until(ctx_for,[&]{return !guest.active();},"wrong invitation accepted");
         check(!host.speed_round() && !guest.take_speed_result(),"wrong invitation credited");
     };
-    reject("FZ2-C1");
+    reject("FZ2-C3");
+    reject("FZ2-2");
     host.select("speed",ctx);
-    check(host.invite().starts_with("FZ2-C1 "),"challenge invitation");
-    reject("FZ2-1");
+    check(host.invite().starts_with("FZ2-C3 "),"challenge invitation");
+    reject("FZ2-3");
     reject("FZ2-C2");
+    reject("FZ2-C1");
+    reject("FZ2-1");
     guest.select("join",ctx,host.invite());
     g.pump_until(ctx_for,[&]{return g[1].enabled(ctx,"ready");},"challenge join");
     const auto current=host.invite();
@@ -1183,7 +1186,7 @@ void test_real_tcp_loopback_smoke(const BudgetContext& ctx, const SkinPtr& skin)
 
     host.room.select("host", ctx);
     const auto invite = host.room.invite();
-    check(invite.starts_with("FZ2-1 127.0.0.1:"), "real TCP default listener loopback");
+    check(invite.starts_with("FZ2-3 127.0.0.1:"), "real TCP default listener loopback");
     guest.room.select("join", ctx, invite);
     spin([&] { return guest.enabled(ctx, "ready"); }, "join over TCP");
 
@@ -1245,7 +1248,7 @@ void test_room_maps(const std::filesystem::path& fixtures,const std::filesystem:
         Client client(env.hub->make_transport(),env.clock);
         auto& room=client.room;
         room.bind_maps(visitor);
-        room.select("join",a,"FZ2-1 127.0.0.1:"+std::to_string(port)+"#ABCDEFGH");
+        room.select("join",a,"FZ2-3 127.0.0.1:"+std::to_string(port)+"#ABCDEFGH");
         auto socket=server->accept();
         check(room.active() && socket,"test room connection");
         send_all(*socket,"TICKET 1 "+std::string(32,'A')+"\n"+frame+"\n");
@@ -1293,7 +1296,7 @@ void test_room_maps(const std::filesystem::path& fixtures,const std::filesystem:
         std::string code;
         const auto [ip,port]=parse_invite_addr(host->room.invite(),code);
         auto socket=env.hub->make_transport()->dial(ip,port);
-        send_all(*socket,"HELLO4 "+code+" whut 1 -\nPING\n");
+        send_all(*socket,"HELLO6 "+code+" whut 1 -\nPING\n");
         host->room.update(a,host->rider,host->trial);
         char buffer[1024];
         size_t received=0;
@@ -1463,6 +1466,102 @@ void test_room_maps(const std::filesystem::path& fixtures,const std::filesystem:
     std::cout<<"[PASS] shared fixed maps, fragmented transfer, conflicts, malformed data, long IDs, revisions, late join, shutdown\n";
 }
 
+void test_cruise_flow(BudgetContext ctx) {
+    RoomGroup<3> g;
+    auto& host=g[0].room;
+    ctx.traffic=3;
+    host.select("host",ctx);
+    const auto invite=host.invite();
+    ctx.traffic=0;
+    auto context=[&](size_t)->const BudgetContext& {return ctx;};
+    TrafficSystem systems[3];
+    double t[]{0,0,0};
+    for(auto& system:systems) system.load("assets/traffic","bloomsbury");
+    g[0].rider.position={5000.,0.,-5000.};
+    g[0].rider.heading=1.3;
+    auto sync=[&] {
+        for(int i=0;i<3;++i) if(g[i].room.seat()>=0)
+            check(g[i].room.sync_traffic(systems[i],g[i].rider,t[i]),"traffic exchange");
+    };
+    sync();
+    check(systems[0].density()==3 && !systems[0].actors().empty(),"missing host fleet");
+    auto verify=[&](int id,double seconds) {
+        t[0]=seconds;
+        g.pump_until(context,[&]{sync();return t[id]==seconds;},"late traffic");
+        const auto& fleet=systems[0].actors();
+        check(systems[id].actors().size()==fleet.size(),"wrong actor count");
+        for(size_t i=0;i<fleet.size();++i) {
+            auto& a=fleet[i]; auto& b=systems[id].actors()[i];
+            auto pa=traffic_position(a,seconds),pb=traffic_position(b,seconds);
+            check(a.kind==b.kind && a.work_site==b.work_site && bool(pa)==bool(pb) &&
+                  (!pa || (std::abs(pa->point.x-pb->point.x)<1e-4 && std::abs(pa->point.z-pb->point.z)<1e-4)),
+                  "cruise pose mismatch");
+        }
+    };
+    g[1].room.select("join",ctx,invite);
+    verify(1,1.5);
+    g[2].room.select("join",ctx,invite);
+    verify(2,3.);
+    g[1].room.reconnect();
+    g.pump_until(context,[&]{return g[1].room.reconnecting();},"cruise outage");
+    verify(1,4.);
+    // A real RIDE observation, including the reconnecting seat, drives the
+    // host's contact solver. A third seat receives the displaced body via FLOW.
+    auto& world=ctx.world;
+    const auto params=load_sim_params("assets/physics/ride.json");
+    auto& owner=g[0].rider;
+    auto& visitor=g[1].rider;
+    bool found=false;
+    for(const auto& a:systems[0].actors()) {
+        auto p=traffic_position(a,4.);
+        const auto later=traffic_position(a,4.25);
+        if(!p || p->entering || p->opacity<1 || !later || later->entering || later->opacity<1 ||
+           a.role==TrafficActor::Cone ||
+           traffic_speed(a,4.)<1 || std::hypot(p->point.x-owner.position.x,p->point.z-owner.position.z)<60) continue;
+        const double x=p->forward.x*a.direction,z=p->forward.z*a.direction;
+        const double edge=a.half_l+visitor.traffic_radius()-.09;
+        visitor.position={p->point.x+edge*x,traffic_elevation(world,*p)+kRoadY,p->point.z+edge*z};
+        visitor.heading=std::atan2(-z,-x);
+        visitor.speed=6;
+        found=true;
+        break;
+    }
+    check(found,"no eligible moving traffic");
+    g.env.clock->advance_ms(80);
+    g.tick_all(context);
+    g.tick_all(context);
+    host.observe_traffic(systems[0]);
+    auto step=[&](double now) {
+        auto pos=owner.position;
+        systems[0].resolve(owner,pos.x,pos.z,now,world,params,[](double,double){return true;});
+    };
+    step(4.);
+    check(owner.traffic.active && !owner.traffic.impacts,"visitor observation failed to move traffic independently");
+    // Keep a witness in range. With all riders gone, far-field retirement
+    // intentionally discards local vehicle motion.
+    visitor.speed=0;
+    visitor.position.x+=12.;
+    g.env.clock->advance_ms(80);
+    g.tick_all(context);
+    g.tick_all(context);
+    host.observe_traffic(systems[0]);
+    for(int k=1;k<=24;++k) step(4.+k/120.);
+    verify(2,4.2);
+    check(g[2].rider.traffic.active>0 && g[2].rider.traffic.active==owner.traffic.active,
+          "observer lost collision snapshot");
+    host.select("traffic",ctx);
+    g.pump_until(context,[&]{sync();return systems[1].actors().empty() && systems[2].actors().empty();},"traffic off");
+    check(systems[0].actors().empty(),"host did not stop traffic");
+    // A map without traffic data is valid even when the host requests traffic.
+    for(auto& s:systems) s={};
+    host.select("traffic",ctx);
+    t[0]=5;
+    sync();
+    t[0]=6;
+    g.pump_until(context,[&]{sync();return t[1]==6 && t[2]==6;},"empty traffic map");
+    for(auto& s:systems) check(s.density()==0 && s.actors().empty(),"phantom traffic");
+}
+
 void run() {
     const std::string root = "assets/maps/bloomsbury/";
     MapWorldQuery world(root + "world.fzwq");
@@ -1476,6 +1575,7 @@ void run() {
     const auto skin = parse_skin(to_json_string(parse_json_file("tools/skin/example.json")));
 
     test_wire_motion_validation(ctx);
+    test_cruise_flow(ctx);
     test_speed_invites(ctx);
     auto speed_ctx=ctx;
     speed_ctx.selected=&bedford;

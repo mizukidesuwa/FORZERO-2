@@ -3,6 +3,7 @@
 #include "world/map_library.hpp"
 #include "world/map_import.hpp"
 #include "world/traffic_flow.hpp"
+#include "sim/rider.hpp"
 #include "render/place_dressing.hpp"
 #include "race/playback.hpp"
 #include "race/route_store.hpp"
@@ -54,8 +55,63 @@ inline void check_map_traffic(const std::filesystem::path& fixtures) {
         expect(!site.lease.occupied(begin+5),"work retirement");
         traffic.sync_events(begin+5,1439);
         expect(site.lease.occupied(begin+5) && traffic.commute_band(begin+5)==6,"rewound work");
+        // A locally observed site outlives the calendar stop. Use the same
+        // wheel sweep in each player's lane, including the reverse-side map.
+        {
+            auto rider=make_cyclist(world);
+            auto params=load_sim_params("assets/physics/ride.json");
+            auto& marker=traffic.actors().at(traffic.actors().front().responses->objects.front().id);
+            auto p=traffic_position(marker,begin+9).value();
+            Vec3 from{p.point.x-1.5*p.forward.x,0,p.point.z-1.5*p.forward.z};
+            relocate_rider(rider,traffic_ground(world,from).point,std::atan2(p.forward.z,p.forward.x),params);
+            for (double time:{begin+9,begin+site.preset.duration+1,begin+45}) {
+                traffic.sync_events(time,1);
+                traffic.step_objects(rider,from.x,from.z,time,world,params,false);
+                auto pose=traffic_position(marker,time);
+                expect(pose && pose->opacity==1 && !pose->entering,"authored marker expired beside rider");
+            }
+            rider.speed=6;
+            traffic.step_objects(rider,p.point.x,p.point.z,begin+45+params.clock.physics_step,world,params,true);
+            expect(rider.traffic.objects.strikes>0 && rider.traffic.objects.find(marker.index),"retained player marker");
+            rider.position.x+=1000;
+            traffic.step_objects(rider,rider.position.x,rider.position.z,begin+46,world,params,false);
+            expect(!traffic_position(marker,begin+46) && rider.traffic.objects.slots.empty(),"authored site release");
+        }
         traffic.reset("off",{},false);
         expect(traffic.site_events().empty() && traffic.commute_band(0)==-1,"retained disabled events");
+        {
+            // Repeat an approach on each imported two-way road. The control
+            // has the same cruise traffic, with the rider on a different level.
+            traffic.reset("standard",{},false,0,"course",3,320,3,"day",0,720);
+            auto control=traffic;
+            control.fork_contacts();
+            const auto& car=traffic.actors().front();
+            expect(car.motion && !car.schedule && car.role==TrafficActor::None,"missing local driver");
+            const double d=car.path->length*(car.direction>0?.25:.75);
+            const double distance=car.path->length+car.reentry+car.direction*(d-car.start);
+            const int tick=int(std::ceil(120*distance/car.speed));
+            auto lead=traffic_position(car,tick/120.+10/car.speed).value();
+            auto slow=make_cyclist(world);
+            slow.heading=std::atan2(car.direction*lead.forward.z,car.direction*lead.forward.x);
+            slow.speed=1.;
+            auto above=slow;
+            double gap=INFINITY;
+            for (int k=0;k<=360;++k) {
+                const double time=(tick+k)/120.;
+                double x=lead.point.x+std::cos(slow.heading)*k/120.;
+                double z=lead.point.z+std::sin(slow.heading)*k/120.;
+                slow.position={x,world.ride_elevation(x,z)+kRoadY,z};
+                above.position={x,slow.position.y+5,z};
+                traffic.advance_free(time,slow,world);
+                control.advance_free(time,above,world);
+                auto p=traffic_position(car,time).value().point;
+                gap=std::min(gap,(x-p.x)*std::cos(slow.heading)+(z-p.z)*std::sin(slow.heading)-car.half_l-1.02);
+            }
+            const double time=tick/120.+3;
+            const double delay=car.direction*(traffic_distance(control.actors().front(),time)-traffic_distance(car,time));
+            std::cout<<"[follow] closest="<<gap<<" lag="<<delay<<"\n";
+            expect(gap>0 && delay>1,"imported driver did not follow");
+        }
         auto setup=[&] {traffic.reset("standard",{},false,0,"course",3,320,3);};
         setup();
         int cones=0,moving=0,reverse=0,barriers=0;
@@ -195,6 +251,16 @@ inline void check_map_traffic(const std::filesystem::path& fixtures) {
             bridge.set("traffic",cfg);
             reject([&]{save(bridge);},"bridge layers");
             auto plain=doc;
+            auto roadsOnly=doc.at("traffic");
+            roadsOnly.set("works",J::make_array());
+            plain.set("traffic",roadsOnly);
+            auto roads=save(plain);
+            expect(bool(roads->desc.traffic),"routes lost without works");
+            auto noSites=*roads->desc.traffic;
+            noSites.reset("standard",{},false,0,"course",3,320,3,"day",0,720);
+            expect(!noSites.actors().empty() && noSites.site_events().empty(),"implicit construction site");
+            for (const auto& actor:noSites.actors())
+                expect(!actor.barrier && actor.role!=TrafficActor::Cone,"implicit work object");
             std::erase_if(plain.obj_val,[](auto& p){return p.first=="traffic";});
             expect(!save(plain)->desc.traffic,"undeclared v3");
             auto old=library.prepare(fixtures/"harbor.json");

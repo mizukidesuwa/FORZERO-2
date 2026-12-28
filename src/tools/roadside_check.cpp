@@ -31,7 +31,7 @@ constexpr ExpectedMap maps[] = {
     {"zzu", "zzu-1", 14, 46, 27, 9239, 0},
     {"whut", "whut-1", 12, 107, 84, 16797, 4213},
     {"yuehai", "yuehai-p6", 23, 148, 131, 15660, 0},
-    {"bloomsbury", "bloomsbury-p6", 12, 1041, 66, 732, 0},
+    {"bloomsbury", "bloomsbury-p8", 12, 1143, 143, 736, 0},
     {"tai-tam-tuk", "5", 8, 0, 0, 336, 0},
 };
 
@@ -133,9 +133,9 @@ void check_spray(MapWorldQuery& world) {
 }
 
 void check_tree_ride(MapWorldQuery& world, double x, double z, double radius, bool check_frustum = false) {
-    const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params = load_sim_params("assets/physics/ride.json");
     for (auto vehicle : {VehicleId::Bike, VehicleId::Trail}) {
-        auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), params, world);
+        auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), world);
         const auto& axles = params.axles_for(vehicle);
         const bool is_trail = (vehicle == VehicleId::Trail);
         const double tyre = is_trail ? params.trail_tyre_radius : params.tyre_radius;
@@ -152,7 +152,7 @@ void check_tree_ride(MapWorldQuery& world, double x, double z, double radius, bo
         const auto wc = world.tree_circle_at(x, z, env.wheel_y).value_or(MapWorldQuery::TreeCircle{x, z, radius});
         const auto bc = world.tree_circle_at(x, z, env.body_y).value_or(MapWorldQuery::TreeCircle{x, z, radius});
         const double ground = world.ride_elevation(x - 4, z);
-        relocate_rider(rider, {x - 4, ground + params.course.spawn.y, z}, 0, params);
+        relocate_rider(rider, {x - 4, ground + kRoadY, z}, 0, params);
         rider.speed = 0;
         const auto& weather = params.weather_for("day");
         auto step = [&](int tick, bool right) {
@@ -192,15 +192,15 @@ void check_tree_ride(MapWorldQuery& world, double x, double z, double radius, bo
 // The upper and lower runs approach the SAME XZ coordinates. On the
 // skewed west crossing the bore direction differs from the rail normal.
 void check_level_rails(MapWorldQuery& world) {
-    const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params = load_sim_params("assets/physics/ride.json");
     const auto& weather = params.weather_for("day");
     // Reproduce the transverse crossing, the oblique rail contact and the
     // lower lane. A correct eye height alone does not guarantee framing.
     for (const auto& [x,z,heading,below] : std::initializer_list<std::array<double,4>>{
              {-54.60271184,-87.32521022,kPi/4,0}, {-52.481349,-88.032317,0,0},
              {-46.824537,-82.375463,-kPi/4,1}}) {
-        auto rider = make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), params, world);
-        relocate_rider(rider,{x,world.ride_elevation(x,z)+params.course.spawn.y,z},heading,params);
+        auto rider = make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), world);
+        relocate_rider(rider,{x,world.ride_elevation(x,z)+kRoadY,z},heading,params);
         std::array<RideCamera,2> cameras{};
         bool crossed = false;
         for (int tick=1; tick<=300; ++tick) {
@@ -241,8 +241,8 @@ void check_level_rails(MapWorldQuery& world) {
         for (const auto vehicle : {VehicleId::Bike,VehicleId::Trail}) {
             for (const bool upper : {false,true}) {
                 const double dx = upper ? nx : tx, dz = upper ? nz : tz;
-                auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), params, world);
-                relocate_rider(rider, {x-3*dx,(upper ? 0.0 : y)+params.course.spawn.y,z-3*dz},
+                auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), world);
+                relocate_rider(rider, {x-3*dx,(upper ? 0.0 : y)+kRoadY,z-3*dz},
                                std::atan2(dz,dx), params);
                 rider.speed = 6;
                 for (int tick=0; tick<128; ++tick) {
@@ -264,7 +264,7 @@ void check_level_rails(MapWorldQuery& world) {
 }
 
 void check_oblique_tree_slide(MapWorldQuery& world, double tx, double tz) {
-    const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params = load_sim_params("assets/physics/ride.json");
     const auto& weather = params.weather_for("day");
     const auto& axles = params.axles_for(VehicleId::Bike);
     const double front = axles[1] + params.tyre_radius;
@@ -280,8 +280,8 @@ void check_oblique_tree_slide(MapWorldQuery& world, double tx, double tz) {
         const double start_dist = eff_r + front + 0.35;
         const double sx = wc->x - fx * start_dist + lx * (eff_r * 0.52);
         const double sz = wc->z - fz * start_dist + lz * (eff_r * 0.52);
-        auto rider = make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), params, world);
-        relocate_rider(rider, {sx, world.ride_elevation(sx, sz) + params.course.spawn.y, sz}, hdg, params);
+        auto rider = make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), world);
+        relocate_rider(rider, {sx, world.ride_elevation(sx, sz) + kRoadY, sz}, hdg, params);
         rider.speed = 6.0;
         double min_speed = 6.0;
         for (int tick = 0; tick < 20; ++tick) {
@@ -301,10 +301,10 @@ void check_oblique_tree_slide(MapWorldQuery& world, double tx, double tz) {
 void check_pass(MapWorldQuery& world, double x, double z, double distance, double heading=0,
                 double speed=2, double bike_offset=0, double trail_offset=0) {
     const double dx=std::cos(heading), dz=std::sin(heading);
-    const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params=load_sim_params("assets/physics/ride.json");
     for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
-        auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),params,world);
-        relocate_rider(r,{x,world.ride_elevation(x,z)+params.course.spawn.y,z},heading,params);
+        auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}), world);
+        relocate_rider(r,{x,world.ride_elevation(x,z)+kRoadY,z},heading,params);
         auto progress=[&] { return (r.position.x-x)*dx+(r.position.z-z)*dz; };
         r.speed=speed;
         for (int i=0;i<240 && progress()<distance;++i) {
@@ -379,6 +379,28 @@ void check_shunde_ellipses(MapWorldQuery& world) {
 
 void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
     MapWorldQuery world((root / map.id / "world.fzwq").string());
+    const auto params=load_sim_params("assets/physics/ride.json");
+    for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
+        auto start=world.default_start().spawn;
+        start.y=world.ride_elevation(start.x,start.z)+kRoadY;
+        for (double sign:{-1.,1.}) for (bool tall:{false,true}) {
+            world.add_obstacle_footprint(start.x+.39,start.z+sign*.59,.04,.10,0,start.y+(tall?2:.34));
+            for (double lean:{0.,-.4*sign,.4*sign}) {
+                auto rider=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),world);
+                relocate_rider(rider,start,0,params);
+                rider.speed=8;
+                rider.lean=lean;
+                move_cyclist(rider,{},params.clock.physics_step,false,0,0,params.weather_for("day"),
+                             RideMode::Standard,true,world,params);
+                if ((rider.speed==0)!=(tall && lean*sign>0)) {
+                    std::cerr<<map.id<<" vehicle="<<int(vehicle)<<" lean="<<lean<<" sign="<<sign
+                             <<" tall="<<tall<<" speed="<<rider.speed<<" y="<<start.y<<'\n';
+                    throw std::runtime_error("banked shoulder clearance");
+                }
+            }
+            world.clear_dynamic_obstacles();
+        }
+    }
     check_props(load_prop_pack((root / map.id / "props.fzpr").string()), map, world);
     struct TreeSample { const char* map; double x,z; };
     for (const auto& site:std::initializer_list<TreeSample>{
@@ -474,6 +496,22 @@ void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
                 "engineering sign or intersection misplaced");
     } else if (world.campus()=="bloomsbury") {
         require(!world.safe_to_ride(-229.72,-146.82,true,true),"missing UCLH ambulance");
+        for(const auto [x,z] : {std::pair{111.3,-21.1}, {220.9,66.5}, {213.7,188.6},
+                                {109.4,-48.9}, {206.7,41.1}, {250.8,81.2}})
+            require(!world.safe_to_ride(x,z,true,true),"missing garden furniture");
+        require(world.safe_to_ride(119.2,-9.6,true,true) && world.safe_to_ride(215.4,186.2,true,true) &&
+                world.safe_to_ride(484.5,259.2,true,true),"garden entrance or flush fountain blocked");
+        // From the west walkway up the IOE concourse, with the two
+        // street entrances separated by a closed building.
+        const auto west=world.ride_elevation(330.8,119.2);
+        const auto east=world.ride_elevation(359.6,99.3);
+        require(west-east>2.7 && west-east<3.4,"IOE levels 3 and 4");
+        require(!world.safe_to_ride(344,103,true,true),"IOE interior opened");
+        for(int i=0;i<=40;i++){
+            const double t=i/40.;
+            const double x=309.1+21.7*t,z=141.4-22.2*t;
+            require(world.safe_to_ride(x,z,true,true),"IOE concourse blocked");
+        }
         // Offset from the midpoint to miss the third trunk just beyond the pair.
         check_tree_gap(world,292.4877816,91.88778161,2.35619449);
         check_tree_ride(world,176.2252251553975,835.7992729817884,.31);

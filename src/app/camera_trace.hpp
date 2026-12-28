@@ -9,8 +9,7 @@
 
 namespace forzero {
 
-// A development capture only. The reference viewer replays this pose stream
-// through its own camera. Trajectories are not read back into the simulation.
+// Compare camera and rider alignment across graphics presets. The trace is output only.
 class CameraTrace {
     std::ofstream output_,audio_,stereo_,scene_;
 public:

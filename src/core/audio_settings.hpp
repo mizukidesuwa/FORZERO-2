@@ -41,6 +41,7 @@ using SoundSources=std::array<std::array<SoundSource, SoundCount>, scope_count>;
 struct AudioSettings {
     std::array<int, bus_count> gains = audio_presets.front().gains;
     std::array<std::array<SlotSetting,SoundCount>,scope_count> slots{};
+    bool map_music=true, map_ambient=true;
     int preset() const {
         for(int i=0;i<int(audio_presets.size());++i)
             if(gains==audio_presets[i].gains) return i;

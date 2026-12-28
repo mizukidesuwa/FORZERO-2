@@ -20,20 +20,23 @@ struct PerformanceCheck : RideUiCheck {
         double interval,work,x,z;
         const char* event;
         FrameGpuStats gpu;
+        double input_submit_ms;
     };
     bool trace=false;
     const char* event="ride";
     std::vector<Frame> frames;
 
-    void record(int frame,int tick,double interval,double work,const Rider& rider,const FrameGpuStats& gpu) {
-        frames.push_back({frame,tick,interval,work,rider.position.x,rider.position.z,event,gpu});
+    void record(int frame,int tick,double interval,double work,const Rider& rider,const FrameGpuStats& gpu,
+                double input_submit_ms) {
+        frames.push_back({frame,tick,interval,work,rider.position.x,rider.position.z,event,gpu,input_submit_ms});
     }
     void report() const {
         if(frames.empty()) return;
         std::cout<<"[FIELDS] frame,tick,interval,work,x,z,event,glyphs,font_bytes,font_wait,swap,field,shadow,"
                     "reflection,field_draws,field_tris,main_draws,main_tris,shadow_draws,shadow_tris,sign_draws,"
                     "sign_tris,gate_bytes,props,indirect_ms,shadow_ms,prop_grown_buffers,gates_reused,"
-                    "transfer_bytes,history_bytes,history_reused\n"<<std::fixed<<std::setprecision(5);
+                    "transfer_bytes,history_bytes,history_reused,"
+                    "scene_pre_wet_ms,ssao_ms,ssao_raw_ms,ssao_blur_ms,reflect_ms,reflected_sign_faces,reflect_draws,reflect_tris,input_submit_ms\n"<<std::fixed<<std::setprecision(5);
         for(const auto& f:frames) {
             const auto& s=f.gpu;
             std::cout<<"[FRAME] "<<f.frame<<','<<f.tick<<','<<f.interval<<','<<f.work<<','<<f.x<<','<<f.z
@@ -43,7 +46,9 @@ struct PerformanceCheck : RideUiCheck {
                 <<','<<s.draw_calls_shadow<<','<<s.tris_shadow<<','<<s.sign_draws<<','<<s.sign_tris
                 <<','<<s.gate_bytes<<','<<s.prop_instances_drawn<<','<<s.indirect_ms<<','<<s.shadow_ms
                 <<','<<s.prop_grown_buffers<<','<<s.gates_reused
-                <<','<<s.transfer_bytes<<','<<s.history_bytes<<','<<s.history_reused<<'\n';
+                <<','<<s.transfer_bytes<<','<<s.history_bytes<<','<<s.history_reused
+                <<','<<s.scene_pre_wet_ms<<','<<s.ssao_ms<<','<<s.ssao_raw_ms<<','<<s.ssao_blur_ms
+                <<','<<s.reflect_ms<<','<<s.reflected_sign_faces<<','<<s.reflect_draws<<','<<s.reflect_tris<<','<<f.input_submit_ms<<'\n';
         }
     }
     void advance(const RideNavigation& nav,const Journey& j,int w,int h,int frame,const std::string& dir) {

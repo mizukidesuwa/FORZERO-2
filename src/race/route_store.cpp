@@ -1,4 +1,5 @@
 #include "race/route_store.hpp"
+#include "world/official_maps.hpp"
 #include "core/atomic_file.hpp"
 #include "world/map_library.hpp"
 
@@ -27,35 +28,19 @@ const auto num = J::make_number;
 
 constexpr std::size_t kMaxSharedText = 512 * 1024;
 
-constexpr std::array<std::string_view, 8> kBuiltinStarterIds{
-    "dam-sprint",
-    "ucl-quad-dash",
-    "qingyun-sprint",
-    "qiai-sprint",
-    "gdut-sprint",
-    "zzu-sprint",
-    "whut-sprint",
-    "wenshan-sprint",
-};
-
 struct CatalogLayout {
-    std::string_view code, revision, course, layout, suffix;
-    std::uint32_t gates;
+    std::string_view campus, revision, code, course, layout, suffix, name, direction;
+    int laps;
+    std::size_t gate_count;
+    bool unversioned_ghost;
+    std::uint32_t gate_hash;
+
+    constexpr std::string_view archived_code() const {
+        return code.find(".n.") == code.npos ? std::string_view{} : code;
+    }
 };
 constexpr CatalogLayout kCatalogLayouts[]{
-#include "race/career_layouts.inl"
-};
-
-struct ArchivedLayout {
-    std::string_view campus, revision;
-    bool legacy;
-    std::string_view id, hash;
-    std::size_t gates;
-    std::string_view name, code, direction;
-    int laps;
-};
-constexpr ArchivedLayout kArchivedLayouts[]{
-#include "race/playback_layouts.inc"
+#include "race/course_layouts.inc"
 };
 
 void require_route(bool ok, const std::string& message) {
@@ -335,7 +320,8 @@ std::optional<CustomRoute> manual_course_from_json(const J& input, MapWorldQuery
 
 bool RouteStore::is_builtin_route_id(std::string_view route_id) {
     if (route_id.starts_with("official-") || route_id.starts_with("designed-")) return true;
-    return std::find(kBuiltinStarterIds.begin(), kBuiltinStarterIds.end(), route_id) != kBuiltinStarterIds.end();
+    for (const auto& map : official_maps) if (route_id == map.sprint_id) return true;
+    return false;
 }
 
 std::string RouteStore::variant_code(const CustomRoute& selected) {
@@ -445,7 +431,7 @@ ResolvedRoute RouteStore::resolve_route_ref(const JsonValue& ref, MapWorldQuery&
         if(!c.route.package_distances.empty()) return {c.route,hex32(timing_hash(c.route)),c.base_id,direction+":1:day:none"};
         for (const auto& entry : kCatalogLayouts) {
             if (entry.code != c.route.route_code || entry.revision != revision) continue;
-            require_route(entry.gates == timing_hash(c.route), "计时门与原赛道不符");
+            require_route(entry.gate_hash == timing_hash(c.route), "计时门与原赛道不符");
             return {c.route, std::string(entry.layout), std::string(entry.course), std::string(entry.suffix)};
         }
     }
@@ -475,6 +461,11 @@ std::optional<ArchivedCourseMatch> RouteStore::match_archived_course(const JsonV
         const auto& hash = course.at("layout").as_string();
         const auto& campus = course.at("campus").as_string();
         const auto* rev = course.find("mapRevision");
+        // Historical presentation tracks must still match the full current
+        // layout. The playback reader additionally checks the sampled area.
+        const auto* map = official_map(campus, world.map_revision());
+        const bool revision_matches = rev && (rev->as_string() == world.map_revision() ||
+            (map && !map->previous_ghost_revision.empty() && rev->as_string() == map->previous_ghost_revision));
         const auto code = course.has("routeCode") ? course.at("routeCode").as_string() : "";
         const auto* variant = course.find("variant");
         const auto direction = variant ? variant->at("direction").as_string() : "forward";
@@ -482,22 +473,22 @@ std::optional<ArchivedCourseMatch> RouteStore::match_archived_course(const JsonV
         if ((course.has("seed") && !course.at("seed").is_null()) || campus != world.campus()) {
             return std::nullopt;
         }
-        const auto* layout = std::find_if(std::begin(kArchivedLayouts), std::end(kArchivedLayouts), [&](const auto& row) {
-            return row.campus == campus && row.revision == world.map_revision() && row.id == id &&
-                   row.hash == hash && row.gates == split_count && row.code == code &&
+        const auto* layout = std::find_if(std::begin(kCatalogLayouts), std::end(kCatalogLayouts), [&](const auto& row) {
+            return row.campus == campus && row.revision == world.map_revision() && row.course == id &&
+                   row.layout == hash && row.gate_count == split_count && row.archived_code() == code &&
                    row.direction == direction && row.laps == laps &&
-                   (rev ? rev->as_string() == row.revision : row.legacy);
+                   (rev ? revision_matches : row.unversioned_ghost);
         });
-        if (layout != std::end(kArchivedLayouts)) {
+        if (layout != std::end(kCatalogLayouts)) {
             return ArchivedCourseMatch{std::string(layout->name)};
         }
         // Verify the original R1 edge sequence and full geometry, even for
         // routes that have never been installed in the local workshop.
         const std::string prefix = "R1." + campus + ".n.";
         const bool revision_ok = rev
-            ? rev->as_string() == world.map_revision()
-            : std::any_of(std::begin(kArchivedLayouts), std::end(kArchivedLayouts), [&](const auto& row) {
-                  return row.legacy && row.campus == campus && row.revision == world.map_revision();
+            ? revision_matches
+            : std::any_of(std::begin(kCatalogLayouts), std::end(kCatalogLayouts), [&](const auto& row) {
+                  return row.unversioned_ghost && row.campus == campus && row.revision == world.map_revision();
               });
         if (!code.starts_with(prefix) || code.size() > 12288 || split_count == 0 || !revision_ok) {
             return std::nullopt;
@@ -533,6 +524,8 @@ std::string RouteStore::record_path(const CustomRoute& route, BudgetClass budget
     const std::string vtag = (vehicle == VehicleId::Trail) ? "_trail_" : "_";
     // Local fixed IDs repeat the campus. Keep paths short and isolate revisions.
     auto prefix=route.campus+"_"+route.id;
+    if(const auto* map=official_map(route.campus,route.map_revision); map && !map->storage_key.empty())
+        prefix=std::string(map->storage_key)+"_"+route.id;
     if(!route.package_distances.empty()) {
         const auto base=route.id.substr(10+route.campus.size());
         std::uint64_t key=14695981039346656037ull;
@@ -703,16 +696,18 @@ bool RouteStore::delete_route(const std::string& campus, const std::string& rout
     return fs::remove(rpath, ec);
 }
 
-std::vector<RouteLibraryEntry> RouteStore::list_routes(MapWorldQuery& world, const SimParams& params,
+std::vector<RouteLibraryEntry> RouteStore::list_routes(MapWorldQuery& world,
                                                        BudgetClass budget, const std::string& weather,
                                                        VehicleId vehicle, int traffic_density) const {
     std::vector<RouteLibraryEntry> out;
-    const CustomRoute starter = make_starter_route(world, params);
-    RouteLibraryEntry starter_entry;
-    starter_entry.route = starter;
-    starter_entry.builtin = true;
-    refresh_best(starter_entry, budget, weather, vehicle, traffic_density);
-    if(!installed_map(world.campus(),world.map_revision())) out.push_back(std::move(starter_entry));
+    const auto starter = make_starter_route(world);
+    if (!starter.gates.empty()) {
+        RouteLibraryEntry entry;
+        entry.route = starter;
+        entry.builtin = true;
+        refresh_best(entry, budget, weather, vehicle, traffic_density);
+        out.push_back(std::move(entry));
+    }
 
     std::vector<RouteLibraryEntry> customs;
     const fs::path routes_dir = fs::path(save_root_) / "routes";
@@ -952,12 +947,16 @@ bool RouteStore::save_best(const CustomRoute& route, const RunRecord& record, Bu
 void RouteStore::refresh_best(RouteLibraryEntry& entry, BudgetClass budget, const std::string& weather,
                               VehicleId vehicle, int traffic_density) const {
     entry.pb_ms.reset();
+    entry.pb_ranked=false;
     entry.best_parts.reset();
     entry.best_tuning.reset();
     entry.pb_build_summary.clear();
     if (const auto rec = load_best(entry.route, budget, weather, vehicle, traffic_density)) {
         entry.pb_ms = rec->time_ms;
         const auto cost = build_cost(vehicle, rec->parts, budget, rec->tuning);
+        entry.pb_ranked=!cost.illegal && cost.valid && rec->vehicle==vehicle &&
+            rec->campus==entry.route.campus && rec->map_revision==entry.route.map_revision &&
+            rec->route_id==entry.route.id && rec->budget_class==budget_class_name(budget) && rec->weather==weather;
         if (cost.valid && rec->vehicle == vehicle) {
             entry.best_parts = rec->parts;
             entry.best_tuning = rec->tuning;

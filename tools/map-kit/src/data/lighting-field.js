@@ -1,10 +1,4 @@
 // @ts-check
-// Units are metres. Keep cells aligned across refreshes, including the coarse mips.
-export const lightingField = Object.freeze({
-  rainLight:.88, rainLines:736, span: 256, probeEdge:256, snap: 64, verticalRange: 128, edge: {off:256, auto:512, full:1024},
-  lift: 16, refresh: 52, heightMargin: 32,
-});
-
 // Keep a return band wider than the camera visibility reuse radius.
 export const canopyLod = Object.freeze({ enter:110, leave:94, maxGroupWidth:144, minColumns:4, minRows:2, ringScale:.52, minSaving:.24 });
 

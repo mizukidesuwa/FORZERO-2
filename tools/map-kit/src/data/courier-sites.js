@@ -1,5 +1,5 @@
 // @ts-check
-import { legacyShunde2CourierNames, shunde2Names as names } from './shunde2-places.js';
+import { shunde2Names as names } from './shunde2-places.js';
 import { yuehaiVenues } from './yuehai-life.js';
 import { londonVenues } from './bloomsbury-life.js';
 
@@ -103,20 +103,3 @@ export const COURIER_SITE_SPECS = {
     { id: 'summit-plaza', name: names.summitPlaza, courseId: 'shunde2-climb', gateIndex: 8, district: names.summitDistrict },
   ],
 };
-
-/** @param {string} mapId @param {string} value @param {readonly DeliverySite[]} [sites] */
-export function courierProgressId(mapId, value, sites = COURIER_SITE_SPECS[mapId] ?? []) {
-  const oldName = mapId === 'shunde2' && Object.hasOwn(legacyShunde2CourierNames, value)
-    ? legacyShunde2CourierNames[/** @type {keyof typeof legacyShunde2CourierNames} */ (value)]
-    : value;
-  return sites.find(site => site.id === value || site.name === oldName)?.id ?? value;
-}
-export const courierRulesRevision = 'courier-delivery-v1';
-export const courierMultiOrderRules = Object.freeze({
-  maxActiveOrders: 3,
-  collisionPenaltySec: 3,
-  joltThreshold: .78,
-  joltPenaltySec: 1.5,
-  penaltyCooldownMs: 1800,
-  streakBonusSec: 6,
-});

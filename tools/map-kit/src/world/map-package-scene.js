@@ -727,6 +727,7 @@ export function createMapPackageScene(pack, {decorate} = {}) {
       visualSolids: true, visualRoads: !cover?.shoulders,
       groundCover: cover,
       buildScene, getCourses: () => events, getReplayPaths: () => paths, getBuildings: () => footprints,
+      rejoinUsesSpawns: true,
       getSpawnPoints: () => recovery.map(({ p, heading }, i) => ({ position: p, heading, name: i ? '复位点 ' + i : pack.station })),
       buildingAt, safeToRide, inBounds: inside, surfaceKindAt, flyoverAt, courierSites, waterHazardAt, cliffHazardAt,
       rivalLineAt: (/** @type {number} */ x, /** @type {number} */ z, /** @type {boolean} */ followsDeck) => {

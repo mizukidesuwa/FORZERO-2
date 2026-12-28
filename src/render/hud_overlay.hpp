@@ -30,12 +30,15 @@ struct MeshPack;
 class SkinStudio;
 class VenueSession;
 struct GarageState;
+struct GaragePreview;
 struct WorkCollection;
 struct RouteEditor;
 struct MedalTargets;
 struct CityMap;
 class BusRide;
 class ActivitySession;
+struct CourierGuide;
+struct RideLinks;
 struct ActivityProgress;
 
 struct HudVertex {
@@ -84,6 +87,7 @@ enum class UiAction {
     Activities, EventTab, EventChoice, EventOption, EventStart, EventRecover,
     CityMapOpen, CityMapCommand, CityFilters, CityFilterPick, BusCommand,
     Explore, ExploreFilter, ExploreSelect, ExploreStep, ExploreGuide, ExploreFold,
+    ShowRideLinks, PickRideLink,
     Honors, HonorSelect, HonorStep, HonorVisit, HonorNotice, SpeedChallenge, RideLog, LogPage,
     Retry,
     Leave,
@@ -99,7 +103,7 @@ enum class UiAction {
     TouchStyle,
     TouchSide,
     Sizes, ButtonSize, StickSize, InstrumentSize, ResetSizes,
-    Graphics, Quality, RenderScale, FrameLimit, ResetGraphics,
+    Graphics, Quality, RenderScale, Fsr, FsrAlgorithm, FsrSharpness, FrameLimit, ResetGraphics,
     Fxaa, Shadows, Reflections, Occlusion, VolumeLight, Bloom, Scenery, AirMotes, ShowFps, Developer,
     SkyLighting, SurfaceResponse, Temporal, MotionFilter, PlaceDressing, TransferLighting,
     Library, MapCycle, MapImport, MapExport, MapEdit, MapNew, MapDelete, MapRide, MapPage, MapFocus,
@@ -111,7 +115,7 @@ enum class UiAction {
     Fullscreen,
     Ghost,
     Rewind,
-    Section, SectionStart, SectionPlay, SectionTrack, SectionHandle, SectionNudge, Spawn,
+    Section, SectionSplit, SectionStart, SectionPlay, SectionTrack, SectionHandle, SectionNudge, Spawn,
     Place,
     Undo,
     Start,
@@ -156,8 +160,9 @@ constexpr bool menu_adjustable(UiAction action) {
     case A::Weather: case A::Hour: case A::Minute: case A::DayLength:
     case A::WindSpeed: case A::WindDirection: case A::Gusts: case A::Traffic:
     case A::WorkType: case A::WorkMap: case A::WorkPage:
-    case A::MapCycle: case A::ProfileCycle: case A::Quality: case A::RenderScale: case A::FrameLimit:
-    case A::Shadows: case A::Reflections: case A::Occlusion: case A::Bloom: case A::Scenery:
+    case A::MapCycle: case A::ProfileCycle: case A::Quality: case A::RenderScale: case A::Fsr: case A::FsrAlgorithm:
+    case A::FsrSharpness: case A::FrameLimit:
+    case A::Fxaa: case A::Shadows: case A::Reflections: case A::Occlusion: case A::Bloom: case A::Scenery:
     case A::ButtonSize: case A::StickSize: case A::InstrumentSize: return true;
     default: return false;
     }
@@ -225,6 +230,8 @@ struct HudRide {
 };
 
 struct HudInput {
+    float pointer_x=-1, pointer_y=-1;
+    UiButton pressed{};
     bool touch_ui = false;
     bool controller = false;
     bool touch_joystick = false;
@@ -281,6 +288,7 @@ struct HudMenu {
     float reveal = 1.0f;
     const CustomRoute* home_course = nullptr;
     std::optional<double> home_best;
+    const MedalTargets* home_medals = nullptr;
 
     bool maps_open = false;
     int map_cursor = 0;
@@ -302,7 +310,7 @@ struct HudMenu {
     int graphics_tab=0, controls_tab=0;
     UiAction pending_confirmation=UiAction::None;
     bool confirm_selected=false,compare_after=true;
-    bool temporal_available=false;
+    bool temporal_available=false, fsr_available=true, fsr31_available=false, fsr31_active=false;
     bool transfer_active=false;
     std::string_view transfer_reason,place_reason,temporal_reason;
     int world_width = 0;
@@ -315,12 +323,14 @@ struct HudMenu {
     int main_triangles = 0;
 };
 
-enum class SoundPrompt { None, Reset, Replace, Remove };
+enum class SoundPrompt { None, Reset, Replace, Remove, Pack, PackSlot };
+enum SoundPackRow { PackAll=11+bus_count, PackOne, PackExport, MapMusic, MapAmbient, SoundRows };
 
 struct HudGarage {
     bool open = false;
     bool from_challenge = false;
     const GarageState* state = nullptr;
+    GaragePreview* preview = nullptr;
     int tab = 0;  // 0=PARTS, 1=TUNING, 2=AUDIO
     int slot = 0;
 
@@ -380,6 +390,7 @@ struct HudRace {
     int gate_index = 1;
     int first_timed_gate = 1;
     int gate_total = 0;
+    int discoveries = 0;
     int workshop_gate_count = 0;
     int countdown_ticks = 0;
     double elapsed_ms = 0.0;
@@ -398,6 +409,8 @@ struct HudRace {
 struct HudPractice {
     const SectionEditor* trim = nullptr;
     const PracticeSession* history = nullptr;
+    bool from_result = false;
+    const SectionEditor* result_sections = nullptr;
     PracticePhase phase = PracticePhase::Off;
     bool is_section = false;
     bool testing_kit = false;
@@ -418,15 +431,18 @@ struct HudEvents {
     const class Exploration* exploration = nullptr;
     std::string collection,awards;
     const CityMap* city_map = nullptr;
+    const RideLinks* links = nullptr;
     const BusRide* bus = nullptr;
     const ActivitySession* active = nullptr;
-    const ActivitySession* navigation = nullptr;
+    const CourierGuide* navigation = nullptr;
+    std::string_view guide_status, guide_hint;
     const ActivityProgress* progress = nullptr;
     std::string destination_name;
     const std::vector<Vec3>* guide_path = nullptr;
     std::optional<Vec3> marker;
     std::vector<Vec3> peer_points;
     bool can_navigate = false;
+    bool record_roads = false;
     bool panel_open = false;
     bool team = false;
     bool team_unranked = false;

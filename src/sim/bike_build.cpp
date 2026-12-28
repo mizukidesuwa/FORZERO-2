@@ -228,6 +228,13 @@ std::string& BikeParts::slot(int index) {
     }
 }
 
+BudgetClass cycle_budget_class(BudgetClass cls, int direction) {
+    constexpr std::array order{BudgetClass::Cap400, BudgetClass::Cap700, BudgetClass::Open, BudgetClass::Party};
+    const auto it = std::find(order.begin(), order.end(), cls);
+    if (direction < 0) return it == order.begin() ? order.back() : *(it - 1);
+    return it == order.end() || it + 1 == order.end() ? order.front() : *(it + 1);
+}
+
 std::string budget_class_name(BudgetClass cls) {
     switch (cls) {
         case BudgetClass::Cap400: return "400";

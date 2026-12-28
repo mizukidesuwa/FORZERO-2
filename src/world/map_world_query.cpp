@@ -3,7 +3,6 @@
 
 #include "core/binary_reader.hpp"
 #include "core/crc32.hpp"
-#include "core/json.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -16,7 +15,6 @@ namespace forzero {
 
 namespace {
 
-constexpr std::uint32_t kFlagDefaultPaved = 1u << 0;
 constexpr std::uint8_t kDeckFlagIsStart = 1u << 0;
 constexpr std::uint8_t kDeckFlagIsEnd = 1u << 1;
 constexpr std::uint8_t kDeckFlagForkStart = 1u << 2;
@@ -127,6 +125,12 @@ bool MapWorldQuery::Bridge::landing_at(double px, double pz) const {
     return std::abs(std::abs(dx * c - dz * s) - (half - 0.9 * (v - run) / 4.0)) <= w;
 }
 
+RideStart MapWorldQuery::default_start() const {
+    if (spawns_.empty()) throw std::runtime_error("Missing map start: " + id_);
+    const auto& sp = spawns_.front();
+    return {{sp.x, kRoadY, sp.z}, sp.heading};
+}
+
 const MapSpawnPoint* MapWorldQuery::find_spawn(const std::string& id) const {
     for (const auto& sp : spawns_) {
         if (sp.id == id) return &sp;
@@ -168,28 +172,18 @@ MapWorldQuery::MapWorldQuery(
     ifs.seekg(0, std::ios::beg);
     if (!ifs.read(magic, 4)) throw std::runtime_error("Failed to read world header: " + world_path);
 
-    if (std::memcmp(magic, "FZWQ", 4) == 0) {
-        double read_ms=std::chrono::duration<double,std::milli>(Clock::now()-t0).count();
-        binary_=true;
-        load_fzwq_binary(ifs,read_ms,world_path,cancel_flag);
-        build_indices(cancel_flag);
-        if (out_read_ms) *out_read_ms=read_ms;
-        if (out_decode_ms) *out_decode_ms=std::chrono::duration<double,std::milli>(Clock::now()-t0).count()-read_ms;
-    } else {
-        ifs.close();
-        const auto t1 = Clock::now();
-        if (out_read_ms) *out_read_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-        const auto td0 = Clock::now();
-        load_legacy_json(world_path);
-        build_indices(cancel_flag);
-        const auto td1 = Clock::now();
-        if (out_decode_ms) *out_decode_ms = std::chrono::duration<double, std::milli>(td1 - td0).count();
-    }
+    if (std::memcmp(magic, "FZWQ", 4) != 0)
+        throw std::runtime_error("Expected an FZWQ world file: " + world_path);
+    double read_ms=std::chrono::duration<double,std::milli>(Clock::now()-t0).count();
+    load_fzwq_binary(ifs,read_ms,world_path,cancel_flag);
+    build_indices(cancel_flag);
+    if (out_read_ms) *out_read_ms=read_ms;
+    if (out_decode_ms) *out_decode_ms=std::chrono::duration<double,std::milli>(Clock::now()-t0).count()-read_ms;
 }
 
-// An author preview has no installed rejoin.fzsp. Project onto the authored
+// For recovery without a separate lane table, project onto the authored
 // centreline, falling back to the nearest declared safe pose if obstructed.
-std::optional<MapSpawnPoint> MapWorldQuery::preview_recovery(Vec3 from) {
+std::optional<MapSpawnPoint> MapWorldQuery::road_recovery(Vec3 from) {
     MapSpawnPoint best;
     double distance = std::numeric_limits<double>::infinity();
     for (const auto& s : road_segments_) {
@@ -335,149 +329,6 @@ CellIndex::Bounds MapWorldQuery::tree_cells(std::size_t idx) const {
     return {left,right,top,bottom};
 }
 
-void MapWorldQuery::load_legacy_json(const std::string& world_json_path) {
-    JsonValue root = parse_json_file(world_json_path);
-    id_ = root.at("id").as_string();
-    map_revision_ = root.at("mapRevision").as_string();
-    map_collider_margin_ = root.number_or("mapColliderMargin", 0.24);
-    terrain_interp_ = 0;
-    flags_ = 0;
-
-    const auto& b = root.at("bounds");
-    min_x_ = b.at("minX").as_number();
-    max_x_ = b.at("maxX").as_number();
-    min_z_ = b.at("minZ").as_number();
-    max_z_ = b.at("maxZ").as_number();
-    terrain_west_ = min_x_;
-    terrain_north_ = min_z_;
-
-    const auto& t = root.at("terrain");
-    columns_ = t.at("columns").as_int();
-    rows_ = t.at("rows").as_int();
-    dx_ = (max_x_ - min_x_) / static_cast<double>(columns_ - 1);
-    dz_ = (max_z_ - min_z_) / static_cast<double>(rows_ - 1);
-
-    const auto& h_arr = t.at("heights").as_array();
-    heights_.reserve(h_arr.size());
-    double min_h = std::numeric_limits<double>::infinity();
-    for (const auto& hv : h_arr) {
-        const double h = hv.as_number();
-        heights_.push_back(h);
-        if (h < min_h) min_h = h;
-    }
-    below_boundary_ = min_h - kRoadY;
-
-    for (const auto& r : root.at("roads").as_array()) {
-        const std::string surface = r.at("surface").as_string();
-        const double half_width = r.at("halfWidth").as_number();
-        const auto& pts_json = r.at("points").as_array();
-        std::vector<std::pair<double, double>> nodes;
-        nodes.reserve(pts_json.size());
-        for (const auto& pt : pts_json) {
-            const auto& arr = pt.as_array();
-            nodes.emplace_back(arr[0].as_number(), arr[1].as_number());
-        }
-        if (nodes.size() < 2) continue;
-        auto node_at = [&](int idx) -> const std::pair<double, double>& {
-            const int clamped = std::min(static_cast<int>(nodes.size()) - 1, std::max(0, idx));
-            return nodes[static_cast<std::size_t>(clamped)];
-        };
-
-        const int count = static_cast<int>(nodes.size() - 1) * 24;
-        std::vector<std::pair<double, double>> poly;
-        poly.reserve(static_cast<std::size_t>(count + 1));
-        for (int n = 0; n <= count; ++n) {
-            const double tt = static_cast<double>(n) / 24.0;
-            const int i = static_cast<int>(std::floor(tt));
-            const double f = tt - static_cast<double>(i);
-            const auto& a = node_at(i - 1);
-            const auto& b0 = node_at(i);
-            const auto& c = node_at(i + 1);
-            const auto& d = node_at(i + 2);
-            auto eval = [&](double pa, double pb, double pc, double pd) {
-                return 0.5 * (2.0 * pb + (pc - pa) * f +
-                              (2.0 * pa - 5.0 * pb + 4.0 * pc - pd) * f * f +
-                              (3.0 * pb - pa - 3.0 * pc + pd) * f * f * f);
-            };
-            poly.emplace_back(eval(a.first, b0.first, c.first, d.first),
-                              eval(a.second, b0.second, c.second, d.second));
-        }
-
-        const double half_width_sq = half_width * half_width;
-        for (std::size_t row = 1; row < poly.size(); ++row) {
-            const double ax = poly[row - 1].first;
-            const double az = poly[row - 1].second;
-            const double bx = poly[row].first;
-            const double bz = poly[row].second;
-            const double sdx = bx - ax;
-            const double sdz = bz - az;
-            const double ratio = 1.0 / std::max(1e-6, sdx * sdx + sdz * sdz);
-            road_segments_.push_back({ax, az, sdx, sdz, ratio, half_width, half_width_sq, surface});
-        }
-    }
-
-    for (const auto& w : root.at("water").as_array()) {
-        water_.push_back({
-            w.at("minX").as_number(),
-            w.at("maxX").as_number(),
-            w.at("minZ").as_number(),
-            w.at("maxZ").as_number(),
-            w.at("level").as_number(),
-        });
-    }
-
-    for (const auto& cl : root.at("cliffs").as_array()) {
-        cliffs_.push_back({
-            cl.at("minX").as_number(),
-            cl.at("maxX").as_number(),
-            cl.at("minZ").as_number(),
-            cl.at("maxZ").as_number(),
-            0.0,
-        });
-    }
-
-    for (const auto& br : root.at("bridges").as_array()) {
-        Bridge bridge;
-        bridge.x = br.at("x").as_number();
-        bridge.z = br.at("z").as_number();
-        bridge.yaw = br.at("yaw").as_number();
-        bridge.c = std::cos(bridge.yaw);
-        bridge.s = std::sin(bridge.yaw);
-        bridge.half = br.at("half").as_number();
-        bridge.w = br.at("w").as_number();
-        bridge.run = br.at("run").as_number();
-        bridge.top = br.at("top").as_number();
-        const auto& feet = br.at("feet").as_array();
-        bridge.feet[0] = feet[0].as_number();
-        bridge.feet[1] = feet[1].as_number();
-        bridges_.push_back(bridge);
-    }
-
-    for (const auto& fp : root.at("footprints").as_array()) {
-        Footprint lot;
-        lot.x = fp.at("x").as_number();
-        lot.z = fp.at("z").as_number();
-        lot.w = fp.at("w").as_number();
-        lot.depth = fp.at("depth").as_number();
-        lot.yaw = fp.number_or("yaw", 0.0);
-        lot.low = -std::numeric_limits<double>::infinity();
-        lot.height = fp.number_or("height", std::numeric_limits<double>::infinity());
-        lot.c = fp.number_or("c", 1.0);
-        lot.s = fp.number_or("s", 0.0);
-        lot.bridge_index = fp.has("bridgeIndex") ? fp.at("bridgeIndex").as_int() : -1;
-        footprints_.push_back(lot);
-    }
-    static_footprint_count_ = footprints_.size();
-
-    for (const auto& pd : root.at("puddles").as_array()) {
-        puddles_.push_back({
-            pd.at("x").as_number(),
-            pd.at("z").as_number(),
-            pd.at("r2").as_number(),
-        });
-    }
-}
-
 void MapWorldQuery::load_fzwq_binary(
     std::istream& input,
     double& read_ms,
@@ -486,7 +337,7 @@ void MapWorldQuery::load_fzwq_binary(
     // V1 and V2 have the same prefix. Only the small variable-length tables
     // need a scratch buffer. Read doubles directly into their final storage.
     if (file_bytes_ < 168u) throw std::runtime_error("FZWQ header truncated: " + path);
-    std::size_t remaining=file_bytes_-4; // magic was read by the dispatch above
+    std::size_t remaining=file_bytes_-4; // magic was read by the constructor
     std::uint32_t crc=0xffffffffu;
     auto fetch=[&](void* dst,std::size_t len,bool checksum=true) {
         if (len>remaining) throw std::runtime_error("FZWQ unexpected end of file: "+path);
@@ -543,7 +394,7 @@ void MapWorldQuery::load_fzwq_binary(
     dz_ = r.read<double>();
     columns_ = static_cast<int>(r.read<std::uint32_t>());
     rows_ = static_cast<int>(r.read<std::uint32_t>());
-    flags_ = r.read<std::uint32_t>();
+    const auto feature_word = r.read<std::uint32_t>();
     if (terrain_interp_ > 1u || columns_ <= 0 || rows_ <= 0 ||
         (preview_ && (terrain_interp_ || columns_<2 || rows_<2 || columns_>map_limits::terrain_grid || rows_>map_limits::terrain_grid ||
                       !(dx_>0 && dz_>0 && min_x_<max_x_ && min_z_<max_z_)))) {
@@ -580,6 +431,15 @@ void MapWorldQuery::load_fzwq_binary(
     fetch(heights_.data(),heights_.size()*sizeof(double));
     r=table(remaining);
     if ((crc^0xffffffffu)!=crc32_) throw std::runtime_error("FZWQ CRC32 mismatch: "+path);
+    const unsigned schema = feature_word >> 24;
+    if (!schema) throw std::runtime_error("FZWQ missing world features, re-export map: " + path);
+    if (schema != MapFeatures::version || (feature_word & 0xffffffu & ~MapFeatures::mask))
+        throw std::runtime_error("FZWQ unsupported world features: " + path);
+    features_.bits = feature_word & MapFeatures::mask;
+    if ((features_.wide_grade() && features_.deck_edge_at_rider()) ||
+        (features_.grass_drop() && features_.ridge_margins()) ||
+        (features_.street_navigation() && !features_.largest_network()))
+        throw std::runtime_error("FZWQ conflicting world features: " + path);
     double min_h = std::numeric_limits<double>::infinity();
     for (double h:heights_) if (h < min_h) min_h = h;
     below_boundary_ = min_h - kRoadY;
@@ -1122,7 +982,7 @@ bool MapWorldQuery::hits_trunk(const Vec3& from, const Vec3& to, double fx, doub
     for (int i = cell(x0); i <= cell(x1); ++i) {
         for (int j = cell(z0); j <= cell(z1); ++j) {
             const auto key = pack_cell(i, j);
-            if (id_ == "shunde2") {
+            if (features_.round_trunks()) {
                 for (auto idx : footprint_grid_.at(key)) {
                     const auto& f = footprints_[idx];
                     if (!(f.round && to.y >= f.low && to.y <= f.height + .2)) continue;
@@ -1170,6 +1030,18 @@ std::optional<Vec2> MapWorldQuery::obstacle_normal(
     const Vec3& from, const Vec3& to, double fx, double fz,
     double rear, double front, bool use_deck, bool flying,
     const TrunkEnvelope* env) const {
+    return indexed_normal(from,to,fx,fz,rear,front,use_deck,flying,env,0);
+}
+
+std::optional<Vec2> MapWorldQuery::section_normal(const Vec3& from,const Vec3& to,double ground,
+                                                   double radius,bool on_deck) const {
+    const TrunkEnvelope probe{to.y-ground,radius};
+    return indexed_normal(from,to,1,0,0,0,on_deck,false,&probe,radius);
+}
+
+std::optional<Vec2> MapWorldQuery::indexed_normal(
+    const Vec3& from,const Vec3& to,double fx,double fz,double rear,double front,
+    bool use_deck,bool flying,const TrunkEnvelope* env,double section_radius) const {
     auto normalize_vec = [](double nx, double nz) -> std::optional<Vec2> {
         const double len = std::hypot(nx, nz);
         if (len <= 1e-8) return std::nullopt;
@@ -1213,7 +1085,7 @@ std::optional<Vec2> MapWorldQuery::obstacle_normal(
         for (int i = cell(x0); i <= cell(x1); ++i) {
             for (int j = cell(z0); j <= cell(z1); ++j) {
                 const auto key = pack_cell(i, j);
-                if (id_ == "shunde2") {
+                if (features_.round_trunks()) {
                     for (auto idx : footprint_grid_.at(key)) {
                         const auto& f = footprints_[idx];
                         if (!(f.round && to.y >= f.low && to.y <= f.height + .2)) continue;
@@ -1244,10 +1116,11 @@ std::optional<Vec2> MapWorldQuery::obstacle_normal(
         if (best_n) return best_n;
     }
 
-    // 2. Check standing-position tree_blocks (for non-shunde2 maps where safe_to_ride checks trees_).
-    const double margin = map_collider_margin_;
-    const double y = use_deck && !tunnels_.empty() ? to.y : ride_elevation_inside(to.x, to.z);
-    if (id_ != "shunde2" && !trees_.empty()) {
+    // 2. Check standing trunks using the same geometry as safe_to_ride.
+    // Elevated sections query the same indexed solids at their actual height.
+    const double margin = section_radius>0 ? section_radius : map_collider_margin_;
+    const double y = section_radius>0 || (use_deck && !tunnels_.empty()) ? to.y : ride_elevation_inside(to.x, to.z);
+    if (section_radius==0 && !features_.round_trunks() && !trees_.empty()) {
         for (std::size_t idx : tree_grid_.at(street_cell(to.x, to.z))) {
             const auto& t = trees_[idx];
             const double dx = to.x - t.x, dz = to.z - t.z;
@@ -1261,7 +1134,7 @@ std::optional<Vec2> MapWorldQuery::obstacle_normal(
     const auto cell = street_cell(to.x, to.z);
     for (std::size_t idx : footprint_grid_.at(cell)) {
         const auto& lot = footprints_[idx];
-        const double top_pad = ((preview_ || id_ == "tai-tam-tuk") && std::isfinite(lot.low)) ? 0.0 : 0.2;
+        const double top_pad = (features_.strict_height() && std::isfinite(lot.low)) ? 0.0 : 0.2;
         if (y < lot.low || lot.height + top_pad < y) continue;
         if (lot.round) {
             const double dx = to.x - lot.x, dz = to.z - lot.z, radius = lot.w * 0.5 + margin;
@@ -1385,7 +1258,7 @@ bool MapWorldQuery::is_tree_blocked(double x, double z, double margin) const {
 std::string MapWorldQuery::surface_kind_at(double x, double z, bool exploring, bool on_deck) {
     (void)exploring;
     if (on_deck) return "paved";
-    if ((flags_ & kFlagDefaultPaved) != 0u) {
+    if (features_.default_paved()) {
         if (!is_paved(x, z, 0.15)) {
             for (const auto& p : grass_polys_) {
                 if (x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1 && in_outline(x, z, p.pts)) {
@@ -1439,32 +1312,24 @@ std::string MapWorldQuery::surface_kind_at(double x, double z, bool exploring, b
 
 std::optional<std::string> MapWorldQuery::detail_at(double x, double z, const std::string& kind, bool deck) {
     (void)deck;
-    if (id_ == "bloomsbury" && kind == "paved" && !is_paved(x, z, 0.0)) {
+    if (features_.default_paved() && kind == "paved" && !is_paved(x, z, 0.0)) {
         return std::string("tiles");
     }
     return std::nullopt;
 }
 
 double MapWorldQuery::rider_grade(const Vec3& pos, double heading) {
-    const double a = std::cos(heading) * 0.5;
-    const double b = std::sin(heading) * 0.5;
-    // FORZERO-6 providers choose the sampling span, independently of how
-    // heights are stored. Both parks and Yuehai use a one-metre span.
+    const bool wide = features_.wide_grade();
+    const double half = wide ? 1.0 : 0.5;
+    const double dx = std::cos(heading) * half, dz = std::sin(heading) * half;
     const auto deck = flyover_at(pos.x, pos.z);
-    if (id_=="bloomsbury" || id_=="gdut" || id_=="whut" || id_=="zzu") {
-        const double dx=a*2, dz=b*2;
-        // campusGeometry.tolerance in src/data/campus-survey.js
-        if (deck && pos.y>=*deck-.35)
-            return (flyover_at(pos.x+dx,pos.z+dz).value_or(*deck) -
-                    flyover_at(pos.x-dx,pos.z-dz).value_or(*deck))*.5;
-        return (ride_elevation_inside(pos.x+dx,pos.z+dz) - ride_elevation_inside(pos.x-dx,pos.z-dz))*.5;
-    }
-    if (deck.has_value() && std::abs(*deck - pos.y) <= clearance_.deck_tolerance) {
-        const double edge=id_=="yuehai"?pos.y:*deck;
-        return flyover_at(pos.x + a, pos.z + b).value_or(edge) -
-               flyover_at(pos.x - a, pos.z - b).value_or(edge);
-    }
-    return ride_elevation_inside(pos.x + a, pos.z + b) - ride_elevation_inside(pos.x - a, pos.z - b);
+    const bool on_deck = deck && (wide ? pos.y >= *deck - .35
+                                      : std::abs(*deck - pos.y) <= clearance_.deck_tolerance);
+    const auto height = [&](double x, double z) {
+        if (!on_deck) return ride_elevation_inside(x,z);
+        return flyover_at(x,z).value_or(features_.deck_edge_at_rider() ? pos.y : *deck);
+    };
+    return (height(pos.x + dx, pos.z + dz) - height(pos.x - dx, pos.z - dz)) / (2.0 * half);
 }
 
 bool MapWorldQuery::water_hazard_at(double x, double z, std::optional<double> occupied_deck) {
@@ -1489,10 +1354,9 @@ bool MapWorldQuery::cliff_hazard_at(double x, double z, double from_y, std::opti
     if (occupied_deck.has_value() && *occupied_deck > ride_elevation_inside(x, z) + clearance_.access_height) {
         return false;
     }
-    // park2DropOff and parkMountainDropOff use the approach elevation.
-    if (id_=="shunde2")
+    if (features_.grass_drop())
         return from_y-ride_elevation_inside(x,z)>=1.6 && surface_kind_at(x,z,true,false)=="grass";
-    if (id_=="shunde") {
+    if (features_.ridge_margins()) {
         if (std::max(from_y,ride_elevation_inside(x,z))<=2.4 || on_plaza(x,z) || is_paved(x,z,-.5)) return false;
         for (auto index:road_grid_.at(street_cell(x,z))) {
             const auto& seg=road_segments_[index];
@@ -1511,7 +1375,7 @@ bool MapWorldQuery::cliff_hazard_at(double x, double z, double from_y, std::opti
 
 bool MapWorldQuery::building_at(double x, double z, double margin, double y) const {
     auto test_fp = [&](const Footprint& lot) -> bool {
-        const double top_pad = ((preview_ || id_ == "tai-tam-tuk") && std::isfinite(lot.low)) ? 0.0 : 0.2;
+        const double top_pad = (features_.strict_height() && std::isfinite(lot.low)) ? 0.0 : 0.2;
         if (lot.round) {
             const double dx=x-lot.x, dz=z-lot.z, radius=lot.w*.5+margin;
             return y>=lot.low && y<=lot.height+top_pad && dx*dx+dz*dz<radius*radius;
@@ -1588,15 +1452,15 @@ bool MapWorldQuery::safe_to_ride(double x, double z, bool exploring, bool skip_h
     }
     if (building_at(x, z, map_collider_margin_, ride_elevation_inside(x, z))) return false;
     // Qiai Lake already carries individual trunk footprints with height.
-    if (id_!="shunde2" && !trees_.empty() && tree_blocks(x, z)) return false;
+    if (!features_.round_trunks() && !trees_.empty() && tree_blocks(x, z)) return false;
     if (skip_hazard) return true;
     return !water_hazard_at(x, z, std::nullopt) && !cliff_hazard_at(x, z, 0.0, std::nullopt);
 }
 
-Vec3 MapWorldQuery::course_ground(const CourseParams& course, const Vec3& spawn) {
+Vec3 MapWorldQuery::course_ground(bool flyover, const Vec3& spawn) {
     const double ground = ride_elevation(spawn.x, spawn.z);
     double deck_rise = 0.0;
-    if (course.flyover) {
+    if (flyover) {
         const auto deck = flyover_at(spawn.x, spawn.z);
         if (deck.has_value()) {
             deck_rise = std::max(0.0, *deck - (ground + kCityAsphalt));
@@ -1605,13 +1469,13 @@ Vec3 MapWorldQuery::course_ground(const CourseParams& course, const Vec3& spawn)
     return {spawn.x, spawn.y + ground + deck_rise, spawn.z};
 }
 
-std::string MapWorldQuery::course_surface_kind(const CourseParams& course, const Vec3& pos) {
+std::string MapWorldQuery::course_surface_kind(bool flyover, const Vec3& pos) {
     bool on_deck = false;
-    if (course.flyover) {
+    if (flyover) {
         const auto deck = flyover_at(pos.x, pos.z);
         on_deck = deck.has_value() && (*deck - kCityAsphalt >= ride_elevation(pos.x, pos.z));
     }
-    return surface_kind_at(pos.x, pos.z, id_ == "szu", on_deck);
+    return surface_kind_at(pos.x, pos.z, false, on_deck);
 }
 
 bool MapWorldQuery::rain_puddle_at(double x, double z, bool rain) {

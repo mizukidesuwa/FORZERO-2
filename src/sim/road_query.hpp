@@ -69,6 +69,12 @@ public:
         const TrunkEnvelope* = nullptr) const {
         return std::nullopt;
     }
+    // Optional height-aware solids. Both section centres are in world space.
+    // The ground reference is used for tapered trunks, not the body height.
+    virtual std::optional<Vec2> section_normal(const Vec3&,const Vec3&,double /*ground*/,
+                                               double /*radius*/,bool /*on_deck*/) const {
+        return std::nullopt;
+    }
 };
 
 } // namespace forzero

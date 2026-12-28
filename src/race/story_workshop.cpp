@@ -2,6 +2,7 @@
 #include "core/atomic_file.hpp"
 #include "core/path_utf8.hpp"
 #include "race/package_reader.hpp"
+#include "race/story_debug.hpp"
 #include "world/roadside.hpp"
 
 #include <algorithm>
@@ -129,6 +130,7 @@ void StoryWorkshop::restore(const std::string& key) {
     auto require=[](bool ok){ if (!ok) throw std::runtime_error("Invalid story journal"); };
     state_=parse_json_file(save_.string());
     require(val(state_,"key")==key && state_.at("receipts").is_object() && state_.at("choices").is_object());
+    story_economy::restore(book_,state_);
     const auto& node=current();
     if (state_.has("count")) {
         const auto count=state_.at("count").as_int();
@@ -186,8 +188,8 @@ void StoryWorkshop::restore(const std::string& key) {
     });
 }
 
-void StoryWorkshop::save() {
-    if (!playing()) return;
+bool StoryWorkshop::save() {
+    if (!playing() || sandbox_) return true;
     try {
         auto journal=state_;
         journal.set("clock",J::make_number(timeline_.now()));
@@ -206,11 +208,25 @@ void StoryWorkshop::save() {
         journal.set("mail",std::move(mail));
         journal.set("waiting",std::move(waiting));
         journal.set("facts",std::move(facts));
+        auto bytes=to_json_string(journal);
+        if(bytes.size()>2097152) throw std::runtime_error("Story progress too large");
+        std::optional<Checkpoint> next;
+        if (economy() || trial_) next.emplace(state_,timeline_);
         fs::create_directories(save_.parent_path());
         AtomicFile file(save_);
-        file.stream()<<to_json_string(journal);
+        file.stream()<<bytes;
         if (!file.commit()) throw std::runtime_error("Story write failed");
-    } catch (...) { notice_="进度未能保存，请检查存档目录。"; }
+        committed_=std::move(next);
+        return true;
+    } catch (...) {
+        notice_="进度未能保存，请检查存档目录。";
+        if (committed_) {
+            state_=committed_->state;
+            timeline_=committed_->timeline;
+            notice_+=" 已恢复上次保存的进度。";
+        }
+        return false;
+    }
 }
 void StoryWorkshop::pause() {
     save();
@@ -218,12 +234,22 @@ void StoryWorkshop::pause() {
     screen_=Library;
     timeline_={};
     state_=J{};
+    committed_.reset();
+    sandbox_=false;
+}
+void StoryWorkshop::begin(const std::string& key,const std::string& node) {
+    timeline_={};
+    state_=J::make_object({{"key",J::make_string(key)},
+        {"choices",J::make_object()},{"receipts",J::make_object()}});
+    story_economy::init(book_,state_);
+    enter(node);
 }
 void StoryWorkshop::enter(std::string node) {
     for (const auto& chapter:list(book_,"chapters")) for (const auto& n:list(chapter,"nodes")) {
         if (val(n)!=node) continue;
         state_.set("chapter",J::make_string(val(chapter)));
         state_.set("node",J::make_string(node));
+        if (!story_economy::apply(book_,state_,n)) throw std::runtime_error("Invalid story income");
         timeline_.expire_if([](const career::Event& e){return e.id.starts_with("node:");});
         timeline_.apply(story_facts(n,"setFacts"));
         for (const auto& note:list(n,"notifications"))
@@ -257,8 +283,8 @@ JourneyPage StoryWorkshop::page() const {
         p.rows.push_back({std::move(text),std::move(detail),std::move(id)});
     };
     if (screen_==Library) {
-        p.phone.app=HandsetContent::Workshop;
-        if (p.body.empty()) p.body="选择作品进入故事。试演和正式游玩分别保存进度。";
+        p.format=JourneyPage::StoryLibrary;
+        if (p.body.empty()) p.body="试演与正式游玩的进度分开保存。";
         for (int i=0;i<int(works_.size());++i) {
             row(path_utf8(works_[i].stem()),"file:"+std::to_string(i));
         }
@@ -268,12 +294,24 @@ JourneyPage StoryWorkshop::page() const {
     }
     p.subtitle=val(book_)+"    "+val(book_,"version");
     if (screen_==Modes) {
-        p.phone.app=HandsetContent::Workshop;
+        p.format=JourneyPage::StoryLibrary;
+        if (p.body.empty()) p.body="作品校验通过";
         row("正式游玩","play","继续这个修订的进度");
         row("试演","trial","单独记录选择与奖励");
         return p;
     }
-    p.subtitle+=(trial_?"    试演":"    正式游玩");
+    if (screen_==Debug && trial_ && !running()) return story_debug_page(book_,state_,timeline_,debug_tab_,notice_);
+    if (screen_==Shop || screen_==Ledger) {
+        auto shop=story_economy::page(book_,state_,screen_==Ledger);
+        if (!notice_.empty()) shop.body=notice_+"\n"+shop.body;
+        if (sandbox_) shop.subtitle+="  临时调试";
+        return shop;
+    }
+    p.subtitle+=(sandbox_?"    临时调试":trial_?"    试演":"    正式游玩");
+    auto choice=[&](const J& owner,const J& o,bool reply){
+        row(val(o,"text"),option_command(book_,owner,o,reply),story_economy::detail(book_,state_,o));
+        p.rows.back().enabled=story_economy::allowed(book_,state_,o);
+    };
     auto append=[&](const std::string& text){ if (!p.body.empty()) p.body+="\n"; p.body+=text; };
     auto thread=[&](const J& m){return val(item(book_,"conversations",val(m,"conversation")),"title");};
     auto location=[&](const J& message) {
@@ -300,7 +338,7 @@ JourneyPage StoryWorkshop::page() const {
             if (letter_.starts_with("node:") && val(m,"type")=="dialogue") row("继续","next");
             for (const auto& o:list(m,"options")) {
                 if ((running() && !o.bool_or("stay",false)) || !timeline_.matches(story_facts(o,"when"))) continue;
-                row(val(o,"text"),option_command(book_,m,o,!letter_.starts_with("node:")));
+                choice(m,o,!letter_.starts_with("node:"));
             }
         } else if (record.status==Phase::Expired) {
             append("邀约已过期");
@@ -334,7 +372,7 @@ JourneyPage StoryWorkshop::page() const {
             append("故事已结束，已获得 "+std::to_string(state_.at("receipts").obj_val.size())+" 项奖励。");
         } else if (val(n,"type")=="choice") {
             for (const auto& o:list(n,"options")) if (timeline_.matches(story_facts(o,"when")))
-                row(val(o,"text"),option_command(book_,n,o,false));
+                choice(n,o,false);
         } else if (val(n,"type")=="dialogue") row("继续","next");
         else {
             const auto a=val(n,"action");
@@ -342,12 +380,24 @@ JourneyPage StoryWorkshop::page() const {
             append(label(args));
             if (args.has("budget")) append("装车预算 "+std::to_string(args.at("budget").as_int())+" 元");
             if (running()) { row("继续骑行","ride"); row("放弃这次任务","cancel"); }
-            else row(a=="travel"?"前往地图":a=="visit"?"骑到目的地":a=="courier"?"开始定点闪送":"开始计时","start");
+            else {
+                row(a=="travel"?"前往地图":a=="visit"?"骑到目的地":a=="courier"?"开始定点闪送":"开始计时","start");
+                if (a!="travel" && needs_vehicle()) {
+                    p.rows.back().enabled=false;
+                    p.rows.back().detail="请先在作品车库选用车辆";
+                }
+            }
         }
         location(n);
         if (!timeline_.entries().empty()) row("消息","inbox",std::to_string(unread())+" 条未读");
         if (!list(book_,"schedule").empty()) row("日程","schedule");
-        row("保存后离开","exit");
+        if (!running() && economy()) {
+            row("作品车库","shop","余额 "+std::to_string(story_economy::balance(state_))+" 元");
+            if (equipment()) row("骑上作品车辆","ride");
+        }
+        if (trial_ && !running()) row("作者调试","debug");
+        if (sandbox_) { if (!running()) row("回到原试演","resume-trial"); }
+        else row("保存后离开","exit");
     }
     return p;
 }
@@ -360,6 +410,8 @@ std::string StoryWorkshop::choose(const std::string& id) {
             screen_=Modes;
         } else if (screen_==Modes && (id=="play" || id=="trial")) {
             trial_=id=="trial";
+            sandbox_=false;
+            committed_.reset();
             const std::string key=val(book_)+"!"+val(book_,"version")+(trial_?"!trial":"!play");
             save_=root_/"progress"/(key+".json");
             timeline_={};
@@ -367,18 +419,47 @@ std::string StoryWorkshop::choose(const std::string& id) {
                 if (fs::file_size(save_)>2097152) throw std::runtime_error("Story progress too large");
                 restore(key);
             } else {
-                state_=J::make_object({{"key",J::make_string(key)},
-                    {"choices",J::make_object()},{"receipts",J::make_object()}});
-                enter(val(list(book_,"chapters").front(),"entry"));
+                begin(key,val(list(book_,"chapters").front(),"entry"));
             }
             screen_=Read;
-            save();
+            if (!save() && (economy() || trial_)) {state_=J{};screen_=Modes;}
         } else if (playing()) {
             // A click may arrive after expiry, a change of scene or a newly delivered effect.
             const auto visible=page();
             if (std::none_of(visible.rows.begin(),visible.rows.end(),
                 [&](const JourneyRow& row){return row.enabled && row.id==id;})) return "";
-            if (id=="exit") { pause(); return "close"; }
+            if (id=="exit") {
+                if (!save()) return "";
+                state_=J{};
+                pause();
+                return "close";
+            }
+            if (id=="shop") {screen_=Shop;return "";}
+            if (screen_==Shop) {
+                if (id=="ledger") screen_=Ledger;
+                else if (story_economy::choose(book_,state_,id)) save();
+                return "";
+            }
+            if (trial_ && !running()) {
+                if (id=="debug" || id.starts_with("debug:")) {
+                    debug_tab_=id=="debug"?"":id.substr(6);
+                    screen_=Debug;
+                    return "";
+                }
+                if (screen_==Debug && id.starts_with("retry:") && committed_) {
+                    sandbox_=true;
+                    begin(val(state_,"key"),id.substr(6));
+                    screen_=Read;
+                    return "";
+                }
+                if (id=="resume-trial" && committed_) {
+                    sandbox_=false;
+                    state_=committed_->state;
+                    timeline_=committed_->timeline;
+                    screen_=Read;
+                    return "";
+                }
+            }
             if (id=="ride") return "close";
             if (id=="start") return "start";
             if (id=="cancel") { settle("cancelled"); return ""; }
@@ -409,6 +490,7 @@ std::string StoryWorkshop::choose(const std::string& id) {
                         if (!timeline_.respond(key,val(o,"text"),reply && o.bool_or("decline",false))) return "";
                     }
                     prop(state_,"choices").set(reply?"mail:"+letter_:val(n),J::make_string(option));
+                    if (!story_economy::apply(book_,state_,o)) throw std::runtime_error("Invalid story payment");
                     timeline_.apply(story_facts(o,"setFacts"));
                     if (!o.bool_or("stay",false)) enter(val(o,"next"));
                     screen_=Read;
@@ -420,28 +502,36 @@ std::string StoryWorkshop::choose(const std::string& id) {
     } catch (const std::exception& e) {
         state_=J{};
         task_.clear();
-        notice_=screen_==Library?(std::string_view(e.what()).starts_with("请先安装地图")?e.what():
-            "剧情文件或引用的地图无效。"):"无法读取进度，已保留原文件。";
+        notice_=screen_==Library?e.what():"无法读取进度，已保留原文件。";
+        committed_.reset();
+        sandbox_=false;
         screen_=Library;
     }
     return "";
 }
 bool StoryWorkshop::back() {
     if (screen_==Library || screen_==Read) return false;
-    screen_=screen_==Modes?Library:screen_==Letter?Inbox:Read;
+    if (screen_==Debug && !debug_tab_.empty()) debug_tab_.clear();
+    else screen_=screen_==Modes?Library:screen_==Letter?Inbox:screen_==Ledger?Shop:Read;
     notice_.clear();
     return true;
 }
 
 const J& StoryWorkshop::parameters() const { return current().at("parameters"); }
+bool StoryWorkshop::needs_vehicle() const {
+    if (!economy() || equipment()) return false;
+    const auto* vehicles=book_.at("economy").find("vehicles");
+    return vehicles && !vehicles->as_object().empty();
+}
 void StoryWorkshop::start() {
     if (!playing() || running() || val(current(),"type")!="activity") return;
+    if (val(current(),"action")!="travel" && needs_vehicle()) return;
     task_=val(current(),"action");
     arrival_.reset();
     elapsed_=saved_=0;
     const auto count=state_.number_or("count",0)+1;
     state_.set("count",J::make_number(count));
-    save();
+    if (!save() && economy()) task_.clear();
 }
 std::optional<StoryWorkshop::Visit> StoryWorkshop::restore_visit(const std::function<bool(Vec3)>& safe) {
     const auto* row=state_.find("visit");
@@ -504,10 +594,12 @@ bool StoryWorkshop::settle(const std::string& status,double ms) {
     if (next.empty()) {
         next=val(n,"fallback");
         for (const auto& b:list(n,"branches")) {
-            if (val(b,"status")!=status || !timeline_.matches(story_facts(b,"when"))) continue;
+            if (val(b,"status")!=status || !timeline_.matches(story_facts(b,"when")) ||
+                !story_economy::allowed(book_,state_,b)) continue;
             auto fact=val(b,"fact");
             if (fact.empty() || (status=="completed" && (fact=="timeMs" ? ms<=b.at("atMost").as_number()
                     : val(parameters(),fact.c_str())==val(b,"equals")))) {
+                if (!story_economy::apply(book_,state_,b)) continue;
                 timeline_.apply(story_facts(b,"setFacts"));
                 next=val(b,"next");
                 break;

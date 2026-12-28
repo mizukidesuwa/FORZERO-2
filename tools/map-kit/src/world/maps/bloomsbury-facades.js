@@ -7,8 +7,12 @@ import { emitCantedBay, emitFanlight, emitFrontageCourse, faceNormal, localModel
 import { facadeOf, finishSolidModels, indexStreets, inOutline, masonry, plate, streetCell } from '../geometry.js';
 import { elevation } from './bloomsbury-terrain.js';
 import { buildHospital } from './bloomsbury-hospital.js';
-import { bernardParade, bookElevation, storefront, tenant } from './bloomsbury-shops.js';
+import { bernardParade, bookElevation, shelving, storefront, tenant } from './bloomsbury-shops.js';
 import { drawApproach } from './bloomsbury-approaches.js';
+import { colleges } from '../../data/bloomsbury-university.js';
+import { buildChurch } from './bloomsbury-church.js';
+import { campusRoof, senateArcade, streetDoor, universityWall } from './bloomsbury-university.js';
+import { goughGallery, goughShop, goughUnit, signatureWindows } from './bloomsbury-gough.js';
 
 /** @typedef {import('../../data/bloomsbury.js').Block} Block
  * @typedef {{x:number,z:number,low:number,roof:number,block:Block}} Lot
@@ -126,10 +130,22 @@ function senateHouse(roof) {
       const face=facadeOf({...site,w,depth},side), r=face.width/2;
       emitFrontageCourse({face,left:-r,right:r,base,top,bays:Math.round(2*r/2.6),
         floors:Math.round((top-base)/3.3),family:finish.stone,color:'#dbd0bb',offset:0},{masonry});
+      const bays=Math.round(2*r/2.6);
+      // Each setback has its own rhythm of fluted, paired stone piers.
+      for(let i=1;i<bays;i++){
+        const u=-r+i*2*r/bays;
+        for(const sign of [-1,1]){
+          face.panel(u+sign*.13,(base+top)/2,.138,top-base,'#efe2c8',.13);
+        }
+      }
     }
     box([0,top-.18,0],[w+.48,.43,depth+.45],'#eadfca');
     for(const sign of [-1,1]) box([w/2*sign,(top+base)/2,0],[1.25,top-base,4.7],'#cebea2');
     base=top;
+  }
+  for(const s of [-1,1]){
+    box([s*4.62,base+.44,0],[.59,.97,26.63],'#baad99');
+    for(const v of [-11,0,11])box([s*4.62,base+1.04,v],[.84,2.28,1.18],'#e8dac0');
   }
 }
 
@@ -169,30 +185,38 @@ function museum(roof) {
 function cruciform(roof) {
   const site=londonLandmarks.cruciform, {p,box,direction}=localModel(site,{scenery:masonry});
   const wall='#a6523e', trim='#dab898';
-  for(const u of [-30,0,30]) {
+  // Centre the middle gable over the recessed doorway and tie the
+  // turrets back into the brickwork with stepped corbels.
+  for(const [u,recess,radius] of [[-29,.35,1.22],[5.5,1.36,1.48],[29,0,1.22]]) {
+    const gable=(/** @type {number} */ dx,/** @type {number} */ y,/** @type {number} */ v=0)=>p(u+dx,y,v-recess);
     const eave=roof+2.65, ridge=eave+2.54;
-    const a=p(u-4.9,eave,0), b=p(u+4.9,eave,0), c=p(u,ridge,0);
-    const d=p(u-4.9,eave,-6), e=p(u+4.9,eave,-6), f=p(u,ridge,-6);
+    const a=gable(-4.9,eave), b=gable(4.9,eave), c=gable(0,ridge);
+    const d=gable(-4.9,eave,-6), e=gable(4.9,eave,-6), f=gable(0,ridge,-6);
     masonry.triangle(a,b,c,wall,direction(0,0,1));
     masonry.triangle(d,f,e,wall,direction(0,0,-1));
     masonry.quad(a,c,f,d,'#47545c',faceNormal(a,c,f));
     masonry.quad(b,e,f,c,'#47545c',faceNormal(b,e,f));
-    box([u,(roof+eave)*.5,-3],[9.8,eave-roof,6],wall);
-    emitFrontageCourse({face:{point:p,normal:direction(0,0,1)},left:u-3.75,right:u+3.75,
+    box([u,(roof+eave)*.5,-3-recess],[9.8,eave-roof,6],wall);
+    emitFrontageCourse({face:{point:gable,normal:direction(0,0,1)},left:-3.75,right:3.75,
       base:roof+.22,top:eave,bays:3,floors:1,family:finish.roundHead,color:wall,offset:.054},{masonry});
-    box([u,eave,.06],[9.91,.23,.47],trim);
+    box([u,eave,.06-recess],[9.91,.23,.47],trim);
     for(const side of [-1,1]) {
-      const radius=u===0?1.65:1.22;
-      box([u+side*2.45,(eave+ridge)*.5,.08],[5.64,.26,.45],trim,0,-side*.479);
-      masonry.tube(p(u+side*5,roof-10,-.86),p(u+side*5,roof+2,-.86),radius,radius,wall,8,true);
-      masonry.tube(p(u+side*5,roof+2,-.86),p(u+side*5,roof+6,-.86),radius+.24,.08,'#4c5a60',8);
+      box([u+side*2.45,(eave+ridge)*.5,.08-recess],[5.64,.26,.45],trim,0,-side*.479);
+      const at=(/** @type {number} */ h)=>gable(side*5,roof+h,-.86);
+      masonry.tube(at(-12.2),at(-10),.22,radius,wall,8,false);
+      masonry.tube(at(-10),at(2),radius,radius,wall,8,false);
+      for(const h of [-9.96,-9.45,-5.43,-1.96,1.81])
+        masonry.tube(at(h),at(h+.18),radius+.095,radius+.095,trim,8,false);
+      masonry.tube(at(2),at(6),radius+.24,.08,'#4c5a60',8);
     }
-    box([u,roof+.09,-1.08],[11,.42,3.08],trim);
+    box([u,roof+.09,-1.08-recess],[11,.42,3.08],trim);
   }
 }
 
 // Matching door paint and lettering share a single small mask per design.
-const shops=shopfronts.map(([caption,paint])=>({
+const paradeSigns=[...shopfronts,['W I N E','#622842'],['F R A M E S','#3a484b'],
+  ['B I S T R O','#844433'],['A R T   S U P P L I E S','#475436']];
+const shops=paradeSigns.map(([caption,paint])=>({
   paint,
   sign:signSource(384,48,(ctx,w,h,mask)=>{
     ctx.fillStyle=mask?'#000':paint;
@@ -205,13 +229,89 @@ const shops=shopfronts.map(([caption,paint])=>({
   },new Float32Array([...rgb(paint),...rgb('#f6deb0')])),
 }));
 
-/** @param {Wall} face @param {number} y @param {number} top @param {number} seed */
-function shopFront(face,y,top,seed) {
+// Store Street survey: use the trade without the name of a real operator.
+// Fill unnamed units with fictional neighbours distinct from either side.
+const paradeTrades=new Map([
+  [392671909,2],[392671910,3],[392671911,1],[392671913,6],[422540663,10],[422540670,10],
+  [422540671,11],[422540675,9],[422540676,7],[422540677,4],[422540680,8],[422540682,0],
+  [426232601,1],[426232604,5],
+]);
+const parades=new Set(['Store Street','Tottenham Court Road','Warren Street']);
+
+/** Narrow timber shopfront with a splayed door. The display uses the
+ * night interior material. All tall projections start above the glass.
+ * @param {Wall} face @param {number} left @param {number} right
+ * @param {number} y @param {number} top @param {number} trade @param {number} variation */
+function paradeUnit(face,left,right,y,top,trade,variation) {
+  const {panel,point,yaw}=face, {paint,sign}=shops[trade];
+  const head=top-.78, span=right-left, brass='#d3ac70', trim='#efe2c3';
+  const doorLeft=variation%2===0, mid=doorLeft?left+.97:right-.97;
+  const l=doorLeft?left+1.74:left+.13, r=doorLeft?right-.13:right-1.74;
+  const back=-.34, transom=y+2.09;
+  const radius=reveal(point,mid,.75,y,head,back,.126,'#8e7966');
+  panel(y,head,paint,mid-radius,mid+radius,back);
+  panel(y+.56,transom-.09,'#405660',mid-.51,mid+.51,back+.024);
+  panel(transom,head-.07,'#84928c',mid-.51,mid+.51,back+.024);
+  const handle=mid+(doorLeft?.43:-.43);
+  panel(y+.81,y+1.37,brass,handle-.035,handle+.035,back+.057);
+  for(const [a,b] of [[left,l],[r,right]]) {
+    if(a<mid-.75)panel(y,head,paint,a,Math.min(b,mid-.75));
+    if(b>mid+.75)panel(y,head,paint,Math.max(a,mid+.75),b);
+  }
+  panel(y,y+.43,paint,l,r);
+  panel(y+.38,y+.43,brass,l,r,.025);
+  emitFrontageCourse({face,left:l,right:r,base:y+.43,top:head,
+    bays:Math.max(1,Math.round((r-l)/2.28)),floors:1,family:finish.shop,color:paint,offset:0},{masonry});
+  if(trade===0 || trade===7 || trade===8) {
+    shelving(face,l,Math.min(r-l,2.5),y,variation);
+  } else if(trade===9 || trade===11) {
+    // Mount two differently proportioned prints inside the frame shop.
+    for(const side of [-1,1]){
+      const x=(l+r)/2+side*.53, w=side===1?.43:.35, base=y+(side===1?.78:.94);
+      panel(base,base+.91,brass,x-w,x+w,.046);
+      panel(base+.04,base+.87,trim,x-w+.04,x+w-.04,.068);
+      panel(base+.13,base+.78,side===1?'#82969c':'#b75640',x-w+.12,x+w-.12,.081);
+      panel(base+.13,base+.42,side===1?'#495859':'#c59467',x-w+.12,x+w-.12,.093);
+    }
+  } else {
+    const x=doorLeft?r-.62:l+.62;
+    panel(y+.74,y+1.72,trim,x-.38,x+.38,.052);
+    panel(y+.81,y+1.65,paint,x-.32,x+.32,.072);
+    for(let k=0;k<4;k++)panel(y+1.03+k*.12,y+1.06+k*.12,trim,x-.21,x+.21-k*.022,.091);
+  }
+  for(const x of [left+.068,right-.068,doorLeft?l:r]){
+    panel(y,head,paint,x-.066,x+.066,.083);
+    panel(head-.18,head,brass,x-.066,x+.066,.102);
+  }
+  panel(head,top,paint,left,right);
+  plate(sign,point((left+right)/2,head+.34,.065),Math.min(5.22,span-.14),.57,yaw);
+  if([1,2,3,6,10].includes(trade)) {
+    const n=2*Math.round(span/.95)+1, fall=.31;
+    const normal=[face.normal[0]*.296,.955,face.normal[2]*.296];
+    for(let j=0;j<n;j++){
+      const a=left+span*j/n,b=left+span*(j+1)/n,color=j%2?trim:paint;
+      masonry.quad(point(a,head),point(a,head-fall,1),point(b,head-fall,1),point(b,head),color,normal);
+      panel(head-fall-.11,head-fall,color,a,b,1);
+    }
+  } else if(variation%3===0){
+    const x=mid+(doorLeft?-.43:.43);
+    masonry.box(point(x,head+.25,.72),[.09,.45,1.46],paint,yaw);
+    for(const side of [-1,1])plate(sign,point(x+side*.063,head+.25,.72),1.38,.31,yaw+side*Math.PI/2);
+  }
+}
+
+/** @param {Wall} face @param {number} y @param {number} top @param {number} seed @param {number} id */
+function shopFront(face,y,top,seed,id) {
   const {point,panel,width}=face;
   const units=clamp(Math.round(width/8.3),1,6), span=width/units;
   for(let i=0;i<units;i++) {
-    const {paint,sign}=shops[(seed+3*i)%shops.length];
     const left=i*span, right=left+span, height=.62;
+    if(parades.has(face.street) && face.z<500 && top-y>=3.3 && span>=4.5){
+      const trade=paradeTrades.get(id) ?? ((seed>>>8)+3*i)%shops.length;
+      paradeUnit(face,left,right,y,top,trade,(seed>>>4)+i);
+      continue;
+    }
+    const {paint,sign}=shops[(seed+3*i)%shopfronts.length];
     emitFrontageCourse({face,left,right,base:y,top:top-height,bays:Math.max(2,Math.round(span/2.55)),
       floors:1,family:finish.shop,color:paint,offset:0},{masonry});
     panel(top-height,top,paint,left,right);
@@ -225,27 +325,93 @@ function shopFront(face,y,top,seed) {
   }
 }
 
+/** A splayed opening in the wall plane. Return the half-width at the back, where
+ * the closed doors and glass sit. Nothing at rider height projects into the walk.
+ * @param {(u:number,y:number,v:number)=>number[]} point
+ * @param {number} mid @param {number} radius @param {number} floor @param {number} head
+ * @param {number} back @param {number} splay @param {string} stone */
+export function reveal(point,mid,radius,floor,head,back,splay,stone) {
+  const r=radius-splay;
+  const a=point(mid-radius,floor,0), b=point(mid-r,floor,back);
+  const c=point(mid+r,floor,back), d=point(mid+radius,floor,0);
+  const e=point(mid-radius,head,0), f=point(mid-r,head,back);
+  const g=point(mid+r,head,back), h=point(mid+radius,head,0);
+  masonry.quad(a,d,c,b,'#bfae96',UP);
+  masonry.quad(e,f,g,h,'#534f49',[0,-1,0]);
+  masonry.quad(a,b,f,e,stone,faceNormal(a,b,f));
+  masonry.quad(c,d,h,g,stone,faceNormal(c,d,h));
+  return r;
+}
+
 /** @param {Wall} face @param {number} u @param {number} y @param {number} high
- * @param {number} span @param {number} seed @param {boolean} detail @param {boolean} [arch] */
-function doorway({point,panel,yaw},u,y,high,span,seed,detail,arch=false) {
-  const radius=Math.min(.75,span*.34), head=y+Math.min(2.48,high-y-.88);
+ * @param {number} span @param {number} seed @param {{detail:boolean,arch?:boolean,plaster?:string}} options */
+function doorway({point,panel,yaw},u,y,high,span,seed,{detail,arch,plaster}) {
+  const opening=Math.min(plaster?.78:.75,span*.34), head=y+Math.min(plaster?2.33:2.48,high-y-.88);
   const paint=doorPaint[seed%doorPaint.length];
-  panel(y-.12,head+.13,'#e9ddc7',u-radius-.13,u+radius+.13,.042);
-  panel(y-.1,head,paint,u-radius,u+radius,.089);
+  let radius=opening, back=.089;
+  if(plaster) {
+    back=-.21;
+    panel(y,head,plaster,u-span/2,u-opening);
+    panel(y,head,plaster,u+opening,u+span/2);
+    panel(head,high,plaster,u-span/2,u+span/2);
+    radius=reveal(point,u,opening,y,head,back,.095,'#867c6c');
+    for(const side of [-1,1]) {
+      const mid=u+side*(opening+.08);
+      panel(y,head,'#eadcc3',mid-.08,mid+.08,.031);
+    }
+    masonry.box(point(u,y-.16,.13),[opening*2+.42,.32,.26],'#b5a790',yaw);
+    panel(head+.42,head+.68,'#efe1cb',u-.115,u+.115,.086);
+  } else panel(y-.12,head+.13,'#e9ddc7',u-radius-.13,u+radius+.13,.042);
+  panel(plaster?y:y-.1,head,paint,u-radius,u+radius,back);
   if(!detail) return;
   if(!arch) {
     panel(head-.56,head-.13,'#647677',u-radius*.8,u+radius*.8,.132);
     panel(y+1.04,y+1.29,'#dec397',u+radius*.63,u+radius*.75,.145);
     return;
   }
-  const [x,,z]=point(u,head,.112);
-  emitFanlight({x,y:head,z,yaw,width:2*radius,height:.54,stone:'#f0e4cf'},{masonry});
+  const [x,,z]=point(u,head,plaster?.034:.112);
+  emitFanlight({x,y:head,z,yaw,width:2*opening,height:.54,stone:'#f0e4cf'},{masonry});
   for(const offset of [-.45,.45]) {
     const mid=u+offset*radius;
-    panel(y+.29,head-.26,'#1e2929',mid-radius*.34,mid+radius*.34,.122);
-    panel(y+.35,head-.31,paint,mid-radius*.27,mid+radius*.27,.147);
+    panel(y+.29,head-.26,'#1e2929',mid-radius*.34,mid+radius*.34,back+.033);
+    panel(y+.35,head-.31,paint,mid-radius*.27,mid+radius*.27,back+.058);
   }
-  panel(y+.90,y+.99,'#ddb777',u-.18,u+.18,.18);
+  panel(y+.90,y+.99,'#ddb777',u-.18,u+.18,back+.091);
+}
+
+/** A college porch or a shallower reading-room window, centred on a group
+ * of existing bays. Retain the room material behind the door lights.
+ * @param {Wall} face @param {number} u @param {number} span @param {number} floor @param {number} first
+ * @param {Style} style @param {boolean} entry */
+function collegeFront(face,u,span,floor,first,style,entry) {
+  const {point,panel,yaw}=face;
+  const court=style===facades.court, frame=court?'#284648':'#394952';
+  const radius=Math.min(span*.43,entry?3.04:3.75);
+  const head=first-.48, sill=entry?floor:floor+.47, back=entry?-.65:-.34;
+  const r=reveal(point,u,radius,sill,head,back,entry?.39:.17,'#907e68');
+  for(const side of [-1,1]) {
+    const l=u+side*radius, end=u+side*span/2;
+    panel(floor,first,style.base,Math.min(l,end),Math.max(l,end));
+    const pier=l+side*.16, [x,,z]=point(pier,0,.082), foot=elevation(x,z)-.06;
+    masonry.box(point(pier,(foot+first)/2,.082),[.32,first-foot,.22],style.cornice,yaw);
+  }
+  panel(head,first,style.base,u-radius,u+radius);
+  if(!entry) panel(floor,sill,'#917c68',u-radius,u+radius);
+  emitFrontageCourse({face,left:u-r,right:u+r,base:sill,top:head,bays:3,floors:1,
+    family:entry?finish.shop:finish.steel,color:frame,offset:back},{masonry});
+  masonry.box(point(u,sill-.085,.095),[2*radius,.17,.19],style.cornice,yaw);
+  if(!entry) return;
+  const transom=Math.min(floor+2.24,head-.37);
+  panel(floor,transom,frame,u-1.02,u+1.02,back+.025);
+  for(const side of [-1,1]) {
+    const m=u+side*.5;
+    panel(floor+.61,transom-.12,'#495f63',m-.39,m+.39,back+.055);
+    panel(floor+.78,floor+1.42,'#d0ac6f',u+side*.17-.033,u+side*.17+.033,back+.082);
+  }
+  // A patinated metal hood on the brick courts, cut stone on the pale halls.
+  const lip=court?1.36:.74;
+  masonry.box(point(u,head+.095,lip*.47),[2*radius+.89,.21,lip*1.06],court?frame:style.cornice,yaw);
+  masonry.box(point(u,head+.22,lip*.5),[2*radius+1.03,.085,lip+.095],court?'#67807a':'#bba78d',yaw);
 }
 
 /** Painted double gates with a row of small lights on former stable lanes.
@@ -303,7 +469,7 @@ function terraceRoof({point,yaw,width,normal},{block,roof},brick,detail) {
   if(!detail) return;
   masonry.box(point(u,roof+h+.04,v),[1.42,.13,.92],'#d1b89a',yaw);
   for(const offset of [-.4,0,.4])
-    masonry.tube(point(u+offset,roof+h+.1,v),point(u+offset,roof+h+.61,v),.145,.118,'#b36445',6,false);
+    masonry.tube(point(u+offset,roof+h+.1,v),point(u+offset,roof+h+.61,v),.145,.118,'#b36445',4,false);
 }
 
 /** @param {Wall} face @param {Lot} lot @param {Style} style @param {number} seed
@@ -317,18 +483,26 @@ function facade(face,lot,style,seed,main,centre) {
   const bays=clamp(Math.round(width/style.bay),1,finish.familyStride-1);
   if(width<1.68 || height<2.6) { panel(low,roof,paint); return; }
   if(drawApproach(face,lot))return;
+  const unit=goughUnit(block.id,face);
+  if(!unit && goughGallery(face,lot,bays,floors,paint))return;
   const detailed=centre && main;
   const campusFront=centre && /^(Gower Street|Gordon Street|Gordon Square|Chenies Mews|University Street|Gower Place|Torrington Place|Malet Place)$/.test(street);
   const brand=tenant(block.id,face);
   if(block.id===90261098 && brand) {bookElevation(face,low,roof);return;}
   const northParade=block.id===-11105020 && face.normal[2]>.9 && width>46;
-  if(floors<2 || height<6 || (!brand && !northParade && !main && (face.score>(centre?11:6) || width<5))) {
+  const signature=block.id===1393105569 && street==='Gough Street';
+  const college=centre && style.lower===finish.arcade && /^(university|college|civic|hospital|school)$/.test(block.kind);
+  // Continue stonework around short returns. A full-height window course
+  // starts below pavement level and cuts the lowest lights off at the ground.
+  const narrow=college && !main && width<5;
+  if(floors<2 || height<6 || (!brand && !unit && !northParade && !main && !narrow && (face.score>(centre?11:6) || width<5))) {
     emitFrontageCourse({face,left:0,right:width,base:low,top:roof,bays,floors,
       family:style.upper,color:paint,offset:0},{masonry});
     return;
   }
-  const ground=Math.max(low,elevation(face.x,face.z));
-  const first=clamp(ground+(roof-ground)/floors+.14,ground+3.3,Math.min(ground+4.6,roof-2.4));
+  const ground=Math.max(low,unit?.ground ?? elevation(face.x,face.z));
+  // Leave headroom below the canvas valances on the downhill corner.
+  const first=clamp(ground+(roof-ground)/floors+.14,ground+(unit?3.6:3.3),Math.min(ground+4.6,roof-2.4));
   const top=roof-(glass?.28:.53);
   const retail=main && width>4.5 && width<56 &&
     (/^(retail|supermarket|shop)$/.test(block.kind) ||
@@ -342,23 +516,56 @@ function facade(face,lot,style,seed,main,centre) {
   panel(low,plinth,retail?'#424d47':'#756e64');
   if(northParade) bernardParade(face,plinth,first);
   else if(brand) storefront(face,plinth,first,brand);
-  else if(retail) shopFront(face,plinth,first,seed);
+  else if(unit) goughShop(face,unit,plinth,first,bays,style);
+  else if(retail) shopFront(face,plinth,first,seed,block.id);
   else {
     const pitch=width/bays;
+    // Long terraces are surveyed as one outline for several houses.
+    const row=campusFront && terrace && block.kind==='terrace' && bays>=12;
     /** @param {number} from @param {number} to */
-    const course=(from,to)=>emitFrontageCourse({face,left:from*pitch,right:to*pitch,base:plinth,top:first,bays:to-from,floors:1,
-      family:style.lower,color:style.base,offset:0},{masonry});
-    if(mews && seed%3!==0) {
+    function course(from,to,color=style.base) {
+      if(to<=from)return;
+      emitFrontageCourse({face,left:from*pitch,right:to*pitch,base:plinth,top:first,bays:to-from,floors:1,
+        family:style.lower,color,offset:0},{masonry});
+      if(signature || (campusFront && (college || terrace))) {
+        const h=plinth+(first-plinth)*(terrace?.13:.097);
+        const u=(from+to)*pitch*.5, span=(to-from)*pitch;
+        masonry.box(point(u,h-.08,.063),[span,.16,.195],style.cornice,yaw);
+        panel(plinth,h-.16,'#988976',from*pitch,to*pitch,.018);
+      }
+    }
+    if(campusFront && college && bays>=5) {
+      const middle=2+bays%2, wing=(bays-middle)/2;
+      for(const start of [0,bays-wing]) {
+        if(wing<7) course(start,start+wing);
+        else {
+          const bay=start+Math.floor((wing-3)/2);
+          course(start,bay);
+          collegeFront(face,(bay+1.5)*pitch,3*pitch,plinth,first,style,false);
+          course(bay+3,start+wing);
+        }
+      }
+      collegeFront(face,width/2,middle*pitch,plinth,first,style,main || bays>=14 || face.score<=2);
+    } else if(mews && seed%3!==0) {
       panel(plinth,first,paint);
       carriageDoor(face,ground,first,seed);
-      doorway(face,width*.19,ground,first,pitch,seed,detailed);
-    } else if(main && bays>=2 && (centre || face.score<=8)) {
-      const index=terrace?0:Math.floor(bays/2), u=(index+.5)*pitch;
+      doorway(face,width*.19,ground,first,pitch,seed,{detail:detailed});
+    } else if(row || (main && bays>=2 && (centre || face.score<=8))) {
+      const doors=row?Math.round(bays/4.5):1;
+      let index=terrace?0:Math.floor(bays/2);
       course(0,index);
-      panel(plinth,first,style.base,index*pitch,(index+1)*pitch);
-      course(index+1,bays);
-      const [x,,z]=point(u,0);
-      doorway(face,u,elevation(x,z),first,pitch,seed,detailed,terrace);
+      for(let i=0;i<doors;i++) {
+        const u=(index+.5)*pitch, next=Math.floor((i+1)*bays/doors);
+        const plaster=row?[style.base,'#cdbfa9','#e2d4bd'][(seed+i)%3]:style.base;
+        if((campusFront || signature) && terrace) doorway(face,u,plinth,first,pitch,seed+i,{detail:true,arch:true,plaster});
+        else {
+          panel(plinth,first,plaster,index*pitch,(index+1)*pitch);
+          const [x,,z]=point(u,0);
+          doorway(face,u,elevation(x,z),first,pitch,seed+i,{detail:detailed,arch:terrace});
+        }
+        course(index+1,next,plaster);
+        index=next;
+      }
       if(detailed && terrace && seed%4===0 && bays>=3) {
         const [cx,,cz]=point(width-1.5*pitch,0);
         emitCantedBay({x:cx,y:ground,z:cz,width:pitch*.91,height:first-ground-.13,
@@ -366,9 +573,24 @@ function facade(face,lot,style,seed,main,centre) {
       }
     } else course(0,bays);
   }
-  if(detailed || retail || campusFront || brand) {
-    masonry.box(point(width/2,first,.093),[width+.03,.23,.35],style.cornice,yaw);
-    masonry.box(point(width/2,top+.11,.155),[width+.06,.27,.49],style.cornice,yaw);
+  if(signature) signatureWindows(face,plinth,first,bays,main);
+  if(detailed || retail || campusFront || brand || signature || unit) {
+    // Extrude only the exposed lip. Close the ends with a mitre back to
+    // the wall instead of emitting an entire box through the building.
+    for(const [y,h,d] of [[first,.115,.268],[top+.11,.135,.4]]){
+      // The cap already supplies the horizontal roof surface. A narrow
+      // upper fascia on background terraces needs only its street face.
+      if(y>top && !brand && !signature && !unit && !campusFront){
+        panel(y-h,y+h,style.cornice,0,width,.07);
+        continue;
+      }
+      const a=point(0,y,0), b=point(width,y,0);
+      const left=point(0,y-h,d), right=point(width,y-h,d);
+      masonry.quad(a,b,right,left,style.cornice,faceNormal(a,b,right));
+      panel(y-h,y+h,style.cornice,0,width,d);
+      const l=point(0,y+h,d),r=point(width,y+h,d);
+      masonry.quad(l,r,b,a,style.cornice,faceNormal(l,r,b));
+    }
   }
   if(campusFront && width>6) {
     const pitch=width/bays;
@@ -387,17 +609,33 @@ function facade(face,lot,style,seed,main,centre) {
   if(main && terrace && (detailed || seed%5===0)) terraceRoof(face,lot,paint,campusFront || (detailed && seed%3===1));
 }
 
+/** Opposite, exactly coincident survey edges bound party walls. Only the
+ * higher roof needs a visible face. Never merge near misses across an alley.
+ * @param {Lot[]} lots */
+function partyWalls(lots){
+  /** @type {Map<string,number>} */
+  const roofs=new Map();
+  for(const {block,roof} of lots){
+    if(colleges.has(block.id)||block.id===40205768||block.id===4960726)continue;
+    const ring=block.walls[0];
+    for(let i=0;i<ring.length;i++)roofs.set(ring[i]+'|'+ring[(i+1)%ring.length],roof);
+  }
+  return roofs;
+}
+
 /** Draw surveyed walls and roofs in local east/south metres. Rings may have
  * either winding. The first is the exterior and the rest bound open courts.
  * @param {Lot[]} lots @param {Street[]} lines */
 export function* drawBlocks(lots,lines=[]) {
   const streets=streetIndex(lines);
+  const party=partyWalls(lots);
   const {telecom,senate,museum:portico,cruciform:college}=londonLandmarks;
   for(const lot of lots) {
     if(finishSolidModels())yield;
     const {block,x,z}=lot;
     if(block.id===telecom.id) { telecomTower(lot); continue; }
     const centre=x>-400 && x<470 && z>-360 && z<495;
+    const design=colleges.get(block.id);
     /** @type {Wall[]} */
     const sides=[];
     let best=Infinity, primary=-1;
@@ -411,11 +649,34 @@ export function* drawBlocks(lots,lines=[]) {
       for(let k=0;k<ring.length;k++) {
         const a=ring[k], b=ring[(k+1)%ring.length];
         if(a[0]===b[0] && a[1]===b[1]) continue;
+        if(!i && !design && block.id!==4960726 && block.id!==40205768 && (party.get(b+'|'+a)??-Infinity)>=lot.roof)continue;
         const side=reverse?wallFrame(b,a,streets):wallFrame(a,b,streets);
         const cost=side.score-Math.min(side.width,26)*.21;
         if(!i && cost<best) { best=cost; primary=sides.length; }
         sides.push(side);
       }
+    }
+    if(block.id===40205768){
+      cap(block,8.33,'#71655a');
+      for(const side of sides)side.panel(lot.low,8.33,'#ceb289');
+      buildChurch();
+      continue;
+    }
+    if(design){
+      const {roof}=lot;
+      cap(block,roof,'#696961');
+      const door=streetDoor(sides,design);
+      for(const side of sides){
+        if(side.width>=1.68 && drawApproach(side,lot))continue;
+        universityWall(side,lot,design,side===door);
+      }
+      campusRoof(block.id,roof);
+      if(block.id===college.id)cruciform(roof);
+      if(block.id===senate.id && inOutline(senate.x,senate.z,block.walls[0])){
+        senateHouse(roof);
+        senateArcade(roof);
+      }
+      continue;
     }
     const seed=Math.imul(block.id,0x9e3779b1)>>>0;
     const style=architecture(lot,seed,sides[primary]?.street ?? '');
@@ -425,10 +686,6 @@ export function* drawBlocks(lots,lines=[]) {
       continue;
     }
     for(let i=0;i<sides.length;i++) facade(sides[i],lot,style,seed,i===primary,centre);
-    // Paths split the Senate House survey into several pieces. Only the
-    // spine under the library stacks carries the upper floors.
-    if(block.id===senate.id && inOutline(senate.x,senate.z,block.walls[0])) senateHouse(lot.roof);
     if(block.id===portico.id) museum(lot.roof);
-    if(block.id===college.id) cruciform(lot.roof);
   }
 }

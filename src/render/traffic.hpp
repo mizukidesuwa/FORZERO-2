@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/camera.hpp"
+#include "render/motion_parts.hpp"
 #include "world/traffic.hpp"
 
 namespace forzero {
@@ -15,6 +16,7 @@ struct TrafficDraw {
     float brake=0;
     std::uint32_t paint=0;
     float spoke_cos=0,spoke_sin=0;
+    gpu::MotionPart part{};
 };
 // Sample from the same traffic clock as the pose, including paused and
 // restored frames. Does not advance the simulation or store frame history.

@@ -24,6 +24,7 @@ struct BikeParts {
 
 enum class BudgetClass { Cap400, Cap700, Open, Party };
 
+BudgetClass cycle_budget_class(BudgetClass cls, int direction);
 std::string budget_class_name(BudgetClass cls);
 std::string budget_class_label(BudgetClass cls);
 BudgetClass parse_budget_class(const std::string& s);

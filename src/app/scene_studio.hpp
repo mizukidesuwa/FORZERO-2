@@ -38,6 +38,7 @@ class SceneStudio {
 public:
     bool use_clipboard=true;
     bool file_menu=false;
+    int catalog_cursor=0;
     void file_result(const std::string& notice) { if(!notice.empty()) notice_=notice; }
     bool editing() const {return editing_;}
     bool shown() const {return shown_;}

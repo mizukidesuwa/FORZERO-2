@@ -6,10 +6,12 @@ param(
     [switch]$Custom,
     [switch]$District,
     [switch]$SameMap,
+    [switch]$Cruise,
     [switch]$SharedMap,
     [switch]$LargeMap,
     [switch]$Speed,
     [switch]$IsolatedBinary,
+    [switch]$Visible,
     [string]$CaseDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -20,6 +22,10 @@ $exe = Join-Path $binary 'FORZERO 2.exe'
 $case = if ($CaseDirectory) { $CaseDirectory } else { "$BuildDirectory/checks/friends-" + [Guid]::NewGuid().ToString('N') }
 $out = Join-Path $root $case
 New-Item -ItemType Directory -Path $out | Out-Null
+if ($Cruise) {
+    if ($Custom -or $District -or $Chase -or $Speed) { throw 'Use -Cruise separately from race cases.' }
+    Set-Content -LiteralPath "$out/scenario.txt" -Value 'cruise' -Encoding ascii
+}
 if ($Chase) { Set-Content -LiteralPath "$out/scenario.txt" -Value 'chase' -Encoding ascii }
 if ($District) {
     if ($Chase -or $Custom) { throw 'Use -District on its own.' }
@@ -60,6 +66,7 @@ try {
         $map = if ($role -eq 'guest' -and !$SameMap) { 'whut' } else { 'bloomsbury' }
         $arguments = @("--verify-$role","--capture-dir=$case","--save-dir=$case/$role",
                        "--map=$map","--width=$Width","--height=$Height",'--no-audio')
+        $arguments += if ($Visible) { '--visible' } else { '--headless' }
         $jobs[$role] = Start-Process -FilePath $exe -WorkingDirectory $root -WindowStyle Hidden -PassThru `
             -ArgumentList $arguments -RedirectStandardOutput "$out/$role.log" -RedirectStandardError "$out/$role.err"
         $null = $jobs[$role].Handle
@@ -79,6 +86,12 @@ try {
             Get-Content -LiteralPath "$out/$role.log" -Tail 8
         }
         Start-Sleep -Milliseconds 250
+    }
+    if ($Cruise) {
+        if ((Get-FileHash -LiteralPath "$out/host-routes.txt").Hash -ne (Get-FileHash -LiteralPath "$out/guest-routes.txt").Hash) {
+            throw "Different vehicles or routes. See $out"
+        }
+        Write-Host '[PASS] Matching vehicle layouts, route geometry and work-site assignments'
     }
 } finally {
     foreach ($process in $jobs.Values) {

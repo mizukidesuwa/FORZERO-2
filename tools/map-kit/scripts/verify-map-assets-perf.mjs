@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import * as game from '../src/test-exports.js';
+import * as game from '../src/world/geometry.js';
+import { meshCells } from '../src/render/bounds.js';
+import { getCampusProvider } from '../src/world/registry.js';
+import { buildRidingScene } from '../src/world/scene-builder.js';
+import { setActiveCampus, worldState } from '../src/core/state.js';
 import { mapDetailPerformanceBudget } from '../src/data/map-assets.js';
 import { mapDefinitions } from '../src/data/maps.js';
 import { installHarbor } from './fixtures/harbor-map.mjs';
@@ -32,7 +36,7 @@ function checkSolidStorage(counts, capacity, expectReuse) {
     return shape;
   });
   const expected = layers.flatMap(layer=>[...layer.vertices]);
-  const meshes = game.meshCells({ Mesh: class {
+  const meshes = meshCells({ Mesh: class {
     constructor({vertices,indices}) {
       assert.equal(vertices.buffer===buffer.buffer,expectReuse);
       assert.deepEqual([...vertices],expected);
@@ -70,7 +74,7 @@ function inspectUploads(campus) {
       assert.ok(pixels.some(value => value < 128));
       assert.equal(pixels.some(value => value > 128), campus === 'shunde2');
       if (campus === 'shunde2') {
-        const domain = game.getCampusProvider(campus).groundCover;
+        const domain = getCampusProvider(campus).groundCover;
         for (const site of game.campusFixtures) {
           if (site.kind !== 'tree-trunk') continue;
           const x = Math.floor(site.x - domain.x), z = Math.floor(site.z - domain.z);
@@ -136,7 +140,7 @@ function inspectUploads(campus) {
   const instances = world.roadsideProps.batches.reduce((sum, batch) => sum + batch.count, 0);
   assert.equal(instances * 32, instanceBytes);
   assert.equal(allocated, prototypes * 2 + (batches ? 1 : 0));
-  const covers = Number(['szu','shunde2','yuehai'].includes(campus));
+  const covers = Number(['shunde2','yuehai'].includes(campus));
   assert.equal(textures.size, covers);
   assert.equal(coverBytes, covers * 1024**2);
   disposeRidingScene(world, cars, new Map());
@@ -144,7 +148,7 @@ function inspectUploads(campus) {
   assert.equal(released, allocated);
   // Rebuild with the runtime writer. Check all attributes before packing
   // and the complete near/far topology, including unused vertices.
-  game.buildRidingScene(campus, { upload: true });
+  buildRidingScene(campus, { upload: true });
   const layers = game.worldShapes.filter(shape => shape instanceof SceneShape);
   const storage = new Set(layers.flatMap(shape=>[shape.vertices.buffer,shape.sharedUpload]).filter(Boolean));
   const stagingBytes = [...storage].reduce((sum, buffer) => sum + buffer.byteLength, 0);
@@ -175,7 +179,7 @@ function inspectUploads(campus) {
     plans.push(entries);
     return { meshes: entries.map(() => ({})), dispose() {} };
   } };
-  const key = game.worldState.seededLayout;
+  const key = worldState.seededLayout;
   const reopened = buildRoadsideProps(capture, campus, game.treeSites, key);
   const separateContext = buildRoadsideProps(capture, campus, game.treeSites, key);
   const fresh = buildRoadsideProps(capture, campus, game.treeSites);
@@ -197,12 +201,12 @@ const expectations = mapDefinitions().map(({ id }) => {
   return [id, expected];
 });
 for (const [campus, expected] of expectations) {
-  game.setActiveCampus(campus);
-  game.buildRidingScene(campus);
+  setActiveCampus(campus);
+  buildRidingScene(campus);
   const triangles = game.worldShapes.map(shape => shape.indices.length / 3);
   const currentTotal = triangles.reduce((sum, count) => sum + count, 0);
   const baselineTotal = expected.shapeTriangles.reduce((sum, count) => sum + count, 0);
-  const cells = game.meshCells(fakeGpu, [game.masonry, game.scenery, game.urban, game.foliage, game.road, game.pavement, game.water, game.terrain]).length;
+  const cells = meshCells(fakeGpu, [game.masonry, game.scenery, game.urban, game.foliage, game.road, game.pavement, game.water, game.terrain]).length;
   const previous = control.maps[campus];
   if (previous) {
     const fixtures = [game.treeSites, game.citySolid, game.campusFixtures, game.uclFixtures];
@@ -215,8 +219,10 @@ for (const [campus, expected] of expectations) {
     assert.ok(cells <= previous.cells * 1.05, campus + ' exceeds 5% cell growth');
   }
   assert.equal(triangles.length, shapeNames.length, campus + ' shape order');
-  assert.ok(currentTotal <= baselineTotal * mapDetailPerformanceBudget.maxTriangleMultiplier,
-    campus + ' triangle budget exceeded');
+  const triangleLimit = mapDetailPerformanceBudget.triangleLimits[campus] ??
+    Math.floor(baselineTotal * mapDetailPerformanceBudget.maxTriangleMultiplier);
+  assert.ok(currentTotal <= triangleLimit,
+    campus + ' triangle budget exceeded: ' + currentTotal + ' > ' + triangleLimit);
   assert.ok(cells <= expected.meshCells * mapDetailPerformanceBudget.maxMeshCellMultiplier,
     campus + ' mesh-cell budget exceeded');
   console.log(campus + ': ' + currentTotal + ' triangles, ' + cells + ' mesh cells, baseline ' + baselineTotal + '/' + expected.meshCells);

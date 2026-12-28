@@ -141,6 +141,8 @@ void rider_pose_checks(const SkinPtr& skin) {
             int tyres = 0;
             for (auto& draw : draws.opaque_draws) if (draw.tyre[3] > 0.f) {
                 const auto& t = draw.tyre;
+                check(draw.part.deformation==gpu::Deformation::VertexShader &&
+                      draw.part.key.domain==LocalRider, "wheel shader deformation tracked");
                 check(t[3] < .02f && std::abs(t[0]*t[0]+t[1]*t[1]-1.) < 1e-6, "bounded wheel pressure");
                 const auto hub = mat4_transform_point(draw.model, {});
                 const auto up = mat4_transform_point(draw.model, {t[0], t[1], 0.});
@@ -172,6 +174,23 @@ void rider_pose_checks(const SkinPtr& skin) {
         const double u_arm=std::hypot(el.x-sh.x,el.y-sh.y,el.z-sh.z);
         const double l_arm=std::hypot(wr.x-el.x,wr.y-el.y,wr.z-el.z);
         check(std::abs(u_arm-kArmUpper)<1e-6 && std::abs(l_arm-kArmLower)<1e-6,"arm 2-bone IK lengths");
+
+        for (double side : {-1., 1.}) for (int i=0; i<24; ++i) {
+            const double phase = i * kPi / 12.;
+            const Vec3 pedal = bicycle_pedal(side, phase);
+            const double top = pedal.y + .5*kPedalSize.y;
+            const double lift = .095*std::max(0., -side*std::cos(phase));
+            for (double foot : {0., .35, .8, 1.}) {
+                const auto planted = bicycle_sole_target(pedal, side, foot, false, phase);
+                const auto walked = bicycle_sole_target(pedal, side, foot, true, phase);
+                check(std::abs(planted.y-top*(1.-foot)) < 1e-8, "pedal to ground contact");
+                check(std::abs(walked.y-planted.y-lift*foot) < 1e-8 && walked.y >= -1e-8,
+                      "reverse sole clearance");
+            }
+            check(std::abs(bicycle_sole_pitch(phase, 1., .19)) < 1e-8, "planted skin shoe is level");
+            check(std::abs(bicycle_sole_pitch(phase, 0., .19)-(.19+.12*std::sin(phase)-.07)) < 1e-8,
+                  "pedalling keeps skin angle");
+        }
 
         RiderLimbsBuilder builder;
         std::vector<float> prev_bike;
@@ -271,13 +290,16 @@ void rider_pose_checks(const SkinPtr& skin) {
 
         StreetActors street;
         RoadRider p0{};
+        p0.identity={7,1,NetworkRider,0};
         p0.vehicle=VehicleId::Bike; p0.position={4.0,0.0,2.0}; p0.speed=9.0; p0.travel=14.0; p0.steering=0.2;
         p0.paint[0]=0.2f; p0.paint[1]=0.8f; p0.paint[2]=0.4f;
         RoadRider p1{};
+        p1.identity={8,2,NetworkRider,0};
         p1.vehicle=VehicleId::Trail; p1.position={8.0,0.0,-3.0}; p1.speed=15.0; p1.travel=40.0; p1.steering=-0.4;
         p1.motion.front=0.06; p1.motion.rear=0.03; p1.motion.foot=0.4; // ceil(0.4*5)=2
         p1.paint[0]=0.9f; p1.paint[1]=0.2f; p1.paint[2]=0.1f;
         RoadRider p2{};
+        p2.identity={9,3,NetworkRider,0};
         p2.vehicle=VehicleId::Bike; p2.position={-5.0,0.0,6.0}; p2.speed=7.0; p2.travel=9.0;
         p2.skin=skin;
         RoadRider p3{};
@@ -303,6 +325,26 @@ void rider_pose_checks(const SkinPtr& skin) {
             if(item.dynamic_slot==RiderDynamicSlot::StreetPeer2) saw_p2_slot=true;
         }
         check(saw_p0_paint && saw_p1_trail_rider && saw_p2_slot,"street peer paint, trail pose and dynamic slots");
+
+        auto peer_part=[&](RiderPart role) {
+            for(const auto& draw:dl.opaque_draws)
+                if(draw.part.key.domain==NetworkRider && draw.part.key.object==1 &&
+                   draw.part.key.part==static_cast<std::uint16_t>(role)) return draw.part;
+            throw std::runtime_error("Missing peer motion part");
+        };
+        const auto rear=peer_part(RiderPart::RearWheel);
+        const auto front=peer_part(RiderPart::FrontWheel);
+        const auto limbs=peer_part(RiderPart::Limbs);
+        check(rear.key!=front.key && rear.source==front.source,"shared wheel mesh retains two roles");
+        check(limbs.deformation==gpu::Deformation::Generated && !limbs.corresponding_vertices,
+              "generated limbs reject unverified vertex correspondence");
+        std::swap(street.riders[0],street.riders[2]);
+        pose_builder.build(in,layout,dl);
+        check(peer_part(RiderPart::Limbs)==limbs && peer_part(RiderPart::RearWheel)==rear,
+              "peer upload slot change preserves identity");
+        ++street.riders[2].identity.generation;
+        pose_builder.build(in,layout,dl);
+        check(peer_part(RiderPart::RearWheel).key!=rear.key,"reused seat breaks history");
 
         // hide_player suppresses player draws but preserves street riders
         const std::size_t total_with_player=dl.opaque_draws.size();
@@ -344,6 +386,9 @@ void rider_pose_checks(const SkinPtr& skin) {
                   dl.ghost_draws.size()==(ghost_trail?8u:7u) && !dl.draw_grips,
                   "third-person ghost full opacity at zero separation");
             check_mesh_valid(dl.ghost_limbs,"third-person ghost limbs");
+            check(dl.ghost_draws.front().part.key.domain==TimedGhost &&
+                  dl.opaque_draws.front().part.key.domain==LocalRider,
+                  "coincident ghost and local rider remain distinct");
 
             // First-person at 0 separation & at exact vehicle length: completely faded out
             in.first_person=true;

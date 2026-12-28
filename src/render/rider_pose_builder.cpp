@@ -59,38 +59,62 @@ VehicleRigPose solve_vehicle_rig(const Rider& rider, bool is_trail, const RiderP
     return rig;
 }
 
-RiderDrawItem make_static_draw(RiderMeshBank bank, const char* name, const Mat4& model,
-                               float roughness, bool use_mesh_cull, const float* paint,
-                               bool shadow_pass, bool main_pass) {
-    RiderDrawItem item{};
-    item.bank = bank;
-    item.part_name = name;
-    item.dynamic_slot = RiderDynamicSlot::None;
-    item.model = model;
-    item.roughness = roughness;
-    item.use_mesh_cull = use_mesh_cull;
-    if (paint) {
-        item.has_paint = true;
-        item.paint_rgb[0] = paint[0];
-        item.paint_rgb[1] = paint[1];
-        item.paint_rgb[2] = paint[2];
-    }
-    item.shadow_pass = shadow_pass;
-    item.main_pass = main_pass;
-    return item;
-}
+struct RiderDrawSource {
+    gpu::MotionKey identity;
+    std::uint32_t revision;
+    bool trail;
 
-RiderDrawItem make_dynamic_draw(RiderDynamicSlot slot, const Mat4& model, float roughness,
-                                bool shadow_pass, bool main_pass) {
-    RiderDrawItem item{};
-    item.dynamic_slot = slot;
-    item.model = model;
-    item.roughness = roughness;
-    item.use_mesh_cull = false;
-    item.shadow_pass = shadow_pass;
-    item.main_pass = main_pass;
-    return item;
-}
+    gpu::MotionPart part(RiderPart role) const {
+        auto key=identity;
+        key.part=static_cast<std::uint16_t>(role);
+        return {key,revision*2+unsigned(trail)};
+    }
+
+    gpu::MotionPart generated(RiderPart role) const {
+        auto result=part(role);
+        result.deformation=gpu::Deformation::Generated;
+        // A skin or pose builder can change vertex order at any time.
+        result.corresponding_vertices=false;
+        return result;
+    }
+
+    RiderDrawItem mesh(RiderPart role, RiderMeshBank bank, const char* name, const Mat4& model,
+                       float roughness, bool use_mesh_cull, const float* paint,
+                       bool shadow_pass, bool main_pass, unsigned variant=0) const {
+        RiderDrawItem item{};
+        item.part = part(role);
+        // Stable roles can switch between banks or discrete foot poses.
+        item.part.source=(item.part.source*4+unsigned(bank))*6+variant;
+        item.bank = bank;
+        item.part_name = name;
+        item.dynamic_slot = RiderDynamicSlot::None;
+        item.model = model;
+        item.roughness = roughness;
+        item.use_mesh_cull = use_mesh_cull;
+        if (paint) {
+            item.has_paint = true;
+            item.paint_rgb[0] = paint[0];
+            item.paint_rgb[1] = paint[1];
+            item.paint_rgb[2] = paint[2];
+        }
+        item.shadow_pass = shadow_pass;
+        item.main_pass = main_pass;
+        return item;
+    }
+
+    RiderDrawItem limbs(RiderDynamicSlot slot, const Mat4& model, float roughness,
+                        bool shadow_pass, bool main_pass) const {
+        RiderDrawItem item{};
+        item.part = generated(RiderPart::Limbs);
+        item.dynamic_slot = slot;
+        item.model = model;
+        item.roughness = roughness;
+        item.use_mesh_cull = false;
+        item.shadow_pass = shadow_pass;
+        item.main_pass = main_pass;
+        return item;
+    }
+};
 
 RiderDynamicSlot street_slot_for(std::size_t idx) {
     switch (idx) {
@@ -110,7 +134,7 @@ Mat4 ride_transform(const Rider& rider, bool is_trail) {
     const double pitch = rider.has_terrain_contact ? rider.terrain_contact.pitch : 0.0;
     const double lift = rider.front_lift - rider.rear_lift;
     const double pedal = (!is_trail && rider.speed > 3.0) ? (rider.stand * std::sin(rider.pedal_phase) * 0.048) : 0.0;
-    const double roll = rider.edge_roll + rider.chair_roll + rider.fall_roll;
+    const double roll = rider.edge_roll + rider.fall_roll;
     const double heave = std::abs(lift) * 0.53 + std::abs(roll) * 0.24;
     const Vec3 pos{rider.position.x, rider.position.y + 0.004 + heave, rider.position.z};
     return mat4_placement(pos, rider.lean + roll + pedal, -rider.heading - rider.air_yaw, pitch + lift + rider.air_pitch);
@@ -484,19 +508,26 @@ Vec3 bicycle_pedal(double side, double angle) {
     };
 }
 
-Vec3 bicycle_foot_target(const Vec3& pedal, double side, double foot, bool reversing, double stride) {
-    if (foot <= 0.0) return pedal;
+Vec3 bicycle_sole_target(const Vec3& pedal, double side, double foot, bool reversing, double stride) {
+    // Blend between contact surfaces. Only the pedal end of the stride
+    // includes pedal thickness, for both stock and fitted skin shoes.
+    const Vec3 top = pedal + Vec3{0., .5 * kPedalSize.y, 0.};
+    if (foot <= 0.0) return top;
     Vec3 ground{};
     if (!reversing) {
         ground = {-0.09, 0.0, side * 0.23};
     } else {
         ground = {
             -0.12 + side * 0.19 * std::sin(stride),
-            0.095 * std::max(0.0, -side * std::cos(stride)) - kPedalSize.y * 0.5,
+            0.095 * std::max(0.0, -side * std::cos(stride)),
             side * 0.25,
         };
     }
-    return lerp(pedal, ground, foot);
+    return lerp(top, ground, foot);
+}
+
+double bicycle_sole_pitch(double angle, double foot, double rest_pitch) {
+    return mix(rest_pitch + 0.12 * std::sin(angle) - 0.07, 0.0, foot);
 }
 
 Vec3 solve_leg_ik(const Vec3& hip, const Vec3& ankle) {
@@ -600,10 +631,9 @@ void build_default_bike_limbs(RiderLimbsMesh& out, const Rider& rider,
     for (double side : {-1.0, 1.0}) {
         const double a = kin.spin + (side < 0.0 ? kPi : 0.0);
         const Vec3 pedal = bicycle_pedal(side, a);
-        const double foot_angle = mix(0.12 * std::sin(a) - 0.07, 0.0, kin.foot);
-        const Vec3 target = bicycle_foot_target(pedal, side, kin.foot, kin.reversing, kin.stride);
+        const double foot_angle = bicycle_sole_pitch(a, kin.foot);
         // Pivot the sole on top of the pedal, not around the ankle.
-        const Vec3 sole = target + Vec3{0., .5 * kPedalSize.y * (1. - kin.foot), 0.};
+        const Vec3 sole = bicycle_sole_target(pedal, side, kin.foot, kin.reversing, kin.stride);
         const Mat4 shoe_place = mat4_placement(sole - rotate({-.037, -.046, 0.}, foot_angle, 0.), 0., 0., foot_angle);
 
         const Vec3 hip = mat4_transform_point(out.body_pose, {-0.222, 0.990, side * 0.109});
@@ -810,6 +840,7 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
     out.street_count = 0;
     out.draw_grips = false;
     out.grip_model = mat4_identity();
+    out.grip_part = {};
     out.ghost_visible = false;
     out.ghost_opacity = 1.0f;
     out.player_is_trail = false;
@@ -831,6 +862,9 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
         for (std::size_t i = 0; i < count; ++i) {
             const auto& peer = input.street->riders[i];
             const bool moto = (peer.vehicle == VehicleId::Trail && layout.has_trail_pack);
+            auto identity=peer.identity;
+            if (identity.domain==RivalRider) identity.generation=input.rider_generation;
+            const RiderDrawSource peer_source{identity,0,moto};
             const Rider pose = recorded_rider(peer);
             const auto& m = peer.motion;
             const VehicleRigPose rig = solve_vehicle_rig(pose, moto, layout, m.front, m.rear);
@@ -850,37 +884,37 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
 
             const RiderMeshBank bank = moto ? RiderMeshBank::StockTrail : RiderMeshBank::StockBike;
             const VehicleMetrics& vm = moto ? layout.trail : layout.bike;
-            out.opaque_draws.push_back(make_static_draw(
+            out.opaque_draws.push_back(peer_source.mesh(RiderPart::Frame,
                 bank, moto ? "trail_frame" : "bike_frame", rig.chassis, 0.5f, true, peer.paint, true, true));
             if (!wearing) {
                 if (moto) {
                     const int foot = static_cast<int>(std::ceil(clamp(m.foot, 0.0, 1.0) * 5.0));
-                    out.opaque_draws.push_back(make_static_draw(
-                        bank, trail_rider_mesh_name(foot), body, 0.5f, true, nullptr, true, true));
+                    out.opaque_draws.push_back(peer_source.mesh(RiderPart::Body,
+                        bank, trail_rider_mesh_name(foot), body, 0.5f, true, nullptr, true, true, foot));
                 } else {
-                    out.opaque_draws.push_back(make_static_draw(
+                    out.opaque_draws.push_back(peer_source.mesh(RiderPart::Body,
                         bank, "bike_body", mat4_multiply(rig.root, peer_mesh.body_pose), 0.5f, true, nullptr, true, true));
                 }
             }
-            out.opaque_draws.push_back(make_static_draw(
+            out.opaque_draws.push_back(peer_source.mesh(RiderPart::Steering,
                 bank, moto ? "trail_steering" : "bike_steering",
                 mat4_multiply(rig.chassis, rig.fork), 0.5f, true, nullptr, true, true));
-            out.opaque_draws.push_back(make_static_draw(
+            out.opaque_draws.push_back(peer_source.mesh(RiderPart::LowerFork,
                 bank, moto ? "trail_fork_lower" : "bike_fork_lower",
                 mat4_multiply(rig.root, rig.fork), 0.5f, true, peer.paint, true, true));
             if (moto) {
-                out.opaque_draws.push_back(make_static_draw(
+                out.opaque_draws.push_back(peer_source.mesh(RiderPart::Swing,
                     bank, "trail_swing", rig.swing, 0.5f, true, nullptr, true, true));
             }
             const char* wheel = moto ? "trail_wheel" : "bike_wheel";
-            out.opaque_draws.push_back(make_static_draw(
+            out.opaque_draws.push_back(peer_source.mesh(RiderPart::RearWheel,
                 bank, wheel, mat4_multiply(rig.root, mat4_placement(vm.rear, 0.0, 0.0, rig.spin)),
                 0.5f, true, nullptr, true, true));
-            out.opaque_draws.push_back(make_static_draw(
+            out.opaque_draws.push_back(peer_source.mesh(RiderPart::FrontWheel,
                 bank, wheel, mat4_multiply(rig.root, mat4_placement(rig.front_hub, 0.0, rig.turn, rig.spin)),
                 0.5f, true, nullptr, true, true));
             if (!peer_mesh.vertices.empty() && !peer_mesh.indices.empty()) {
-                out.opaque_draws.push_back(make_dynamic_draw(
+                out.opaque_draws.push_back(peer_source.limbs(
                     street_slot_for(i), body, 0.5f, true, true));
             }
         }
@@ -896,6 +930,7 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
         const auto& m = rider_is_trail ? layout.trail : layout.bike;
         const double depth = front ? player_rig.front_squash : player_rig.rear_squash;
         if (depth > 0.) {
+            out.opaque_draws.back().part.deformation = gpu::Deformation::VertexShader;
             out.opaque_draws.back().tyre = {float(std::sin(player_rig.spin)), float(std::cos(player_rig.spin)),
                                             float(m.tyre_radius), float(depth)};
         }
@@ -916,6 +951,7 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
     const bool custom_skin = input.player_skin && (rider_is_trail ? input.player_skin->trail : input.player_skin->bike);
     const bool dynamic_body = input.motion && !custom_skin &&
         !(rider_is_trail ? layout.trail_bodies[0] : layout.bike_body).vertices.empty();
+    const RiderDrawSource player_source{{input.rider_generation,0,LocalRider,0},layout.style_revision,rider_is_trail};
     const auto kin = solve_rider_kinematics(rider, rider_is_trail,
                                             (dynamic_body || custom_skin) ? input.motion : nullptr);
     if (custom_skin) {
@@ -971,6 +1007,7 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
             input.bike_paint_rgb,
             input.grip_feedback ? *input.grip_feedback : fallback_fb);
         out.draw_grips = !out.player_grips.indices.empty();
+        out.grip_part = player_source.generated(RiderPart::Grips);
     }
 
     if (!hide_player) {
@@ -983,31 +1020,31 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
             const char* rear_wheel = layout.has_player_trail_style ? "trail_rear_wheel" : "trail_wheel";
             const char* front_wheel = layout.has_player_trail_style ? "trail_front_wheel" : "trail_wheel";
 
-            out.opaque_draws.push_back(make_static_draw(
+            out.opaque_draws.push_back(player_source.mesh(RiderPart::Frame,
                 trail_bank, "trail_frame", player_rig.chassis, 0.45f, true, nullptr, true, draw_main));
             if (!custom_skin && !dynamic_body) {
-                out.opaque_draws.push_back(make_static_draw(
+                out.opaque_draws.push_back(player_source.mesh(RiderPart::Body,
                     RiderMeshBank::StockTrail, trail_rider_mesh_name(player_trail_foot),
-                    body_world, 0.55f, true, nullptr, true, draw_main));
+                    body_world, 0.55f, true, nullptr, true, draw_main, player_trail_foot));
             }
             if (!out.player_limbs.indices.empty()) {
-                out.opaque_draws.push_back(make_dynamic_draw(
+                out.opaque_draws.push_back(player_source.limbs(
                     RiderDynamicSlot::PlayerLimbs, body_world, 0.55f, true, draw_main));
             }
-            out.opaque_draws.push_back(make_static_draw(
+            out.opaque_draws.push_back(player_source.mesh(RiderPart::Steering,
                 trail_bank, "trail_steering", mat4_multiply(player_rig.chassis, player_rig.fork),
                 0.45f, true, nullptr, true, draw_main));
-            out.opaque_draws.push_back(make_static_draw(
+            out.opaque_draws.push_back(player_source.mesh(RiderPart::LowerFork,
                 trail_bank, "trail_fork_lower", mat4_multiply(player_rig.root, player_rig.fork),
                 0.45f, true, nullptr, true, draw_main));
-            out.opaque_draws.push_back(make_static_draw(
+            out.opaque_draws.push_back(player_source.mesh(RiderPart::Swing,
                 trail_bank, "trail_swing", player_rig.swing, 0.45f, true, nullptr, true, draw_main));
-            out.opaque_draws.push_back(make_static_draw(
+            out.opaque_draws.push_back(player_source.mesh(RiderPart::RearWheel,
                 trail_bank, rear_wheel,
                 mat4_multiply(player_rig.root, mat4_placement(layout.trail.rear, 0.0, 0.0, player_rig.spin)),
                 0.65f, false, nullptr, true, draw_main));
             tyre(false);
-            out.opaque_draws.push_back(make_static_draw(
+            out.opaque_draws.push_back(player_source.mesh(RiderPart::FrontWheel,
                 trail_bank, front_wheel,
                 mat4_multiply(player_rig.root, mat4_placement(player_rig.front_hub, 0.0, player_rig.turn, player_rig.spin)),
                 0.65f, false, nullptr, true, draw_main));
@@ -1019,20 +1056,20 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
             const float* stock_paint = layout.player_bike_empty ? input.bike_paint_rgb : nullptr;
 
             if (active_bike_parts.frame) {
-                out.opaque_draws.push_back(make_static_draw(
+                out.opaque_draws.push_back(player_source.mesh(RiderPart::Frame,
                     bike_bank, "bike_frame", player_rig.chassis, 0.45f, true, stock_paint, true, draw_main));
             }
             if (!hide_bike_rider && !custom_skin && !dynamic_body) {
-                out.opaque_draws.push_back(make_static_draw(
+                out.opaque_draws.push_back(player_source.mesh(RiderPart::Body,
                     RiderMeshBank::StockBike, "bike_body", body_world, 0.55f, true, nullptr, true, draw_main));
             }
             if (active_bike_parts.steering) {
-                out.opaque_draws.push_back(make_static_draw(
+                out.opaque_draws.push_back(player_source.mesh(RiderPart::Steering,
                     bike_bank, "bike_steering", mat4_multiply(player_rig.chassis, player_rig.fork),
                     0.45f, true, stock_paint, true, draw_main));
             }
             if (active_bike_parts.fork_lower) {
-                out.opaque_draws.push_back(make_static_draw(
+                out.opaque_draws.push_back(player_source.mesh(RiderPart::LowerFork,
                     bike_bank, "bike_fork_lower", mat4_multiply(player_rig.root, player_rig.fork),
                     0.45f, true, stock_paint, true, draw_main));
             }
@@ -1041,18 +1078,18 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
                     if (active_bike_parts.has(name)) return name;
                     return std::nullopt;
                 },
-                [&](const char* name, Vec3 p, double yaw, double phase) {
+                [&](const char* name, Vec3 p, double yaw, double phase, RiderPart role) {
                     const std::string_view part{name};
                     const auto& mount = part == "bike_ring" || part == "bike_chain"
                         ? player_rig.chassis : player_rig.root;
-                    out.opaque_draws.push_back(make_static_draw(
+                    out.opaque_draws.push_back(player_source.mesh(role,
                         bike_bank, name, mat4_multiply(mount, mat4_placement(p, 0.0, yaw, phase)),
                         0.65f, false, nullptr, true, draw_main));
-                    if (part.ends_with("_wheel")) tyre(p.x == player_rig.front_hub.x);
+                    if (part.ends_with("_wheel")) tyre(role == RiderPart::FrontWheel);
                 },
                 layout.bike.rear, player_rig.front_hub, player_rig.turn, player_rig.spin, rider.pedal_phase);
             if (!hide_bike_rider && !out.player_limbs.indices.empty()) {
-                out.opaque_draws.push_back(make_dynamic_draw(
+                out.opaque_draws.push_back(player_source.limbs(
                     RiderDynamicSlot::PlayerLimbs, player_rig.chassis, 0.55f, true, draw_main));
             }
         }
@@ -1069,6 +1106,7 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
         out.ghost_opacity = ghost_opacity;
         if (ghost_opacity > 0.0f) {
             out.ghost_visible = true;
+            const RiderDrawSource ghost_source{{input.ghost_generation,0,TimedGhost,0},0,ghost_is_trail};
             const Rider gr = recorded_rider(ghost);
             const auto& m = ghost.motion;
             const VehicleRigPose ghost_rig = solve_vehicle_rig(gr, ghost_is_trail, layout, m.front, m.rear);
@@ -1078,28 +1116,28 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
                 build_default_trail_arms(out.ghost_limbs, ghost_rig.steer, ghost_support);
                 const Mat4 ghost_body_world = mat4_multiply(ghost_rig.chassis, trail_support_pitch(-ghost_support));
 
-                out.ghost_draws.push_back(make_static_draw(
+                out.ghost_draws.push_back(ghost_source.mesh(RiderPart::Frame,
                     RiderMeshBank::StockTrail, "trail_frame", ghost_rig.chassis, 0.5f, false, nullptr, false, true));
-                out.ghost_draws.push_back(make_static_draw(
+                out.ghost_draws.push_back(ghost_source.mesh(RiderPart::Body,
                     RiderMeshBank::StockTrail, trail_rider_mesh_name(ghost_foot), ghost_body_world,
-                    0.5f, false, nullptr, false, true));
+                    0.5f, false, nullptr, false, true, ghost_foot));
                 if (!out.ghost_limbs.indices.empty()) {
-                    out.ghost_draws.push_back(make_dynamic_draw(
+                    out.ghost_draws.push_back(ghost_source.limbs(
                         RiderDynamicSlot::GhostLimbs, ghost_body_world, 0.5f, false, true));
                 }
-                out.ghost_draws.push_back(make_static_draw(
+                out.ghost_draws.push_back(ghost_source.mesh(RiderPart::Steering,
                     RiderMeshBank::StockTrail, "trail_steering",
                     mat4_multiply(ghost_rig.chassis, ghost_rig.fork), 0.5f, false, nullptr, false, true));
-                out.ghost_draws.push_back(make_static_draw(
+                out.ghost_draws.push_back(ghost_source.mesh(RiderPart::LowerFork,
                     RiderMeshBank::StockTrail, "trail_fork_lower",
                     mat4_multiply(ghost_rig.root, ghost_rig.fork), 0.5f, false, nullptr, false, true));
-                out.ghost_draws.push_back(make_static_draw(
+                out.ghost_draws.push_back(ghost_source.mesh(RiderPart::Swing,
                     RiderMeshBank::StockTrail, "trail_swing", ghost_rig.swing, 0.5f, false, nullptr, false, true));
-                out.ghost_draws.push_back(make_static_draw(
+                out.ghost_draws.push_back(ghost_source.mesh(RiderPart::RearWheel,
                     RiderMeshBank::StockTrail, "trail_wheel",
                     mat4_multiply(ghost_rig.root, mat4_placement(layout.trail.rear, 0.0, 0.0, ghost_rig.spin)),
                     0.5f, false, nullptr, false, true));
-                out.ghost_draws.push_back(make_static_draw(
+                out.ghost_draws.push_back(ghost_source.mesh(RiderPart::FrontWheel,
                     RiderMeshBank::StockTrail, "trail_wheel",
                     mat4_multiply(ghost_rig.root, mat4_placement(ghost_rig.front_hub, 0.0, ghost_rig.turn, ghost_rig.spin)),
                     0.5f, false, nullptr, false, true));
@@ -1107,26 +1145,26 @@ void RiderPoseBuilder::build(const RiderSceneInput& input, const RiderPackLayout
                 build_default_bike_limbs(out.ghost_limbs, gr, ghost_rig.steer);
                 const Mat4 ghost_body_world = mat4_multiply(ghost_rig.root, out.ghost_limbs.body_pose);
 
-                out.ghost_draws.push_back(make_static_draw(
+                out.ghost_draws.push_back(ghost_source.mesh(RiderPart::Frame,
                     RiderMeshBank::StockBike, "bike_frame", ghost_rig.root, 0.5f, false, nullptr, false, true));
-                out.ghost_draws.push_back(make_static_draw(
+                out.ghost_draws.push_back(ghost_source.mesh(RiderPart::Body,
                     RiderMeshBank::StockBike, "bike_body", ghost_body_world, 0.5f, false, nullptr, false, true));
-                out.ghost_draws.push_back(make_static_draw(
+                out.ghost_draws.push_back(ghost_source.mesh(RiderPart::Steering,
                     RiderMeshBank::StockBike, "bike_steering",
                     mat4_multiply(ghost_rig.root, ghost_rig.fork), 0.5f, false, nullptr, false, true));
-                out.ghost_draws.push_back(make_static_draw(
+                out.ghost_draws.push_back(ghost_source.mesh(RiderPart::LowerFork,
                     RiderMeshBank::StockBike, "bike_fork_lower",
                     mat4_multiply(ghost_rig.root, ghost_rig.fork), 0.5f, false, nullptr, false, true));
-                out.ghost_draws.push_back(make_static_draw(
+                out.ghost_draws.push_back(ghost_source.mesh(RiderPart::RearWheel,
                     RiderMeshBank::StockBike, "bike_wheel",
                     mat4_multiply(ghost_rig.root, mat4_placement(layout.bike.rear, 0.0, 0.0, ghost_rig.spin)),
                     0.5f, false, nullptr, false, true));
-                out.ghost_draws.push_back(make_static_draw(
+                out.ghost_draws.push_back(ghost_source.mesh(RiderPart::FrontWheel,
                     RiderMeshBank::StockBike, "bike_wheel",
                     mat4_multiply(ghost_rig.root, mat4_placement(ghost_rig.front_hub, 0.0, ghost_rig.turn, ghost_rig.spin)),
                     0.5f, false, nullptr, false, true));
                 if (!out.ghost_limbs.indices.empty()) {
-                    out.ghost_draws.push_back(make_dynamic_draw(
+                    out.ghost_draws.push_back(ghost_source.limbs(
                         RiderDynamicSlot::GhostLimbs, ghost_rig.root, 0.5f, false, true));
                 }
             }

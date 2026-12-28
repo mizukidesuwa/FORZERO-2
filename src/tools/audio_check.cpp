@@ -1,8 +1,11 @@
+#include "core/json.hpp"
 #include "platform/audio_engine.hpp"
 #include "platform/ride_audio_targets.hpp"
 #include "platform/ride_tones.hpp"
+#include "platform/sdl_file.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -16,6 +19,55 @@ using Samples = std::vector<float>;
 
 static void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
+}
+
+// Fixed samples cover the two vehicles, contact transitions and control thresholds.
+static void check_targets(const std::string& path) {
+    std::array<int, 2> counts{};
+    for_each_jsonl_line(path, [&](JsonValue&& row, std::size_t line) {
+        const auto& sample = row.at("sample");
+        Rider rider;
+        rider.vehicle = parse_vehicle_id(sample.at("vehicle").as_string());
+        rider.speed = sample.at("speed").as_number();
+        rider.surface_kind = sample.string_or("surfaceKind", "paved");
+        rider.roughness = sample.number_or("roughness", 0);
+        rider.throttle = sample.number_or("throttle", 0);
+        rider.brake = sample.number_or("brake", 0);
+        rider.slip = sample.number_or("slip", 0);
+        rider.dynamic_load = sample.number_or("dynamicLoad", 0);
+        rider.grip_load = sample.number_or("gripLoad", 0);
+        rider.landing_impulse = sample.number_or("landingImpulse", 0);
+        rider.contact_impulse = sample.number_or("contactImpulse", 0);
+        rider.rpm = sample.at("rpm").as_number();
+        rider.skill_force = sample.number_or("skillForce", 1);
+        rider.regen_drag = sample.number_or("regenDrag", 0);
+        if (const auto* c = sample.find("terrainContact")) {
+            rider.has_terrain_contact = true;
+            auto& contact = rider.terrain_contact;
+            contact.front = c->at("front").as_bool();
+            contact.rear = c->at("rear").as_bool();
+            if (c->has("frontSurface")) contact.front_surface = c->at("frontSurface").as_string();
+            if (c->has("rearSurface")) contact.rear_surface = c->at("rearSurface").as_string();
+        }
+        const auto t = ride_audio_targets(rider);
+        ++counts[rider.vehicle == VehicleId::Bike ? 0 : 1];
+        const std::array actual{
+            t.wind_gain, t.wind_frequency, t.surface_gain, t.surface_frequency,
+            t.grain_rate, t.grain_depth, t.slip_gain, t.slip_frequency,
+            t.thump, t.thump_frequency, t.landing_noise, t.motor_gain,
+            t.motor_frequency, t.freewheel_rate,
+        };
+        const auto& expected = row.at("targets").as_array();
+        require(actual.size() == expected.size(), "Wrong number of audio target fields");
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            if (!(std::abs(actual[i] - expected[i].as_number()) < 1e-12)) {
+                throw std::runtime_error("Audio target mismatch at line " + std::to_string(line) +
+                                         " field " + std::to_string(i));
+            }
+        }
+    });
+    require(counts[0] == 25 && counts[1] == 25, "Incomplete audio target samples");
+    std::cout << "[PASS] 50 bike/trail samples, 14 audio targets each, error < 1e-12\n";
 }
 
 static void write_wav(const std::filesystem::path& path, const Samples& samples) {
@@ -54,7 +106,8 @@ static float peak(const Samples& samples) {
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 2, "Expected test output directory");
+        require(argc == 3, "Expected test output directory and targets.jsonl");
+        check_targets(argv[2]);
         const std::filesystem::path dir(argv[1]);
         std::filesystem::create_directories(dir);
         Rider rider{};
@@ -93,8 +146,10 @@ int main(int argc, char** argv) {
         require(peak(render(audio, rider, 480, false)) == .25f, "Custom override");
         {
             const auto bank=dir/("custom-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-            auto wave=dir/"source.wav";
+            const auto wave=fs::proximate(dir)/u8"音效 source.wav";
             write_wav(wave,Samples(960,.125f));
+            const auto resolved=path_from_utf8(sdl_file::absolute_utf8(wave));
+            require(resolved.is_absolute() && fs::equivalent(resolved,wave),"SDL path lost the local WAV");
             AudioEngine::install_wav(SoundSlot::Gate,wave,bank);
             AudioEngine user;
             user.init(false,dir.string(),bank);
@@ -154,6 +209,26 @@ int main(int argc, char** argv) {
             AudioEngine::retire_wav(Gate,bank);
             scoped.reload_custom_wavs();
             require(hear(1)==.25f && fs::exists(dir/"checkpoint.wav"),"global removal affected pack");
+            const auto pack=bank/u8"铃声.zip";
+            write_wav(bank/"checkpoint.wav",Samples(400,.125f));
+            write_wav(bank/"bell.wav",Samples(400,.19f));
+            AudioEngine::export_pack(bank,pack);
+            const auto bike=bank/"bike";
+            auto one=AudioEngine::install_pack(pack,bike,Gate);
+            require(one[Gate] && !one[Bell] && !fs::exists(bike/"bell.wav"),"partial pack import");
+            write_wav(bike/"gate.wav",Samples(400,.0625f));
+            auto all=AudioEngine::install_pack(pack,bike);
+            scoped.reload_custom_wavs();
+            require(all[Gate] && all[Bell] && hear(1)==.125f && fs::exists(bike/"bell.wav") &&
+                    fs::exists(bank/"checkpoint.wav") && !fs::is_empty(bike/"removed"),"pack export / scoped import");
+            for(int item:{int(Hazard),-1}) {
+                if(item<0) std::ofstream(pack,std::ios::trunc)<<"broken";
+                bool refused=false;
+                try {AudioEngine::install_pack(pack,bike,item);}
+                catch(const std::exception&){refused=true;}
+                scoped.reload_custom_wavs();
+                require(refused && hear(1)==.125f,"invalid or missing pack slot changed audio");
+            }
         }
         {
             AudioSettings levels;

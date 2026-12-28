@@ -1,4 +1,5 @@
 #include "race/package_reader.hpp"
+#include "race/story_economy.hpp"
 #include "world/map_library.hpp"
 #include "race/career.hpp"
 #include "world/roadside.hpp"
@@ -83,6 +84,23 @@ void add_id(Ids& ids, const J& row, string_view key = "id") {
     require(valid_id(id) && ids.insert(id).second, "标识无效或重复 " + id);
 }
 
+// Use the author's id when possible, and a one-based position even for missing ids.
+template<class F>
+void inspect_rows(const J::Array& items, string_view label, F inspect, string_view key = "id") {
+    std::size_t index = 0;
+    for (const auto& row : items) {
+        ++index;
+        try {
+            require(row.is_object(), "应为对象");
+            inspect(row);
+        } catch (const std::runtime_error& e) {
+            const string id = key.empty() ? "" : field(row,key);
+            throw std::runtime_error(string(label) + std::to_string(index) +
+                (valid_id(id) ? " " + id : "") + "  " + e.what());
+        }
+    }
+}
+
 } // namespace
 
 career::Facts story_facts(const JsonValue& row, std::string_view field) {
@@ -98,7 +116,7 @@ career::Facts story_facts(const JsonValue& row, std::string_view field) {
 
 namespace {
 class StoryValidator {
-    bool modern = false, archive_only=false;
+    bool modern = false, archive_only=false, economy=false;
     Ids apps, people, threads, schedule, mail, nodes;
     std::map<string, MapWorldQuery> worlds;
 
@@ -142,15 +160,27 @@ class StoryValidator {
 
     void next(const J& row, string_view key = "next") const {
         auto id = field(row, key);
-        require(nodes.contains(id), "找不到本章节点 " + id);
+        require(nodes.contains(id), string(key) + " 找不到本章节点 " + id);
     }
 
-    enum class Site { Other, Node, Notification, Reply, Choice, Branch };
+    enum class Site { Book, Other, Node, Notification, Reply, Choice, Branch };
     void rules(const J& row, Site site) const {
         Ids seen;
         for (const auto& [key, value] : row.as_object()) {
+            if (key == "economy") {
+                require(site == Site::Book && economy && seen.insert(key).second, "经济配置只可在第三版作品顶层声明一次");
+                continue;
+            }
+            if (key == "income" || key == "fee" || key == "minBalance") {
+                const bool option = site == Site::Choice || site == Site::Reply || site == Site::Branch;
+                require(economy, key + " 需要第三版作品和 economy 配置");
+                require((option || (site == Site::Node && key == "income")) && seen.insert(key).second,
+                        key + " 位置无效或重复");
+                require(story_economy::amount(value), key + " 金额无效");
+                continue;
+            }
             if (key != "when" && key != "setFacts" && key != "afterSeconds" && key != "stay") continue;
-            require(modern && site != Site::Other && seen.insert(key).second, "字段位置、版本或数量无效 " + key);
+            require(modern && site != Site::Book && site != Site::Other && seen.insert(key).second, "字段位置、版本或数量无效 " + key);
             if (key == "afterSeconds") {
                 const double delay = value.is_number() ? value.as_number() : -1;
                 require(site == Site::Notification && delay >= 0 && delay <= 86400 && std::floor(delay) == delay, "通知延时无效");
@@ -165,18 +195,18 @@ class StoryValidator {
 
     void options(const J& row, bool replies) const {
         Ids seen;
-        for (const auto& opt : rows(row, "options", 12, true)) {
+        inspect_rows(rows(row, "options", 12, true), replies ? "回复" : "选项", [&](const J& opt) {
             add_id(seen, opt, "optionId");
             require(nonempty(field(opt, "text")) && (!replies || !opt.has("decline") || opt.at("decline").is_bool()),
                     "回复或选项无效");
             rules(opt, replies ? Site::Reply : Site::Choice);
             if (!opt.bool_or("stay",false)) next(opt);
-        }
+        }, "optionId");
     }
 
     void presentation(const J& node, const string& type) {
         if (node.has("status"))
-            require(modern && type != "end" && schedule.contains(field(node, "status")), "找不到日程");
+            require(modern && type != "end" && schedule.contains(field(node, "status")), "找不到日程 " + field(node,"status"));
         if (node.has("presentation") || node.has("conversation") || node.has("place")) {
             auto mode = field(node, "presentation");
             require(modern && (type == "choice" || type == "dialogue") &&
@@ -184,21 +214,23 @@ class StoryValidator {
                     "表现方式无效");
             if (mode == "phone") {
                 need("messages");
-                require(threads.contains(field(node, "conversation")) && nonempty(field(node, "text")), "会话无效");
+                require(threads.contains(field(node, "conversation")), "找不到会话 " + field(node,"conversation"));
+                require(nonempty(field(node, "text")), "会话内容无效");
                 if (node.has("place")) place(node);
             }
         }
         if (node.has("notifications")) need("messages");
-        for (const auto& message : rows(node, "notifications", 96)) {
+        inspect_rows(rows(node, "notifications", 96), "通知", [&](const J& message) {
             add_id(mail, message);
             rules(message, Site::Notification);
             double expiry = message.number_or("expiresAfter", message.has("expiresAfter") ? 0 : 1);
-            require(type != "end" && threads.contains(field(message, "conversation")) &&
+            require(threads.contains(field(message, "conversation")), "找不到会话 " + field(message,"conversation"));
+            require(type != "end" &&
                     nonempty(field(message, "text")) && mail.size() <= 96 &&
                     expiry > 0 && expiry <= 86400 && expiry == std::floor(expiry), "通知无效或超限");
             if (message.has("place")) place(message);
             if (message.has("options")) options(message, true);
-        }
+        });
     }
 
     void activity(const J& node) {
@@ -227,7 +259,7 @@ class StoryValidator {
             return next(node);
         }
         next(node, "fallback");
-        for (const auto& branch : rows(node, "branches", 16, true)) {
+        inspect_rows(rows(node, "branches", 16, true), "分支", [&](const J& branch) {
             rules(branch, Site::Branch);
             auto status = field(branch, "status"), fact = field(branch, "fact");
             require(status == "completed" || status == "failed" || status == "cancelled", "结果状态无效");
@@ -238,7 +270,7 @@ class StoryValidator {
             else require(!limit && nonempty(field(branch, "equals")) &&
                          ((site && fact == "landmarkId") || (action == "travel" && fact == "mapId")), "结果条件无效");
             next(branch);
-        }
+        }, "");
     }
 
     void check_node(const J& node, const Ids& later) {
@@ -255,13 +287,14 @@ class StoryValidator {
         } else if (type == "activity") {
             activity(node);
         } else if (type == "end") {
-            if (node.has("nextChapter")) require(later.contains(field(node, "nextChapter")), "后继章节无效");
+            if (node.has("nextChapter")) require(later.contains(field(node, "nextChapter")), "后继章节无效 " + field(node, "nextChapter"));
             Ids rewards;
-            for (const auto& reward : rows(node, "rewards", max_bytes)) {
+            inspect_rows(rows(node, "rewards", max_bytes), "奖励", [&](const J& reward) {
+                rules(reward, Site::Other);
                 add_id(rewards, reward);
                 auto scope = field(reward, "scope");
                 require(scope == "chapter" || scope == "attempt", "奖励范围无效");
-            }
+            });
         } else throw std::runtime_error("未知节点类型 " + type);
     }
 
@@ -269,10 +302,12 @@ public:
     void validate(const J& story,bool archive) {
         archive_only=archive;
         const auto version = story.number_or("schemaVersion", 0);
-        modern = version == 2;
-        rules(story, Site::Other);
+        modern = version == 2 || version == 3;
+        economy = version == 3 && story.has("economy");
+        rules(story, Site::Book);
         require((modern || version == 1) && valid_id(field(story, "id")) && valid_id(field(story, "version"), true) &&
                 ((!modern && !story.has("format")) || field(story, "format") == "forzero-story"), "剧情格式或版本无效");
+        if (economy) story_economy::validate(story);
         if (!modern)
             for (const auto* key : {"requires", "contacts", "conversations", "schedule"})
                 require(!story.has(key), "旧版剧情不支持手机应用");
@@ -297,26 +332,20 @@ public:
         }
         const auto& chapters = rows(story, "chapters", 16, true);
         Ids later, all;
-        for (const auto& chapter : chapters) add_id(later, chapter);
-        for (const auto& chapter : chapters) {
+        inspect_rows(chapters, "章节", [&](const J& chapter) { add_id(later, chapter); });
+        inspect_rows(chapters, "章节", [&](const J& chapter) {
             rules(chapter, Site::Other);
             auto chapter_id = field(chapter, "id");
             later.erase(chapter_id);
             nodes.clear();
             const auto& list = rows(chapter, "nodes", 256 - all.size(), true);
-            for (const auto& node : list) {
+            inspect_rows(list, "节点", [&](const J& node) {
                 add_id(all, node);
                 nodes.insert(field(node, "id"));
-            }
+            });
             next(chapter, "entry");
-            for (const auto& node : list) {
-                try {
-                    check_node(node, later);
-                } catch (const std::runtime_error& e) {
-                    throw std::runtime_error(chapter_id + "  " + field(node, "id") + "  " + e.what());
-                }
-            }
-        }
+            inspect_rows(list, "节点", [&](const J& node) { check_node(node, later); });
+        });
     }
 };
 } // namespace

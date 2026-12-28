@@ -26,11 +26,68 @@ static void same(const Rider& a,const Rider& b) {
     }
 }
 
+// Compare the same scheduled stop with and without a rear impact. Use the
+// real vehicle box for the last approach step, then wait beside the site.
+static void stop_checks(const SimParams& params,VehicleId vehicle) {
+    MapWorldQuery world("assets/maps/whut/world.fzwq",params.flyover_clearance);
+    for (bool impact:{false,true}) {
+        TrafficSystem t;
+        t.load("assets/traffic","whut");
+        auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),world);
+        const double start=work_start(t,world,r,params,"array")*params.clock.physics_step;
+        auto& cone=t.actors().at(t.actors().front().responses->objects.front().id);
+        auto& car=t.actors().at(cone.index-1);
+        const auto stop=traffic_position(car,start).value();
+        check(car.role==TrafficActor::Pilot && car.kind=="service","expected service vehicle");
+        auto rear=stop.point-stop.forward*(car.half_l+r.traffic_radius()+.04);
+        relocate_rider(r,traffic_ground(world,rear).point,std::atan2(stop.forward.z,stop.forward.x),params);
+        r.speed=impact?11:0;
+        auto to=rear+stop.forward*(r.speed*params.clock.physics_step);
+        t.resolve(r,to.x,to.z,start,world,params,[](double,double){return true;});
+        check(impact ? r.traffic.constraint.id==car.index && r.traffic.constraint.impulse>0
+                     : !r.traffic.contacts,"wrong service contact");
+        const double end=cone.schedule->duration()-cone.start;
+        for (double time:{end-.3,end+.1,end+4,end+35}) {
+            t.step_objects(r,r.position.x,r.position.z,time,world,params,false);
+            for (int i=0;i<4;++i) {
+                auto p=traffic_position(t.actors().at(cone.index+i),time);
+                check(p && p->opacity==1 && !p->entering,"parked site faded or expired");
+            }
+        }
+        check(traffic_distance(car,end+4)>car.at+1 && std::isfinite(traffic_distance(car,end+4)),
+              "service did not leave its stop");
+        r.position.x+=1000;
+        t.step_objects(r,r.position.x,r.position.z,end+36,world,params,false);
+        check(!traffic_position(cone,end+36),"vacated site retained");
+        r.position=rear;
+        t.step_objects(r,rear.x,rear.z,end+37,world,params,false);
+        check(!traffic_position(cone,end+37),"unscheduled site on return");
+        auto retry=t;
+        retry.fork_contacts();
+        r.traffic.replaying=true;
+        retry.step_objects(r,rear.x,rear.z,end+34,world,params,false);
+        auto& replay=retry.actors()[cone.index];
+        check(traffic_position(replay,end+34) && !traffic_position(replay,end+37),"lead-in rewrote departure");
+        r.traffic.replaying=false;
+        retry.step_objects(r,rear.x,rear.z,end+35,world,params,false);
+        retry.step_objects(r,rear.x,rear.z,end+37,world,params,false);
+        check(traffic_position(replay,end+37) && !traffic_position(cone,end+37),"branch departure leaked");
+
+        // A shared fixed clock must not retain scenery for just one rider.
+        const int id=cone.index;
+        t.reset("sparse",{},false,0,"course",3,1234,3,"day",0,{},false);
+        auto& remote=t.actors().at(id);
+        t.step_objects(r,rear.x,rear.z,start,world,params,false);
+        t.step_objects(r,rear.x,rear.z,end+.1,world,params,false);
+        check(traffic_position(remote,start) && !traffic_position(remote,end+.1),"remote event extended");
+    }
+}
+
 static void trial(const std::string& id,VehicleId vehicle,const SimParams& params) {
     TrafficSystem traffic;
     traffic.load("assets/traffic",id);
     MapWorldQuery world("assets/maps/"+id+"/world.fzwq",params.flyover_clearance);
-    auto r=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{},params.cornering.landing_stability_cap),params,world);
+    auto r=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{},params.cornering.landing_stability_cap), world);
     int start=work_start(traffic,world,r,params,"array");
     auto initial=r;
     auto clock=[&](int k){return (start+k)*params.clock.physics_step;};
@@ -74,6 +131,25 @@ static void trial(const std::string& id,VehicleId vehicle,const SimParams& param
     std::cout<<id<<" "<<vehicle_id_name(vehicle)<<" peak="<<state.peak<<" maxY="<<max_height
              <<" minUp="<<min_up<<" drive_dv="<<drive<<" contact_dv="<<impact<<std::endl;
     check(state.peak==4 && max_height<2 && state.rejected==0,"array");
+    {
+        auto drill=practice;
+        auto attempt=r;
+        auto branch=traffic;
+        drill.set_traffic(&branch);
+        check(drill.select_section(197,456,attempt,world,day,RideMode::Standard,params),"select section");
+        for (int pass=0;pass<2;++pass) {
+            if (pass) check(drill.restart_section(attempt,world,day,RideMode::Standard,params),"restart section");
+            while (drill.phase()==PracticePhase::LeadInReplay) {
+                same(attempt,states.at(drill.recorded_tick_at_cursor()->sim_tick));
+                drill.step_lead_in(attempt,world,day,RideMode::Standard,params);
+            }
+            check(drill.traffic_time(0)==clock(197) && !attempt.traffic.objects.slots.empty(),"section clock");
+            same(attempt,states[197]);
+            branch.fork_contacts();
+            step(attempt,197,&branch);
+            same(attempt,states[198]);
+        }
+    }
     check(practice.start_quick_rewind(3,.8,r,world,day,RideMode::Standard,params),"start rewind");
     int steps=0;
     while (practice.phase()==PracticePhase::LeadInReplay) {
@@ -138,23 +214,50 @@ static void trial(const std::string& id,VehicleId vehicle,const SimParams& param
     });
     check(fallen!=state.slots.end(),"no fallen body for recontact");
     const int fallen_id=fallen->id;
-    visit(fallen->body.center,1083);
+    const auto fallen_center=fallen->body.center;
+    const double end=a.schedule->duration()-a.start;
+    const double period=a.schedule->period;
+    {
+        // Seed one already displaced marker outside the range of the original
+        // site. The rider follows that marker, keeping the whole site alive.
+        auto away=traffic;
+        away.fork_contacts();
+        auto follow=r;
+        auto& body=follow.traffic.objects.find(first)->body;
+        follow.position=traffic_ground(world,home+Vec3{500,0,0}).point;
+        body=light::place(light::marker(),traffic_ground(world,follow.position),{1,0,0});
+        body.sleeping=false;
+        for (double time:{end-1,end+1}) {
+            away.step_objects(follow,follow.position.x,follow.position.z,time,world,params,false);
+            auto p=traffic_position(away.actors()[first],time);
+            check(p && norm2(p->point-follow.position)<1 && follow.traffic.objects.slots.size()==4,
+                  "lost displaced marker or its site");
+        }
+    }
+    for (double time:{end-.1,end+.1,end+40,period-a.start+.1,period+clock(0)}) {
+        traffic.step_objects(r,r.position.x,r.position.z,time,world,params,false);
+        auto p=traffic_position(a,time);
+        check(p && p->opacity==1 && !p->entering && p->orientation && norm2(p->point-pos)<1e-18 &&
+              state.slots.size()==4 && !state.awake(),"sleeping marker changed on expiry or next cycle");
+    }
+    const int later=int(std::lround(period/params.clock.physics_step))+1;
+    visit(fallen_center,later);
     check(!state.find(fallen_id)->body.sleeping,"fallen marker did not wake");
     check(state.wakes>0 && state.strikes>hits,"failed recontact");
-    double end=a.schedule->duration()-a.start+.1;
-    traffic.step_objects(r,0,0,end,world,params,false);
-    check(!traffic_position(a,end) && state.slots.empty() && state.retired==4,"event not retired");
-    auto again=traffic_position(a,clock(0)+a.schedule->period);
+    r.position=home+Vec3{1000,0,0};
+    traffic.step_objects(r,r.position.x,r.position.z,end+period+.1,world,params,false);
+    check(!traffic_position(a,end+period+.1) && state.slots.empty() && state.retired==4,"event not retired");
+    auto again=traffic_position(a,clock(0)+2*period);
     check(again && !again->orientation && norm2(again->point-home)<1e-16,"stale next cycle");
     relocate_rider(r,traffic_ground(world,home).point,0,params);
-    traffic.step_objects(r,home.x,home.z,a.schedule->period-a.start+.01,world,params,true);
-    check(!traffic_position(a,clock(0)+a.schedule->period),"spawn under wheel");
+    traffic.step_objects(r,home.x,home.z,2*period-a.start+.01,world,params,true);
+    check(!traffic_position(a,clock(0)+2*period),"spawn under wheel");
     traffic.reset("off",{},false);
     step(r,0,&traffic);
     check(state.slots.empty() && traffic.actors().empty(),"off");
     traffic.reset_race(2,{},0,"course","forward:1:day:none",1234);
     for (auto& car:traffic.actors()) check(car.role!=TrafficActor::Cone,"race work site");
-    r=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{},params.cornering.landing_stability_cap),params,world);
+    r=make_vehicle_rider(vehicle,build_tuned_vehicle(vehicle,{},{},params.cornering.landing_stability_cap), world);
     check(work_start(traffic,world,r,params,"array")==start && norm2(initial.position-r.position)<1e-18,"retry");
     for (int k=0;k<96;++k) step(r,k,&traffic);
     same(r,states[96]);
@@ -253,7 +356,7 @@ static void chain_checks(const SimParams& params) {
         MapWorldQuery world("assets/maps/whut/world.fzwq",params.flyover_clearance);
         TrafficSystem t;
         t.load("assets/traffic","whut");
-        auto r=make_cyclist(params,world);
+        auto r=make_cyclist(world);
         const auto dt=params.clock.physics_step;
         const double start=fixture::traffic_start(t,world,r,params,"chain")*dt;
         auto& fleet=const_cast<std::vector<TrafficActor>&>(t.actors());
@@ -297,7 +400,7 @@ static void chain_checks(const SimParams& params) {
         for (std::string mode:{"auto","chain","full","markers","panel","weighted"}) {
             TrafficSystem t;
             t.load("assets/traffic",id);
-            auto r=make_cyclist(params,world);
+            auto r=make_cyclist(world);
             const int start=fixture::traffic_start(t,world,r,params,mode);
             auto copy=r;
             auto branch=t;
@@ -354,8 +457,9 @@ static void chain_checks(const SimParams& params) {
 
 int main() try {
     support_edges();
-    auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    auto params=load_sim_params("assets/physics/ride.json");
     chain_checks(params);
+    for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) stop_checks(params,vehicle);
     for (auto id:{"whut","gdut","bloomsbury","zzu"})
         for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) trial(id,vehicle,params);
 } catch (const std::exception& e) {

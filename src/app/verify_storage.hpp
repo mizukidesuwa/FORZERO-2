@@ -101,6 +101,22 @@ public:
             expect(load_player_profile((root/"profile.json").string(),saved) &&
                    saved.audio_mix.gains[int(AudioBus::Vehicle)]==95 &&
                    saved.audio_mix.slots[1][Gate].volume==90);
+            click(nav,A::SoundPanel,true,w,h,2);step_=101;return;
+        }
+        case 101:shot("sound-pack.bmp");click(nav,A::Select,true,w,h,PackExport);break;
+        case 102:expect(fs::file_size(root/"exchange"/"FORZERO-sounds.zip")>0);
+            click(nav,A::Select,true,w,h,7);break;
+        case 103:click(nav,A::Select,true,w,h,PackOne);break;
+        case 104:shot("sound-pack-confirm.bmp");break;
+        case 105:click(nav,A::SoundDecision,true,w,h,1);break;
+        case 106:expect(fs::exists(root/"audio"/"trail"/"gate.wav"));click(nav,A::Select,true,w,h,PackAll);break;
+        case 107:click(nav,A::SoundDecision,true,w,h,1);break;
+        case 108:expect(!fs::is_empty(root/"audio"/"trail"/"removed"));click(nav,A::Select,true,w,h,MapMusic);break;
+        case 109:click(nav,A::Select,true,w,h,MapAmbient);break;
+        case 110: {
+            PlayerProfile saved;
+            expect(load_player_profile((root/"profile.json").string(),saved) &&
+                   !saved.audio_mix.map_music && !saved.audio_mix.map_ambient);
             tap(A::Reset);step_=51;return;
         }
         case 51:click(nav,A::SoundDecision,true,w,h,1);break;
@@ -123,6 +139,7 @@ public:
             expect(restored_!=root && fs::exists(restored_/"stories"/"morning-ride!V2_1.json") &&
                 fs::exists(restored_/"phone.json") && fs::exists(restored_/"audio"/"gate.wav") &&
                 fs::exists(restored_/"audio"/"bike"/"gate.wav") &&
+                fs::exists(restored_/"audio"/"trail"/"gate.wav") &&
                 !fs::exists(restored_/"music") && fs::exists(root/"music"/"library.json") &&
                 !fs::exists(restored_/"exchange"));
             shot("restored.bmp");break;

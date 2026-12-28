@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>首次试玩观察 · FORZERO 2</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#192e34;background:#f2f5f4;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1080px;margin:auto;padding:24px}
+header,.bar,.row,.head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.head{justify-content:space-between}
+header{margin-bottom:14px}
+strong{font-size:13px;letter-spacing:1.2px}
+strong::before{content:"";display:inline-block;background:#0a766c;width:6px;height:13px;margin:0 12px 0 3px;transform:skew(-20deg);box-shadow:8px 0 #e69948}
+h1{font-size:23px;letter-spacing:.03em;margin:2px 0}
+h2{font-size:17px;margin:0}
+p{margin:0}
+small,.hint,footer{color:#52676b;font-size:13px}
+footer{margin-top:12px}
+.card,dialog{background:white;border:1px solid #dae3e1;border-radius:16px;padding:20px;color:inherit}
+.bar{position:sticky;top:0;z-index:1;padding:14px 20px;box-shadow:0 5px 15px #223c3909}
+.clock{margin-left:auto;display:flex;align-items:center;gap:13px}
+time{font:600 30px/1.2 ui-monospace,Consolas,monospace;letter-spacing:-.05em}
+label{display:block;font-size:14px}
+button,input,select,textarea{font:inherit;color:inherit;background:white;border:1px solid #cbd9d6;border-radius:9px;min-height:41px;padding:8px 11px;min-width:0}
+input,textarea{width:100%;display:block}
+textarea{resize:vertical}
+button{cursor:pointer;font-weight:550;touch-action:manipulation}
+button:disabled{cursor:default;opacity:.52}
+button:enabled:hover{border-color:#0a766c;filter:brightness(.96)}
+button:enabled:active{transform:translateY(1px)}
+:focus-visible{outline:3px solid #2f8592;outline-offset:2px}
+.primary{background:#00695f;border-color:#00695f;color:white;padding-inline:20px}
+.danger{color:#a53920}
+.link{padding:4px;min-height:32px;border:none;color:#076b63;font-size:14px}
+.meta{display:flex;align-items:center;gap:8px}
+#participant{width:136px}
+.layout{display:grid;grid-template-columns:1.3fr 1fr;gap:16px;margin-top:16px;align-items:start}
+section{min-width:0}
+.group{margin-top:15px}
+.grid,.check{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:6px}
+.grid button{padding:12px 3px}
+.ride button{background:#e3f5f0;color:#065d54;border-color:#b9dfd6}
+.issue button{color:#85400c;background:#fff6e7;border-color:#efd9bc}
+.issue .grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.row{margin-top:12px;gap:8px}
+.row input{flex:1}
+#history{max-height:485px;overflow:auto;margin-top:12px}
+.event{display:grid;grid-template-columns:65px 1fr 36px;align-items:center;gap:6px;width:100%;text-align:left;font-size:14px;border:none;border-radius:0;border-top:1px solid #e6ecea;padding:11px 2px}
+.event:first-child{color:#04695f}
+.event small{font-weight:400}
+.event span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.event small:first-child{font:14px Consolas,monospace}
+.event small:last-child{justify-self:end}
+.event .quote{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#review label,dialog label{margin-top:10px}
+.check{grid-template-columns:1fr 1fr;gap:0 16px}
+.check label{display:flex;justify-content:space-between;align-items:center;gap:3px}
+.check select{padding:5px}
+dialog{width:min(92vw,410px)}
+dialog::backdrop{background:#0d292f70}
+dialog select{width:100%}
+#status{min-height:21px;color:#84602a;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+@media(max-width:880px){
+ main{padding:14px;max-width:640px}
+ .layout{grid-template-columns:minmax(0,1fr)}
+ .bar{position:static}
+ .clock{margin:0;width:100%;justify-content:space-between}
+ .meta{flex:1;white-space:nowrap}
+ .meta input,.meta select{flex:1;width:100%}
+ #participant{width:100%}
+ .card{padding:15px}
+}
+@media(max-width:500px){
+ main{padding:10px}
+ body{font-size:14px}
+ header{gap:2px;margin:0 3px 8px}
+ .bar{gap:7px}
+ .card{padding:12px}
+ .meta{font-size:12px;gap:4px}
+ .meta input,.meta select{padding:5px;font-size:14px}
+ .grid button{padding:10px 2px;font-size:13px}
+ .grid,.layout{gap:6px}
+ .check{grid-template-columns:1fr}
+ .check select{width:53%}
+ .group{margin-top:9px}
+ .layout{margin-top:8px}
+}
+</style>
+<main>
+ <header>
+  <div><strong>FORZERO 2</strong><h1>首次试玩观察</h1></div>
+  <p class="hint">仅限主持人在另一台设备记录，请勿给玩家看。<br>让玩家自行探索，不提示操作，不要求完成任务。</p>
+ </header>
+ <div class="card bar">
+  <label class="meta">匿名编号<input id="participant" maxlength="24" pattern="[a-zA-Z0-9\-]{1,24}" required autocomplete="off" spellcheck="false" title="仅用字母、数字或短横线"></label>
+  <label class="meta">主要输入<select id="input">
+   <option value="unknown">未知</option><option value="keyboard">键盘</option><option value="gamepad">手柄</option><option value="touch">触屏</option><option value="mixed">混用</option>
+  </select></label>
+  <div class="clock"><time id="elapsed">00:00</time>
+   <button class="primary" id="toggle">启动时计时</button>
+   <button id="reset" hidden>下一位</button>
+  </div>
+ </div>
+ <div class="layout">
+  <section class="card" id="live">
+   <div class="head"><h2>现场记录</h2><small>按实际发生点记，顺序不限</small></div>
+   <div class="group ride">骑行 <small>默认直接骑也可以</small><div id="ride" class="grid"></div></div>
+   <div class="group">主动选择 <small>均可跳过</small><div id="choices" class="grid"></div></div>
+   <div class="group issue">遇到困难 <small>求助和实际介入分开记</small><div id="issue" class="grid"></div></div>
+   <div class="group">首段结束 <small>自由骑没有终点，按实际情况记</small><div id="end" class="grid"></div></div>
+   <div class="group">继续或离开 <small>同一段重试不算主动再骑</small><div id="more" class="grid"></div></div>
+   <div class="row"><input id="quote" maxlength="240" placeholder="简记原话或动作，勿填个人信息" autocomplete="off"><button id="add">记一条</button></div>
+  </section>
+  <section class="card" id="review" hidden>
+   <h2>停表后再问</h2>
+   <p class="hint">只记原话，允许不回答。不要举例或暗示选项。</p>
+   <label>刚才你想做什么？<textarea id="goal" rows="2" maxlength="500"></textarea></label>
+   <label>刚才有什么地方让你停下来想了想吗？<textarea id="friction" rows="2" maxlength="500"></textarea></label>
+   <label>如果继续，你接下来想做什么？<textarea id="next" rows="2" maxlength="500"></textarea></label>
+   <div class="group"><h2>主持人复核</h2>
+    <small>看不清或没有机会观察，保留“未观察”。确认没发生才选“无”。</small>
+    <div class="check" id="ratings"></div>
+   </div>
+   <label>补充观察<textarea id="notes" rows="2" maxlength="1000" placeholder="可留空，不填姓名或联系方式"></textarea></label>
+   <div class="row"><button id="download" class="primary">下载 JSON</button><button id="copy">复制摘要</button></div>
+   <textarea id="manual" readonly hidden rows="6" aria-label="手动复制摘要"></textarea>
+  </section>
+  <section class="card">
+   <div class="head"><h2>时间线 <small id="count"></small></h2><button class="link" id="undo" disabled>撤销上次</button></div>
+   <p class="hint" id="empty">游戏启动时开始计时。点时间线可补原话或更正。</p>
+   <div id="history"></div>
+  </section>
+ </div>
+ <footer><p id="status" role="status"></p>离线使用 · 不联网，不录屏。仅在本机浏览器暂存当前一份，请及时下载。<span id="storage"></span></footer>
+</main>
+<dialog id="edit">
+ <h2>更正记录</h2>
+ <label>事件<select id="kind"></select></label>
+ <label>启动后秒数<input id="seconds" type="number" min="0" step="0.001" required></label>
+ <label>原话或动作<textarea id="remark" rows="3" maxlength="240"></textarea></label>
+ <div class="row"><button class="primary" id="save">保存</button><button id="cancel">取消</button><button id="remove" class="danger">删除此条</button></div>
+</dialog>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const labels = {
+  move:'首次移动车辆', goal:'自定目标', retry:'同段重试',
+  vehicle:'选车', map:'选地图', route:'选路线',
+  hesitate:'犹豫', mistake:'误操作', help:'求助', intervene:'主持介入',
+  stop:'自然停下', achieve:'达成目标', abandon:'放弃首段',
+  again:'主动再骑', exit:'主动退出', note:'随记'
+};
+const checks = {vehicle:'主动选车',map:'主动选图',route:'主动选路',move:'移动车辆',goal:'自定目标',next:'说清下一步',again:'开始另一段'};
+const levels = {unknown:'未观察',no:'无',yes:'有',prompted:'受提示'};
+const questions = {goal:'目标',friction:'困惑',next:'下一步'};
+const key = 'forzero.playtest.v1';
+const fresh = () => ({
+  schema:key, participant:'P-' + crypto.getRandomValues(new Uint32Array(1))[0].toString(36).padStart(6,'0').slice(-6).toUpperCase(),
+  input:'unknown', durationMs:null, events:[],
+  ratings:Object.fromEntries(Object.keys(checks).map(k => [k,'unknown'])),
+  answers:{goal:'',friction:'',next:''}, notes:''
+});
+let data = fresh(), start = null, editable = -1, previous = null, canSave = true;
+function status(text) { el('status').textContent = text; }
+function storageFailure() {
+  canSave = false;
+  el('storage').textContent = ' 本地暂存不可用，请勿刷新。';
+  el('storage').className = 'danger';
+}
+function save() {
+  el('manual').hidden = true;
+  if (!canSave) return;
+  try { localStorage.setItem(key, JSON.stringify({data,start,quote:el('quote').value})); }
+  catch { storageFailure(); }
+}
+function restore() {
+  try {
+    const draft = JSON.parse(localStorage.getItem(key));
+    if (!draft) return;
+    const d = draft.data;
+    if (d.schema !== key || !Array.isArray(d.events) ||
+        !d.events.every(e => Object.hasOwn(labels,e.type) && Number.isSafeInteger(e.atMs) && e.atMs >= 0 && typeof e.note === 'string') ||
+        !Object.keys(checks).every(k => Object.hasOwn(levels,d.ratings[k])) ||
+        !Object.keys(questions).every(k => typeof d.answers[k] === 'string') ||
+        (d.durationMs !== null && !Number.isSafeInteger(d.durationMs)) ||
+        (draft.start !== null && !Number.isSafeInteger(draft.start))) throw Error();
+    data = d;
+    start = draft.start;
+    el('quote').value = draft.quote || '';
+    status('已恢复本机上一份记录。');
+  } catch { storageFailure(); }
+}
+function elapsed() {
+  return data.durationMs ?? (start === null ? 0 : Math.max(0,Date.now()-start,data.events.at(-1)?.atMs ?? 0));
+}
+function stamp(ms) {
+  const two = n => String(Math.floor(n)).padStart(2,'0');
+  return two(ms/60000) + ':' + two(ms/1000%60);
+}
+function tick() { el('elapsed').textContent = stamp(elapsed()); }
+function change(fn) {
+  previous = data.events.slice();
+  fn();
+  data.events.sort((a,b) => a.atMs-b.atMs);
+  save();
+  timeline();
+}
+function record(type) {
+  if (start === null || data.durationMs !== null) return;
+  const note = el('quote').value.trim();
+  if (type === 'note' && !note) { el('quote').focus(); return; }
+  el('quote').value = '';
+  const atMs = elapsed();
+  change(() => data.events.push({atMs,type,note}));
+}
+function timeline() {
+  const history = el('history');
+  history.replaceChildren();
+  el('count').textContent = data.events.length + ' 条';
+  el('undo').disabled = previous === null;
+  el('empty').textContent = start === null ? '游戏启动时开始计时。' : '点记录可补原话或更正。';
+  for (let i = data.events.length-1; i >= 0; --i) {
+    const e = data.events[i], b = document.createElement('button');
+    b.className = 'event';
+    const t = document.createElement('small'), body = document.createElement('span'), edit = document.createElement('small');
+    t.textContent = stamp(e.atMs);
+    body.textContent = labels[e.type];
+    if (e.note) {
+      const n = document.createElement('small');
+      n.className = 'quote';
+      n.textContent = e.note;
+      body.append(n);
+    }
+    edit.textContent = '编辑';
+    b.append(t,body,edit);
+    b.onclick = () => {
+      editable = i;
+      el('kind').value = e.type;
+      el('seconds').value = e.atMs / 1000;
+      el('remark').value = e.note;
+      el('edit').showModal();
+    };
+    history.append(b);
+  }
+  history.scrollTop = 0;
+}
+function render() {
+  const done = data.durationMs !== null;
+  el('live').hidden = done;
+  el('review').hidden = !done;
+  el('reset').hidden = !done;
+  el('toggle').hidden = done;
+  el('toggle').textContent = start === null ? '启动时计时' : '结束观察';
+  document.querySelectorAll('#live button,#live input').forEach(b => b.disabled = start === null || done);
+  for (const k of ['participant','input','notes']) el(k).value = data[k];
+  for (const k of Object.keys(questions)) el(k).value = data.answers[k];
+  for (const k of Object.keys(checks)) el('rate-'+k).value = data.ratings[k];
+  tick();
+  timeline();
+}
+for (const [k,v] of Object.entries(labels)) el('kind').add(new Option(v,k));
+for (const [group,types] of Object.entries({
+  ride:['move','goal','retry'],choices:['vehicle','map','route'],
+  issue:['hesitate','mistake','help','intervene'],end:['stop','achieve','abandon'],more:['again','exit']
+})) {
+  for (const type of types) {
+    const b = document.createElement('button');
+    b.textContent = labels[type];
+    b.dataset.type = type;
+    b.onclick = () => record(type);
+    el(group).append(b);
+  }
+}
+for (const [k,v] of Object.entries(checks)) {
+  const label = document.createElement('label'), select = document.createElement('select');
+  label.textContent = v;
+  select.id = 'rate-'+k;
+  for (const [value,text] of Object.entries(levels)) select.add(new Option(text,value));
+  select.onchange = () => { data.ratings[k] = select.value; save(); };
+  label.append(select);
+  el('ratings').append(label);
+}
+for (const k of ['participant','input','notes']) el(k).oninput = () => { data[k] = el(k).value; save(); };
+for (const k of Object.keys(questions)) el(k).oninput = () => { data.answers[k] = el(k).value; save(); };
+el('quote').oninput = save;
+el('quote').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) record('note'); };
+el('add').onclick = () => record('note');
+el('toggle').onclick = () => {
+  if (start === null) {
+    if (!el('participant').reportValidity()) return;
+    start = Date.now();
+  } else {
+    const duration = elapsed();
+    if (!confirm('结束本次观察并显示追问？停表后仍可更正记录。')) return;
+    if (el('quote').value.trim()) {
+      data.events.push({atMs:duration,type:'note',note:el('quote').value.trim()});
+      el('quote').value = '';
+      previous = null;
+    }
+    data.durationMs = duration;
+  }
+  status('');
+  render();
+  save();
+};
+el('undo').onclick = () => {
+  if (!previous) return;
+  data.events = previous;
+  previous = null;
+  timeline();
+  save();
+};
+el('save').onclick = () => {
+  const field = el('seconds');
+  field.max = elapsed()/1000;
+  if (!field.reportValidity()) return;
+  const event = {atMs:Math.round(field.valueAsNumber*1000),type:el('kind').value,note:el('remark').value.trim()};
+  change(() => data.events[editable] = event);
+  el('edit').close();
+};
+el('remove').onclick = () => {
+  change(() => data.events.splice(editable,1));
+  el('edit').close();
+};
+el('cancel').onclick = () => el('edit').close();
+el('reset').onclick = () => {
+  if (!confirm('请先确认 JSON 已保存。换人将清空这份本机暂存，无法撤销。确定换人？')) return;
+  data = fresh();
+  previous = start = null;
+  el('quote').value = '';
+  status('');
+  render();
+  save();
+};
+el('download').onclick = () => {
+  if (!el('participant').reportValidity()) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json;charset=utf-8'}));
+  a.download = 'forzero-playtest-' + data.participant + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href),30000);
+  status('已请求下载，请确认文件已保存。');
+};
+el('copy').onclick = async () => {
+  if (!el('participant').reportValidity()) return;
+  const lines = [data.participant + ' · ' + el('input').selectedOptions[0].text + ' · ' + stamp(data.durationMs),
+    Object.keys(checks).map(k => checks[k]+' '+levels[data.ratings[k]]).join(' / '),
+    ...data.events.map(e => [stamp(e.atMs),labels[e.type],e.note].join(' ').trim()),
+    ...Object.keys(questions).filter(k => data.answers[k]).map(k => questions[k]+'　'+data.answers[k]),data.notes];
+  const summary = lines.join('\n').trim();
+  try { await navigator.clipboard.writeText(summary); status('已复制摘要。'); }
+  catch {
+    el('manual').value = summary;
+    el('manual').hidden = false;
+    el('manual').select();
+    status('无法自动复制，请手动复制选中的摘要。');
+  }
+};
+restore();
+render();
+setInterval(tick,250);
+</script>
+</html>

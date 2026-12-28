@@ -22,6 +22,12 @@ std::string bytes(const fs::path& file) {
 }
 
 void check_json() {
+    // RFC 8259 strict JSON number rejection
+    for (const char* bad : {"-inf", "-nan", "-01", "1.", "01"}) {
+        bool threw = false;
+        try { (void)parse_json(bad); } catch (const std::exception&) { threw = true; }
+        if (!threw) throw std::runtime_error(std::string("JSON parser failed to reject invalid number: ") + bad);
+    }
     std::string value = "\"\\";
     for (int i = 0; i < 32; ++i) value += char(i);
     const auto escaped = json_escape(value);

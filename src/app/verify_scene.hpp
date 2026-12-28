@@ -61,12 +61,35 @@ struct SceneCheck : RideUiCheck {
         case 51: check(nav.section==SettingsPage::Library);click(nav,A::Back,true,w,h);break;
         case 52: check(nav.section==SettingsPage::Create);click(nav,A::SceneStudio,true,w,h);step=2;return;
         case 2: check(studio.editing());tap(T::Add);break;
-        case 3: check(studio.selection() && studio.selection()->kind=="arch");tap(T(int(T::Add)+2));break;
+        case 3:
+            check(studio.selection() && studio.selection()->kind=="arch");
+            pad(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+            pad(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+            pad(SDL_GAMEPAD_BUTTON_WEST);
+            step=86;return;
+        case 86:
+            check(studio.selection() && studio.selection()->kind=="bench");
+            tap(T::Undo);
+            step=87;return;
+        case 87:
+            check(studio.selection() && studio.selection()->kind=="arch");
+            tap(T(int(T::Add)+2));
+            step=4;return;
         case 4:
             check(studio.selection() && studio.selection()->kind=="bench");
             x=studio.selection()->x; z=studio.selection()->z;
+            // Press the object information panel at the displayed viewport scale.
+            if(w==414 && h==896) {
+                const auto info=nav.hit(.19f,.12f);
+                check(info.action==A::SceneGround && info.index<0);
+                stick(SDL_EVENT_FINGER_DOWN,.19f,.12f);
+                stick(SDL_EVENT_FINGER_UP,.19f,.12f);
+            }
+            step=88;return;
+        case 88:
+            check(studio.selection() && studio.selection()->x==x && studio.selection()->z==z);
             stick(SDL_EVENT_FINGER_DOWN,.28f,.51f);
-            stick(SDL_EVENT_FINGER_UP,.28f,.51f); break;
+            stick(SDL_EVENT_FINGER_UP,.28f,.51f);step=5;return;
         case 5:
             check(studio.selection() && std::hypot(x-studio.selection()->x,z-studio.selection()->z)>.01);
             tap(T::TurnRight);break;

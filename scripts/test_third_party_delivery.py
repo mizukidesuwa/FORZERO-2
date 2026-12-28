@@ -48,9 +48,11 @@ class ThirdPartyDeliveryTests(unittest.TestCase):
         gen = common_generated_licenses(ROOT)
         self.assertEqual(
             set(gen.keys()),
-            {"stb.txt", "miniz-zip.txt", "quickjs-unicode.txt", "quickjs-atomics.txt", "fdlibm-v8.txt"},
+            {"stb.txt", "miniz-zip.txt", "quickjs-unicode.txt", "quickjs-atomics.txt", "fdlibm-v8.txt", "fsr1.txt"},
         )
         self.assertEqual(set(files.keys()) | set(gen.keys()), COMMON_BINARY_LICENSES)
+        self.assertIn(b"Advanced Micro Devices", gen["fsr1.txt"])
+        self.assertIn(b"Michal Drobot", gen["fsr1.txt"])
         self.assertIn(b"Sean Barrett", gen["stb.txt"])
         self.assertIn(b"Martin Raiber", gen["miniz-zip.txt"])
         self.assertIn(b"UNICODE LICENSE V3", gen["quickjs-unicode.txt"])
@@ -108,6 +110,7 @@ class ThirdPartyDeliveryTests(unittest.TestCase):
             ios_content_keys = set(shared) | {"shaders/test.vert.msl"} | {f"licenses/{n}" for n in mobile_licenses}
             with ZipFile(ios_zip, "w") as z:
                 z.write(checked(ROOT / "version.json"), "version.json")
+                z.write(checked(ROOT / "src/gpu/CMakeLists.txt"), "src/gpu/CMakeLists.txt")
                 for rel in (*CGLTF_SOURCE_FILES, *MP3_SOURCE_FILES, "third_party/stb/stb_truetype.h", *RIDE_AUDIO_SOURCES):
                     z.write(checked(ROOT / rel), rel)
                 for req in ("vendor/SDL3-3.4.18.tar.gz", "platform/ios/configure.sh",
@@ -142,6 +145,8 @@ class ThirdPartyDeliveryTests(unittest.TestCase):
                 ("win_empty_cgltf_license", win_zip, set(), {f"{WIN}/licenses/cgltf.txt": b""}),
                 ("android_missing_cgltf_license", apk, {"assets/licenses/cgltf.txt"}, {}),
                 ("android_missing_fdlibm_license", apk, {"assets/licenses/fdlibm-v8.txt"}, {}),
+                ("ios_missing_gpu_project", ios_zip, {"src/gpu/CMakeLists.txt"}, {}),
+                ("ios_stale_gpu_project", ios_zip, set(), {"src/gpu/CMakeLists.txt": b"stale"}),
                 ("ios_missing_mp3_header", ios_zip, {"third_party/dr_mp3/dr_mp3.h"}, {}),
                 ("ios_missing_cgltf_header", ios_zip, {"third_party/cgltf/cgltf.h"}, {}),
                 ("ios_missing_cgltf_license", ios_zip, {"content/licenses/cgltf.txt"}, {}),

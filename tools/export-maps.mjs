@@ -9,6 +9,10 @@ import {buildEllipsePolyLot} from './roadside/rock-colliders.mjs';
 import { encodeProps } from './roadside/props.mjs';
 import { fixPalmTips } from './roadside/palms.mjs';
 import { expandPuddleOuterRing } from './roadside/puddles.mjs';
+import { dressReservoir } from './roadside/reservoir.mjs';
+import { intakeGallery, outerBay } from './roadside/tai-tam-bay.mjs';
+import { waterworksGarden } from './roadside/waterworks.mjs';
+import { buildShoreBank, buildShoreWater } from './roadside/shore.mjs';
 
 import './map-kit/src/world/bundled-maps.js';
 import { CITY_ASPHALT, ROAD_Y, clamp, lerpPoint, mix } from './map-kit/src/core/math.js';
@@ -67,7 +71,17 @@ const MAP_SOURCE = resolve(REPO_ROOT, 'tools/map-kit');
 
 import {encodeMesh, encodeWorld} from './map-kit/scripts/native/formats.mjs';
 import {packageWorld} from './map-kit/scripts/native/package-world.mjs';
-const FZWQ_FLAG_DEFAULT_PAVED = 1 << 0;
+// Per-map authoring data. Runtime queries consume only the serialized features.
+const officialFeatures = {
+  'tai-tam-tuk': ['strictHeight'],
+  bloomsbury: ['defaultPaved', 'wideGrade', 'largestNetwork', 'streetNavigation', 'ephemeralStops',
+               'busRoutes'],
+  yuehai: ['deckEdgeAtRider', 'largestNetwork', 'busRoutes'],
+  shunde: ['ridgeMargins', 'windShelter', 'longDetours'],
+  shunde2: ['roundTrunks', 'grassDrop', 'windShelter', 'longDetours'],
+  gdut: ['wideGrade'], zzu: ['wideGrade'], whut: ['wideGrade', 'busRoutes'],
+};
+
 const DECK_FLAG_IS_START = 1 << 0;
 const DECK_FLAG_IS_END = 1 << 1;
 const DECK_FLAG_FORK_START = 1 << 2;
@@ -84,7 +98,7 @@ function ringBounds(pts) {
 }
 
 function collectSceneSubmeshes(mapId, rig) {
-  const ridgeShape = ridgelines(mapId, true);
+  const ridgeShape = ridgelines(mapId);
   const puddles = rainPuddleShape(mapId);
   expandPuddleOuterRing(puddles, rainPuddleSites(mapId), mapId);
   if (mapId === 'tai-tam-tuk') {
@@ -97,7 +111,7 @@ function collectSceneSubmeshes(mapId, rig) {
     }
   }
   foliage.expand?.();
-  const sculptedFoliage = sculptFoliageShape(foliage, true, true);
+  const sculptedFoliage = sculptFoliageShape(foliage, true);
   const candidates = [
     { name: 'terrain', materialId: 1, shape: terrain },
     { name: 'road', materialId: 2, shape: road },
@@ -539,6 +553,10 @@ async function exportMap(mapId, rig) {
     for (const sp of spawns) assert.ok(prov.safeToRide(sp.x, sp.z, false, false), `HK spawn ${sp.id} unsafe`);
     worldData = packageWorld(pack,scene,mapColliderMargin,spawns,
       rainPuddleSites('tai-tam-tuk').map(p => ({ x: p.x, z: p.z, r2: p.r2 })));
+    dressReservoir(scene, pack.assets, {scenery, masonry, foliage});
+    intakeGallery(masonry);
+    outerBay(scenery);
+    waterworksGarden(scene, pack.assets, {scenery, masonry, foliage});
   } else if (mapId === 'bloomsbury') {
     const layout = makeBloomsburyLayout();
     const { west, north, pitch, rows } = bTerrainGrid;
@@ -576,7 +594,6 @@ async function exportMap(mapId, rig) {
       terrainDz: pitch,
       terrainCols: cols,
       terrainRows: rowCount,
-      flags: FZWQ_FLAG_DEFAULT_PAVED,
       spawns,
       heights,
       roads: bData.survey.lines.map(([, , half, pts]) => ({ mode: 1, surface: 'paved', halfWidth: half, points: pts })),
@@ -639,7 +656,6 @@ async function exportMap(mapId, rig) {
       terrainDz: yTerrainGrid.dz,
       terrainCols: yTerrainGrid.cols,
       terrainRows: yTerrainGrid.rows,
-      flags: 0,
       spawns,
       heights: Array.from(yTerrainGrid.heights),
       roads: yData.survey.lines.map(([, , half, pts]) => ({ mode: 1, surface: 'paved', halfWidth: half, points: pts })),
@@ -734,7 +750,6 @@ async function exportMap(mapId, rig) {
       terrainDz: step,
       terrainCols: cols,
       terrainRows: rows,
-      flags: 0,
       spawns,
       heights,
       roads,
@@ -814,7 +829,6 @@ async function exportMap(mapId, rig) {
       terrainDz: step,
       terrainCols: cols,
       terrainRows: rows,
-      flags: 0,
       spawns,
       heights,
       roads,
@@ -960,7 +974,6 @@ async function exportMap(mapId, rig) {
       terrainDz: step,
       terrainCols,
       terrainRows,
-      flags: 0,
       spawns,
       heights,
       roads,
@@ -983,6 +996,8 @@ async function exportMap(mapId, rig) {
     throw new Error(`Unsupported map id: ${mapId}`);
   }
 
+  worldData.features = [...officialFeatures[mapId]];
+  if (getCampusProvider(mapId, worldData.mapRevision)?.rivalPaved) worldData.features.push('sampleClearance');
   if (process.argv.includes('--world-only')) {
     const path = join(outDir, 'world.fzwq');
     const temp = path + '.' + process.pid + '.tmp';
@@ -1012,6 +1027,13 @@ async function exportMap(mapId, rig) {
   }
 
   const entries = collectSceneSubmeshes(mapId, rig);
+  const lake = entries.find(e => e.name === 'water');
+  if (lake && worldData.terrainInterp === 0 && worldData.waterBoxes?.length) {
+    lake.shape = buildShoreWater(lake.shape, worldData);
+    const land = entries.find(e => e.name === 'terrain');
+    if (land && lake.shape !== water && entries.some(e => e.shape === scenery))
+      land.shape = buildShoreBank(land.shape, worldData, scenery);
+  }
   const leaves=entries.find(e=>e.name==='foliage');
   if(leaves)leaves.shape=pruneDecks(leaves.shape,worldData.flyoverDecks)??leaves.shape;
   if(leaves && mapId==='tai-tam-tuk')leaves.shape=fixPalmTips(leaves.shape)??leaves.shape;

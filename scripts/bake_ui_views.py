@@ -1,4 +1,4 @@
-"""Capture the shipped travel and graphics views at their native pixel size."""
+"""Capture the shipped graphics comparisons at their native pixel size."""
 import argparse
 from pathlib import Path
 import struct
@@ -9,16 +9,8 @@ import zlib
 from runtime_content import ROOT, checked
 
 WIDTH, HEIGHT = 512, 288
-# Order matches hud_travel.cpp. Each comparison changes one graphics switch.
+# Order matches hud_settings.cpp. Each comparison changes one graphics switch.
 VIEWS = (
-    ("tai-tam-tuk", "15:15", "dam", "--sky-lighting --surface-response --place-dressing"),
-    ("bloomsbury", "09:35", "quad", "--sky-lighting --surface-response --place-dressing"),
-    ("yuehai", "14:50", "wenshan", "--sky-lighting --surface-response --place-dressing"),
-    ("shunde", "10:30", "shenbu-climb", "--sky-lighting --surface-response --camera=side"),
-    ("shunde2", "17:00", "shunde2-lake", "--sky-lighting --surface-response --place-dressing"),
-    ("gdut", "11:30", "gongyi", "--sky-lighting --surface-response --place-dressing"),
-    ("zzu", "09:50", "meihu", "--sky-lighting --surface-response --place-dressing"),
-    ("whut", "19:15", "campus-link", "--sky-lighting --place-dressing --surface-response"),
     ("tai-tam-tuk", "15:30", "dam", "--sky=cloudy"),
     ("tai-tam-tuk", "15:30", "dam", "--sky=cloudy --sky-lighting"),
     ("bloomsbury", "12:45", "quad", "--sky=rain"),
@@ -36,7 +28,7 @@ def capture(exe, folder, view):
     args = [str(exe), "--map="+site, "--preset="+preset, "--time="+time,
             "--quality=clear", "--no-audio", "--present-mode=immediate",
             f"--width={WIDTH}", f"--height={HEIGHT}",
-            "--script-inputs=baselines/hk-dam-r5/drive_inputs.jsonl",
+            "--script-inputs=tools/render/ride.jsonl",
             "--capture-ticks=84", "--exit-after-ticks=84",
             "--capture-dir="+str(folder), "--save-dir="+str(folder / "profile"), *options.split()]
     result = subprocess.run(args, cwd=ROOT, timeout=90, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -65,13 +57,13 @@ def pack(files):
     """Pack unmodified RGB pixels as a single PNG. No tool is needed at runtime."""
     def chunk(name, data):
         return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name+data))
-    if len(files) != 16:
+    if len(files) != 8:
         raise ValueError("Incomplete view set")
     raw = bytearray()
     for i in range(0, len(files), 4):
         for strip in zip(*(rows(p) for p in files[i:i+4]), strict=True):
             raw += b"\0" + b"".join(strip)
-    header = struct.pack(">IIBBBBB", WIDTH * 4, HEIGHT * 4, 8, 2, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", WIDTH * 4, HEIGHT * 2, 8, 2, 0, 0, 0)
     data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
     dest = ROOT / "assets/ui/views.png"
     dest.parent.mkdir(exist_ok=True)

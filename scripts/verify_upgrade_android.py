@@ -57,8 +57,11 @@ def upgrade(old, new):
         keep={folder+"scene.fzmesh":b"FZMS-old",folder+"signs.fzsg":b"FZSG-old",
               "files/saves/profile.json":b'{"lastMap":"whut","touchSwapped":true}',
               "files/saves/audio/gate.wav":b"custom sound",
+              "files/saves/challenges/archive.json":(
+                  b'{"format":"BudgetChallengeArchive","schemaVersion":1,'
+                  b'"participantId":"0123456789abcdef0123456789abcdef","entries":[]}'),
               "files/saves/maps/local.json":b"local map"}
-        d.private("mkdir -p files/saves/audio files/saves/maps")
+        d.private("mkdir -p files/saves/audio files/saves/maps files/saves/challenges")
         for path,data in keep.items():
             d.private("cat > "+path,data=data)
         d.adb("install","-r",str(new))

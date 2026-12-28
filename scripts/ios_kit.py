@@ -77,7 +77,8 @@ def package(build: Path, cross: Path, sdl: Path):
     with ZipFile(target.with_suffix(".tmp"),"w",compression=ZIP_DEFLATED,compresslevel=6) as z:
         for name in RIDE_AUDIO_SOURCES:
             z.write(checked(ROOT/name),name)
-        for file in [ROOT/"version.json",ROOT/"CMakeLists.txt",ROOT/"third_party/stb/stb_truetype.h",ROOT/"scripts/check-ui-copy.cmake"]:
+        for file in [ROOT/"version.json",ROOT/"CMakeLists.txt",ROOT/"src/gpu/CMakeLists.txt",
+                     ROOT/"third_party/stb/stb_truetype.h",ROOT/"scripts/check-ui-copy.cmake"]:
             z.write(checked(file),file.relative_to(ROOT).as_posix())
         for rel in (*CGLTF_SOURCE_FILES, *MP3_SOURCE_FILES):
             z.write(checked(ROOT/rel),rel)

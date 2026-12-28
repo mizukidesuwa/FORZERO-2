@@ -25,8 +25,14 @@ EXTENSIONS={
 
 def sources():
     yield from RIDE_AUDIO_SOURCES
+    yield "src/gpu/CMakeLists.txt"
+    yield "src/gpu/fsr1/easu.frag.glsl"
+    yield "src/gpu/fsr1/rcas.frag.glsl"
+    for shader in ("triangle.vert","triangle.frag","surface.vert","surface.frag","caster.vert",
+                   "caster.frag","light_field.vert","light_field.frag","light_inject.frag","light_cached.frag"):
+        yield f"src/gpu/example/{shader}.glsl"
     yield from ("version.json",".gitattributes","LICENSE","AGENTS.md","GLOSSARY.md","CHANGELOG.md","CMakeLists.txt","CMakePresets.json",".gitignore",
-                "assets/arcade/dila.bin","assets/external/dam-roadblock.glb","assets/ui/views.png",
+                "assets/physics/ride.json","assets/arcade/dila.bin","assets/external/dam-roadblock.glb","assets/ui/views.png",
                 "assets/fonts/NotoSansSC-Regular.otf","assets/fonts/NOTICE.txt","assets/fonts/OFL.txt",
                 "third_party/stb/stb_truetype.h","content/index.json")
     yield from CGLTF_SOURCE_FILES
@@ -51,25 +57,25 @@ def sources():
     if listings.exists():
         names=listings.read_text(encoding="utf-8").splitlines()
     else:
-        names=subprocess.check_output(["git","ls-files","-z","--","tools","baselines"],
+        names=subprocess.check_output(["git","ls-files","-z","--","tools"],
             cwd=ROOT).decode("utf-8").strip("\0").split("\0")
-        # Retired sources may still be in the index before staging a deletion.
-        for retired in ("tools/hk-dam-baseline/export-scene-meshes.mjs", "baselines/hk-dam-r5/drive-collision.json"):
-            if retired in names and not (ROOT/retired).exists(): names.remove(retired)
-    for extra in ("tools/engine-kit/example.cpp","tools/bake-content.mjs","tools/city-map/london.mjs","tools/roadside/clearance.mjs","tools/roadside/trunks.mjs",
-                  "tools/roadside/palms.mjs","tools/roadside/puddles.mjs","tools/roadside/puddles.test.mjs",
-                  "tools/roadside/rock-colliders.mjs","tools/roadside/whut-trees.mjs"):
-        if extra not in names: names.append(extra)
+        # Keep this manifest consistent with the working tree before staging a removal.
+        removed=set(subprocess.check_output(["git","ls-files","-d","-z","--","tools"],
+            cwd=ROOT).decode("utf-8").split("\0"))
+        names=[name for name in names if name not in removed]
     # Include both production and author sources even before the first git add.
     from map_production import sources as map_sources
     maps = [rel.as_posix() for rel in map_sources()]
-    replaced = set(maps)
-    names = [name for name in names if not name.startswith("tools/map-kit/") and name not in replaced]
-    names.extend(maps)
-    for comparison in ("compare-motion","compare-scenes","compare-edges","check-report"):
-        name=f"tools/hk-dam-baseline/{comparison}.mjs"
-        if name not in names: names.append(name)
-    for name in names:
+    # Keep only the samples the native checks read. Archived web sessions,
+    # precompiled historical rides and old content snapshots stay in the repository.
+    references = ["baselines/touch-v8/contacts.jsonl",
+                  *(f"baselines/hk-dam-r5/queries-{mode}-{sky}.jsonl"
+                    for mode in ("standard","advanced") for sky in ("day","rain"))]
+    extra = ["tools/engine-kit/example.cpp","tools/roadside/puddles.test.mjs",
+             "tools/audio-reference/targets.jsonl","tools/skin/prompts.json",
+             *("tools/render/"+f for f in ("ride.jsonl","compare-edges.mjs","check-report.mjs","make-test-glb.mjs"))]
+    names = [name for name in names if not name.startswith(("tools/map-kit/", "baselines/"))]
+    for name in sorted(set(names + maps + references + extra)):
         p=Path(name)
         if not name.startswith(("tools/","baselines/")) or ".." in p.parts:
             raise ValueError("Not a reference or tool: "+name)
@@ -106,7 +112,6 @@ def verify(source):
             ("content",[sys.executable,"-X","utf8","scripts/prepare_content.py","--check"]),
             ("registration",["ctest","--test-dir","build","--show-only=json-v1"]),
             ("tests",["ctest","--test-dir","build","--parallel","5","--output-on-failure","--no-tests=error"]),
-            ("drive",[root/"build/forzero_replay.exe","--self-test","--verify-queries"]),
             ("ride",[root/"build/FORZERO 2.exe","--verify-ride-ui","--no-audio","--capture-dir=build/ui"]),
             ("storage",[root/"build/FORZERO 2.exe","--verify-storage","--no-audio","--capture-dir=build/io"]),
             ("maps",[root/"build/FORZERO 2.exe","--verify-eight-maps","--no-audio","--ride-frames=22"]),

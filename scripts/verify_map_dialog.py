@@ -51,6 +51,7 @@ def choose(process,path,previous=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--visible",action="store_true",required=True,help="Open real Windows file dialogs")
     parser.add_argument("--large",action="store_true",help="Import a bridge map larger than the old picker limit")
     args=parser.parse_args()
     folder=evidence_dir("acceptance")
@@ -62,7 +63,7 @@ def main():
         source.write_bytes((ROOT/"tools/map-kit/scripts/fixtures/cycle-crossing-ugc.json").read_bytes())
     output=folder/"导出副本.json"
     with (folder/"picker.log").open("wb") as log:
-        game=subprocess.Popen([BUILD/"FORZERO 2.exe","--verify-map-dialog","--no-audio",
+        game=subprocess.Popen([BUILD/"FORZERO 2.exe","--verify-map-dialog","--visible","--no-audio",
             "--width=1024","--height=640","--save-dir="+str(folder/"profile"),
             "--capture-dir="+str(folder)],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT)
         try:

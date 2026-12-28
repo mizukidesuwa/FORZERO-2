@@ -409,6 +409,19 @@ function addTrafficWork() {
 
 function renderMapFields(target) {
   fields(target,draft,[['name','地图名'],['station','旅行站'],['id','地图 ID'],['mapRevision','修订'],['assetVersion','资产版本'],['rotation','旋转 / rad']]);
+  for (const [key,label,choices] of [
+    ['music','地图配乐',{'跟随游戏':'','水坝暮色':'reservoir','第一束晨光':'firstlight','沿水慢行':'coastline','风从身后过':'slipstream'}],
+    ['ambient','地图环境声',{'无附加环境声':'','水岸涟漪':'ripples'}],
+  ]) {
+    const selected = Object.keys(choices).find(name => choices[name] === (draft.audio?.[key] ?? ''));
+    target.append(field(label,selected,value => {
+      if (choices[value]) (draft.audio ??= {version:1})[key] = choices[value];
+      else if (draft.audio) {
+        delete draft.audio[key];
+        if (!draft.audio.music && !draft.audio.ambient) delete draft.audio;
+      }
+    },Object.keys(choices)));
+  }
   fields(target,draft.bounds,[['minX','最小 X'],['maxX','最大 X'],['minZ','最小 Z'],['maxZ','最大 Z']]);
   fields(target,draft.terrain,[['color','地表颜色']]);
   for (const [key,label] of [['rows','网格行'],['columns','网格列']]) {

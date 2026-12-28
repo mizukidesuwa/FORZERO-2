@@ -1,5 +1,5 @@
 // @ts-check
-import sharedRules from './shared-rules.cjs';
+import sharedRules from './skin-rules.cjs';
 
 const skinSpec = sharedRules.SKIN_CONSTANTS;
 
@@ -32,7 +32,6 @@ export const skinBoundsRules = skinSpec.boundsRules;
 
 export const skinGeometryRules = skinSpec.geometryRules;
 export const skinBoxBevelFraction = .16;
-export const skinDeleteConfirmMs = 5000;
 
 export const defaultRiderSkin = Object.freeze({
   schemaVersion: riderSkinRules.schemaVersion,

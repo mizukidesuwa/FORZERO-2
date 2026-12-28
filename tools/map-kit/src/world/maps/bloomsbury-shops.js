@@ -1,7 +1,7 @@
 // @ts-check
 import { signSource } from '../../core/sign-source.js';
 import { frontageMaterial as finish } from '../../data/map-assets.js';
-import { emitCantedBay, emitFrontageCourse, emitSteppedGable } from '../assets/index.js';
+import { emitCantedBay, emitFrontageCourse, emitSteppedGable, faceNormal } from '../assets/index.js';
 import { masonry, plate } from '../geometry.js';
 
 /** @typedef {import('./bloomsbury-facades.js').Wall} Wall */
@@ -55,10 +55,10 @@ export function tenant(id,{width,x,z,normal}) {
 }
 
 /** @param {Wall} face @param {number} left @param {number} pitch @param {number} floor @param {number} index */
-function shelving({panel},left,pitch,floor,index) {
+export function shelving({panel},left,pitch,floor,index) {
   const spines=['#b56847','#e5cc96','#788c7a','#b49b87','#997480','#56798e','#cb9150'];
   for(let j=0;j<2;j++){
-    const base=floor+.24+j*.53;
+    const base=floor+.51+j*.53;
     panel(base-.064,base,'#b28a5c',left+.1,left+pitch-.1,.10);
     const n=7+(index+j)%3;
     for(let i=0;i<n;i++){
@@ -69,26 +69,60 @@ function shelving({panel},left,pitch,floor,index) {
   }
 }
 
+/** Splayed shop entrance. Keep the step and the closed doors inside the street wall.
+ * @param {Wall} face @param {number} u @param {number} pitch @param {number} floor @param {number} head
+ * @param {{paint:string,accent:string}} [finishPaint] */
+export function bookEntrance(face,u,pitch,floor,head,finishPaint=books) {
+  const {point,panel,yaw}=face;
+  const {paint,accent}=finishPaint, back=-.58, transom=floor+2.08;
+  const a=point(u-1.29,floor), b=point(u-.99,floor,back);
+  const c=point(u+.99,floor,back), d=point(u+1.29,floor);
+  masonry.quad(a,d,c,b,'#bfae90');
+  for(const [l,r] of [[a,b],[c,d]]) {
+    const top=[r[0],head,r[2]];
+    masonry.quad(l,r,top,[l[0],head,l[2]],'#435b58',faceNormal(l,r,top));
+  }
+  masonry.quad(point(u-1.29,head),point(u-.99,head,back),
+    point(u+.99,head,back),point(u+1.29,head),'#302e28',[0,-1,0]);
+  panel(floor,head,paint,u-pitch/2,u-1.29);
+  panel(floor,head,paint,u+1.29,u+pitch/2);
+  // The full-height interior shows only above the leaves, through the transom.
+  emitFrontageCourse({face,left:u-.99,right:u+.99,base:floor,top:head,bays:1,floors:1,
+    family:finish.shop,color:paint,offset:back},{masonry});
+  panel(floor,transom,paint,u-.99,u+.99,back+.023);
+  for(const side of [-1,1]) {
+    const mid=u+side*.49;
+    panel(floor+.54,transom-.09,'#455963',mid-.38,mid+.38,back+.05);
+    panel(floor+.06,floor+.17,accent,mid-.41,mid+.41,back+.05);
+    masonry.box(point(u+side*.17,floor+1.09,back+.11),[.055,.64,.09],'#efc981',yaw);
+    masonry.box(point(u+side*1.34,(floor+head)/2,.067),[.15,head-floor,.17],accent,yaw);
+  }
+  masonry.box(point(u,head-.079,.374),[pitch-.14,.15,.77],paint,yaw);
+  masonry.box(point(u,head-.035,.77),[pitch-.14,.058,.052],accent,yaw);
+}
+
 /** Draw a continuous trim, then alternate glazed bays and recessed door pairs.
- * @param {Wall} face @param {number} floor @param {number} top @param {ReturnType<typeof shop>} brand */
-export function storefront(face,floor,top,brand) {
+ * @param {Wall} face @param {number} floor @param {number} top @param {ReturnType<typeof shop>} brand
+ * @param {number} [bays] */
+export function storefront(face,floor,top,brand,bays) {
   const {point,panel,width,yaw}=face;
   // Maple House has three mapped entrances. The shop occupies the north end
   // around entrance 7018032818. Leave the academic frontage to its south.
   const length=brand===market?19.6:width;
-  const n=Math.max(3,Math.round(length/3.15)), pitch=length/n;
+  const n=bays??Math.max(3,Math.round(length/3.15)), pitch=length/n;
   const door=brand===books && width>20?n-2:Math.floor(n/2);
   const head=top-.95;
   const {paint,title,accent}=brand;
   if(length<width)emitFrontageCourse({face,left:length,right:width,base:floor,top,bays:12,
     floors:1,family:finish.steel,color:'#807265',offset:0},{masonry});
-  panel(floor,top,paint,0,length);
+  panel(brand===books?head:floor,top,paint,0,length);
   masonry.box(point(length/2,head,.13),[length,.086,.27],accent,yaw);
   masonry.box(point(length/2,top-.04,.11),[length,.08,.23],paint,yaw);
   for(let i=0;i<n;i++) {
     const u=(i+.5)*pitch,left=i*pitch,right=left+pitch;
     const entry=i===door || (brand===food && Math.abs(i-door)===6);
-    if(entry) {
+    if(brand===books && entry) bookEntrance(face,u,pitch,floor,head);
+    else if(entry) {
       for(const s of [-1,1]) {
         const c=u+s*pitch*.237;
         panel(floor,head-.12,'#809394',c-pitch*.227,c+pitch*.227,.036);
@@ -96,15 +130,24 @@ export function storefront(face,floor,top,brand) {
         panel(floor+.96,floor+1.04,accent,c-pitch*.202,c+pitch*.202,.084);
         masonry.box(point(u+s*.13,floor+1.06,.107),[.046,.67,.096],'#cfbd9d',yaw);
       }
+    } else if(brand===books) {
+      // Just the display beside the door uses the day/night shop interior.
+      // Leave a few panes as plain reflected glass between the bookcases.
+      if(i===door-1)emitFrontageCourse({face,left,right,base:floor,top:head,bays:1,floors:1,
+        family:finish.shop,color:paint,offset:0},{masonry});
+      else {
+        panel(floor,head,paint,left,right);
+        panel(floor+.4,head-.14,i%3?'#354f57':'#415e64',left+.13,right-.13,.036);
+        panel(head-.61,head-.53,paint,left+.13,right-.13,.063);
+      }
+      if(i%3!==1)shelving(face,left,pitch,floor,i);
+      masonry.box(point(u,floor+.38,.075),[pitch-.12,.086,.19],accent,yaw);
     } else {
       panel(floor+.1,head-.12,i%3?'#354f57':'#415e64',left+.1,right-.1,.04);
-      if(brand===books)shelving(face,left,pitch,floor,i);
-      else {
-        panel(floor+.12,floor+.64,paint,left+.1,right-.1,.077);
-        if(i%3===0) {
-          panel(floor+.81,head-.32,accent,u-.56,u+.56,.083);
-          panel(floor+.92,head-.42,paint,u-.48,u+.48,.109);
-        }
+      panel(floor+.12,floor+.64,paint,left+.1,right-.1,.077);
+      if(i%3===0) {
+        panel(floor+.81,head-.32,accent,u-.56,u+.56,.083);
+        panel(floor+.92,head-.42,paint,u-.48,u+.48,.109);
       }
     }
     if(i>0)masonry.box(point(left,(floor+head)/2,.096),[.14,head-floor,.22],paint,yaw);
@@ -162,7 +205,9 @@ export function bookElevation(face,low,roof) {
   const front=width>40, bays=front?8:3, pitch=width/bays, first=3.84;
   const sill=roof-3.85;
   panel(low,.14,'#554c42');
-  storefront(face,.14,first,books);
+  // One window per bay on the returns, two along the longer elevation.
+  // Place the stone piers between units, clear of the doors.
+  storefront(face,.14,first,books,front?2*bays:bays);
   emitFrontageCourse({face,left:0,right:width,base:first,top:sill,bays:bays*3,
     floors:2,family:finish.roundHead,color:brick,offset:0},{masonry});
   panel(sill,roof,brick);

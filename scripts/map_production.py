@@ -17,12 +17,13 @@ STEPS = ["export-maps", "roadside/export", "traffic/export", "city-map/export",
          "official-courses/export", "route-workshop/export", "rivals/export",
          "activities/export", "venues/export", "export-vehicles"]
 SUPPORT = ["bake-content.mjs", "city-map/london.mjs", "official-courses/designed.mjs",
-           "traffic/compile-stations.mjs", "traffic/stations.mjs",
-           "rivals/reference.json", "venues/marquee.json",
+           "traffic/compile-stations.mjs", "traffic/stations.mjs", "traffic/egret.mjs",
+           "venues/marquee.json",
            *["roadside/"+name+".mjs" for name in
-             ("props","clearance","rock-colliders","trunks","whut-trees","palms","puddles")]]
+             ("props","clearance","rock-colliders","trunks","whut-trees","palms","puddles",
+              "reservoir","reservoir.test","shore","shore.test","tai-tam-bay","tai-tam-bay.test","waterworks")]]
 TABLES = ["world/roadside_landmarks", "world/city_map_labels", "world/map_traffic_fleet", "race/venues_data",
-          "race/venue_beats", "tools/arcade_reference", "render/arcade_kit"]
+          "race/venue_beats", "race/course_layouts", "tools/arcade_reference", "render/arcade_kit"]
 
 
 def sources():
@@ -71,9 +72,36 @@ def run(folder, report, name, args):
         raise RuntimeError(f"{name} failed, see {report/(name+'.log')}")
 
 
+# Executed against regenerated files, with immutable reference inputs restored
+# from the content archive. The JS exporters do not grade their own simulation.
+RIDE_CHECKS = [
+    ("drive", "drive"), ("grades", "grades"), ("official", "official"),
+    ("official-ride", "official_ride"), ("all-bike", "official_bike", "--all"),
+    ("all-trail", "official_bike", "--all", "--trail"),
+    ("rivals", "rivals", "--reference"), ("activities", "activities"),
+    ("traffic", "traffic", "assets/traffic", "build/traffic-reference"),
+    ("traffic-objects", "traffic_objects"), ("city-map", "city_map"),
+]
+
+
+def check_rides(folder, report, baker):
+    from prepare_content import references, restore_packs
+    restore_packs(folder, {"references": list(references())}, verify=True)
+    for name in ("assets/physics/ride.json", "tools/activities/reference.json",
+                 "tools/activities/rejoin.json", "tools/activities/guides.json"):
+        (folder/name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT/name,folder/name)
+    for label, target, *args in RIDE_CHECKS:
+        binary=baker.with_name("forzero_"+target+"_check"+baker.suffix)
+        run(folder,report,"native-"+label,[binary,*args])
+
+
 def check_tools(folder, report, baker):
     """Exercise generation and reference probes in the copied tree, never in the checkout."""
+    run(folder, report, "reservoir", ["node", "--test", "tools/roadside/reservoir.test.mjs",
+                                      "tools/roadside/shore.test.mjs","tools/roadside/tai-tam-bay.test.mjs"])
     tests = [
+        ("assets", "scripts/verify-asset-authoring.mjs"),
         ("hong-kong", "scripts/generate-tai-tam-tuk.mjs", "--check"),
         ("registration", "scripts/verify-map-registration.mjs"),
         ("routes", "scripts/verify-maps.mjs"),
@@ -88,7 +116,7 @@ def check_tools(folder, report, baker):
     for name, script, *args in tests:
         run(folder, report, name, ["node", KIT/script, *args])
     for name in ("hlod.json", "native-geometry.json"):
-        shutil.copyfile(folder/KIT/"dist-v2/six"/name,report/name)
+        shutil.copyfile(folder/KIT/"dist-v2/geometry"/name,report/name)
     def art_report(trial):
         # Trial IDs differ in both native file headers. Compare model and layout data.
         path = report/(trial+".json")
@@ -105,6 +133,7 @@ def check_tools(folder, report, baker):
     (folder/"scripts").mkdir(exist_ok=True)
     shutil.copyfile(ROOT/"scripts/audit_collision.py",folder/"scripts/audit_collision.py")
     run(folder, report, "collisions", [sys.executable,"-B","-X","utf8","scripts/audit_collision.py"])
+    check_rides(folder,report,baker)
 
 
 def verify(folder, report, baker, checks):
@@ -148,14 +177,17 @@ def verify(folder, report, baker, checks):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out",type=Path,help="Keep rebuilt sources and outputs in a new directory")
-    parser.add_argument("--checks",action="store_true",help="Also exercise registration, routes, geometry, art and collisions")
+    parser.add_argument("--checks",action="store_true",help="Also exercise registration, routes, geometry, art, collisions and native rides")
     args=parser.parse_args()
     exe = "forzero_bake.exe" if os.name=="nt" else "forzero_bake"
     baker = next((d/exe for d in [ROOT/"build", ROOT/"build/Release"] if (d/exe).is_file()),None)
     if baker is None:
         parser.error("Build forzero_bake first")
-    if args.checks and not baker.with_name("forzero_asset_probe"+baker.suffix).is_file():
-        parser.error("Build forzero_asset_probe for --checks")
+    if args.checks:
+        targets={"forzero_asset_probe",*("forzero_"+target+"_check" for _,target,*_ in RIDE_CHECKS)}
+        missing=sorted(t for t in targets if not baker.with_name(t+baker.suffix).is_file())
+        if missing:
+            parser.error("Missing native checks: "+", ".join(missing))
     report=evidence_dir("map-production")
     if args.out:
         folder=args.out.resolve()

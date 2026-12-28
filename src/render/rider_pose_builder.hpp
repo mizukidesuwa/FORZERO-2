@@ -4,6 +4,7 @@
 #include "race/skin.hpp"
 #include "race/time_trial.hpp"
 #include "render/camera.hpp"
+#include "render/motion_parts.hpp"
 #include "render/skin_geometry.hpp"
 #include "render/support_motion.hpp"
 #include "sim/bike_style.hpp"
@@ -84,11 +85,17 @@ void visit_bike_hardware(Find find, Draw draw, Vec3 rear, Vec3 front,
     if (!ahead) ahead = find("bike_wheel");
     if (!back) back = find("bike_rear_rotor");
     if (!ahead) ahead = find("bike_front_rotor");
-    if (back) draw(*back, rear, 0.0, spin);
-    if (ahead) draw(*ahead, front, turn, spin);
-    if (auto ring = find("bike_ring")) draw(*ring, bike_crank, 0.0, pedal_phase ? pedal_phase : spin / kLegacyVisualRatio);
-    if (auto cassette = find("bike_cassette")) draw(*cassette, rear, 0.0, spin);
-    if (auto chain = find("bike_chain")) draw(*chain, Vec3{}, 0.0, 0.0);
+    // Two wheels can share the same mesh. Their role follows the mount,
+    // independent of which optional parts are visible or their draw order.
+    auto emit = [&](const auto& mesh, Vec3 at, double yaw, double phase, RiderPart part) {
+        if constexpr (requires { draw(mesh,at,yaw,phase,part); }) draw(mesh,at,yaw,phase,part);
+        else draw(mesh,at,yaw,phase);
+    };
+    if (back) emit(*back, rear, 0.0, spin, RiderPart::RearWheel);
+    if (ahead) emit(*ahead, front, turn, spin, RiderPart::FrontWheel);
+    if (auto ring = find("bike_ring")) emit(*ring, bike_crank, 0.0, pedal_phase ? pedal_phase : spin / kLegacyVisualRatio, RiderPart::Ring);
+    if (auto cassette = find("bike_cassette")) emit(*cassette, rear, 0.0, spin, RiderPart::Cassette);
+    if (auto chain = find("bike_chain")) emit(*chain, Vec3{}, 0.0, 0.0, RiderPart::Chain);
 }
 
 // FORZERO-6 rider-view.js rideTransform. Body, tyre spray and skid marks
@@ -236,7 +243,8 @@ struct TrailArmPose {
 Mat4 bicycle_body_transform(double tuck, double stand, double bob, double body_roll);
 RiderKinematics solve_rider_kinematics(const Rider& rider, bool is_trail, const SupportMotion* motion = nullptr);
 Vec3 bicycle_pedal(double side, double angle);
-Vec3 bicycle_foot_target(const Vec3& pedal, double side, double foot, bool reversing, double stride);
+Vec3 bicycle_sole_target(const Vec3& pedal, double side, double foot, bool reversing, double stride);
+double bicycle_sole_pitch(double angle, double foot, double rest_pitch = 0.);
 Vec3 solve_leg_ik(const Vec3& hip, const Vec3& ankle);
 Vec3 solve_arm_ik(const Vec3& shoulder, const Vec3& wrist, double side);
 TrailArmPose solve_trail_arm(double side, const Mat4& grip_pose, const Mat4& body = {});
@@ -270,6 +278,7 @@ private:
 struct RoadRider : GhostPose {
     SkinPtr skin;
     float paint[3]{1.f, 0.35f, 0.09f};
+    gpu::MotionKey identity{};
 };
 
 struct StreetActors {
@@ -320,6 +329,7 @@ struct RiderPackLayout {
     bool has_player_trail_style = false;
     BikePartFlags stock_bike_parts{};
     BikePartFlags player_bike_parts{};
+    std::uint32_t style_revision = 0;
 };
 
 void compute_trail_suspension(const Mat4& base_root, double front_travel, double rear_travel,
@@ -359,6 +369,7 @@ struct RiderDrawItem {
     float paint_rgb[3]{0.0f, 0.0f, 0.0f};
     bool shadow_pass = true;
     bool main_pass = true;
+    gpu::MotionPart part{};
 };
 
 struct RiderSceneInput {
@@ -373,6 +384,7 @@ struct RiderSceneInput {
     const GripFeedback* grip_feedback = nullptr;
     const GhostPose* ghost = nullptr;
     const StreetActors* street = nullptr;
+    std::uint64_t rider_generation = 0, ghost_generation = 0;
 };
 
 struct RiderDrawList {
@@ -389,6 +401,7 @@ struct RiderDrawList {
 
     bool draw_grips = false;
     Mat4 grip_model;
+    gpu::MotionPart grip_part{};
 
     bool ghost_visible = false;
     float ghost_opacity = 1.0f;

@@ -3,6 +3,7 @@
 #include "race/official_courses.hpp"
 #include "race/workshop_network.hpp"
 #include "world/roadside.hpp"
+#include "world/map_features.hpp"
 
 #include <map>
 #include <set>
@@ -85,6 +86,8 @@ public:
     bool new_best() const { return new_best_; }
     double best_ms() const { return best_ms_; }
     std::optional<GhostPose> visible_runner() const;
+    // For the settled replay only. Live pursuit still uses visible_runner().
+    const auto& replay_runner() const { return runner_; }
     std::optional<ChasePing> ping() const;
     const RoadsideLandmark* target() const { return target_; }
     const auto& orders() const { return orders_; }
@@ -110,7 +113,8 @@ private:
     std::size_t edge_ = 0;
     std::vector<std::size_t> recent_;
     std::vector<std::size_t> navigation_edges_;
-    void bind_network(const WorkshopNetwork*);
+    MapFeatures features_;
+    void bind_network(const WorkshopNetwork*, MapFeatures);
     std::optional<RunRecord> reference_;
     std::optional<GhostPose> runner_;
     std::optional<ChasePing> ping_;

@@ -247,8 +247,8 @@ int main(int argc, char** argv) {
         {"maps/yuehai/workshop.json", "assets/maps/yuehai/workshop.json"},
         {"maps/bloomsbury/official.json", "assets/maps/bloomsbury/official.json"},
         {"maps/yuehai/official.json", "assets/maps/yuehai/official.json"},
-        {"maps/hk-dam-r5.json", "baselines/hk-dam-r5/world-tai-tam-tuk-r5.json"},
-        {"tuning/params.json", "baselines/hk-dam-r5/params.json"},
+        {"maps/tai-tam-tuk.json", "tools/map-kit/src/world/maps/packs/tai-tam-tuk.json"},
+        {"tuning/ride.json", "assets/physics/ride.json"},
         {"garage/classic.json", "assets/garage/classic.json"},
         {"garage/shared.json", "assets/garage/shared.json"},
         {"ugc/story/example.json", "tools/story/example.json"},
@@ -263,8 +263,8 @@ int main(int argc, char** argv) {
 
     const std::vector<std::pair<std::string, std::string>> jsonl_files = {
         {"replay/queries-standard-day.jsonl", "baselines/hk-dam-r5/queries-standard-day.jsonl"},
-        {"replay/trace-standard-day.jsonl", "baselines/hk-dam-r5/trace-standard-day.jsonl"},
-        {"replay/drive_inputs.jsonl", "baselines/hk-dam-r5/drive_inputs.jsonl"},
+        {"audio/targets.jsonl", "tools/audio-reference/targets.jsonl"},
+        {"replay/drive_inputs.jsonl", "tools/render/ride.jsonl"},
     };
 
     int failures = 0;

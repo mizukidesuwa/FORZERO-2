@@ -39,10 +39,6 @@ inline double wrap_angle(double angle) {
     return std::atan2(std::sin(angle), std::cos(angle));
 }
 
-inline double nz(double v) {
-    return v == 0.0 ? 0.0 : v;
-}
-
 inline double blend_rate(double rate, double dt) {
     return 1.0 - std::exp(-rate * dt);
 }

@@ -48,7 +48,7 @@ struct JourneyIntent {
         bool resume_bus = false;
     };
     struct FileOp {
-        enum Kind { None, OpenSkin, SaveSkin, SaveSkinText, OpenPlayback, SavePlayback,
+        enum Kind { None, OpenSkin, SaveSkin, SaveSkinText, OpenPlayback, OpenLegacyRide, SavePlayback,
                     OpenChallenge, SaveChallenge, ShareChallenge };
         Kind kind = None;
         std::filesystem::path source;
@@ -127,6 +127,7 @@ struct Journey {
     SkinStudio skins;
     FriendsRoom friends;
     Playback playback;
+    bool manual_available=false;
     bool online_race = false, seeking = false;
     RideMode online_prior_mode = RideMode::Standard;
     int64_t seek_id = 0;

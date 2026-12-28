@@ -9,7 +9,7 @@ import {
   emitAzaleaBed, emitDeciduous, emitFanlight, emitFrontageCourse, emitLondonLantern,
   emitSashWindow, faceNormal, localModel,
 } from '../assets/index.js';
-import { addLampSite, foliage, masonry, pavement, plate, scenery, treeSites } from '../geometry.js';
+import { addLampSite, foliage, masonry, namedSign, pavement, plate, scenery, treeSites } from '../geometry.js';
 
 // West elevation and roof proportions from Survey of London, Monograph 19,
 // ch. 1–2. The stair flights, lawn edges and banners follow the 2026 views:
@@ -50,7 +50,7 @@ function facade(u,v,angle) {
  * @param {number} u @param {number} v @param {number} angle
  * @param {number} w @param {number} bays @param {number} [door] */
 function elevation(u,v,angle,w,bays,door=-1) {
-  const {box,course}=facade(u,v,angle);
+  const {box,course,p}=facade(u,v,angle);
   const pitch=w/bays;
   course(w,.32,4.76,bays,1,frontageMaterial.rusticated,base);
   course(w,5.72,12.48,bays,1,frontageMaterial.sash,stone);
@@ -71,6 +71,14 @@ function elevation(u,v,angle,w,bays,door=-1) {
         box([x+s*.11,1.36,.41],[.052,.5,.10],'#c6a36b');
       }
       box([x,4.23,.19],[2.78,.28,.62],edge);
+      box([x,3.95,.39],[1.86,.092,.16],'#ffe4ad');
+      box([x,.24,.35],[1.89,.31,.04],'#966c41');
+      for(const s of [-1,1]){
+        box([x+s*1.14,2.13,.29],[.22,4.14,.32],base);
+        box([x+s*1.14,3.91,.33],[.38,.26,.41],stone);
+        box([x+s*.47,1.01,.38],[.67,.37,.04],'#61412b');
+      }
+      addLampSite(p(x,3.86,.49));
     }
     box([x,11.45,.112],[pitch*.635,.26,.24],base);
     box([x,11.63,.17],[pitch*.7,.14,.43],edge);
@@ -82,8 +90,31 @@ function elevation(u,v,angle,w,bays,door=-1) {
 /** @param {number} u @param {number} v @param {number} angle
  * @param {number} w @param {number} h @param {string} [tint] */
 function rear(u,v,angle,w,h,tint='#a6886b') {
-  const {box,course}=facade(u,v,angle);
-  course(w,.4,h-.58,Math.round(w/3.8),Math.round(h/4.8),frontageMaterial.sash,tint);
+  const {box,course,p,direction}=facade(u,v,angle);
+  const bays=Math.round(w/3.8),floors=Math.round(h/4.8);
+  course(w,.4,h-.58,bays,floors,frontageMaterial.sash,tint);
+  const normal=direction(0,0,1),step=(h-.98)/floors;
+  for(let j=0;j<floors;j++){
+    const y=.78+j*step;
+    for(let i=0;i<bays;i++){
+      const x=(i+.5)*w/bays-w/2;
+      masonry.quad(p(x-1.29,y,.12),p(x+1.29,y,.12),p(x+1.29,y+.16,.12),p(x-1.29,y+.16,.12),edge,normal);
+      // Segmental brick lintels and pale keys over the courtyard sashes.
+      const head=y+.73*step;
+      masonry.quad(p(x-1.22,head,.092),p(x+1.22,head,.092),p(x+1.32,head+.23,.092),
+        p(x-1.32,head+.23,.092),tint===base?shade:'#85553f',normal);
+      masonry.quad(p(x-.12,head-.055,.125),p(x+.12,head-.055,.125),
+        p(x+.19,head+.31,.125),p(x-.19,head+.31,.125),stone,normal);
+    }
+  }
+  for(let i=1;i<bays;i+=3){
+    const x=i*w/bays-w/2;
+    box([x,h/2,.08],[.28,h,.24],base);
+    if(i%2===0)continue;
+    box([x,h/2,.24],[.11,h-.6,.12],lead);
+    box([x,h-.81,.24],[.32,.34,.25],copper);
+    for(let j=0;j<floors;j++)box([x,.92+j*step,.25],[.19,.1,.15],iron);
+  }
   box([0,h-.4,.06],[w,.34,.49],base);
   box([0,.29,.06],[w,.48,.19],shade);
 }
@@ -120,6 +151,10 @@ function courtyardWing(side) {
   box([u,6.78,v],[width,14.36,span],stone);
   box([u,14.1,v],[width+.21,.34,span+.13],lead);
   elevation(wall,v,-side*halfPi,span,13,2);
+  const entry=facade(wall,v,-side*halfPi);
+  const door=(2.5/13-.5)*span;
+  plate(namedSign(side<0?'NORTH WING':'SOUTH WING','UNIVERSITY COLLEGE LONDON',iron,edge),
+    entry.p(door+2,2.08,.19),1.47,.65,yaw-side*halfPi);
   rear(far,v,side*halfPi,span,14);
   if(side<0) {
     // The northern service court turns away from the orthogonal quad.
@@ -169,6 +204,12 @@ function streetWing(side) {
   // Recessed attic above the public elevation.
   box([u,15.41,v-.18],[w-1.2,2.54,depth-2.2],stone);
   facade(u,front-1.28,0).course(w-1.2,14.41,16.41,bays,1,frontageMaterial.stone,stone);
+  facade(u,back+.92,Math.PI).course(w-1.2,14.41,16.41,bays,1,frontageMaterial.stone,base);
+  for(const s of [-1,1]){
+    const end=facade(u+s*(w/2-.6),v-.18,s*halfPi);
+    end.course(depth-2.2,14.41,16.41,4,1,frontageMaterial.stone,base);
+    end.box([0,14.34,.06],[depth-2.2,.15,.24],edge);
+  }
   box([u,16.73,v-.18],[w-.94,.28,depth-1.96],edge);
   const corner=inner+side*3.91;
   box([corner,7.32,front+.39],[7.79,15.24,1.22],stone);
@@ -193,10 +234,19 @@ function library() {
     course(31.55,9.42,14.57,8,1,frontageMaterial.roundHead,'#aa8764');
     trim([0,9.4,0],[31.6,.31,.59],base);
     trim([0,14.74,0],[31.6,.35,.54],stone);
+    for(let i=-3;i<=3;i++){
+      trim([i*31.55/8,7.43,.095],[.39,14.9,.31],shade);
+      trim([i*31.55/8,9.4,.18],[.7,.42,.53],edge);
+    }
     box([side*6,18.05,-49.18],[13.77,.31,32.73],copper,0,-side*.5);
   }
   masonry.triangle(p(12.05,14.82,-65.4),p(-12.05,14.82,-65.4),
     p(0,21.3,-65.4),shade,direction(0,0,-1));
+  // Circular light set into the copper-edged reading-room gable.
+  for(const s of [-1,1])box([s*6,17.97,-65.48],[13.68,.32,.41],base,0,-s*.5);
+  masonry.tube(p(0,17.28,-65.43),p(0,17.28,-65.71),1.75,1.75,stone,16);
+  masonry.tube(p(0,17.28,-65.72),p(0,17.28,-65.78),1.45,1.45,glass,16);
+  for(let i=0;i<4;i++)box([0,17.28,-65.8],[2.92,.094,.08],base,0,i*Math.PI/4);
 }
 
 /** Recessed ground-floor doors beneath the return colonnades.
@@ -408,6 +458,13 @@ function portico() {
     box([side*.8,6.46,-14.19],[1.42,3.28,.14],'#543929');
     box([side*.8,6.83,-14.1],[1.12,1.97,.08],glass);
     box([side*.16,6.09,-13.99],[.058,.69,.07],'#be9b60');
+    // A warm wall lantern and paired mouldings in the shadow of the portico.
+    const u=side*2.71;
+    box([u,7.19,-14.46],[.48,1.14,.34],iron);
+    box([u,7.19,-14.16],[.35,.83,.32],'#ffe3ab');
+    for(const s of [-1,1])box([u,7.19+s*.46,-14.15],[.54,.089,.52],lead);
+    addLampSite(p(u,7.19,-13.93));
+    for(const q of [1.94,2.14])box([side*q,6.78,-14.46],[.155,4.18,.46],edge);
   }
   const pitch=3.02;
   for(let i=-4.5;i<=4.5;i++) column(i*pitch,-10.42);

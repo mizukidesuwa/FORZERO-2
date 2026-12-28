@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -13,8 +14,9 @@ namespace forzero {
 
 enum class AsyncLoadState { Idle, Loading, Ready, Cancelled, Failed };
 
-// Single owner thread starts, advances, takes and retires requests. A worker
-// only builds a candidate. Progress and cancellation are safe from observers.
+// Single owner thread starts, advances, takes, retires and shuts down.
+// One lazy worker builds candidates and releases retired inputs. Observers
+// may inspect progress or call cancel().
 // No live object is replaced here, even on successful completion.
 template<class T>
 class StagedLoad {
@@ -33,7 +35,8 @@ public:
 
     template<class Build>
     void start(std::string target, bool staged, Build build) {
-        cancel_and_wait();
+        cancel();
+        wait_idle();
         const auto token = std::make_shared<std::atomic_bool>(false);
         std::uint64_t id;
         {
@@ -46,7 +49,7 @@ public:
             state_ = AsyncLoadState::Loading;
         }
         try {
-            worker_ = std::thread([this, token, id, staged, build=std::move(build)]() mutable {
+            submit([this, token, id, staged, build=std::move(build)]() mutable {
                 try {
                     auto next = build(std::as_const(*token));
                     std::lock_guard lock(mutex_);
@@ -80,7 +83,13 @@ public:
 
     void cancel_and_wait() {
         cancel();
-        join();
+        if (!worker_.joinable()) return;
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        changed_.notify_all();
+        worker_.join();
     }
 
     // The step must not call back into this loader. Cancellation cannot
@@ -120,9 +129,9 @@ public:
     // expensive unmapping does not stall the first frame of the new scene.
     template<class... Sources>
     void retire(Sources&&... sources) {
-        join();
+        wait_idle();
         try {
-            worker_ = std::thread([](auto&&...) {}, std::forward<Sources>(sources)...);
+            submit([...owned=std::forward<Sources>(sources)] { ((void)owned, ...); });
         } catch (const std::exception&) {
             // The moved values or their original owner release them locally.
         }
@@ -138,7 +147,56 @@ private:
     std::uint64_t generation_ = 0;
     unsigned advances_ = 0;
 
-    void join() { if (worker_.joinable()) worker_.join(); }
+    // One move-only job at a time. The owner drains the preceding job
+    // before submitting another so old map inputs cannot accumulate.
+    struct Job {
+        virtual ~Job() = default;
+        virtual void run() = 0;
+    };
+    std::unique_ptr<Job> pending_;
+    std::condition_variable changed_;
+    bool busy_ = false, stopping_ = false;
+
+    template<class F>
+    void submit(F job) {
+        struct Task final : Job {
+            F fn;
+            explicit Task(F&& f) : fn(std::move(f)) {}
+            void run() override { fn(); }
+        };
+        auto task = std::make_unique<Task>(std::move(job));
+        std::lock_guard lock(mutex_);
+        if (!worker_.joinable()) {
+            stopping_ = false;
+            worker_ = std::thread([this] { run_worker(); });
+        }
+        pending_ = std::move(task);
+        busy_ = true;
+        changed_.notify_all();
+    }
+
+    void run_worker() {
+        std::unique_lock lock(mutex_);
+        for (;;) {
+            changed_.wait(lock, [&] { return stopping_ || pending_; });
+            if (!pending_) return;
+            {
+                auto task = std::move(pending_);
+                lock.unlock();
+                task->run();
+                // Destroy all captures outside the lock, before publishing idle.
+            }
+            lock.lock();
+            busy_ = false;
+            changed_.notify_all();
+        }
+    }
+
+    void wait_idle() {
+        std::unique_lock lock(mutex_);
+        changed_.wait(lock, [&] { return !busy_; });
+    }
+
     void fail(const char* error) {
         error_ = error;
         candidate_.reset();

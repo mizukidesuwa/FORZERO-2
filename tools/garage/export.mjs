@@ -1,9 +1,9 @@
 import {bakeContent} from '../bake-content.mjs';
-// The live 6.x builder owns the geometry, colours and grip positions.
+// Bake the same meshes, colours and grip positions as tools/export-maps.mjs.
 // Store one pack per finish. Duplicate submeshes share an index within a pack.
-import {makeRider,bicycleBars} from '../../../FORZERO-6/src/ride/models.js';
-import {bicyclePaints,bicycleStyle,bicycleStyles} from '../../../FORZERO-6/src/ride/vehicles.js';
-import {readShapeGeometry} from '../../../FORZERO-6/src/core/shape.js';
+import {makeRider,bicycleBars} from '../map-kit/src/ride/models.js';
+import {bicyclePaints,bicycleStyle,bicycleStyles} from '../map-kit/src/ride/vehicles.js';
+import {readShapeGeometry} from '../map-kit/src/core/shape.js';
 import {join,resolve} from 'node:path';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {crc32} from 'node:zlib';

@@ -30,6 +30,7 @@ public:
     JourneyPage page() const;
     void select(std::string_view id);
     SkinPtr preview() const { return original_ ? pinned_ : trying_ ? candidate_ : active_; }
+    static SkinPtr example();
     const RiderSkin* display() const;
     SkinPtr active() const { return active_; }
     const auto& collection() const { return library_; }
@@ -39,6 +40,12 @@ public:
     std::filesystem::path sheet_path(bool trail) const;
     void sheet_result(bool ok);
     const std::filesystem::path& latest_export() const {return latest_export_;}
+    bool expire_confirmation() {
+        if(confirm_==std::chrono::steady_clock::time_point{} || std::chrono::steady_clock::now()<confirm_) return false;
+        confirm_={};
+        message_="已取消删除";
+        return true;
+    }
     void cancel() {
         trying_ = original_ = locking_ = false;
         candidate_.reset(); pinned_.reset(); locked_.clear();

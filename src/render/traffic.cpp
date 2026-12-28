@@ -50,8 +50,8 @@ bool outside_draw_range(const TrafficActor& a,double time,Vec3 eye,double range)
     if(block>=path.bounds.size()) return false;
     const auto& b=path.bounds[block];
     // The indexed block contains both endpoints and all intervening knots.
-    // The largest lateral displacement is bounded by offset + role shift.
-    const double margin=range+std::abs(a.offset)+std::abs(a.shift)+1;
+    const double extra=a.motion ? std::abs(a.motion->shift(time)) : 0;
+    const double margin=range+std::abs(a.offset)+std::abs(a.shift)+extra+1;
     return eye.x<b.left-margin || eye.x>b.right+margin ||
            eye.z<b.top-margin || eye.z>b.bottom+margin;
 }
@@ -332,6 +332,11 @@ std::vector<TrafficDraw> prepare_traffic(const TrafficSystem& traffic, double ti
         // and signal mesh throughout the original visibility range.
         const auto mesh=car.mesh>=0 ? car_base+car.mesh : std::size_t(pose->mesh);
         result.push_back({mesh,matrix,opacity,0,car.paint});
+        if (!loose && !a.barrier) {
+            // Fleet IDs remain stable across culling and marker insertion.
+            const auto vehicle=static_cast<std::uint32_t>(&a-traffic.actors().data());
+            result.back().part={{traffic.generation(),vehicle,TrafficVehicle,1},static_cast<std::uint32_t>(mesh)};
+        }
         if (!loose && a.half_w>=.5)
             sample_motor_visuals(result.back(),a,time,d,car.mesh>=0 ? cars::bodies[car.mesh%cars::Count].wheel : 0);
         if (hints && !pose->orientation) {

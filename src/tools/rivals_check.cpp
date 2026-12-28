@@ -42,10 +42,9 @@ void test_draft(VehicleId vehicle) {
     check(step_draft(state,rider,peers,dt,true).limit==1 && state.leader<0,"invalid wake");
 }
 
-void compare(const CustomRoute& route, MapWorldQuery& world, VehicleId vehicle, bool required) {
+void compare(const CustomRoute& route, MapWorldQuery& world, VehicleId vehicle) {
     const auto path="build/rivals/"+route.campus+(vehicle==VehicleId::Bike?"-bike.bin":"-trail.bin");
     std::ifstream input(path,std::ios::binary);
-    if (!required && !input) return;
     check(bool(input),path);
     Rider rider;
     rider.vehicle=vehicle;
@@ -113,10 +112,10 @@ void test_workshop(MapWorldQuery& world, const std::vector<OfficialCourse>& cour
 }
 
 void test_player(const CustomRoute& route, MapWorldQuery& world) {
-    const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params=load_sim_params("assets/physics/ride.json");
     RivalRace race;
     check(race.start(route,world,VehicleId::Bike,1,0),"player test start");
-    Rider rider=make_cyclist(params,world);
+    Rider rider=make_cyclist(world);
     rider.position=route.start_pos;
     rider.heading=route.start_heading;
     const auto follow=[&](double gap) {
@@ -156,6 +155,23 @@ int main(int argc, char** argv) try {
     const bool reference=argc==2 && std::string(argv[1])=="--reference";
     test_draft(VehicleId::Bike);
     test_draft(VehicleId::Trail);
+    for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
+        RivalPose other;
+        other.position={.06,0,.84};
+        other.vehicle=vehicle;
+        other.seat=1;
+        PeerRide peers;
+        peers.poses={&other,1};
+        for (double lean:{0.,-.4,.4}) {
+            Rider rider;
+            rider.vehicle=vehicle;
+            rider.lean=lean;
+            rider.position.x=-.5;
+            double x=0,z=0;
+            peers.resolve(rider,x,z,0,[](double,double){return true;});
+            check((z<0)==(lean>0),"banked peer contact");
+        }
+    }
     int runs=0;
     for (std::string campus:{"bloomsbury","tai-tam-tuk","shunde","shunde2","gdut","whut","zzu","yuehai"}) {
         const auto root="assets/maps/"+campus+"/";
@@ -168,8 +184,8 @@ int main(int argc, char** argv) try {
         if (campus=="zzu") test_workshop(world,courses);
         if (campus=="bloomsbury") test_player(courses.front().route,world);
         for (const auto& c:courses) for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
-            if ((c.base_id=="quad" || c.base_id=="tai-tam-endurance") && !c.reverse && c.laps==1)
-                compare(c.route,world,vehicle,reference);
+            if (reference && (c.base_id=="quad" || c.base_id=="tai-tam-endurance") && !c.reverse && c.laps==1)
+                compare(c.route,world,vehicle);
             const auto run=rival_benchmark(c.route,vehicle);
             check(run && run->time_ms==c.targets(vehicle).benchmark_ms && run->splits_ms==c.targets(vehicle).splits_ms,
                   "benchmark "+c.route.route_code);

@@ -19,6 +19,7 @@ BUILD_ROOTS = ("build", "build-emulator", "build-android")
 PROTECTED_DIRS: dict[str, set[str]] = {
     "build": {
         "CMakeFiles",
+        "src",  # CMake subdirectory for the optional GPU extension
         "Testing",
         "local-gcc",
         "media-tools",
@@ -42,8 +43,8 @@ PROTECTED_DIRS: dict[str, set[str]] = {
         "route-workshop",
         "scratch",
     },
-    "build-emulator": {"CMakeFiles", "shaders", "checks"},
-    "build-android": {"CMakeFiles", "shaders"},
+    "build-emulator": {"CMakeFiles", "src", "shaders", "checks"},
+    "build-android": {"CMakeFiles", "src", "shaders"},
 }
 
 # Disposable directories that can be removed wholesale once unlocked and past grace period.
@@ -104,6 +105,7 @@ class KeepInfo:
     expired: bool
     keep_blobs: bool
     legacy: bool
+    invalid: bool = False
 
 
 def is_reparse_or_symlink(path: Path) -> bool:
@@ -226,85 +228,58 @@ def latest_mtime(path: Path) -> float:
     return latest
 
 
-def parse_keep(folder: Path, *, root: Path = ROOT, today: date | None = None) -> KeepInfo | None:
-    """Parse optional .keep file in folder.
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Use each .keep key only once")
+    return fields
 
-    Empty .keep -> legacy pin (keep_blobs=True, no expiry).
-    JSON .keep  -> {"reason": str, "expires": "YYYY-MM-DD", "keep_blobs": bool (default False)}.
-    Malformed non-empty .keep -> conservatively treated as legacy pin.
-    """
-    keep_path = folder / KEEP_FILENAME
-    if not os.path.lexists(keep_path):
+
+def _keep_fields(reason: str, expires: str | None = None, keep_blobs: bool = False) -> dict:
+    if not isinstance(reason, str) or not reason.strip() or not isinstance(keep_blobs, bool):
+        raise ValueError("Use a non-empty reason and a boolean keep_blobs")
+    fields = {"reason": reason, "keep_blobs": keep_blobs}
+    if expires is not None:
+        if not isinstance(expires, str) or date.fromisoformat(expires).isoformat() != expires:
+            raise ValueError("Use YYYY-MM-DD for expires")
+        fields["expires"] = expires
+    return fields
+
+
+def write_keep(folder: Path, *, reason: str, expires: date | None = None,
+               keep_blobs: bool = False, root: Path = ROOT) -> None:
+    if not is_under_build_roots(folder, root):
+        raise ValueError("Use a local directory under a build root, e.g. build/scratch/<topic>/")
+    if expires is not None and not isinstance(expires, date):
+        raise ValueError("Pass a date for expires")
+    fields = _keep_fields(reason, expires.isoformat() if expires else None, keep_blobs)
+    with (folder / KEEP_FILENAME).open("x", encoding="utf-8") as output:
+        json.dump(fields, output, ensure_ascii=False)
+
+
+def parse_keep(folder: Path, *, root: Path = ROOT, today: date | None = None) -> KeepInfo | None:
+    path = folder / KEEP_FILENAME
+    if not os.path.lexists(path):
         return None
-    if not is_local(keep_path, root) or not keep_path.is_file():
-        return KeepInfo(
-            path=keep_path,
-            reason="non-local-keep",
-            expires=None,
-            expired=False,
-            keep_blobs=True,
-            legacy=True,
-        )
-    ref_day = today or date.today()
+
+    def invalid(reason: str) -> KeepInfo:
+        return KeepInfo(path, reason, None, False, True, legacy=False, invalid=True)
+
+    if not is_local(path, root) or not path.is_file():
+        return invalid("non-local-keep")
     try:
-        raw = keep_path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return KeepInfo(
-            path=keep_path,
-            reason="unreadable-keep",
-            expires=None,
-            expired=False,
-            keep_blobs=True,
-            legacy=True,
-        )
+        raw = path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return invalid("unreadable-keep")
     if not raw:
-        return KeepInfo(
-            path=keep_path,
-            reason="legacy-empty",
-            expires=None,
-            expired=False,
-            keep_blobs=True,
-            legacy=True,
-        )
+        return KeepInfo(path, "legacy-empty", None, False, True, legacy=True)
     try:
-        data = json.loads(raw)
-    except ValueError:
-        return KeepInfo(
-            path=keep_path,
-            reason="unparsed-keep",
-            expires=None,
-            expired=False,
-            keep_blobs=True,
-            legacy=True,
-        )
-    if not isinstance(data, dict):
-        return KeepInfo(
-            path=keep_path,
-            reason="unparsed-keep",
-            expires=None,
-            expired=False,
-            keep_blobs=True,
-            legacy=True,
-        )
-    reason = str(data.get("reason", ""))
-    raw_expires = data.get("expires")
-    expires: str | None = None
-    expired = False
-    if isinstance(raw_expires, str) and raw_expires.strip():
-        expires = raw_expires.strip()
-        try:
-            expired = ref_day > date.fromisoformat(expires)
-        except ValueError:
-            expired = False
-    keep_blobs = bool(data.get("keep_blobs", False))
-    return KeepInfo(
-        path=keep_path,
-        reason=reason,
-        expires=expires,
-        expired=expired,
-        keep_blobs=keep_blobs,
-        legacy=False,
-    )
+        fields = _keep_fields(**json.loads(raw, object_pairs_hook=_unique_fields))
+    except (TypeError, ValueError, RecursionError):
+        return invalid("unparsed-keep")
+    expires = fields.get("expires")
+    expired = bool(expires and (today or date.today()) > date.fromisoformat(expires))
+    return KeepInfo(path, fields["reason"], expires, expired, fields["keep_blobs"], legacy=False)
 
 
 def _lock_byte0(fd: int) -> None:

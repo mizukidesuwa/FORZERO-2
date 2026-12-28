@@ -3,6 +3,7 @@ import { ROAD_Y } from '../../core/math.js';
 import { ambulance, campusId, engineering, entranceFixtures, places, revision, rides, survey } from '../../data/bloomsbury.js';
 import { quadObstacles, wilkinsSite } from '../../data/bloomsbury-wilkins.js';
 import { campusRoofs } from '../../data/bloomsbury-campus.js';
+import { campusLabels, universityFurniture, colleges } from '../../data/bloomsbury-university.js';
 import { localFrame } from '../assets/local-model.js';
 import { treeBlocks } from '../collision-index.js';
 import { campusFootprint, closeToBlock, indexFootprint, indexStreets, inOutline, makeCourse,
@@ -18,7 +19,9 @@ function volume(block) {
   const h=block.id===-11948662?20:block.id===-177044?19:block.id===802236338?38:
     block.id===engineering.front?engineering.roof:campusRoofs.get(block.id) ||
     block.height || (block.levels?block.levels*3.35+1:14+Math.abs(block.id)%5);
-  const roof=Math.max(...base)+Math.max(h,4),low=Math.min(...base)-.55;
+  const prescribed=colleges.get(block.id)?.roof;
+  const roof=prescribed===undefined?Math.max(...base)+Math.max(h,4):elevation(x,z)+prescribed;
+  const low=Math.min(...base)-.55;
   return {...campusFootprint(x,z,x1-x0,z1-z0,0,roof),block,roof,low,
     name:'',form:'block',outline:block.walls[0].map(([u,v])=>[u-x,v-z])};
 }
@@ -47,6 +50,7 @@ export function makeLayout() {
     furniture.push(campusFootprint(cx+u*Math.cos(yaw)+v*Math.sin(yaw),
       cz-u*Math.sin(yaw)+v*Math.cos(yaw),w,depth,yaw,height));
   furniture.push(campusFootprint(ambulance.x,ambulance.z,ambulance.w,ambulance.depth,ambulance.yaw,ambulance.height));
+  for(const {x,z,w,d,yaw,h} of universityFurniture)furniture.push(campusFootprint(x,z,w,d,yaw,elevation(x,z)+h));
   /** @type {Map<number,typeof lots>} */
   const buildings=new Map();
   for(const lot of lots)indexFootprint(buildings,lot,lot,3);
@@ -101,12 +105,12 @@ export function makeLayout() {
   /** @type {number[][]} */
   const nodes=[];
   const roads=lines.map(({name,kind,half,points})=>({name,kind,half,nodes:points.map(p=>nodes.push(p)-1)}));
-  const plan={roads,nodes,lots,labels:places,lakes:[],trails:[],stream:[],hills:[],
+  const plan={roads,nodes,lots,labels:campusLabels(places),lakes:[],trails:[],stream:[],hills:[],
     /** @param {ReturnType<typeof volume>} lot */
     buildingRings:lot=>lot.block.walls,
     /** @param {number} x @param {number} z */
     point:(x,z)=>[x,z]};
-  return {lots,furniture,paths,lines,plan,paved,grass,buildingAt,inBounds,safeToRide,
+  return {lots,furniture,paths,lines,plan,respawns,paved,grass,buildingAt,inBounds,safeToRide,
     /** @param {number} x @param {number} z */
     nearestSafeRoad:(x,z)=>nearestPathSpot(respawns,x,z,elevation)};
 }

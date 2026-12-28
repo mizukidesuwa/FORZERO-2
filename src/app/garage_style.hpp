@@ -28,21 +28,24 @@ struct PaintAwards {
         const auto dir=fs::path(root)/"records";
         std::error_code ec;
         std::map<std::string,Table> tables;
-        auto table_for=[&](const std::string& campus)->Table& {
-            auto it=tables.find(campus);
+        auto table_for=[&](const Medal& medal)->Table& {
+            const auto key=medal.campus+(medal.designed() ? "/designed.json" : "/official.json");
+            auto it=tables.find(key);
             if (it!=tables.end()) return it->second;
-            fs::directory_entry entry("assets/maps/"+campus+"/official.json");
-            return tables.emplace(campus,Table{stamp(entry),entry.path(),{}}).first->second;
+            fs::directory_entry entry("assets/maps/"+key);
+            return tables.emplace(key,Table{stamp(entry),entry.path(),{}}).first->second;
         };
         for (fs::directory_iterator it(dir,ec),end; !ec && it!=end; it.increment(ec)) {
             try {
                 const auto& path=it->path();
-                if (path.extension()!=".json" || path.filename().string().find("_official-")==std::string::npos) continue;
+                if (path.extension()!=".json") continue;
+                const auto name=path.filename().string();
+                if (name.find("_official-")==std::string::npos && name.find("_designed-")==std::string::npos) continue;
                 const auto current=stamp(*it);
                 const auto old=previous.find(path);
                 Medal medal{};
                 if (old!=previous.end() && old->second.file==current &&
-                    (old->second.campus.empty() || old->second.targets==table_for(old->second.campus).stamp)) {
+                    (old->second.campus.empty() || old->second.targets==table_for(old->second).stamp)) {
                     medal=std::move(old->second);
                 } else {
                     const auto saved=load_record_json(path.string());
@@ -58,7 +61,11 @@ struct PaintAwards {
                         }
                         continue;
                     }
-                    if (eligible(*saved)) tally(*saved,table_for(saved->campus),medal);
+                    if (eligible(*saved)) {
+                        medal.campus=saved->campus;
+                        medal.route=saved->route_id;
+                        tally(*saved,table_for(medal),medal);
+                    }
                 }
                 if (medal.gold) golds.insert(medal.route);
                 if (medal.author) authors.insert(medal.route);
@@ -85,6 +92,7 @@ private:
         Stamp file, targets;
         std::string campus,route;
         bool gold=false,author=false;
+        bool designed() const { return route.starts_with("designed-"); }
     };
     static bool eligible(const RunRecord& r) {
         return r.time_ms>4000 && std::isfinite(r.time_ms) && !r.campus.empty() &&
@@ -94,10 +102,13 @@ private:
     static void tally(const RunRecord& r,Table& table,Medal& medal) {
         if (table.data.is_null()) table.data=parse_json_file(table.path.string());
         medal.targets=table.stamp;
-        medal.campus=r.campus;
-        medal.route=r.route_id;
+        // Legacy bests can omit the revision. Keep existing official awards intact.
+        if (medal.designed() && (table.data.at("version").as_number()!=1 ||
+            table.data.at("campus").as_string()!=r.campus ||
+            (!r.map_revision.empty() && table.data.at("mapRevision").as_string()!=r.map_revision))) return;
+        const auto prefix=(medal.designed() ? "designed-" : "official-")+r.campus+"-";
         for (const auto& base:table.data.at("courses").as_array()) {
-            if (r.route_id!="official-"+r.campus+"-"+base.at("id").as_string()+"-forward-1") continue;
+            if (r.route_id!=prefix+base.at("id").as_string()+"-forward-1") continue;
             for (const auto& v:base.at("variants").as_array()) {
                 if (v.at("laps").as_int()!=1 || v.at("direction").as_string()!="forward") continue;
                 const auto& t=v.at(vehicle_id_name(r.vehicle));

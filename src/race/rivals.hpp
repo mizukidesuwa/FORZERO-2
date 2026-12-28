@@ -15,6 +15,8 @@ struct RivalPose : GhostPose {
     SkinPtr skin{};
     int seat=-1;
     double pose_age_ms=0;
+    // Presentation only. Never serialized or used for a contact decision.
+    std::uint64_t display_track=0;
 };
 
 struct RivalDraft {

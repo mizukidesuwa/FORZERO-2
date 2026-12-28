@@ -10,7 +10,8 @@ enum class ClientCheck {
     None, Collision, Street, ThreeMaps, EightMaps, TimeTrial, Practice, Trail, Framing, Ride,
     Route, TrafficStop, TrafficRace, Hazard, Controller, Pin, Courses, Designed, Story, Phone, Handset, Arcade, Storage, Library,
     Scenery, Environment, Assembly, TrailAssembly, BikeLab, TrailLab, Style, Skin, Playback, Host, Guest, Budget,
-    Events, Explore, Chase, Team, Bus, Delivery, Workshop, Reopen, PerfRide, PerfMaps, Light,
+    Events, Explore, Chase, Team, Bus, Delivery, DeliveryRoad, Workshop, Reopen, PerfRide, PerfMaps, Light, StoryEconomy,
+    FirstRide, ReturnRide,
 };
 
 // A launch has one driver. Some UI checks need a writable, isolated profile.
@@ -38,7 +39,6 @@ struct CheckSession {
     SDL_Window* window;
     std::unique_ptr<MapWorldQuery>& active_world;
     bool is_rain;
-    const std::string& baseline_dir;
     const std::string& capture_dir;
     const std::string& save_dir;
     int init_w,init_h,ride_frames,loops;

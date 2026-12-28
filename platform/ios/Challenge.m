@@ -32,13 +32,13 @@ static UIViewController *presenter(UIWindow *window) {
     return view;
 }
 
-void FZChooseDocument(void *nativeWindow, SDL_DialogFileCallback done, void *context, bool music) {
+void FZChooseDocument(void *nativeWindow, SDL_DialogFileCallback done, void *context, bool music, bool jsonLines) {
     UIWindow *window = (__bridge UIWindow *)nativeWindow;
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *parent = presenter(window);
         if (!parent || !parent.view.window) { done(context, NULL, 0); return; }
         UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-            initForOpeningContentTypes:@[music ? UTTypeMP3 : UTTypeJSON] asCopy:YES];
+            initForOpeningContentTypes:@[music ? UTTypeMP3 : (jsonLines ? UTTypeData : UTTypeJSON)] asCopy:YES];
         FZChallengePicker *handler = [FZChallengePicker new];
         handler.callback = done;
         handler.context = context;

@@ -14,10 +14,11 @@ SETTINGS = ("adapter", "driver", "drawable", "render", "quality", "scale", "pres
 
 def read(folder: Path, cases):
     rows = json.loads((folder / "report.json").read_text(encoding="utf8"))
-    if len({r["sha256"] for r in rows}) != 1:
+    if len({(r["sha256"], r.get("shader_sha256")) for r in rows}) != 1:
         raise ValueError(f"Missing or mixed builds in {folder}")
     groups = {}
     seen = set()
+    expected_repeats = {}
     for meta in rows:
         case, name = meta["case"], meta["log"]
         if cases and case not in cases:
@@ -26,27 +27,52 @@ def read(folder: Path, cases):
             raise ValueError(f"Need unique timing logs without capture or GPU waits in {folder}")
         seen.add(name)
         loops = len(meta.get("hops", ())) // 2
-        row = summarize((folder / name).read_text(encoding="utf8", errors="replace"), case, loops)
+        log = (folder / name).read_text(encoding="utf8", errors="replace")
+        if '[GPU-STAGES]' in log or '[GPU-FRAME]' in log:
+            raise ValueError(f"Diagnostic GPU waits in {folder / name}")
+        repeats = meta.get("requested_repeats")
+        if expected_repeats.setdefault(case, repeats) != repeats:
+            raise ValueError(f"Mixed repeat counts for {case}")
+        row = summarize(log, case, loops)
         visuals = [flag for flag in VISUAL_FLAGS if flag in meta.get("command", ())]
         if row.get("scene_probe") or meta.get("visuals", []) != visuals:
             raise ValueError(f"Diagnostic run or unverified visual configuration in {folder / name}")
         row["visuals"] = visuals
-        if any(row[k] != meta[k] for k in SETTINGS):
+        # Showers and the heavy-rain preset can both report weather=rain.
+        row["sky_override"] = [arg for arg in meta.get("command", ()) if arg.startswith("--sky=")]
+        if any(row[k] != meta[k] for k in SETTINGS) or row.get("traffic") != meta.get("traffic"):
             raise ValueError(f"Report does not match {folder / name}")
         groups.setdefault(case, []).append(row)
     if not groups or (cases and set(cases) != groups.keys()):
         raise ValueError(f"Missing cases in {folder}")
+    for case, count in expected_repeats.items():
+        if count is not None and count != len(groups[case]):
+            raise ValueError(f"Incomplete {case} runs in {folder}, expected {count}")
     return groups
 
 
 def signature(case, row):
     settings = {k: row[k] for k in SETTINGS}
     settings["visuals"] = row["visuals"]
+    for key in ("fxaaQuality", "shadowCache"):
+        if key in row:
+            settings[key] = row[key]
+    if row.get("fsr","off")!="off":
+        for key in ("fsr","fsrActive","fsrSharpness"):
+            settings[key]=row[key]
+    if row.get("sky_override"):
+        settings["sky_override"] = row["sky_override"]
+    if "traffic" in row:
+        settings["traffic"] = row["traffic"]
     if case == "maps":
         # Switches use real wall time. The number of old-map frames can differ.
         settings["hops"] = [(h["map"], h["visit"]) for h in row["hops"]]
     else:
         settings.update(ticks=row["ticks"], frames=row["validFrames"])
+        if "fast" in row:
+            settings.update(fast_min_kmh=row["fast"]["min_kmh"], fast_frames=row["fast"]["wall"]["count"])
+        if "trajectory" in row:
+            settings["trajectory"]=row["trajectory"]
         if case == "ride":
             settings["events"] = [(k, v["frame"]) for k, v in row["phone"].items()]
             settings["refreshes"] = [v["frame"] for v in row["refreshes"]]
@@ -55,7 +81,8 @@ def signature(case, row):
 
 
 def metrics(case, row):
-    out = {"peak_ws_mib": row["peak"], "private_end_mib": row["priv"]}
+    out = {"peak_ws_mib": row["peak"], "private_end_mib": row["priv"],
+           "one_percent_low_fps": row["one_percent_low_fps"]}
     if case == "maps":
         hops = row["hops"]
         out.update(transition_max_ms=row["transition_max"],
@@ -70,6 +97,11 @@ def metrics(case, row):
                 out[name + key + "_mib"] = h[key]
     else:
         out.update({k + "_ms": v for k, v in row["wall"].items() if k != "count"})
+        out.update(over_60hz=row["over_60hz"], over_30hz=row["over_30hz"])
+        if "fast" in row:
+            fast=row["fast"]
+            out.update({"fast_"+k+"_ms": v for k,v in fast["wall"].items() if k != "count"})
+            out.update({"fast_"+k: fast[k] for k in ("one_percent_low_fps","over_60hz","over_30hz")})
         out.update(main_draws=row["main_draws"], main_tris=row["main_tris"])
         if case == "ride":
             out.update({key + "_ms": v["interval"] for key, v in row["phone"].items()})

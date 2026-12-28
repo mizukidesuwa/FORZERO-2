@@ -13,11 +13,11 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
 
-from storage_policy import is_local
+from storage_policy import is_local, write_keep
 from third_party_licenses import extract_fdlibm_v8_notice
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.0"  # Candidate C++ source interface, independent of game releases.
+VERSION = "0.2.0"  # Candidate C++ source interface, independent of game releases.
 
 # Review every addition. No file globs, git worktree export or recursive copy.
 MODULES = {
@@ -27,7 +27,7 @@ MODULES = {
         "src/core/read_only_file.hpp", "src/core/read_only_file.cpp", "src/core/staged_load.hpp",
         "src/engine/segments.hpp", "src/engine/world_events.hpp", "src/engine/view_history.hpp",
         "src/engine/lighting.hpp", "src/engine/transfer.hpp",
-        "src/sim/planar_contact.hpp", "src/sim/swept_box.hpp", "src/sim/rigid_contact.hpp",
+        "src/sim/traffic_clearance.hpp", "src/sim/planar_contact.hpp", "src/sim/swept_box.hpp", "src/sim/rigid_contact.hpp",
         "src/sim/light_body.hpp", "src/sim/breakable.hpp",
     ),
     "terrain": ("src/sim/terrain_contact.hpp", "src/sim/terrain_contact.cpp"),
@@ -41,15 +41,28 @@ MODULES = {
         "src/tools/atomic_file_check.cpp", "src/tools/binary_reader_check.cpp",
         "src/tools/staged_load_check.cpp", "src/tools/segments_check.cpp", "src/tools/world_events_check.cpp",
         "src/tools/view_history_check.cpp", "src/tools/lighting_check.cpp", "src/tools/transfer_check.cpp",
-        "src/tools/planar_contact_check.cpp", "src/tools/light_body_check.cpp", "src/tools/breakable_check.cpp",
+        "src/tools/traffic_clearance_check.cpp", "src/tools/planar_contact_check.cpp", "src/tools/light_body_check.cpp", "src/tools/breakable_check.cpp",
     ),
     "terrain checks": ("src/tools/engine_check.cpp",),
     "motion checks": ("src/tools/motion_check.cpp",),
 }
+MODULE_DEPS = {"core": (), "terrain": ("core",), "motion": ("core", "terrain")}
+SOURCE_MODULE = {name: group.split()[0] for group, sources in MODULES.items() for name in sources}
+
+
+def check_dependency(name: str, dependency: str) -> str | None:
+    module = SOURCE_MODULE[name]
+    target = SOURCE_MODULE.get(dependency)
+    if not dependency.startswith("src/tools/") and (target == module or target in MODULE_DEPS[module]):
+        return None
+    return (f"{dependency} is outside the standalone {module} module; "
+            "pass game data through an adapter or review the engine kit module manifest.")
+
+
 CORE_TESTS = {
     "atomic_file", "binary_reader",
     "staged_load", "segments", "world_events", "view_history_check", "lighting_check", "transfer_check",
-    "planar_contact", "light_body", "breakable", "kit_example",
+    "planar_contact", "traffic_clearance", "light_body", "breakable", "kit_example",
 }
 
 
@@ -156,15 +169,14 @@ def assemble() -> dict[str, bytes]:
 
     project = "Repository project code; original upstream/individual contribution audit pending; retain LICENSE"
     fdlibm = "fdlibm and V8 adaptation from Node v22.23.3; upstream notices preserved in header and notices/fdlibm-v8.txt"
-    included = {entry for entries in MODULES.values() for entry in entries}
     for module, entries in MODULES.items():
         for name in entries:
             data = read_source(name)
             dependencies = []
             for header in re.findall(rb'^\s*#\s*include\s+"([^"]+)"', data, re.MULTILINE):
                 dependency = "src/" + header.decode("utf-8")
-                if dependency not in included:
-                    raise ValueError(f"Review new include in {name}: {dependency}")
+                if error := check_dependency(name, dependency):
+                    raise ValueError(f"{name}: {error}")
                 dependencies.append(dependency)
             if re.search(rb'^\s*#\s*include\s+<(?:core|engine|sim|world|race|app|render)/', data, re.MULTILINE):
                 raise ValueError(f"Review non-system angle-bracket include in {name}")
@@ -308,8 +320,8 @@ def main():
     if not is_local(report, ROOT):
         raise ValueError("Candidate output is not a local path")
     report.mkdir(parents=True, exist_ok=False)
-    report.joinpath(".keep").write_bytes(json_bytes({"reason": "Local engine source candidate and independent build evidence",
-                                                     "expires": str((now + timedelta(days=30)).date()), "keep_blobs": False}))
+    write_keep(report, reason="Local engine source candidate and independent build evidence",
+               expires=(now + timedelta(days=30)).date())
     files = assemble()
     data = zip_bytes(files)
     if data != zip_bytes(files):

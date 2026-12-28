@@ -27,7 +27,7 @@ struct HandsetContent {
 struct JourneyPage {
     std::string title, subtitle = {}, body = {};
     std::vector<JourneyRow> rows = {};
-    enum Format { Default, Dialogue, Message, Home, Lobby, Budget, Directory, Music } format=Default;
+    enum Format { Default, Dialogue, Message, Home, Lobby, Budget, Directory, Music, StoryLibrary, Store } format=Default;
     HandsetContent phone{};
     std::size_t members=std::string::npos;
     int rules=-1;
@@ -55,7 +55,7 @@ struct JourneyView {
     std::vector<int> sheets;
     HandsetScroll scroll{};
     void move(int dir) {
-        if (sheets.empty()) return;
+        if (sheets.empty() || sheets.size()!=page.rows.size()) return;
         key_focus=true;
         const int count = int(sheets.size());
         for (int i=0; i<count; ++i) {
@@ -69,7 +69,7 @@ struct JourneyView {
             reveal=false;
             return;
         }
-        if (sheet + dir < 0 || sheet + dir >= pages) return;
+        if (sheets.size()!=page.rows.size() || sheet + dir < 0 || sheet + dir >= pages) return;
         sheet += dir;
         reveal = false;
         for (int i=0; i<int(sheets.size()); ++i)

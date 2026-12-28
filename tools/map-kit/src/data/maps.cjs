@@ -150,7 +150,7 @@ registerMapDefinition({
 });
 
 registerMapDefinition({
-  id:'bloomsbury', mapRevision:'bloomsbury-p6', sceneSeed:20261216,
+  id:'bloomsbury', mapRevision:'bloomsbury-p8', sceneSeed:20261216,
   display:{name:'伦敦 · UCL',station:'UCL 主庭院',arrival:[-96.65,.041,-40.93],heading:-.536,
     bounds:{minX:-800,minZ:-905,maxX:1530,maxZ:1080}},
   labels:{title:'伦敦 · Bloomsbury',button:'街区小地图',free:'伦敦自由骑行',zoom:'查看全城',

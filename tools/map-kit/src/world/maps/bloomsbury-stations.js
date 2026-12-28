@@ -5,6 +5,7 @@ import { stations, stationBlocks } from '../../data/bloomsbury-stations.js';
 import { frontageMaterial as finish } from '../../data/map-assets.js';
 import { emitFanlight, emitFrontageCourse, faceNormal, localModel } from '../assets/index.js';
 import { addLampSite, masonry, namedSign, plate, treeSites } from '../geometry.js';
+import { reveal } from './bloomsbury-facades.js';
 import { elevation } from './bloomsbury-terrain.js';
 
 /** @typedef {import('./bloomsbury-layout.js').Layout} Layout
@@ -98,6 +99,52 @@ function skin(id,fallback) {
   }
 }
 
+/** Long office elevations above the station. Keep the street-level glazing
+ * inside the survey, grouped between brushed metal piers and a stone base.
+ * @param {ReturnType<typeof localModel>} model @param {number} w @param {number} low
+ * @param {number} bays @param {number} first */
+function officeBase({p,box,direction},w,low,bays,first) {
+  const pitch=w/bays, face={point:p,normal:direction(0,0,1)};
+  const floor=low+.69, head=first-.41, centre=w/2;
+  const doors=bays>=15 ? 4-bays%2 : 0;
+  const wing=(bays-doors)/2;
+  masonry.quad(p(0,low,0),p(w,low,0),p(w,floor,0),p(0,floor,0),dark,face.normal);
+  masonry.quad(p(0,head,0),p(w,head,0),p(w,first,0),p(0,first,0),slate,face.normal);
+  box([centre,first,.083],[w,.135,.21],metal);
+  /** @param {number} from @param {number} count */
+  function windows(from,count) {
+    const groups=Math.max(1,Math.round(count/4));
+    for(let i=0;i<groups;i++) {
+      const a=Math.round(count*i/groups), b=Math.round(count*(i+1)/groups);
+      const span=(b-a)*pitch, mid=(from+(a+b)/2)*pitch, sill=floor+.39;
+      const r=reveal(p,mid,span/2-.23,sill,head,-.38,.13,'#6f7977');
+      emitFrontageCourse({face,left:mid-r,right:mid+r,base:sill,top:head,bays:b-a,
+        floors:1,family:finish.curtainWall,color:'#517383',offset:-.38},{masonry});
+      const l=mid-span/2, h=mid+span/2;
+      masonry.quad(p(l,floor,0),p(h,floor,0),p(h,sill,0),p(l,sill,0),'#817b71',face.normal);
+      box([mid,sill,.07],[span,.085,.16],'#ada99e');
+      for(const s of [-1,1])box([mid+s*(span/2-.115),(head+sill)/2,.043],
+        [.23,head-sill,.144],metal);
+    }
+  }
+  if(!doors) { windows(0,bays); return; }
+  windows(0,wing);
+  windows(wing+doors,wing);
+  const radius=doors*pitch/2, back=-1.12;
+  const r=reveal(p,centre,radius,floor,head,back,.59,'#a17c5e');
+  emitFrontageCourse({face,left:centre-r,right:centre+r,base:floor,top:head,bays:3,
+    floors:1,family:finish.shop,color:dark,offset:back},{masonry});
+  for(const s of [-1,1]) {
+    const u=centre+s*.59;
+    box([u,floor+1.23,back+.04],[1.18,2.46,.066],dark);
+    box([u,floor+1.23,back+.09],[1.04,2.23,.042],glass);
+    box([u,floor+1.3,back+.12],[1.05,.084,.04],metal);
+    box([centre+s*.125,floor+1.21,back+.17],[.047,.75,.09],cream);
+  }
+  box([centre,head-.11,.8],[2*radius+.88,.23,1.72],dark);
+  box([centre,head+.04,.85],[2*radius+1,.1,1.84],'#c29566');
+}
+
 /** Survey triangles preserve holes and the same footprint as buildingAt.
  * @param {Layout['lots'][number]} lot */
 function envelope({block,low,roof}) {
@@ -120,13 +167,18 @@ function envelope({block,low,roof}) {
       const w=Math.hypot(u-x,v-z);
       if(!w)continue;
       const yaw=Math.atan2(z-v,u-x);
-      const {p,direction}=localModel({x,z,yaw},{scenery:masonry});
+      const model=localModel({x,z,yaw},{scenery:masonry});
+      const {p,direction}=model;
       const normal=direction(0,0,1);
       if(w<1.7 || family===finish.brickwork){
         masonry.quad(p(0,low,0),p(w,low,0),p(w,y,0),p(0,y,0),paint,normal);
       } else {
-        emitFrontageCourse({face:{point:p,normal},left:0,right:w,base:low,top:y,offset:0,
-          bays:Math.max(1,Math.round(w/2.8)),floors:Math.max(1,Math.round(top/3.8)),family,color:paint},{masonry});
+        const bays=Math.max(1,Math.round(w/2.8)),floors=Math.max(1,Math.round(top/3.8));
+        const office=block.kind==='office' && family===finish.curtainWall && bays>=9 && floors>1;
+        const base=office?low+4.77:low;
+        if(office)officeBase(model,w,low,bays,base);
+        emitFrontageCourse({face:{point:p,normal},left:0,right:w,base,top:y,offset:0,
+          bays,floors:office?floors-1:floors,family,color:paint},{masonry});
       }
     }
   }

@@ -8,12 +8,17 @@ from runtime_content import ROOT, checked
 
 
 def capture(build, dest, scene, switches, time='12:00', sky='clear', ticks=(360,),
-            inputs='baselines/hk-dam-r5/drive_inputs.jsonl',probe=False, *,
-            size=(960,540), camera='third', low_power=True):
+            inputs='tools/render/ride.jsonl',probe=False, *,
+            size=(960,540), camera='third', low_power=True, quality='clear', runtime_root=None):
     dest.mkdir(parents=True,exist_ok=False)
+    if runtime_root is not None:
+        # A portable build reads assets from its own directory. Test inputs
+        # stay in the checkout and outputs stay in the caller's scratch space.
+        inputs = (ROOT / inputs).resolve()
+        dest = dest.resolve()
     map_arg = '--preview-map='+scene if scene.endswith('.json') else '--map='+scene
     cmd=[str(checked(ROOT/build/'FORZERO 2.exe')),map_arg,'--no-audio',
-         '--present-mode=immediate','--quality=clear','--width='+str(size[0]),'--height='+str(size[1]),
+         '--present-mode=immediate','--quality='+quality,'--width='+str(size[0]),'--height='+str(size[1]),
          '--camera='+camera,'--script-inputs='+str(inputs),
          '--trace-camera','--sky='+sky,'--time='+time,'--save-dir='+(dest/'profile').as_posix(),
          '--capture-dir='+dest.as_posix(),'--capture-ticks='+','.join(map(str,ticks)),
@@ -22,7 +27,7 @@ def capture(build, dest, scene, switches, time='12:00', sky='clear', ticks=(360,
     print(dest,flush=True)
     (dest/'command.json').write_text(json.dumps(cmd,indent=2),encoding='utf-8')
     with (dest/'capture.log').open('xb') as log:
-        subprocess.run(cmd,check=True,cwd=ROOT,timeout=180,stdout=log,stderr=subprocess.STDOUT,
+        subprocess.run(cmd,check=True,cwd=runtime_root or ROOT,timeout=180,stdout=log,stderr=subprocess.STDOUT,
                        env=dict(os.environ,FZ_LIGHTING_REFERENCE='1',FZ_HISTORY_PROBE='1' if probe else '0'),
                        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     for i,tick in enumerate(ticks,1):

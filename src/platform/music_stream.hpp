@@ -22,7 +22,7 @@ public:
     ~MusicStream();
     MusicStream(const MusicStream&)=delete;
     MusicStream& operator=(const MusicStream&)=delete;
-    void play(const std::filesystem::path& path,double start=0,float gain=1);
+    void play(const std::filesystem::path& path,double start=0,float gain=1,bool loop=false);
     void pause(bool value);
     void stop();
     void close();

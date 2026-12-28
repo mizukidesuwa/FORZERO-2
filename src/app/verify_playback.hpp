@@ -2,6 +2,9 @@
 
 #include "app/journey.hpp"
 #include "app/verify_ride_ui.hpp"
+#include "app/verify_traffic_race.hpp"
+#include "core/path_utf8.hpp"
+#include <algorithm>
 #include <iostream>
 
 namespace forzero {
@@ -9,15 +12,24 @@ namespace forzero {
 // Uses the staged Bedford course twice so the previous best has a known map revision.
 struct PlaybackCheck : RideUiCheck {
     int step=0;
-    double paused=0, finish=0;
+    bool steering=false;
+    float press_x=0,press_y=0;
+    double paused=0, finish=0, recording_start=0;
+    std::string drop_path;
+    int drill=0;
+    std::uint32_t seed=0;
+    std::uint64_t attempt=0;
+    std::vector<double> grid,splits;
+    std::filesystem::file_time_type recorded;
     void advance(const RideNavigation& nav,const Journey& j,const TimeTrialSession& trial,
+                 const PracticeSession& practice,const TrafficSystem& traffic,bool editing,
                  int w,int h,const std::string& dir,double ms) {
         using A=UiAction;
         using P=PlaybackCommand;
         const auto& player=j.playback;
         auto check=[&](bool ok) {
             if (!ok) throw std::runtime_error("Playback UI failed at step "+std::to_string(step)+
-                " phase "+std::to_string(int(trial.phase()))+" "+j.view.page.body);
+                " drill "+std::to_string(drill)+" phase "+std::to_string(int(trial.phase()))+" "+j.view.page.body);
         };
         auto shot=[&](std::string name) {
             if (!dir.empty()) capture=(std::filesystem::path(dir)/(name+".bmp")).string();
@@ -43,6 +55,12 @@ struct PlaybackCheck : RideUiCheck {
         case 1: key(SDL_SCANCODE_RETURN); break;
         case 2: case 13:
             check(trial.phase()==TrialPhase::Countdown && trial.active_route().id=="team-bedford");
+            if(step==2) {
+                grid=TrafficRaceCheck::grid(traffic);
+                seed=trial.traffic_nonce();
+                attempt=trial.attempt_serial();
+            } else check(grid==TrafficRaceCheck::grid(traffic) && seed==trial.traffic_nonce() &&
+                         trial.attempt_serial()==attempt+1 && !practice.history_ticks());
             key(SDL_SCANCODE_W,true);
             if (step==2) key(SDL_SCANCODE_LSHIFT,true);
             break;
@@ -54,12 +72,29 @@ struct PlaybackCheck : RideUiCheck {
             else click(nav,A::Playback,true,w,h);
             shot(step==3?"01-menu":"05-comparison");
             break;
-        case 4: if (!pick("clip")) return; break;
+        case 4: {
+            // Drop the first run before retrying. Only the second run has a PB
+            // comparison, so a failed menu import cannot reuse this recording.
+            check(j.screen==Journey::PlaybackMenu);
+            if (drop_path.empty()) {
+                drop_path=path_utf8(player.share_path("timed"));
+                check(!drop_path.empty());
+                auto e=input_event();
+                e.type=SDL_EVENT_DROP_FILE;
+                e.drop.data=drop_path.c_str();
+                push(e);
+                return;
+            }
+            const auto& rows=j.view.page.rows;
+            check(std::any_of(rows.begin(),rows.end(),[](const auto& row){return row.id=="friend:0" && row.enabled;}));
+            if (!pick("friend:0")) return;
+            break;
+        }
         case 5:
-            check(player.active() && player.playing() && player.roadside() && player.duration_ms()<=8000.01);
+            check(player.active() && player.playing() && !player.roadside() && std::abs(player.duration_ms()-finish)<.01);
             if (player.time_ms()<350) return;
             tap(P::Toggle);
-            shot("02-roadside");
+            shot("02-follow");
             break;
         case 6:
             check(!player.playing());
@@ -74,16 +109,74 @@ struct PlaybackCheck : RideUiCheck {
         case 8:
             check(!player.playing() && std::abs(player.time_ms()/player.duration_ms()-.5)<.015);
             tap(P::Camera);
-            shot("04-follow");
+            shot("04-roadside");
             break;
-        case 9: check(!player.roadside()); tap(P::Exit); break;
+        case 9: check(player.roadside()); tap(P::Exit); break;
         case 10:
             check(!player.active() && trial.last_finish_ms()==finish);
             if (j.open()) key(SDL_SCANCODE_ESCAPE);
             break;
         case 11: if (j.open()) {key(SDL_SCANCODE_ESCAPE); return;} break;
-        case 12: click(nav,A::Retry,true,w,h); break;
-        case 15: if (!pick("timed")) return; break;
+        case 12: {
+            // Run two real takes against the recorded street. The first run,
+            // its file, and the next official traffic draw must all survive.
+            check(trial.last_record() && trial.last_finish_ms()==finish && trial.attempt_serial()==attempt);
+            switch(drill) {
+            case 0:
+                splits=trial.last_record()->splits_ms;
+                recorded=std::filesystem::last_write_time(player.share_path("timed"));
+                pad(SDL_GAMEPAD_BUTTON_START);
+                break;
+            case 1:
+                if(nav.root && !editing) {
+                    if(nav.reveal<1) return;
+                    check(nav.row==0);
+                    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+                    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+                    pad(SDL_GAMEPAD_BUTTON_SOUTH);
+                    shot("04a-section");
+                    return;
+                }
+                check(editing && trial.can_practice_result());
+                pad(SDL_GAMEPAD_BUTTON_SOUTH);
+                break;
+            case 2: case 4:
+                check(trial.phase()==TrialPhase::ResultPractice);
+                if(practice.phase()==PracticePhase::LeadInReplay) return;
+                check(practice.phase()==PracticePhase::Active);
+                key(SDL_SCANCODE_W,true);
+                key(SDL_SCANCODE_LSHIFT,true);
+                break;
+            case 3: case 5:
+                if(practice.phase()==PracticePhase::Active) {
+                    check(practice.elapsed_ms()<practice.entry_section_sec()*1000+4000);
+                    return;
+                }
+                check(practice.phase()==PracticePhase::SectionFinished && practice.stats().attempt_count==(drill-1)/2);
+                if(drill==3) click(nav,A::Retry,true,w,h);
+                else click(nav,A::Leave,true,w,h);
+                break;
+            case 6:
+                check(trial.can_practice_result() && practice.phase()==PracticePhase::Off &&
+                      trial.pb_record() && trial.pb_record()->splits_ms==splits && trial.last_record()->splits_ms==splits &&
+                      recorded==std::filesystem::last_write_time(player.share_path("timed")));
+                click(nav,A::Playback,true,w,h);
+                break;
+            case 7:
+                check(player.active() && player.playing() && std::abs(player.duration_ms()-finish)<.01);
+                tap(P::Exit);
+                break;
+            default:
+                check(!player.active() && trial.can_practice_result());
+                click(nav,A::Retry,true,w,h);
+                std::cout<<"[PASS] Two section attempts preserved result, timed recording and PB\n";
+                ++step;
+                return;
+            }
+            ++drill;
+            return;
+        }
+        case 15: check(player.active() && !j.open() && player.time_ms()<200); break;
         case 16:
             check(player.active() && player.comparing() && player.ghost() && player.gap_ms());
             tap(P::Next);
@@ -116,45 +209,92 @@ struct PlaybackCheck : RideUiCheck {
             key(SDL_SCANCODE_ESCAPE);
             shot("09-pause");
             break;
-        case 25: if(nav.section==SettingsPage::Root){click(nav,A::RideTools,true,w,h);return;}
-            click(nav,A::Playback,true,w,h);step=40;return;
-        case 40: if(!pick("share:timed"))return;break;
-        case 41: if(!pick("import"))return;break;
-        case 42: if(!pick("friend:0"))return;break;
-        case 43:
+        case 25:
+            if(nav.section==SettingsPage::Root) {
+                click(nav,A::RideTools,true,w,h);
+                shot("09a-tools");
+                return;
+            }
+            click(nav,A::Playback,true,w,h);
+            shot("09b-library");
+            break;
+        case 26: if(!pick("share:timed"))return;break;
+        case 27: if(!pick("import"))return;break;
+        case 28: if(!pick("friend:0"))return;break;
+        case 29:
             check(player.active() && player.comparing() && player.ghost() && trial.last_finish_ms()==finish);
             tap(P::Exit);break;
-        case 44: check(!player.active());key(SDL_SCANCODE_F2);step=26;return;
-        case 26: {
-            check(j.screen==Journey::PlaybackMenu);
-            SDL_Event e{}; e.type=SDL_EVENT_DROP_FILE;
-            e.drop.data="tools/playback/friend.ghost.json";
-            push(e);break;
-        }
-        case 27: if(!pick("friend:0"))return; break;
-        case 28:
-            check(player.active() && !player.comparing() && player.duration_ms()==9000.4);
-            tap(P::Map);shot("10-archive");break;
-        case 29: check(player.map());tap(P::Exit);break;
         case 30:
             check(!player.active() && trial.phase()==TrialPhase::FreeRide);
+            key(SDL_SCANCODE_F2);break;
+        case 31:
+            if (!pick("record")) return;
+            recording_start=ms;
+            break;
+        case 32:
+            check(player.manual() && !player.active());
+            if (!steering) {
+                key(SDL_SCANCODE_A,true);
+                steering=true;
+            }
+            if (ms-recording_start<1000) return;
+            key(SDL_SCANCODE_A);
             key(SDL_SCANCODE_F2);
             break;
-        case 31: {
-            check(j.screen==Journey::PlaybackMenu);
-            SDL_Event e{}; e.type=SDL_EVENT_DROP_FILE;
-            e.drop.data="tools/playback/workshop.ghost.json";
-            push(e);break;
-        }
-        case 32: if(!pick("friend:0"))return; break;
         case 33:
-            check(player.active() && player.duration_ms()==18000 && player.data().title.find("反向")!=std::string::npos);
-            tap(P::Next);shot("11-workshop");break;
-        case 34: check(player.time_ms()==500);tap(P::Exit);break;
+            if (!pick("record")) return;
+            break;
+        case 34: {
+            check(!player.manual());
+            const auto& rows=j.view.page.rows;
+            auto it=std::find_if(rows.begin(),rows.end(),[](const auto& row){return row.id.starts_with("ride-");});
+            check(it!=rows.end() && std::filesystem::exists(player.share_path(it->id)));
+            shot("10-recorded");
+            if (!pick(it->id)) return;
+            break;
+        }
         case 35:
-            check(!player.active() && trial.phase()==TrialPhase::FreeRide);
+            check(player.active() && player.duration_ms()>500 && !player.comparing());
+            if (player.time_ms()<450) return;
+            check(std::abs(player.rider().lean)>.05);
+            shot("11-lean");
+            tap(P::Toggle);break;
+        case 36: tap(P::Exit); break;
+        case 37:
+            check(!player.active());
+            key(SDL_SCANCODE_F2);
+            break;
+        case 38: {
+            check(j.screen==Journey::PlaybackMenu);
+            const auto& rows=j.view.page.rows;
+            auto timed=std::find_if(rows.begin(),rows.end(),[](auto& row){return row.id=="timed";});
+            check(timed!=rows.end() && timed+1!=rows.end() && (timed+1)->id=="share:timed");
+            check(std::any_of(rows.begin(),rows.end(),[](auto& row){return row.id=="import-legacy" && row.enabled;}));
+            const auto b=std::find_if(nav.buttons.begin(),nav.buttons.end(),[&](auto& button){
+                return button.action==A::JourneyPick && button.index==int(timed-rows.begin());
+            });
+            check(b!=nav.buttons.end());
+            press_x=b->x+b->w-.006f;press_y=b->y+b->h*.5f;
+            stick(SDL_EVENT_FINGER_DOWN,press_x,press_y);
+            break;
+        }
+        case 39:
+            check(nav.down.action==A::JourneyPick && !player.active());
+            stick(SDL_EVENT_FINGER_MOTION,press_x,press_y+.004f);
+            stick(SDL_EVENT_FINGER_UP,press_x,press_y+.004f);
+            break;
+        case 40:
+            check(player.active() && player.playing());
+            tap(P::Exit);
+            break;
+        case 41: key(SDL_SCANCODE_F2);break;
+        case 42: click(nav,A::Back,false,w,h);break;
+        case 43: check(!j.open()); key(SDL_SCANCODE_F2);break;
+        case 44: click(nav,A::JourneyClose,true,w,h);break;
+        case 45:
+            check(!j.open() && !player.active());
             passed=true;
-            std::cout<<"[PASS] SDL roadside camera, pause, rate, touch and mouse seek, retry, split, map, rider switch, legacy and workshop imports\n";
+            std::cout<<"[PASS] SDL manual recording, result playback, roadside camera, pause, rate, touch and mouse seek, retry, split, map, rider switch, JSONL drop, export and import\n";
             break;
         }
         ++step;

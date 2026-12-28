@@ -12,7 +12,7 @@ layout(set = 3, binding = 0) uniform PuddleFragUBO {
     vec4 uFillLow;    // rgb = fillLow, w = fogDensity
     vec4 uFillHigh;   // rgb = fillHigh, w = wetness
     vec4 uFogColor;   // rgb = fogColor, w = fogHeight
-    vec4 uSunScatter; // rgb = sunScatter, w = 0
+    vec4 uSunScatter; // rgb = sunScatter, w = surface response
 };
 
 float hash(vec2 p) {
@@ -22,7 +22,9 @@ float hash(vec2 p) {
 }
 
 void main() {
-    float radial = length(vUv);
+    // A shallow rim drains before the centre. Leave full pools unchanged.
+    float retreat = uSunScatter.w * (1.0 - smoothstep(.10, .96, uFillHigh.w));
+    float radial = length(vUv) * (1.0 + .55 * retreat);
     float edgeWave = 0.5 + 0.5 * sin(vWorld.x * 2.3 + vWorld.z * 1.7) * cos(vWorld.x * 1.1 - vWorld.z * 2.9);
     float outerFade = 1.0 - smoothstep(0.74, 1.08, radial);
     if (outerFade <= 0.002) discard;

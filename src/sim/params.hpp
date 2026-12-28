@@ -32,18 +32,6 @@ struct ClockParams {
     int countdown_ticks = 360;
 };
 
-struct CourseParams {
-    std::string id;
-    std::string name;
-    std::string campus;
-    std::string map_revision;
-    Vec3 spawn;
-    double heading = 0.0;
-    double length = 0.0;
-    double start_distance = 0.0;
-    bool flyover = false;
-};
-
 enum class VehicleId { Bike, Trail };
 
 inline VehicleId parse_vehicle_id(const std::string& s) {
@@ -196,7 +184,6 @@ struct CorneringPhysics {
     double understeer_slope = 0.0;
     double understeer_floor = 0.0;
     double over_limit_scrub = 0.0;
-    double chair_over_limit_scrub = 0.0;
     double trail_brake_min = 0.0;
     double trail_brake_peak = 0.0;
     double trail_brake_max = 0.0;
@@ -295,7 +282,6 @@ struct RideAssistParams {
     double damping = 0.0;
     double loose = 0.0;
     double power_slide = 0.0;
-    double tip_angle = 0.0;
     double grip_blend = 0.0;
 };
 
@@ -348,11 +334,8 @@ struct TractionRules {
     double reverse_response = 0.0;
     double max_slide = 0.0;
     double recovery = 0.0;
-    double tip_time = 0.0;
-    double pro_two_wheel_tip_angle = 0.0;
     double steering_recovery = 0.0;
     double recovery_drag = 0.0;
-    double slide_retention = 0.0;
     double landing_retention = 0.0;
     double landing_min_retention = 0.0;
     double trim_pitch = 0.0;
@@ -477,8 +460,6 @@ struct FlyoverClearance {
 
 struct SimParams {
     ClockParams clock;
-    CourseParams course;
-    BikeTuning stock_bike;
     VehicleHandling bike_handling;
     VehicleHandling trail_handling;
     CorneringPhysics cornering;
@@ -510,7 +491,6 @@ struct SimParams {
     double magic_uphill_grade_scale = 0.25;
     std::unordered_map<std::string, WeatherParams> weathers;
 
-    // Static constants from FORZERO-6/src/data/vehicles.js & traffic.js
     double tyre_radius = 0.347;
     double trail_tyre_radius = 0.317; // assets/vehicles/trail.fzmesh
     double wheel_teeth_ratio = kWheelTeethRatio;

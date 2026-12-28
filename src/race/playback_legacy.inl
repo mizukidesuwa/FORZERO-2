@@ -4,6 +4,12 @@ namespace {
 PlaybackRecord archived_ride(const J& file,MapWorldQuery& world) {
     require(file.at("format").as_string()=="litchi-ghost" && file.at("version").as_number()==1);
     const auto& course=file.at("course");
+    // Only legacy presentation tracks can cross a declared terrain change.
+    // Validate the course and every recorded coordinate. Challenge, ranking
+    // and native replay revision checks are intentionally independent.
+    const auto* map=official_map(world.campus(),world.map_revision());
+    const auto source=course.string_or("mapRevision","");
+    const bool historical=map && !source.empty() && source==map->previous_ghost_revision;
     const auto& rider=file.at("rider");
     const auto& run=file.at("run");
     const auto& times=run.at("splits").as_array();
@@ -13,6 +19,7 @@ PlaybackRecord archived_ride(const J& file,MapWorldQuery& world) {
     require(matched.has_value());
     PlaybackRecord rec;
     rec.title=name+"  "+matched->title;
+    if(historical) rec.title+="  ["+source+"]";
     rec.revision=world.map_revision();
     rec.finish="已完赛";
     const auto& vehicle=rider.at("vehicle").as_string();
@@ -50,6 +57,10 @@ PlaybackRecord archived_ride(const J& file,MapWorldQuery& world) {
         f.ms=d(0);
         require(track.frames.empty() || f.ms>track.duration());
         const double x=d(1), height=d(2), z=d(3);
+        if(historical) {
+            const auto& box=map->changed_ground;
+            require(x<box.west || x>box.east || z<box.north || z>box.south);
+        }
         f.heading=d(4); f.speed=d(5); f.travel=d(6); f.steering=d(7);
         require(std::abs(height)<=40 && std::abs(f.heading)<=kPi+.01 && std::abs(f.speed)<=50 &&
                 std::abs(f.travel)<=ms*.05+10 && std::abs(f.steering)<=1.01 && world.in_bounds(x,z));

@@ -75,7 +75,6 @@ export function packageWorld(pack,scene,mapColliderMargin,spawns,puddles) {
     terrainDz: dz,
     terrainCols: pack.terrain.columns,
     terrainRows: pack.terrain.rows,
-    flags: 0,
     spawns,
     heights: pack.terrain.heights,
     roads: pack.roads.map(r => ({ mode: 0, surface: r.surface, halfWidth: r.halfWidth, points: r.points })),

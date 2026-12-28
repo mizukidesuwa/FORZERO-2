@@ -1,10 +1,8 @@
 import { distantDetail } from '../data/map-assets.js';
 import { releaseStaging } from './mesh-resources.js';
 import { distantIndexBuffer,solidProxies,terrainSpacing } from './distant-detail.js';
-import { clamp, identity, mix, multiply, transform } from '../core/math.js';
 import { SceneShape, readShapeGeometry } from '../core/shape.js';
 import { writeChannels } from '../core/mesh-channels.js';
-import { seesBounds } from './static-visibility.js';
 export { seesBounds, visibleStatic } from './static-visibility.js';
 
 export function emptyBounds() {
@@ -218,42 +216,4 @@ export function meshCells(gpu, shapes, material = 0, cellWidth = 32, lod = null,
     if (far) mesh.distantEntry = [{ ...mesh, ...far }, lod.model];
     return mesh;
   });
-}
-
-export function waterReflectionArea(camera, frustum, lakes) {
-  let left = Infinity, bottom = Infinity, right = -Infinity, top = -Infinity;
-  const extend = ([x, y, , w]) => {
-    left = Math.min(left, x / w); right = Math.max(right, x / w);
-    bottom = Math.min(bottom, y / w); top = Math.max(top, y / w);
-  };
-  for (const lake of lakes) {
-    if (Math.hypot(lake.x - camera.eye[0], lake.z - camera.eye[2]) >= 116 || !seesBounds(frustum, lake)) continue;
-    const { low, high } = lake, y = low[1];
-    const corners = [[low[0], y, low[2]], [high[0], y, low[2]], [high[0], y, high[2]], [low[0], y, high[2]]]
-      .map(p => transform(camera.vp, p));
-    // Clip the perimeter at the near plane before dividing by clip-space w.
-    for (let i = 0; i < corners.length; i++) {
-      const a = corners[i], b = corners[(i + 1) % corners.length];
-      const da = a[2] + a[3], db = b[2] + b[3];
-      if (da >= 0) extend(a);
-      if ((da < 0) !== (db < 0)) extend(a.map((v, j) => mix(v, b[j], da / (da - db))));
-    }
-  }
-  if (left === Infinity) return null;
-  const pad = .030;
-  left = clamp(left - pad, -1, 1); right = clamp(right + pad, -1, 1);
-  bottom = clamp(bottom - pad, -1, 1); top = clamp(top + pad, -1, 1);
-  if (right <= left || top <= bottom) return null;
-  return { left, right, bottom, top };
-}
-
-export function reflectionCrop(projection, area, width, height) {
-  const x0 = Math.max(0, Math.floor((area.left * .5 + .5) * width) - 2);
-  const y0 = Math.max(0, Math.floor((area.bottom * .5 + .5) * height) - 2);
-  const x1 = Math.min(width, Math.ceil((area.right * .5 + .5) * width) + 2);
-  const y1 = Math.min(height, Math.ceil((area.top * .5 + .5) * height) + 2);
-  const crop = identity(), w = x1 - x0, h = y1 - y0;
-  crop[0] = width / w; crop[5] = height / h;
-  crop[12] = (width - x0 - x1) / w; crop[13] = (height - y0 - y1) / h;
-  return { x: x0, y: y0, width: w, height: h, planes: frustumPlanes(multiply(crop, projection)) };
 }

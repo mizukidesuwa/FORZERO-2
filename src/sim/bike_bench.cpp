@@ -18,8 +18,8 @@ public:
 
     const std::string& campus() const override { return name_; }
     const std::string& map_revision() const override { return revision_; }
-    Vec3 course_ground(const CourseParams&, const Vec3&) override { return {0, kRoadY, 0}; }
-    std::string course_surface_kind(const CourseParams&, const Vec3&) override { return "paved"; }
+    Vec3 course_ground(bool, const Vec3&) override { return {0, kRoadY, 0}; }
+    std::string course_surface_kind(bool, const Vec3&) override { return "paved"; }
     std::optional<double> flyover_at(double, double) override { return std::nullopt; }
     double ride_elevation(double x, double) override { return slope_ * x; }
     std::string surface_kind_at(double, double, bool, bool) override { return "paved"; }
@@ -45,7 +45,7 @@ struct Trial {
     DriveInput input;
 
     Trial(const SimParams& p, VehicleId vehicle,const BikeTuning& bike, const WeatherParams& w, double slope)
-        : params(p), weather(w), road(slope), rider(make_vehicle_rider(vehicle,bike,p,road)) {
+        : params(p), weather(w), road(slope), rider(make_vehicle_rider(vehicle,bike, road)) {
         rider.heading = 0;
     }
 

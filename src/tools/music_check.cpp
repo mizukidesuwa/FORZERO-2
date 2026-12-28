@@ -1,5 +1,8 @@
 #include "platform/music_stream.hpp"
 #include "app/music_player.hpp"
+#include "platform/audio_engine.hpp"
+#include "world/map_manager.hpp"
+#include "sim/rider.hpp"
 
 #include <algorithm>
 #include <array>
@@ -27,6 +30,7 @@ int main(int argc,char** argv) {
         expect(!stream.playing() && stream.position()==0,"idle stream");
         for(auto track:{"firstlight","coastline","slipstream"}) {
             const auto file=root/(std::string(track)+".mp3");
+            expect(MusicPlayer::inspect(file).artist=="官方音乐","soundtrack artist tag");
             const auto info=audio::inspect_mp3(file);
             expect(info.seconds>90 && info.seconds<120 && info.trim>0 && info.trim<=1,"music probe");
             stream.play(file);
@@ -49,6 +53,63 @@ int main(int argc,char** argv) {
                      <<std::sqrt(energy/(stream.position()*48000))<<"\n";
         }
         const auto path=root/"firstlight.mp3";
+        {
+            const auto maps=build_map_catalog();
+            const auto dam=find_map_desc(maps,"tai-tam-tuk");
+            expect(dam && dam->music=="reservoir" && dam->ambient=="ripples" &&
+                   find_map_desc(maps,"whut")->music.empty(),"map audio catalog");
+            const auto song=audio::inspect_mp3(root/"reservoir.mp3");
+            expect(MusicPlayer::inspect(root/"reservoir.mp3").artist=="官方音乐","map artist tag");
+            expect(std::abs(song.seconds-59.4)<.03,"reservoir score");
+            const auto water=root/"ripples.mp3";
+            expect(std::abs(audio::inspect_mp3(water).seconds-22)<.03,"reservoir ambient");
+            stream.play(water,0,1,true);
+            while(stream.position()<22.2) {
+                stream.read(frames);
+                expect(!stream.ended() && !stream.failed(),"ambience loop ended");
+                if(stream.position()>21.95) expect(std::any_of(frames.begin(),frames.end(),
+                    [](auto s){return std::abs(s.left)>.0001f;}),"empty ambient seam");
+            }
+            stream.close();
+            AudioEngine engine;
+            AudioSettings mix;
+            mix.gains.fill(0);
+            mix.gains[int(AudioBus::Ambient)]=100;
+            engine.apply_settings(mix);
+            engine.set_volume(1);
+            engine.set_map_ambient(dam->ambient,root,true);
+            Rider rider{};
+            auto audible=[&]{
+                engine.mix_stereo(frames,rider,true);
+                return std::any_of(frames.begin(),frames.end(),[](auto s){return std::abs(s.left)>.000001f;});
+            };
+            expect(audible(),"map ambience missing");
+            mix.map_ambient=false;engine.apply_settings(mix);
+            engine.set_muted(true);engine.set_muted(false);
+            expect(!audible(),"map ambience mute");
+            mix.map_ambient=true;engine.apply_settings(mix);
+            expect(audible(),"map ambience restart");
+            engine.set_map_ambient({},root,true);engine.set_muted(true);engine.set_muted(false);
+            expect(!audible(),"ambient leak across maps");
+            MusicPlayer riding(stream,root);
+            using S=MusicPlayer::Scene;
+            riding.update(S::Ride,.1,true,true,dam->music);
+            expect(!stream.playing(),"map song interrupted external audio");
+            riding.update(S::Ride,.1,true,false,dam->music);
+            stream.read(frames);
+            expect(riding.view(20).title=="水坝暮色" && riding.view(20).artist=="官方音乐","map song");
+            riding.update(S::Ride,.1,true,false);
+            expect(riding.view(20).title=="沿水慢行","map song disabled");
+            riding.command("play-firstlight");stream.read(frames);
+            const double before=stream.position();
+            riding.update(S::Ride,.1,true,false,dam->music);
+            stream.read(frames);
+            expect(stream.position()>before && riding.view(20).title=="第一束晨光" &&
+                   riding.view(20).artist=="官方音乐","manual priority / credit");
+            riding.command("auto");riding.update(S::Ride,.1,true,false,dam->music);
+            expect(riding.view(20).title=="水坝暮色","restore map song");
+            stream.close();
+        }
         stream.play(path,12.);
         stream.read(frames);
         expect(stream.playing() && stream.position()>12.,"seek");

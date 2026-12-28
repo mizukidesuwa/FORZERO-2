@@ -54,10 +54,10 @@ void catalogue() {
 }
 
 struct Track {
-    SimParams params=load_sim_params("baselines/hk-dam-r5/params.json");
-    MapWorldQuery world{"baselines/hk-dam-r5/world-tai-tam-tuk-r5.json",params.flyover_clearance};
+    SimParams params=load_sim_params("assets/physics/ride.json");
+    MapWorldQuery world{"assets/maps/tai-tam-tuk/world.fzwq",params.flyover_clearance};
     Rider make(const BikeParts& p,const DrivingTuning& t) {
-        return make_vehicle_rider(moto,build_tuned_vehicle(moto,p,t,params.cornering.landing_stability_cap),params,world);
+        return make_vehicle_rider(moto,build_tuned_vehicle(moto,p,t,params.cornering.landing_stability_cap), world);
     }
     void step(Rider& r,DriveInput in,int tick,const char* weather="day",RideMode mode=RideMode::Advanced) {
         in.tick=tick;
@@ -323,9 +323,9 @@ void geometry() {
             for(auto coord:mesh.vertices) check(std::isfinite(coord),"invalid component position");
             for(auto index:mesh.indices) check(index<mesh.vertex_count,"invalid component index");
         }
-        view.project(moto,model,.43f,true);
+        view.assemble(moto,model,true);
         check(view.trail_front==m.front_wheel && view.trail_rear==m.rear_wheel,"wheel contact mask");
-        return view.trail.size();
+        return view.trail.triangle_count();
     };
     const auto stock=trail::split({});
     const auto complete=project(stock);

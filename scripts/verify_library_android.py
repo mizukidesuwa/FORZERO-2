@@ -84,14 +84,17 @@ def main():
             root=device.private("pwd").decode().strip()+"/"+device.path
             device.run(["--verify-library="+root+"/map.json"])
             source=device.private("ls "+device.path+"/test").decode().strip()
-            assert source.startswith("verify-") and source[7:].isdigit()
+            if not source.startswith("verify-") or not source[7:].isdigit():
+                raise RuntimeError(f"Expected one isolated Android map profile, got {source!r}")
             archive=root+"/test/"+source
-            assert device.read_bytes(archive+"/exchange/FORZERO-map.json")==raw.encode()
+            if device.read_bytes(archive+"/exchange/FORZERO-map.json")!=raw.encode():
+                raise RuntimeError("Android map export changed the original file")
             TestDevice(serial,port,folder/"reopen").run(["--verify-library="+archive])
             if options.friends:
                 visitor=TestDevice(serial,port,folder/"visitor")
                 visitor.run(["--verify-guest","--map=whut"],friends=True,shared_map=True)
-                assert not visitor.private("find "+visitor.path+"/test -name maps.json").strip()
+                if visitor.private("find "+visitor.path+"/test -name maps.json").strip():
+                    raise RuntimeError("Guest permanently installed a temporary room map")
             if options.picker:
                 check_picker(TestDevice(serial,port,folder/"picker"))
     rotate(folder,series="library-android")

@@ -13,7 +13,7 @@
 namespace {
 using namespace forzero;
 std::string context;
-int samples=0, trips=0;
+int samples=0, trips=0, viewpoints=0;
 double peak=0;
 void check(bool ok, const std::string& message) {
     if (!ok) throw std::runtime_error(context + " " + message);
@@ -224,10 +224,31 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
     CityMap map;
     map.open(world,{});
     check(!map.labels.empty() && !map.roads.empty(),"no labels or roads");
+    if (world.campus()=="bloomsbury") {
+        for (std::string_view name : {"UCL Main Quad", "Wilkins Building", "Church of Christ the King",
+                "UCL IOE 20 Bedford Way", "IOE Level 4", "26 Bedford Way", "IALS", "SOAS", "Birkbeck",
+                "Torrington Square", "Student Central", "Warburg Institute", "Stewart House",
+                "Darwin Building", "UCL Physics", "UCL Engineering", "Student Centre", "Senate House",
+                "Cruciform Building", "Lewis Building", "Philips Building", "Slade Research Centre",
+                "UCL School of Pharmacy", "Dilke House", "Passfield Hall", "Ian Baker House", "Ramsay Hall"}) {
+            const auto label=std::find_if(map.labels.begin(),map.labels.end(),[&](const CityLabel& l) {
+                return l.kind==CityLabel::Place && l.name==name;
+            });
+            check(label!=map.labels.end() && world.safe_to_ride(label->x,label->z,true,true) &&
+                  !world.is_tree_blocked(label->x,label->z,.4),"unreachable entrance "+std::string(name));
+            map.selected=int(label-map.labels.begin());
+            map.command(CityMap::Navigate,&world);
+            check(map.destination && map.destination_name==name &&
+                  std::abs(map.destination->y-world.ride_elevation(label->x,label->z)-kRoadY)<1e-6,
+                  "campus navigation "+std::string(name));
+            map.command(CityMap::Navigate);
+        }
+        map.selected=-1;
+    }
     std::set<std::string_view> names;
     for (const auto& l : map.labels) {
         check(!l.name.empty() && std::isfinite(l.x) && std::isfinite(l.z),"invalid label");
-        if (l.kind <= CityLabel::Landmark) {
+        if (l.has_pin()) {
             map.selected = int(&l - map.labels.data());
             check(map.can_route(),"missing entrance");
             map.command(CityMap::Navigate);
@@ -236,6 +257,13 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
             check(std::abs(p.y-world.ride_elevation(p.x,p.z)-kRoadY)<1e-6 || l.kind==CityLabel::Landmark,
                   "entrance elevation");
             check(map.arrived(p,1.15) && !map.arrived(p,1.16),"stop speed");
+            if (l.kind==CityLabel::Viewpoint) {
+                ++viewpoints;
+                check(!l.category.empty() && !l.id.empty() && !map.visible(l),"scenic overview");
+                check(world.safe_to_ride(l.x,l.z,true,true) && !world.is_tree_blocked(l.x,l.z,.4) &&
+                      world.surface_kind_at(l.x,l.z,true,false)=="paved","scenic approach "+std::string(l.name));
+                check(!map.arrived({p.x,p.y+1.1,p.z},0),"scenery on another deck");
+            }
             p.x += l.radius+.001;
             check(!map.arrived(p,0),"outside radius");
             map.command(CityMap::Navigate);
@@ -271,11 +299,33 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
     check(map.selected>=0,"tap");
     map.tap(view,view.mid(),12,200);
     check(map.zoom==8,"double tap");
-    for(int i=0;i<6;++i) {
+    for(int i=0;i<CityLabel::KindCount+1;++i) {
         map.command(CityMap::Filter);
         map.command(CityMap::Next);
         check(map.selected>=0 && map.visible(map.labels[map.selected]),"category");
     }
+    map.open(world,{});
+    const int scenery=CityLabel::Viewpoint+1;
+    map.set_filter(scenery);
+    if(map.has_filter(scenery)) {
+        check(map.filter==scenery && map.selected>=0 && !map.destination && !map.ready_to_navigate(500000000),
+              "preview changed navigation");
+        int first=map.selected;
+        std::set<std::string_view> seen;
+        do {
+            const auto& view=map.labels[map.selected];
+            check(view.kind==CityLabel::Viewpoint && seen.insert(view.id).second,"cycle of viewpoints");
+            const auto v=map.canvas_view(1280,720);
+            const auto choice=map.selected;
+            map.selected=-1;
+            map.tap(v,v.mid(),13,100);
+            check(map.selected==choice && !map.pin,"tap viewpoint");
+            map.command(CityMap::Next);
+        } while(map.selected!=first);
+        check(std::count_if(map.labels.begin(),map.labels.end(),[](const CityLabel& l) {
+            return l.kind==CityLabel::Viewpoint;
+        })==int(seen.size()),"unreachable viewpoint");
+    } else check(!map.filter && map.selected==-1,"unavailable scenery filter");
     map.open(world,{});
     HudState h;
     h.ride.world=&world;
@@ -304,6 +354,12 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
                 buttons.clear();
                 build_game_hud(h,size.first,size.second,&buttons);
                 check(std::none_of(buttons.begin(),buttons.end(),nav),"event navigation leaked");
+                map.popup=CityMap::Popup::Categories;
+                build_game_hud(h,size.first,size.second,&buttons);
+                for(const auto& button:buttons) if(button.action==UiAction::CityFilterPick)
+                    check(button.y>=0 && button.y+button.h<=1.001 && map.has_filter(button.index),
+                          "category outside viewport");
+                map.popup=CityMap::Popup::None;
             }
         }
     }
@@ -321,7 +377,8 @@ int main() try {
     }
     check(landmarks==101 && venues==50 && stations==24+3 && roads==766,"label coverage");
     check(trips==54+6,"trip coverage");
-    std::cout<<"8 maps, 3 viewport sizes, "<<landmarks<<" landmarks, "<<venues<<" venues, "<<stations
+    check(viewpoints>=8,"viewpoint coverage");
+    std::cout<<"8 maps, 3 viewport sizes, "<<viewpoints<<" viewpoints, "<<landmarks<<" landmarks, "<<venues<<" venues, "<<stations
              <<" stations, "<<roads<<" road names, "<<trips<<" trips, "<<samples<<" pose checks, max error "<<peak<<'\n';
     return 0;
 } catch(const std::exception& e) {

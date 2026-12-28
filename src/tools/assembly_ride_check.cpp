@@ -33,14 +33,14 @@ DrivingTuning setup(const BikeAssembly& kit, double share = 0) {
 }
 
 struct Dam {
-    SimParams params = load_sim_params("baselines/hk-dam-r5/params.json");
-    MapWorldQuery road{"baselines/hk-dam-r5/world-tai-tam-tuk-r5.json", params.flyover_clearance};
+    SimParams params = load_sim_params("assets/physics/ride.json");
+    MapWorldQuery road{"assets/maps/tai-tam-tuk/world.fzwq", params.flyover_clearance};
     RideMode mode = RideMode::Standard;
     std::string weather = "day";
 
     Rider start(const BikeAssembly& kit, double speed = 8, double share = 0) {
         auto bike = build_tuned_vehicle(VehicleId::Bike, {}, setup(kit, share));
-        auto rider = make_vehicle_rider(VehicleId::Bike, bike, params, road);
+        auto rider = make_vehicle_rider(VehicleId::Bike, bike, road);
         rider.speed = speed;
         return rider;
     }
@@ -139,6 +139,9 @@ void rewind_shifts(Dam& dam) {
     auto kit = split_vehicle_assembly(VehicleId::Bike, {}, {});
     kit.items.push_back({"cog", "stock", 15});
     auto rider = dam.start(kit, 4);
+    RunRecord run;
+    run.tuning = setup(kit);
+    run.parts = project_assembly(run.tuning);
     PracticeSession practice;
     DriveInput gas;
     gas.gas = true;
@@ -148,13 +151,13 @@ void rewind_shifts(Dam& dam) {
     // Reconstruct from the snapshot at tick 120, replay [144,240), then
     // hand over a gear selected exactly on tick 240, before pedalling.
     for (int tick = 0; tick <= 480; ++tick) {
-        if (tick == 131 || tick == 144 || tick == 145 || tick == 202 || tick == 239 || tick == 240) {
+        if (tick == 131 || tick == 144 || tick == 145 || tick == 202 || tick == 239 || tick == 240 || tick == 360) {
             kit.engaged = kit.engaged == 15 ? stock_cog : 15;
             rider.bike = build_tuned_vehicle(VehicleId::Bike, {}, setup(kit));
         }
         if (tick >= 144 && tick <= 240) before.push_back(rider);
         practice.record_pre_step(tick, tick * params.clock.physics_step, tick * params.clock.step_ms,
-                                 rider, gas, "assembly");
+                                 rider, gas, "assembly", {}, {}, kit.engaged);
         dam.step(rider, gas, tick);
     }
     auto compare = [&](int tick) {
@@ -168,6 +171,21 @@ void rewind_shifts(Dam& dam) {
             throw std::runtime_error("gear rewind mismatch at tick " + std::to_string(tick));
     };
     require(practice.anchor_section_from_history(2., .8, rider, dam.road, weather, dam.mode, params), "anchor shifts");
+    const auto* entry = practice.anchored_takeover_tick();
+    require(entry && entry->engaged == stock_cog && kit.engaged == 15, "entry and finish cogs");
+    auto installed = run.tuning;
+    installed.assembly->engaged = kit.engaged;
+    require(practice.source(239).takeover_tuning(run, run.parts, run.tuning) == installed,
+            "an earlier section must use its own cog, not the starting cog");
+    require(entry->takeover_tuning(run, run.parts, installed) == run.tuning &&
+            installed.assembly->engaged == 15, "takeover must restore the entry cog without changing the installed setup");
+    auto changed = installed;
+    find(*changed.assembly, "ring").teeth = 36;
+    require(entry->takeover_tuning(run, run.parts, changed) == changed, "changed chainring lost its selected cog");
+    changed = installed;
+    changed.brake_bias = .25;
+    require(entry->takeover_tuning(run, run.parts, changed) == changed, "changed tuning lost its selected cog");
+    require(RecordedTick{}.takeover_tuning(run, run.parts, installed) == installed, "missing cog changed setup");
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (attempt) require(practice.restart_section(rider, dam.road, weather, dam.mode, params), "restart shifts");
         compare(144);
@@ -184,6 +202,7 @@ void rewind_shifts(Dam& dam) {
     // The oldest visible tick may be between snapshots after history rolls.
     // Shift in the hidden prefix, then seek all the way back to its boundary.
     practice.clear_history();
+    kit.engaged = stock_cog;
     rider = dam.start(kit, 4);
     Rider oldest;
     for (int tick = 0; tick < int(PracticeSession::kMaxHistoryTicks) + 17; ++tick) {

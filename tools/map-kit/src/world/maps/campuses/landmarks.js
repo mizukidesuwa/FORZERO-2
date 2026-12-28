@@ -490,7 +490,7 @@ function redCore(site,{wing,volume,box,inscription}) {
 }
 
 /** @param {import('../../../data/campus-survey.js').CampusLot} site @param {import('../../assets/local-model.js').Footprint} footprint */
-export function buildLandmark(site,footprint) {
+export function buildLandmark(site,footprint,lintels) {
   const a=architecture(site,footprint);
   frontDetails(site,a);
   if (site.zone==='W01') {
@@ -504,7 +504,7 @@ export function buildLandmark(site,footprint) {
   if(custom)return custom(site,{footprint,masonry,scenery,inscription:a.inscription,lamp:addLampSite});
   switch(site.form) {
     case 'southGate':
-    case 'sideGate': return entrance(site,a);
+    case 'sideGate': return entrance(site,a,lintels);
     case 'track':
     case 'ball':
     case 'cricket':

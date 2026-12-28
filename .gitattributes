@@ -6,6 +6,7 @@
 *.zip binary
 *.otf binary
 # Preserve the pinned upstream bytes on Windows.
+src/gpu/fsr1/ffx_*.h text eol=lf whitespace=-blank-at-eol
 third_party/cgltf/cgltf.h text eol=lf whitespace=-blank-at-eol
 third_party/cgltf/LICENSE text eol=lf
 third_party/dr_mp3/dr_mp3.h text eol=lf whitespace=-blank-at-eol

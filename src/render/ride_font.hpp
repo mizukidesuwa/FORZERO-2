@@ -14,8 +14,9 @@ struct FontSheet {
     static constexpr int side = 1536;
     struct Rect { std::uint16_t x,y,w,h; };
     std::vector<std::uint8_t> mask;
-    // The atlas is append-only. Each renderer can catch up independently
-    // after missed frames without consuming another renderer's dirty state.
+    // Append-only within one generation. A new generation reuses old UVs,
+    // so each renderer must replace its entire texture before drawing.
+    unsigned generation = 0;
     std::vector<Rect> additions;
     unsigned version() const { return static_cast<unsigned>(additions.size()); }
     std::vector<Rect> changes_since(unsigned uploaded) const;
@@ -23,6 +24,9 @@ struct FontSheet {
 
 // Layout and submission run on the same thread. Only trusted game/system fonts are opened.
 const FontSheet& ride_font_sheet();
+// Only call between HUD builds, never while retaining vertices for submission.
+bool recycle_full_font_sheet();
+float ride_advance(char32_t cp, Face face);
 HudGlyph ride_glyph(char32_t cp, Face face);
 char32_t next_character(std::string_view& text);
 } // namespace forzero

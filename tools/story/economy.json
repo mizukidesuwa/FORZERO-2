@@ -1,0 +1,49 @@
+{
+  "format": "forzero-story",
+  "schemaVersion": 3,
+  "id": "club-run",
+  "version": "V3_1",
+  "requires": ["map", "ride"],
+  "economy": {
+    "initialBalance": 500,
+    "vehicles": {"bike": 100, "trail": 300},
+    "parts": [{"vehicle": "bike", "slot": 1, "id": "short", "price": 140}]
+  },
+  "chapters": [
+    {
+      "id": "first",
+      "entry": "signup",
+      "nodes": [
+        {
+          "id": "signup",
+          "type": "choice",
+          "text": "骑行社还缺一位领骑员。先到作品车库选车，再报名去智苑食堂集合。报名只收一次费。",
+          "options": [
+            {"optionId": "join", "text": "报名领骑", "fee": 50, "setFacts": {"signup": "yes"}, "next": "travel"},
+            {"optionId": "tour", "text": "了解长途组的备用金要求", "minBalance": 300, "next": "reserve"},
+            {"optionId": "rules", "text": "看看集合规则", "next": "brief"}
+          ]
+        },
+        {"id": "reserve", "type": "dialogue", "text": "长途组要求留足 300 元应急。今天只骑校园线。", "next": "signup"},
+        {"id": "brief", "type": "dialogue", "text": "到智苑食堂门口停稳，领取 150 元领骑报酬和 40 元集合奖金。", "next": "signup"},
+        {
+          "id": "travel", "type": "activity", "action": "travel",
+          "parameters": {"mapId": "whut", "mapRevision": "whut-1"},
+          "branches": [{"status": "completed", "next": "delivery"}],
+          "fallback": "signup"
+        },
+        {
+          "id": "delivery", "type": "activity", "action": "visit",
+          "parameters": {"mapId": "whut", "mapRevision": "whut-1", "landmarkId": "canteen"},
+          "branches": [{"status": "completed", "when": {"signup": "yes"}, "income": 150, "next": "done"}],
+          "fallback": "signup"
+        },
+        {
+          "id": "done", "type": "end", "income": 40,
+          "text": "人齐了，领骑报酬和集合奖金已经到账。到作品车库查看账本吧。",
+          "rewards": [{"id": "leader", "scope": "chapter"}]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>首次试玩汇总 · FORZERO 2</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f2f5f4;color:#192e34;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:980px;margin:auto;padding:24px}
+h1,h2,p{margin:0}
+h1{font-size:25px;letter-spacing:.03em}
+h2{font-size:18px;margin-bottom:6px}
+strong{font-size:13px;letter-spacing:1.2px}
+strong::before{content:"";display:inline-block;background:#0a766c;width:6px;height:13px;margin:0 12px 0 3px;transform:skew(-20deg);box-shadow:8px 0 #e69948}
+section{background:white;border:1px solid #dae3e1;border-radius:16px;padding:20px;margin-top:16px}
+small,.hint{color:#52676b;font-size:14px}
+input{font:inherit;max-width:100%}
+input::file-selector-button,button{cursor:pointer;font:inherit;font-weight:600;color:white;background:#00695f;border:none;border-radius:9px;padding:10px 16px;margin-right:10px}
+button{background:#e3f5f0;color:#065d54}
+.bar,.cards{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.bar{margin:14px 0}
+.cards{margin:12px 0}
+.cards div{flex:1;min-width:150px;padding:12px 16px;border-radius:10px;background:#eef7f5}
+b{display:block;color:#065d54;font-size:22px;font-variant-numeric:tabular-nums}
+.wrap{overflow:auto}
+table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap}
+th,td{padding:8px 10px;border-bottom:1px solid #e6ecea}
+th:first-child,td:first-child{text-align:left}
+th{font-size:14px;color:#456267;background:#f5f8f7}
+#errors{color:#943d13}
+#errors,details{overflow-wrap:anywhere;white-space:pre-wrap}
+details{border-top:1px solid #e6ecea;padding:10px 0}
+summary{cursor:pointer;color:#086a5f;font-weight:600}
+details p{margin:10px 0}
+@media(max-width:550px){main{padding:12px}section{padding:14px}.cards div{min-width:100%}th,td{padding:6px}}
+</style>
+<main>
+ <strong>FORZERO 2</strong>
+ <h1>首次试玩汇总</h1>
+ <p class="hint">仅供主持人复盘。文件仅在本页内存中读取，离线可用。</p>
+ <section>
+  <label for="files">一次选择多份观察表 JSON，每次选择替换本批。</label>
+  <div class="bar"><input type="file" id="files" multiple accept=".json,application/json"><button id="clear">清除本页</button></div>
+  <p id="status" role="status">等待选择文件</p>
+  <p id="errors" role="alert"></p>
+ </section>
+ <div id="results" hidden>
+  <section>
+   <h2>从启动到首次移动车辆</h2>
+   <p class="hint">按每人最早的移动记录计算中位数。首动前或同一刻有主持人介入，或首动标为受提示，均单列。单独求助不算介入。</p>
+   <div class="cards" id="medians"></div>
+   <p id="missing"></p>
+  </section>
+  <section>
+   <h2>逐项复核</h2>
+   <div class="wrap"><table>
+    <thead><tr><th>行为</th><th>已观察</th><th>有</th><th>无</th><th>受提示</th><th>未观察</th></tr></thead>
+    <tbody id="ratings"></tbody>
+   </table></div>
+   <p class="hint">各项按人计。已观察包含有、无和受提示。未观察单列，时间线不代填复核。默认直接骑、自由骑没有明确目标都可以。</p>
+  </section>
+  <section>
+   <h2>继续骑行</h2>
+   <p id="continuation"></p>
+   <p class="hint">按“开始另一段”的复核区分主动与受提示。仅重试需有同段重试记录，且确认未开始另一段。</p>
+  </section>
+  <section>
+   <h2>按编号回看</h2>
+   <p class="hint">展开查看从启动起的时间、原话和主持人复核。</p>
+   <div id="list"></div>
+  </section>
+ </div>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const kinds = {
+  vehicle:'选车',map:'选地图',route:'选路线',move:'首次移动',goal:'自定目标',
+  hesitate:'犹豫',mistake:'误操作',help:'求助',intervene:'主持介入',stop:'自然停下',
+  achieve:'达成目标',abandon:'放弃首段',retry:'同段重试',again:'主动再骑',exit:'主动退出',note:'随记'
+};
+const checks = {vehicle:'主动选车',map:'主动选图',route:'主动选路',move:'移动车辆',goal:'自定目标',next:'说清下一步',again:'开始另一段'};
+const levels = {unknown:'未观察',no:'无',yes:'有',prompted:'受提示'};
+const inputs = {keyboard:'键盘',gamepad:'手柄',mixed:'混用',touch:'触屏',unknown:'输入未知'};
+const questions = {goal:'目标',friction:'困惑',next:'下一步'};
+function append(parent, tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  parent.append(node);
+  return node;
+}
+const inSet = (set,v) => typeof v === 'string' && Object.hasOwn(set,v);
+const shortText = (v,max) => typeof v === 'string' && v.length <= max;
+function parseFile(text) {
+  let d;
+  try { d = JSON.parse(text); }
+  catch { throw Error('JSON 无法解析'); }
+  if (d?.schema !== 'forzero.playtest.v1') throw Error('不支持的格式或版本');
+  if (typeof d.participant !== 'string' || !/^[A-Za-z0-9-]{1,24}$/.test(d.participant)) throw Error('匿名编号无效');
+  if (!inSet(inputs,d.input) || !Number.isSafeInteger(d.durationMs) || d.durationMs < 0 ||
+      !Array.isArray(d.events) || !shortText(d.notes,1000) ||
+      !Object.keys(questions).every(k=>shortText(d.answers?.[k],500)) ||
+      !Object.keys(checks).every(k=>inSet(levels,d.ratings?.[k]))) throw Error('字段缺失或取值无效');
+  let last = 0;
+  for (const e of d.events) {
+    if (!Number.isSafeInteger(e?.atMs) || e.atMs < last || e.atMs > d.durationMs ||
+        !inSet(kinds,e.type) || !shortText(e.note,240)) throw Error('时间线无效或超出观察时长');
+    last = e.atMs;
+  }
+  return d;
+}
+const stamp = ms => Math.floor(ms/60000) + ':' + String(Math.floor(ms/1000)%60).padStart(2,'0');
+function median(times) {
+  if (!times.length) return '—';
+  times.sort((a,b)=>a-b);
+  const mid = Math.floor(times.length/2);
+  return ((times[mid]+times[Math.floor((times.length-1)/2)])/2000).toFixed(1)+' 秒';
+}
+function show(records) {
+  el('results').hidden = records.length === 0;
+  for (const k of ['medians','ratings','list']) el(k).replaceChildren();
+  const helped = [], solo = [];
+  let retryOnly = 0, pending = 0;
+  for (const d of records) {
+    const move = d.events.find(e=>e.type === 'move');
+    const intervention = d.events.find(e=>e.type === 'intervene');
+    const assisted = d.ratings.move === 'prompted' || (intervention && intervention.atMs <= move?.atMs);
+    if (move) (assisted ? helped : solo).push(move.atMs);
+    if (d.events.some(e=>e.type==='retry') && !d.events.some(e=>e.type==='again')) {
+      if (d.ratings.again === 'no') retryOnly++;
+      if (d.ratings.again === 'unknown') pending++;
+    }
+    const details = append(el('list'),'details','');
+    const cue = d.events.find(e=>['hesitate','mistake','help','intervene','abandon','exit'].includes(e.type));
+    const title = [d.participant,inputs[d.input],move ? '首动 '+stamp(move.atMs)+(assisted?'（介入或提示）':'') : '首动未记时',
+      cue ? kinds[cue.type]+' '+stamp(cue.atMs) : '', '另一段 '+levels[d.ratings.again]];
+    append(details,'summary',title.filter(Boolean).join(' · '));
+    append(details,'p','时长 '+stamp(d.durationMs)+'　'+Object.keys(checks).map(k=>checks[k]+' '+levels[d.ratings[k]]).join(' / '));
+    append(details,'p',d.events.map(e=>[stamp(e.atMs),kinds[e.type],e.note].join(' ')).join('\n') || '无事件记录');
+    for (const [k,label] of Object.entries(questions)) if (d.answers[k]) append(details,'p',label+'　'+d.answers[k]);
+    if (d.notes) append(details,'p','补充　'+d.notes);
+  }
+  for (const [label,times] of [['全部首动',[...solo,...helped]],['未记介入或提示',solo],['介入或提示',helped]]) {
+    const card = append(el('medians'),'div',label+' · '+times.length+' 人');
+    append(card,'b',median(times));
+  }
+  el('missing').textContent = '未记录首动时间 '+(records.length-solo.length-helped.length)+' 人，不计入中位数。';
+  const count = (k,v) => records.filter(d=>d.ratings[k]===v).length;
+  for (const [k,label] of Object.entries(checks)) {
+    const tr = append(el('ratings'),'tr','');
+    for (const v of [label,records.length-count(k,'unknown'),count(k,'yes'),count(k,'no'),count(k,'prompted'),count(k,'unknown')]) append(tr,'td',v);
+  }
+  el('continuation').textContent = '主动开始另一段 '+count('again','yes')+' 人，受提示 '+count('again','prompted')+' 人。仅重试 '+retryOnly+' 人。有重试且另一段未复核 '+pending+' 人。';
+}
+let batch = 0;
+el('clear').onclick = () => {
+  batch++;
+  el('files').value = '';
+  el('errors').textContent = '';
+  el('status').textContent = '等待选择文件';
+  show([]);
+};
+el('files').onchange = async () => {
+  const ticket = ++batch, files = Array.from(el('files').files);
+  el('status').textContent = '正在读取…';
+  el('errors').textContent = '';
+  show([]);
+  const groups = new Map(), errors = [], records = [];
+  for (const f of files) {
+    try {
+      const d = parseFile(await f.text());
+      const id = d.participant.toUpperCase();
+      if (!groups.has(id)) groups.set(id,[]);
+      groups.get(id).push({name:f.name,d});
+    } catch (err) { errors.push(f.name+'　'+err.message); }
+    if (ticket !== batch) return;
+  }
+  for (const [id,items] of groups) {
+    if (items.length===1) records.push(items[0].d);
+    else errors.push('重复编号 '+id+'，整组排除，请只保留一份　'+items.map(i=>i.name).join('、'));
+  }
+  records.sort((a,b)=>a.participant.localeCompare(b.participant,'en',{numeric:true}));
+  el('errors').textContent = errors.join('\n');
+  el('status').textContent = '共 '+files.length+' 份，纳入 '+records.length+' 人，排除 '+(files.length-records.length)+' 份。';
+  show(records);
+};
+</script>
+</html>

@@ -12,7 +12,7 @@
 #ifdef SDL_PLATFORM_ANDROID
 #include <jni.h>
 #elif defined(SDL_PLATFORM_IOS)
-extern "C" void FZChooseDocument(void*, SDL_DialogFileCallback, void*, bool);
+extern "C" void FZChooseDocument(void*, SDL_DialogFileCallback, void*, bool, bool);
 extern "C" bool FZShareChallenge(void*, const char*, size_t, const char*);
 #endif
 
@@ -42,7 +42,9 @@ constexpr Format formats[]={
     {{"FORZERO Map Editor","html"},"map-editor",4*MiB+6*map_limits::source_bytes},
     {{"FORZERO Challenge","json"},"BudgetChallenge",MiB},
     {{"FORZERO Result","json"},"ChallengeResult",MiB},
-    {{"MP3","mp3"},"music",64*MiB}
+    {{"MP3","mp3"},"music",64*MiB},
+    {{"FORZERO Sound Pack","zip"},"sounds",65*MiB},
+    {{"FORZERO Legacy Ride","json"},"legacy-ride",10000000}
 };
 void require(bool ok,const char* why) {
     if(!ok) throw std::runtime_error(why);
@@ -186,9 +188,9 @@ void DocumentTransfer::start(Type type,bool save,Operation job,Operation apply,s
         return;
     }
 #ifdef SDL_PLATFORM_IOS
-    if(!save && (type==Type::Challenge || type==Type::Music)) {
+    if(!save && (type==Type::Challenge || type==Type::Music || type==Type::Playback || type==Type::LegacyRide)) {
         auto window=SDL_GetPointerProperty(SDL_GetWindowProperties(window_),SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER,nullptr);
-        FZChooseDocument(window,Request::choose,new std::weak_ptr<Request>(request_),type==Type::Music);
+        FZChooseDocument(window,Request::choose,new std::weak_ptr<Request>(request_),type==Type::Music,type==Type::Playback);
         return;
     }
     if(const char* dir=SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS)) {
@@ -229,9 +231,10 @@ std::optional<string> DocumentTransfer::poll() {
         }
     } catch(const std::exception& e) {
         SDL_Log("File transfer: %s",e.what());
-        if(req->type==Type::Story && std::string_view(e.what()).starts_with("请先安装地图")) req->notice=e.what();
+        if(req->type==Type::Story) req->notice=string("剧情导入失败  ")+e.what();
         else if(req->type==Type::Map && !req->saving) req->notice=string("地图导入失败  ")+e.what();
         else if(req->type==Type::Music) req->notice="请检查 MP3 是否可播放，限 64 MiB、1 小时";
+        else if(req->type==Type::SoundPack) req->notice=string("音效包操作失败  ")+e.what();
         else req->notice=req->saving?"导出失败，请选择新文件并检查存储空间":"导入失败，请检查文件类型和内容";
     }
     request_.reset();

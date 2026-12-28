@@ -44,7 +44,7 @@ public:
             TimeTrialSession retry;
             retry.set_save_root(root.string());
             retry.start_route(route,BudgetClass::Open,"day",{},1);
-            auto rider=make_cyclist(load_sim_params("baselines/hk-dam-r5/params.json"),world);
+            auto rider=make_cyclist(world);
             rider.position=route.start_pos;
             retry.step(rider.position,rider,world,8);
             expect(retry.current_ghost(world).has_value());

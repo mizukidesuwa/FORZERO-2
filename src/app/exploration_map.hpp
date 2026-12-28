@@ -4,8 +4,95 @@
 #include "world/city_map.hpp"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace forzero {
+
+// A selected road stays attached to its directed stations, independent of
+// subsequent map browsing. Only Exploration::step can advance or finish it.
+struct SectionGuide {
+    int index=-1;
+    bool riding=false, retry=false;
+    CourierGuide path;
+    CustomRoute arrows;
+    int station=0;
+    std::string_view status, hint;
+
+    const Exploration::Section* target(const CityMap& city,const Exploration& data) const {
+        return city.entry_target && city.destination && index>=0 && index<int(data.sections().size())
+             ? &data.sections()[index] : nullptr;
+    }
+    void start(CityMap& city,int id,const Exploration::Section& road,MapWorldQuery& world) {
+        *this={};
+        index=id;
+        city.clear_destination();
+        city.selected=-1;
+        city.entry_target=true;
+        city.destination=road.gates.front().pos;
+        city.destination_name="路段入口  "+road.name;
+        city.destination_radius=5;
+        // Build a display-only route once, never a new timed attempt. The
+        // arrow cache expects gate bases on the ground and a separate rise.
+        arrows.name=road.name;
+        arrows.gates=road.gates;
+        arrows.preview.reserve(road.gates.size());
+        for (auto& gate:arrows.gates) {
+            arrows.preview.push_back(gate.pos);
+            const double ground=world.ride_elevation(gate.pos.x,gate.pos.z)+kRoadY;
+            gate.rise=std::max(0.,gate.pos.y-ground);
+            gate.pos.y-=gate.rise;
+        }
+    }
+    // Return true when we have local directions. For the trip to the
+    // entrance, use the normal road network planner.
+    bool update(CityMap& city,const Exploration::Section& road,Vec3 pos,std::size_t next) {
+        const auto& gates=road.gates;
+        const auto delta=[](Vec3 a,Vec3 b){ return Vec3{a.x-b.x,a.y-b.y,a.z-b.z}; };
+        const auto project=[](Vec3 a,Vec3 b){ return a.x*b.x+a.z*b.z; };
+        if (next>=gates.size()) return false;
+        station=int(next);
+        if (riding!=(next!=0)) {
+            riding=next!=0;
+            retry=!riding;
+            city.destination=riding ? gates.back().pos : gates.front().pos;
+            city.destination_name=riding ? road.name : "路段入口  "+road.name;
+        }
+        path.line.clear();
+        hint={};
+        if (!next) {
+            status=retry ? "返回入口" : "";
+            const auto& g=gates.front();
+            const auto offset=delta(pos,g.pos);
+            if (std::abs(offset.y)>=1.05 || std::hypot(offset.x,offset.z)>8) return false;
+            if (project(offset,g.forward)>0 || std::abs(project(offset,g.side))>g.half_width) {
+                status="调整方向";
+                hint="绕回起点，顺向骑入";
+                const Vec3 before{g.pos.x-6*g.forward.x,g.pos.y,g.pos.z-6*g.forward.z};
+                path.line={pos,before,g.pos};
+                path.heading=std::atan2(before.z-pos.z,before.x-pos.x);
+                path.distance=std::hypot(before.x-pos.x,before.z-pos.z);
+                return true;
+            }
+            status="路段入口";
+            hint="沿箭头骑入，无需停车";
+        } else status="沿路骑行";
+        path.line.push_back(pos);
+        path.distance=0;
+        for (std::size_t i=next;i<gates.size();++i) {
+            const auto d=delta(gates[i].pos,path.line.back());
+            path.distance+=std::hypot(d.x,d.z);
+            path.line.push_back(gates[i].pos);
+        }
+        // Look through a nearby station instead of swinging toward its
+        // centre as the front wheel crosses on one side of the lane.
+        const auto& gate=gates[next];
+        auto dir=delta(gate.pos,pos);
+        if (project(dir,gate.forward)<3)
+            dir=next+1<gates.size() ? delta(gates[next+1].pos,pos) : gate.forward;
+        path.heading=std::atan2(dir.z,dir.x);
+        return true;
+    }
+};
 
 // Snapshot only while the map is open. Discovery and its gates are owned by
 // the active RacePrep. Never attach exploration to a free-placed map pin.
@@ -17,6 +104,8 @@ struct ExplorationMap {
     int filter=Nearby, cursor=0, found=0;
     CityMap::Point previous_center{};
     float previous_zoom=1;
+    int previous_selected=-1;
+    std::optional<CityMap::Point> previous_pin;
 
     const Row* current() const {
         return cursor>=0 && cursor<int(matches.size()) ? &items[matches[cursor]] : nullptr;
@@ -48,6 +137,9 @@ struct ExplorationMap {
     void open(CityMap& map,const Exploration& data,const ActivityProgress& progress,Vec3 rider) {
         previous_center=map.center;
         previous_zoom=map.zoom;
+        // Locate, overview and gestures can clear the navigation selection.
+        previous_selected=map.selected;
+        previous_pin=map.pin;
         map.popup=CityMap::Popup::None;
         map.exploring=true;
         map.folded=false;
@@ -71,6 +163,8 @@ struct ExplorationMap {
         map.exploring=false;
         map.center=previous_center;
         map.zoom=previous_zoom;
+        map.selected=previous_selected;
+        map.pin=previous_pin;
         map.fingers.clear();
         map.probe.reset();
         map.last_tap_ns=0;

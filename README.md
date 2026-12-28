@@ -2,15 +2,15 @@
 
 打开游戏，骑过一个弯，在这段路上画一条自己的路线。按预算装车，计时，再对着上一趟的影子换个走线。
 
-**[更新日志](CHANGELOG.md)**　查看每版新增玩法、修复和开发版尚未发布的改动。
+**[更新日志](CHANGELOG.md)**　查看每版新增玩法、修复、交付与验证范围，以及开发版尚未发布的改动。
 
 **Windows 试玩**　完整解压 `FORZERO-2-v<版本号>-Windows-x64.zip`，在可写目录双击 `FORZERO 2.exe`。显卡和驱动需要支持 Vulkan。单人游玩、八张地图、手机和剧情都能离线运行。
 
-**Android 试玩**　`FORZERO-2-v<版本号>-arm64.apk` 是 ARM64 本地签名测试包。构建目标为 Android 9 及以上，要求 Vulkan 1.1。首次启动会解包地图，请留出存储空间。安装不同签名的版本前先导出个人档案。模拟器和实机的验证范围见[交付记录](plans/BETA.md)。
+**Android 试玩**　`FORZERO-2-v<版本号>-arm64.apk` 是 ARM64 本地签名测试包。构建目标为 Android 9 及以上，要求 Vulkan 1.1。首次启动会解包地图，请留出存储空间。安装不同签名的版本前先导出个人档案。
 
 **iPhone 和 iPad**　`FORZERO-2-v<版本号>-iOS-source.zip` 提供离线工程、依赖和转换好的 Metal 源文件。需要在 Mac 上用 Xcode 编译、签名和安装。见[苹果平台说明](platform/ios/README.md)。
 
-《FORZERO 2》中的 2 表示第二代。发布版本和构建号见 [version.json](version.json)，含义见[术语表](GLOSSARY.md)，各平台验证范围见 [Beta 记录](plans/BETA.md)。游戏内打开菜单，进入设置查看版本与构建号。
+《FORZERO 2》中的 2 表示第二代。发布版本和构建号见 [version.json](version.json)，含义见[术语表](GLOSSARY.md)。游戏内打开菜单，进入设置查看版本与构建号。
 
 ## 第一圈
 
@@ -45,13 +45,13 @@ pwsh -NoProfile -File scripts/build.ps1 -LocalGcc
 & '.\build\FORZERO 2.exe'
 ```
 
-构建会从 `content` 中的八个分图包、公共包和回归包恢复缺失资源，保留已有的本地导出。构建时自动生成八张地图的 `.fzmb` 场景与五份 `.fzpt` 车漆表，手动重烘和验收见[地图与资源](docs/VERIFY.md#地图与资源)。原生运行、正常构建和回归均可脱离一代目录。八张官方地图可从本仓库源码[独立重建](docs/VERIFY.md#地图与资源)。部分非地图资产导出和跨代引擎对照仍需要同级 `FORZERO-6` 及对应工具。旧版本的玩家档案和联机协议不属于本版迁移范围。
+构建会从 `content` 中的八个分图包、公共包和回归包恢复缺失资源，保留本地修改。旧版地图查询文件仅在几何数据与资源包完全一致时备份后升级，详见[地图与资源](docs/VERIFY.md#地图与资源)。构建时自动生成八张地图的 `.fzmb` 场景与五份 `.fzpt` 车漆表，手动重烘和验收见[地图与资源](docs/VERIFY.md#地图与资源)。运行、构建、回归、画质对照与八图重建均使用本仓库的源码和资源。旧版友人对战文件保留原件，骑手编号能验证就沿用。旧成绩不进入新榜，兼容的[友人回放](tools/playback/README.md)仍可只读导入。
 
 ## 维护入口
 
 - [地图作者套件](tools/map-kit/README.md)可查找资产、编辑和校验整图。Windows 源码版构建后双击 [play-map.cmd](scripts/play-map.cmd) 试骑天桥，或把地图 JSON 拖到脚本上独立试骑。
 - [验证和打包](docs/VERIFY.md)列出快速检查、双车全赛道、跨进程联机、移动端、性能、资源验证及干净源码复建。
-- [Beta 记录](plans/BETA.md)列出实测结果和待验项目。[早期交付记录](plans/DELIVERY.md)保留旧版数据。[阶段表](plans/PLAN.md#分阶段迁移)和[迁移记录](plans/REWORK.md)保留设计上下文。
+- [更新日志](CHANGELOG.md#早期试玩版)保留早期试玩数据。实现细节可查 Git 提交历史。
 - [开发约定](AGENTS.md)规定原生工程边界与分级验证标注。不要用新导出覆盖原有对照来消除差异。
 
 ## 许可协议与权利声明

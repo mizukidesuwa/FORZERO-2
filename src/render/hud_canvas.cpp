@@ -1,12 +1,22 @@
 #include "render/hud_canvas.hpp"
 
 #include "race/activities.hpp"
+#include "race/official_courses.hpp"
 #include "world/bus_ride.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace forzero::hud {
+
+std::string medal_gap(const MedalTargets& medals,double ms,bool show_time) {
+    const auto target=medals.next_medal_ms(ms);
+    if(!target) return {};
+    const auto gap=std::max(1LL,std::llround(ms-*target));
+    auto text="距"+medals.medal(*target)+fmt(" %.3f 秒",gap*.001);
+    if(show_time) text+="    目标 "+format_race_time(*target);
+    return text;
+}
 
 std::string route_title(const std::string& name) {
     if (name == "HK DAM SPRINT") return "大潭水坝冲刺";
@@ -51,11 +61,11 @@ HudVertex Canvas::point(float x, float y, Color c, float u, float v) const {
 }
 
 void Canvas::photo(int index,float x,float y,float width,float height) {
-    if(index<0 || index>=16 || width<=0 || height<=0) return;
+    if(index<0 || index>=8 || width<=0 || height<=0) return;
     // Centre crop inside the selected cell, with a half-texel guard.
-    const float ratio=width/height, u=(index%4+.5f)*.25f-2.f, v=(index/4+.5f)*.25f;
+    const float ratio=width/height, u=(index%4+.5f)*.25f-2.f, v=(index/4+.5f)*.5f;
     const float du=std::min(1.f,ratio*9/16)*(.125f-.5f/2048);
-    const float dv=std::min(1.f,(16.f/9)/ratio)*(.125f-.5f/1152);
+    const float dv=std::min(1.f,(16.f/9)/ratio)*(.25f-.5f/576);
     quad(point(x,y,white,u-du,v-dv),point(x+width,y,white,u+du,v-dv),
          point(x+width,y+height,white,u+du,v+dv),point(x,y+height,white,u-du,v+dv));
 }
@@ -139,7 +149,7 @@ void Canvas::hit(Action a, int i, float x, float y, float width, float height) {
 
 float Canvas::measure(std::string_view s, float size, Face face) {
     float total = 0;
-    while (!s.empty()) total += ride_glyph(next_character(s), face).advance * size;
+    while (!s.empty()) total += ride_advance(next_character(s), face) * size;
     return total;
 }
 
@@ -336,6 +346,12 @@ void icon(Canvas& c, Action a, float x, float y, Color col, float scale) {
         l(-8, 8, 8, 8);
         l(-5, 0, 5, 0);
         l(-5, 4, 5, 4);
+        break;
+    case Action::Friends:
+        for(float d:{-1.f,1.f}) {
+            c.disc(x+d*5*scale,y-4*scale,3.5f*scale,col);
+            l(d*9,7,d*8,3);l(d*8,3,d*3,3);l(d*3,3,d*2,7);
+        }
         break;
     case Action::Community:
     case Action::RideTools:

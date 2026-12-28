@@ -187,6 +187,7 @@ JourneyPage VenueSession::page(double minute, const VenueLedger* story) const {
         return out;
     }
     JourneyPage out{std::string(v.name), std::string(v.category) + "　" + std::string(v.district), std::string(v.summary)};
+    out.format=JourneyPage::Store;
     if (!note.empty()) out.body += "\n" + note;
     const auto summary = ledger(v.campus, story).summary(v.campus);
     if (!summary.empty()) out.body += "\n" + summary;

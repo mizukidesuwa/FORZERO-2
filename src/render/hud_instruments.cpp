@@ -315,8 +315,9 @@ void touch_timer(Canvas& c, const HudState& s) {
     const Color surface{.021f, .05f, .076f, .82f};
     c.box(x, y, clock_w, h, surface, 10 * u);
     if (!practice && s.race.phase == TrialPhase::Workshop) {
-        c.text(x + w / 2, y + 28 * u, 16 * u, fmt("已放置 %d 道检查门", s.race.workshop_gate_count), white,
-               Face::Bold, .5f, w - 18 * u);
+        c.text(x + w / 2, y + 28 * u, 16 * u, fmt("%d 道门    放置与保存  ›",s.race.workshop_gate_count),ice,
+               Face::Bold,.5f,w-14*u);
+        c.hit(Action::Menu,0,x,y,w,h);
         return;
     }
     if (!practice && s.race.phase == TrialPhase::Countdown) {
@@ -560,9 +561,19 @@ void draw_section_editor(Canvas& c, const HudState& s) {
     const float header = narrow ? 166.f : std::min(c.w - 166, 193 + c.measure(hint, 15, Face::Body));
     dial_panel(c, 16, 16, header, 54);
     icon(c, Action::Section, 44, 43, accent);
-    c.text(68, 51, 22, "区间练习", white, Face::Bold);
+    c.text(68, 51, 22, s.practice.from_result?"本局练习":"区间练习", white, Face::Bold);
     if (!narrow) c.text(180, 49, 15, hint, dim, Face::Body, 0, header - 180);
     section_button(c, Action::Back, 0, c.w - 124, 20, 108, "取消选段", false);
+    if(!e.selected_split.empty()) {
+        dial_panel(c,x,y-44,w,37,9);
+        if(e.split_delta_ms) {
+            auto delta=*e.split_delta_ms;
+            const auto caption=string(e.personal?"较最佳局":"较参考")+fmt(" %+.3f 秒",delta*.001);
+            const auto right=c.measure(caption,14,Face::Bold);
+            c.text(x+13,y-19,16,e.selected_split,ice,Face::Bold,0,w-right-38);
+            c.text(x+w-13,y-19,14,caption,delta<=0?ice:warning,Face::Bold,1);
+        } else c.text(x+w*.5f,y-19,16,e.selected_split,ice,Face::Bold,.5f,w-24);
+    }
     dial_panel(c, x, y, w, 233, 15);
     c.text(x + 18, y + 34, narrow ? 20.f : 24.f, fmt("%.0f m     %.2f s", e.distance(p), (e.last - e.first) * e.step),
            white, Face::Sport, 0, w * .49f);
@@ -655,7 +666,8 @@ void draw_section_result(Canvas& c, const HudState& s) {
     section_button(c, Action::Section, 0, x + 20, y + 399, half, "调整区间", s.practice.result_focus == 1);
     section_button(c, Action::Garage, 0, mid + 6, y + 399, half, s.practice.testing_kit ? "返回车库" : "改车再试",
                    s.practice.result_focus == 2);
-    section_button(c, Action::Leave, 0, x + 20, y + 456, w - 40, "结束练习，返回骑行", s.practice.result_focus == 3);
+    section_button(c, Action::Leave, 0, x + 20, y + 456, w - 40,
+                   s.practice.from_result?"结束练习，返回结算":"结束练习，返回骑行", s.practice.result_focus == 3);
 }
 
 void draw_race_info(Canvas& c, const HudState& s) {
@@ -676,7 +688,10 @@ void draw_race_info(Canvas& c, const HudState& s) {
     if (!practice && s.race.phase == TrialPhase::Workshop) {
         dial_panel(c, x, y, w, 74);
         c.text(mid, y + 29, 18, fmt("已放置 %d 道检查门", s.race.workshop_gate_count), ice, Face::Bold, .5f);
-        if(s.input.touch_ui) c.text(mid,y+56,14,"打开菜单放置、撤销或保存检查门",white,Face::Body,.5f,w-24);
+        if(s.input.touch_ui) {
+            c.text(mid,y+56,15,"放置、撤销或保存检查门  ›",white,Face::Bold,.5f,w-24);
+            c.hit(Action::Menu,0,x,y,w,74);
+        }
         else {
             const bool pad=s.input.controller;
             const string key[]={pad?s.shortcut("方向键上"):"C",pad?s.shortcut("方向键下"):"Shift+C",pad?"A":"Enter"};
@@ -686,6 +701,7 @@ void draw_race_info(Canvas& c, const HudState& s) {
                 const float end=x+7+cell*(i+1),label=std::clamp(14+c.measure(key[i],13,Face::Bold),25.f,80.f);
                 keycap(c,end-4,y+51,key[i],ice);
                 c.text(end-cell+3,y+56,14,name[i],white,Face::Body,0,cell-label-12);
+                c.hit(i==0?Action::Place:i==1?Action::Undo:Action::Start,0,end-cell,y+32,cell,42);
             }
         }
         return;
@@ -703,7 +719,7 @@ void draw_race_info(Canvas& c, const HudState& s) {
         const float pos = x + w - action_w;
         section_button(c, Action::Retry, 0, pos, y, action_w, "重新开始", false,
                        s.input.touch_ui ? "" : s.input.controller ? s.shortcut("上面键") : s.shortcut("R"));
-        section_button(c, Action::Leave, 0, pos, y + 50, action_w, "结束练习", false);
+        section_button(c, Action::Leave, 0, pos, y + 50, action_w, s.practice.from_result?"返回结算":"结束练习", false);
     }
     if (finish) {
         const float pos = x + w - action_w;
@@ -856,7 +872,8 @@ void draw_ride_guide(Canvas& c, const HudState& s) {
         {s.ride.vehicle == VehicleId::Trail ? "增压" : "冲刺", "Shift", "下方键"},
         {"菜单", "Esc", "Start"}, {"确认", "Enter", "下方键"}, {"返回", "Esc", "右侧键"},
         {"查看大地图", "M", "菜单 → 地图"}, {"切换地图", "地图内 T", "地图内 View"},
-        {"车库", "Tab", "菜单 → 车库"}, {"组装与切页", "X  数字键", "左侧键"},
+        {"自由骑行换车", "F1", "车库车型 ← →"}, {"车库", "Tab", "菜单 → 车库"},
+        {"组装与切页", "X  数字键", "左侧键"},
         {"减挡与加挡", "逗号  句号", shift}, {"赛事中心", "L", "View"}, {"复位或重试", "R", "上面键"},
         {"倒回", "Z", "按左摇杆", "左面键"}, {"区间练习", "F3", "按右摇杆", "未绑定"}
     };

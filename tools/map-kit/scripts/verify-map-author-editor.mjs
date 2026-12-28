@@ -42,6 +42,11 @@ try {
     const config = [...document.querySelectorAll('#inspector label')].find(item=>item.firstChild.textContent==='地图 ID').querySelector('input');
     config.value='editor-roundtrip';
     config.dispatchEvent(new Event('change'));
+    for (const [label,value] of [['地图配乐','水坝暮色'],['地图环境声','水岸涟漪']]) {
+      const selection=[...document.querySelectorAll('#inspector label')].find(item=>item.firstChild.textContent===label).querySelector('select');
+      selection.value=value;
+      selection.dispatchEvent(new Event('change'));
+    }
   })()`);
   const assetCount = Object.keys(JSON.parse(files.get('ASSETS.json')).assets).length;
   await editor.wait("document.querySelectorAll('#assets button').length==="+assetCount,'v1–v9 asset catalog');
@@ -152,6 +157,7 @@ try {
   await editor.wait("!document.getElementById('export-map').disabled && document.getElementById('validation').textContent.includes('校验通过')",'Campus gallery validation');
   const exported=await exportScene();
   assert.equal(exported.id,'editor-roundtrip');
+  assert.deepEqual(exported.audio,{version:1,music:'reservoir',ambient:'ripples'});
   assert.equal(exported.assetVersion,9);
   assert.deepEqual(exported.assets.slice(0,-2),industrial.assets);
   assert.equal(exported.assets.at(-2).id,'cycle-shelter');

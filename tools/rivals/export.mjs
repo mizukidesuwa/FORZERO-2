@@ -1,17 +1,15 @@
 // @ts-check
 // Run after tools/official-courses/export.mjs. Runtime consumes only the local map snapshot.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import '../map-kit/src/world/bundled-maps.js';
 import { mapDefinitions } from '../map-kit/src/data/maps.js';
 import { rivalRules } from '../map-kit/src/data/race.js';
-import { onlineContactRules } from '../map-kit/src/data/traffic.js';
-import { vehicleBenchmark } from '../map-kit/src/race/records.js';
-import { prepareRivals, stepRivals } from '../map-kit/src/race/rivals.js';
+import { riderHalfWidth } from '../map-kit/src/data/traffic.js';
+import { vehicleBenchmark } from '../map-kit/src/race/course-benchmarks.js';
 import { courseFrame } from '../map-kit/src/world/geometry.js';
-import { makeLayout } from '../map-kit/src/world/maps/bloomsbury-layout.js';
+import { getCampusProvider } from '../map-kit/src/world/registry.js';
 import { createWorldQuery } from '../map-kit/src/world/query.js';
 import { resolveRouteRef } from '../map-kit/src/world/route-resolver.js';
 import { coursesByCampus } from '../map-kit/src/world/scene-builder.js';
@@ -19,23 +17,13 @@ import { makeNetworkCourse, networkForCampus } from '../map-kit/src/world/seed-c
 
 const check = process.argv.includes('--check');
 const root = resolve(import.meta.dirname, '../../assets/maps');
-const reference = resolve(import.meta.dirname, '../../build/rivals');
-const baseline = JSON.parse(await readFile(resolve(import.meta.dirname,'reference.json'),'utf8'));
-/** @param {string|Buffer} data */
-const digest = data => createHash('sha256').update(data).digest('hex');
-for (const [file,expected] of Object.entries(baseline.sourceSha256)) {
-  const text=await readFile(resolve(import.meta.dirname,'../map-kit/src',file),'utf8');
-  const hash=digest(text.replaceAll('\r\n','\n'));
-  if (hash!==expected) console.warn('Source differs from',baseline.commit,file,hash);
-}
-await mkdir(reference, {recursive:true});
-const london = makeLayout();
 const vehicles = /** @type {const} */ (['bike','trail']);
 
 /** @param {any} event @param {any} world @param {'bike'|'trail'} vehicle */
 function benchmark(event, world, vehicle) {
   const {run, medals} = vehicleBenchmark(event, vehicle);
-  const count = event.campus==='bloomsbury' ? Math.ceil(event.length*2)+1 : 0;
+  const {rivalPaved} = getCampusProvider(event.campus, event.mapRevision);
+  const count = rivalPaved ? Math.ceil(event.length*2)+1 : 0;
   const data = Buffer.alloc(24+8*run.splits.length+27*run.samples.length+6*count);
   let p = data.writeDoubleLE(medals.gold);
   p = data.writeDoubleLE(run.time,p);
@@ -54,8 +42,8 @@ function benchmark(event, world, vehicle) {
     p=data.writeUInt8(Number(world.riderGrade([x,y,z],h)>rivalRules.minimumGrade),p);
   }
   p=data.writeUInt32LE(count,p);
-  // Same half-metre stencil as prepareLondonLine, using the original paved and obstruction probes.
-  const edge=onlineContactRules.bodies[vehicle].halfWidth+.16;
+  // Bake clearance samples along the reference line at half-metre intervals.
+  const edge=riderHalfWidth[vehicle]+.16;
   for(let i=0;i<count;i++) {
     const d=i*.5,{p:point,side}=courseFrame(event.path,d);
     const a=courseFrame(event.path,d-2).f,b=courseFrame(event.path,d+2).f;
@@ -64,7 +52,7 @@ function benchmark(event, world, vehicle) {
       let room=0;
       for(let k=1;k<=12;k++) {
         const x=point[0]+side[0]*sign*k*.25,z=point[2]+side[2]*sign*k*.25;
-        if(!london.paved(x,z,-edge)||world.treeBlocks(x,z,edge)||world.buildingAt(x,z,edge)) break;
+        if(!rivalPaved(x,z,-edge)||world.treeBlocks(x,z,edge)||world.buildingAt(x,z,edge)) break;
         room=k;
       }
       p=data.writeUInt8(room,p);
@@ -95,34 +83,6 @@ function snapshot(event, world, code) {
   return Buffer.concat([size,body]);
 }
 
-/** @param {any} event @param {any} world @param {string} code */
-async function record(event,world,code) {
-  for (const vehicle of vehicles) {
-    const rider={vehicle,position:event.spawn,heading:event.heading,speed:0};
-    /** @type {any} */
-    const trial={event,worldQuery:world,rider,aiCount:3,aiDifficulty:'strong',raceMode:'team',
-      rideEnvironment:{collision:true,weather:'day'},trafficElapsed:0,elapsed:0,nextGate:0};
-    trial.rivals=prepareRivals(trial);
-    const rows=[];
-    for(let i=0;i<24000;i++) {
-      if(i) trial.trafficElapsed+=1/120;
-      stepRivals(trial,i?1/120:0);
-      for(const {pose,finished} of trial.rivals) {
-        rows.push(...pose.position,pose.heading,pose.speed,pose.progress,finished??0);
-      }
-      if(i) trial.elapsed+=1000*(1/120);
-      if(trial.rivals.every(/** @param {any} a */a=>a.finished!==null)) break;
-    }
-    const name=event.campus+'-'+vehicle;
-    const data=Buffer.from(new Float64Array(rows).buffer);
-    assert.deepEqual({steps:rows.length/21,sha256:digest(data)},baseline.references[name],name+' source reference changed');
-    const path=resolve(reference,name+'.bin');
-    if (check) assert.ok(data.equals(await readFile(path)),path+' differs');
-    else await writeFile(path,data);
-    console.log('Reference',code,vehicle,rows.length/21,'steps');
-  }
-}
-
 for(const {id:campus,mapRevision} of mapDefinitions()) {
   const world=createWorldQuery(campus,mapRevision);
   const blocks=[Buffer.from('FZRV1'+mapRevision+'\0')];
@@ -137,8 +97,6 @@ for(const {id:campus,mapRevision} of mapDefinitions()) {
     for(const base of catalog.courses) for(const variant of base.variants) {
       const ref=resolveRouteRef(variant.code,{coursesByCampus,networkFor:networkForCampus,makeNetworkCourse});
       assert.ok(ref && ref.event.length===variant.length);
-      if(variant.code==='R1.tai-tam-tuk.f.tai-tam-endurance.forward.1' ||
-        variant.code==='R1.bloomsbury.f.quad.forward.1') await record(ref.event,world,variant.code);
       blocks.push(snapshot(ref.event,world,variant.code));
     }
   }

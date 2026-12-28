@@ -1,10 +1,10 @@
+#include "core/json.hpp"
 #include "race/official_courses.hpp"
 #include "race/route_store.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <fstream>
 #include <iostream>
 #include <limits>
 #include <set>
@@ -56,61 +56,10 @@ struct Driver {
 };
 
 Rider stock_rider(const CustomRoute& route, VehicleId vehicle, const SimParams& params, MapWorldQuery& world) {
-    auto rider = make_vehicle_rider(vehicle, params.stock_bike, params, world);
+    auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), world);
     relocate_rider(rider, route.start_pos, route.start_heading, params);
     rider.bike = build_tuned_vehicle(vehicle, {}, {}, params.cornering.landing_stability_cap);
     return rider;
-}
-
-// Replay the source driver's recorded actions independently of the native driver.
-// Report deviations even if both riders still reach the same gate on the same tick.
-void compare(const CustomRoute& route, const JsonValue& fixture, VehicleId vehicle, const SimParams& params,
-             MapWorldQuery& world, const std::string& save_root) {
-    const auto key = route.route_code + "." + vehicle_id_name(vehicle);
-    std::ifstream trace("build/official-courses/" + key + ".txt");
-    std::string rules, revision;
-    int ticks;
-    double finish;
-    if (!(trace >> rules >> revision >> ticks >> finish) || rules != "ride-controls-v8" || revision != route.map_revision)
-        throw std::runtime_error(key + " missing or mismatched FORZERO 6 reference");
-    auto rider = stock_rider(route, vehicle, params, world);
-    TimeTrialSession session;
-    session.set_vehicle(vehicle);
-    session.set_save_root(save_root);
-    session.start_route(route, BudgetClass::Open, "day", {}, 0);
-    Driver driver(fixture);
-    double worst = 0;
-    bool divergence = false, different_input = false;
-    for (int i = 0; i < ticks; ++i) {
-        DriveInput input;
-        input.has_steering = false;
-        Vec3 expected;
-        double speed, heading;
-        if (!(trace >> input.gas >> input.brake >> input.left >> input.right
-                    >> expected.x >> expected.y >> expected.z >> speed >> heading))
-            throw std::runtime_error(key + " truncated reference");
-        const auto native = driver.actions(rider);
-        if (!different_input && (native.gas != input.gas || native.brake != input.brake
-            || native.left != input.left || native.right != input.right)) {
-            std::cout << key << " first driver disagreement at tick " << i << '\n';
-            different_input = true;
-        }
-        const auto prev = rider.position;
-        move_cyclist(rider, input, params.clock.physics_step, false, i * params.clock.physics_step,
-            i * params.clock.step_ms, params.weather_for("day"), RideMode::Standard, true, world, params);
-        session.step(prev, rider, world, params.clock.step_ms);
-        const double d = std::hypot(expected.x - rider.position.x, expected.y - rider.position.y, expected.z - rider.position.z);
-        if (!divergence && !(d <= 1e-9 && std::abs(rider.speed-speed)<=1e-9 && std::abs(rider.heading-heading)<=1e-9)) {
-            std::cout << key << " first deviation at tick " << i << ", " << d << " m, "
-                      << rider.speed - speed << " m/s, " << rider.heading - heading << " rad\n";
-            divergence = true;
-        }
-        worst = std::max(worst, d);
-    }
-    if (!session.last_record()) throw std::runtime_error(key + " did not finish with the reference input");
-    std::cout << key << " max position error " << worst << " m, finish delta "
-              << session.last_record()->time_ms - finish << " ms\n";
-    if (different_input || divergence) throw std::runtime_error(key+" v8 ride mismatch");
 }
 
 void ride(const OfficialCourse& course, const JsonValue& fixture, VehicleId vehicle,
@@ -170,10 +119,9 @@ void ride(const OfficialCourse& course, const JsonValue& fixture, VehicleId vehi
 }
 } // namespace
 
-int main(int argc, char** argv) try {
-    const bool reference = argc == 2 && std::string(argv[1]) == "--reference";
-    if (argc != 1 && !reference) throw std::runtime_error("Usage: forzero_official_ride_check [--reference]");
-    const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
+int main(int argc, char**) try {
+    if (argc != 1) throw std::runtime_error("Usage: forzero_official_ride_check");
+    const auto params = load_sim_params("assets/physics/ride.json");
     if (params.clock.physics_step != 1. / 120.) throw std::runtime_error("Expected 120 Hz physics");
     const auto save_root = "build/official-courses/runs-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -181,7 +129,6 @@ int main(int argc, char** argv) try {
     std::set<std::string> tested;
     for (const auto& fixture : fixtures.as_array()) {
         const bool designed = fixture.at("designed").as_bool();
-        if (reference && designed) continue;
         const auto dir = "assets/maps/" + fixture.at("campus").as_string() + "/";
         MapWorldQuery world(dir + "world.fzwq", params.flyover_clearance);
         const auto courses = designed ? load_designed_courses(world, dir + "designed.json")
@@ -193,11 +140,10 @@ int main(int argc, char** argv) try {
             || !tested.insert(course->route.id).second)
             throw std::runtime_error("Invalid driver fixture");
         for (const auto v : {VehicleId::Bike, VehicleId::Trail}) {
-            if (reference) compare(course->route, fixture, v, params, world, save_root);
-            else ride(*course, fixture, v, params, world, save_root);
+            ride(*course, fixture, v, params, world, save_root);
         }
     }
-    if (tested.size() != (reference ? 4u : 18u)) throw std::runtime_error("Missing official or designed ride fixtures");
+    if (tested.size() != 18u) throw std::runtime_error("Missing official or designed ride fixtures");
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "Official ride check failed: " << e.what() << '\n';

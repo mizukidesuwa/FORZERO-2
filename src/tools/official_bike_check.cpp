@@ -41,7 +41,7 @@ int attempt(TimeTrialSession& session, const WorkshopRoute& layout,
     WorkshopDriver driver(layout);
     require(session.phase() == TrialPhase::Countdown && session.next_gate() == 0 && session.elapsed_ms() == 0
             && session.pb_record().has_value() == retry, "Bad attempt reset or PB collision");
-    auto rider = make_vehicle_rider(vehicle, params.stock_bike, params, world);
+    auto rider = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), world);
     relocate_rider(rider, route.start_pos, route.start_heading, params);
     rider.bike = build_tuned_vehicle(vehicle, {}, {}, params.cornering.landing_stability_cap);
     const auto& weather = params.weather_for("day");
@@ -164,7 +164,7 @@ int main(int argc, char** argv) try {
         else throw std::runtime_error("Usage: forzero_official_bike_check [--all] [--trail]");
     }
     std::cout << "Official " << vehicle_id_name(vehicle) << " rides" << std::endl;
-    const auto params = load_sim_params("baselines/hk-dam-r5/params.json");
+    const auto params = load_sim_params("assets/physics/ride.json");
     require(params.clock.physics_step == 1. / 120., "Expected 120 Hz");
     const auto root = fs::temp_directory_path() / ("forzero-bike-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

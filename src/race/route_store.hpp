@@ -76,7 +76,7 @@ public:
                                                    bool* reused_existing = nullptr) const;
     bool rename_route(CustomRoute& route, std::string_view new_name) const;
     bool delete_route(const std::string& campus, const std::string& route_id) const;
-    std::vector<RouteLibraryEntry> list_routes(MapWorldQuery& world, const SimParams& params,
+    std::vector<RouteLibraryEntry> list_routes(MapWorldQuery& world,
                                                BudgetClass budget, const std::string& weather,
                                                VehicleId vehicle, int traffic_density = 0) const;
 

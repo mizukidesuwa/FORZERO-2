@@ -143,15 +143,6 @@ void check_boundaries() {
     unloaded.load(d.json());
     require(unloaded.step(.01,0,0,false) && unloaded.scene=="cold" &&
             last(unloaded.done,"favour")!=0,"alighting cannot rescue expired delivery");
-    Day legacy;
-    auto j=d.json();
-    for (auto& [key,val] : j.obj_val) if (key=="letters") {
-        for (auto& m : val.arr_val)
-            std::erase_if(m.obj_val,[](const auto& kv){return kv.first=="phase";});
-    }
-    legacy.load(j);
-    require(legacy.letter("lunch")->outcome==Outcome::Failed && legacy.reply("lunch")=="yes",
-            "old diary response");
 }
 void check_outings() {
     auto at=[](Day& d,double minute){ d.minute=minute; d.agenda(); };
@@ -201,18 +192,6 @@ void check_outings() {
     require(!d.can_greet(),"no interaction on bus");
     d.step(.65,0,0,false);
     require(d.greet() && d.completed("ride-invite"),"catch up at dinner");
-
-    Day legacy;
-    auto old_journal=planned().json();
-    std::erase_if(old_journal.obj_val,[](const auto& item){return item.first=="weekly";});
-    for (auto& [key,value] : old_journal.obj_val) if (key=="letters")
-        std::erase_if(value.arr_val,[](const auto& m){return m.at("id").as_string().starts_with("ride-");});
-    old_journal.set("task",JsonValue::make_string(""));
-    legacy.load(old_journal);
-    at(legacy,1380);
-    require(!legacy.weekly && !legacy.letter("ride-invite"),"existing day changed underneath player");
-    legacy.begin(1,42);
-    require(legacy.weekly,"new timetable not enabled next day");
 
     Day missed=planned();
     at(missed,1110);

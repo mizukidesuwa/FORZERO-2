@@ -45,10 +45,10 @@ std::string fmt(const char* format, Args... args) {
 }
 
 std::string route_title(const std::string& name);
+std::string medal_gap(const MedalTargets&, double ms, bool show_time);
 std::string weather_text(const HudState& s);
 std::string mode_text(const HudState& s);
 std::string ride_text(const HudState& s);
-int travel_photo(std::string_view id);
 
 struct Canvas {
     float w, h;
@@ -150,6 +150,7 @@ void draw_route_editor(Canvas& c, const HudState& s);
 void draw_scene_studio(Canvas& c, const HudState& s);
 void draw_city_map(Canvas& c, const HudState& s);
 void draw_exploration(Canvas& c,const HudState& s);
+void draw_ride_links(Canvas& c,const HudState& s);
 void draw_honors(Canvas& c,const HudState& s);
 void draw_ride_log(Canvas& c,const HudState& s);
 void draw_badge_notice(Canvas& c,const HudState& s);

@@ -91,7 +91,11 @@ def summarize(path, capture):
         trial = re.search(r"same-course reselection first=(\d+) retry=(\d+) next=(\d+)", text)
         if not trial or starts != list(map(int, trial.groups())) or starts[0] != starts[1] or starts[0] == starts[2]:
             raise ValueError("Actual fleet seeds must match the ordinary draw, retry and reselection")
-    if name in ("yield", "cross-clear", "turn", "turn-late", "left-pass", "inbound", "wide-right", "wide-brake", "meet-late"):
+    # The shuttle now takes its own turn. Entering immediately conflicts
+    # with it, delaying the same start by 1.5 seconds clears the junction.
+    if name == "turn" and (not entry["contact"] or not entry["impacts"]):
+        raise ValueError("Missing impact on the occupied shuttle turn")
+    if name in ("yield", "cross-clear", "turn-late", "left-pass", "inbound", "wide-right", "wide-brake", "meet-late"):
         if entry["contact"]:
             raise ValueError("Unexpected contact, including a light separation")
     if name == "station-pass" and not entry["contact"]:
@@ -137,6 +141,7 @@ def main():
             options = ["--verify-traffic-race", "--no-audio", "--width=960", "--height=540",
                        "--present-mode=immediate", "--time=12:00", "--sky=clear", *CASES[case],
                        "--capture-ticks=" + (",".join(map(str, ticks)) if capture else str(ticks[-1]))]
+            options.append("--save-dir=" + (report.folder / label / "profiles").as_posix())
             if capture:
                 options.append("--capture-dir=" + (report.folder / label).as_posix())
             else:

@@ -398,9 +398,9 @@ bool RivalRace::build_benchmark(MapWorldQuery& world, VehicleId vehicle, RunReco
     if(run.splits_ms.empty() || run.splits_ms.size()!=gates_.size()) return false;
     run.time_ms=run.splits_ms.back();
     record(length,0,run.time_ms);
-    gold=std::round(run.time_ms*(bike?(world.preview()?.93:.965):.985)/10)*10;
+    gold=std::round(run.time_ms*(bike?(world.features().sprint_gold()?.93:.965):.985)/10)*10;
     if (pace_only) return true;
-    if (world.campus()=="bloomsbury") {
+    if (world.features().sample_clearance()) {
         const double edge=body(vehicle).width+.16;
         for (int i=0;i<=int(std::ceil(length*2));i++) {
             const double d=i*.5;
@@ -565,6 +565,8 @@ void RivalRace::update_pose(int i, MapWorldQuery& world, double dt) {
     p.position=position;
     p.heading=progress<0?std::atan2(line.f.z,line.f.x):sample.heading;
     p.steering=sample.steering;
+    p.motion.lean=p.steering*clamp(std::abs(p.speed)*.026,0,.216);
+    p.motion.pitch=std::atan(world.rider_grade(p.position,p.heading));
     p.travel=sample.travel-a.lead*merge;
     p.side=line.side;
     p.contact_shake=a.shake;
@@ -579,7 +581,7 @@ namespace {
 struct Contact { Vec3 normal; double penetration; };
 struct Hit { Vec3 impulse; double first_loss, second_loss, strength; };
 
-std::optional<Contact> overlap(const RivalPose& a, const RivalPose& b, Vec3 at) {
+std::optional<Contact> chassis_overlap(const RivalPose& a, const RivalPose& b, Vec3 at) {
     const auto dims=body(a.vehicle);
     const double center=(dims.front-dims.rear)*.5;
     const auto f=forward(a.heading), g=forward(b.heading);
@@ -596,6 +598,26 @@ std::optional<Contact> overlap(const RivalPose& a, const RivalPose& b, Vec3 at) 
         if (depth<result.penetration) result={offset({},axis,projection<0?-1:1),depth};
     }
     return result;
+}
+
+std::optional<Contact> overlap(const RivalPose& a,const RivalPose& b,Vec3 at) {
+    auto hit=chassis_overlap(a,b,at);
+    if ((std::abs(a.motion.lean)<.01 && std::abs(b.motion.lean)<.01) ||
+        radius(diff(at,b.position))>3.6) return hit;
+    auto sections=[](const RivalPose& p) {
+        return rider_sections(p.vehicle,p.heading,p.motion.lean,p.motion.stand,p.motion.tuck,p.motion.pitch);
+    };
+    const auto first=sections(a), second=sections(b);
+    for (const auto& u:first) for (const auto& v:second) {
+        const auto d=diff(diff(at,b.position),diff(v.offset,u.offset));
+        const double reach=u.radius+v.radius;
+        if (std::abs(d.y)>=reach) continue;
+        const double dist=radius(d);
+        const double depth=std::sqrt(reach*reach-d.y*d.y)-dist;
+        if (dist>1e-8 && depth>0 && (!hit || depth>hit->penetration))
+            hit=Contact{{d.x/dist,0,d.z/dist},depth};
+    }
+    return hit;
 }
 
 std::optional<Hit> impact(const RivalPose& a, const RivalPose& b, Vec3 normal) {
@@ -647,6 +669,7 @@ void PeerRide::resolve(Rider& r,double& x,double& z,double now,
     RivalPose self;
     self.position=r.position;
     self.heading=r.heading;
+    self.motion=ghost_motion(r);
     self.vehicle=r.vehicle;
     auto center=[](const RivalPose& p){
         const auto dim=body(p.vehicle);
@@ -664,8 +687,10 @@ void PeerRide::resolve(Rider& r,double& x,double& z,double now,
             if (approach>=.45) {
                 const auto m=body(r.vehicle).mass, other=body(peer.vehicle).mass;
                 const auto pulse=std::min(6.,1.22*approach/(1/m+1/other));
-                if (impulse(r,peer.seat,offset({},n,pulse/m),now) && send)
-                    send(peer.seat,-n.x*pulse/other,-n.z*pulse/other);
+                if (impulse(r,peer.seat,offset({},n,pulse/m),now)) {
+                    r.rival_approach=approach;
+                    if (send) send(peer.seat,-n.x*pulse/other,-n.z*pulse/other);
+                }
             }
         }
         if (overlap(self,peer,r.position)) continue;
@@ -695,6 +720,7 @@ void RivalRace::resolve(Rider& rider, double& x, double& z, double time_ms,
     p.heading=rider.heading;
     p.speed=rider.speed;
     p.drift=rider.rival_drift;
+    p.motion=ghost_motion(rider);
     for (int i=0;i<int(poses_.size());i++) {
         const auto& peer=poses_[i];
         if (peer.finished_ms) continue;
@@ -710,6 +736,8 @@ void RivalRace::resolve(Rider& rider, double& x, double& z, double time_ms,
             drift=offset(offset(drift,hit->impulse,1),f,-along);
             if (radius(drift)>6) drift=offset({},drift,6/radius(drift));
             rider.contact_impulse=std::max(rider.contact_impulse,hit->strength);
+            rider.rival_approach=-dot(diff(offset(p.drift,forward(p.heading),p.speed),
+                                               offset(peer.drift,forward(peer.heading),peer.speed)),contact->normal);
             rider.rival_impacts++;
             actors_[i].player_cooldown=time_ms+700;
             apply_hit(i,offset({},hit->impulse,-1),hit->second_loss,hit->strength);

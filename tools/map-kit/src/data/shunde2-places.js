@@ -145,17 +145,3 @@ export const shunde2English = {
   [shunde2Descriptions.descent]: 'Descend from Layercrag Terrace via the west return and Deerturn, then cross Reedtide Bridge and pass Indigo Shoal Pagoda to finish at Misty Pillar Gate.',
   [shunde2Descriptions.endurance]: 'Ride from Misty Pillar Gate around Mistperch Lake and up to Layercrag Terrace, then return via Swallowcurve and Reedtide Bridge.',
 };
-
-/** @type {Record<string, string>} */
-export const legacyShunde2CourierNames = {
-  '石牌坊广场': n.station,
-  '青云湖西岸': n.westShore,
-  '南岸湾口': n.southBay,
-  '山脚绿道': n.greenway,
-  '东岸湖滨': n.eastShore,
-  '跨水拱桥': n.bridge,
-  '青云塔北麓': n.towerFoot,
-  '盘山折返一弯': n.hairpin,
-  '南麓观景弯': n.overlook,
-  '太平塔广场': n.summitPlaza,
-};

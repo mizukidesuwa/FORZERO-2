@@ -4,7 +4,6 @@ import { stations } from '../../data/bloomsbury-stations.js';
 import { quadContains } from '../../data/bloomsbury-wilkins.js';
 import { registerCampus, stagedScene } from '../registry.js';
 import { makeLayout, makeRides } from './bloomsbury-layout.js';
-import { prepareLondonLine } from './bloomsbury-line.js';
 import { createBloomsburyRoutes } from './bloomsbury-network.js';
 import { buildLondon } from './bloomsbury-scene.js';
 import { elevation } from './bloomsbury-terrain.js';
@@ -35,7 +34,7 @@ function routes() {
 const paved=(x,z,extra)=>layout().paved(x,z,extra);
 registerCampus(campusId,{
   travelStops:stations,pitchRemoteRiders:true,
-  prepareRivalLine:prepareLondonLine.bind(null,paved),
+  rivalPaved:paved, getRejoinPaths:()=>layout().respawns,
   buildNetwork:()=>routes().buildNetwork(),getSeedRoutes:()=>routes().getSeedRoutes(),
   /** @param {unknown} _frame @param {boolean} _city @param {number} width @param {number} [min] */
   timingSpan:(_frame,_city,width,min=0)=>({half:Math.max(min,Math.min(4.1,width-.1))}),

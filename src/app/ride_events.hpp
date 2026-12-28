@@ -2,6 +2,7 @@
 #include "race/tuning_io.hpp"
 #include "app/race_prep.hpp"
 #include "app/exploration_map.hpp"
+#include "app/ride_links.hpp"
 #include "race/activities.hpp"
 #include "race/rivals.hpp"
 #include "render/gpu_renderer.hpp"
@@ -15,11 +16,22 @@ struct RideEvents {
     BusRide bus;
     CityMap city;
     ExplorationMap survey;
+    SectionGuide road;
+    RideLinks links;
+    struct MapPreview {
+        RideLinks::Kind kind;
+        std::string route;
+        bool reverse;
+        int laps,cursor,tab,site;
+    };
+    std::optional<MapPreview> from_map;
     bool explore_from_map=false;
     bool panel = false, map_open = false, strong = false;
     int pack_difficulty = 0;
     int tab = 0, site = 0;
     ActivitySaveSession progress_file;
+    int discoveries = 0;
+    bool discoveries_pending = false;
     bool busy() const { return session.active() || bus.active(); }
     bool overlay() const { return panel || map_open || bus.choosing(); }
     bool ended() const { return session.active() && !session.running(); }
@@ -27,6 +39,8 @@ struct RideEvents {
         pack.clear();
         session.stop();
         panel = map_open = false;
+        links={};
+        from_map.reset();
     }
 
     static std::string win_id(const CustomRoute& r, VehicleId v, int level) {
@@ -51,9 +65,15 @@ struct RideEvents {
         s.events.can_navigate=trial.phase()==TrialPhase::FreeRide && s.practice.phase==PracticePhase::Off && !busy();
         if (s.events.can_navigate && city.destination) {
             s.events.marker=city.destination;
-            s.events.guide_path=&navigation.guide().line;
             s.events.destination_name=city.destination_name;
-            s.events.navigation=&navigation;
+            s.events.navigation=&navigation.guide();
+            if(city.entry_target && road.index>=0) {
+                if(!road.path.line.empty()) s.events.navigation=&road.path;
+                if(!road.status.empty()) s.events.destination_name=road.arrows.name;
+                s.events.guide_status=road.status;
+                s.events.guide_hint=road.hint;
+            }
+            s.events.guide_path=&s.events.navigation->line;
         }
         if (trial.phase()==TrialPhase::FreeRide && s.practice.phase==PracticePhase::Off && !session.active())
             s.events.bus=&bus;
@@ -110,11 +130,11 @@ struct RideEvents {
             }
         }
     }
-    StreetActors actors(MapWorldQuery& world, const Rider& rider, WakePair& wake, double clock,
+    StreetActors actors(const Rider& rider, WakePair& wake, double clock,
                         const std::vector<RivalPose>& peers={}, bool playback=false) const {
         StreetActors result;
         result.hide_player=!playback && bus.onboard();
-        auto add=[&](const RivalPose& pose, const BikePaint* paint) {
+        auto add=[&](const RivalPose& pose, const BikePaint* paint, gpu::MotionKey identity) {
             // The room also applies the shorter visibility radius for each role.
             const double range=pose.seat>=0?85.:65.;
             const double separation=std::hypot(pose.position.x-rider.position.x,pose.position.z-rider.position.z);
@@ -128,11 +148,11 @@ struct RideEvents {
             auto& p=result.riders.emplace_back();
             static_cast<GhostPose&>(p)=pose;
             p.skin=pose.skin;
+            p.identity=identity;
             const double shake=pose.contact_shake*std::sin(clock*42)*(pose.vehicle==VehicleId::Bike?.16:.14);
             if (!playback && pose.seat<0) {
                 // AI opponents supply a path, not a measured body pose.
-                p.motion.lean=p.steering*clamp(std::abs(p.speed)*.026,0,.216)+shake;
-                p.motion.pitch=std::atan(world.rider_grade(p.position,p.heading));
+                p.motion.lean+=shake;
             }
             if (paint) {
                 p.paint[0]=paint->r; p.paint[1]=paint->g; p.paint[2]=paint->b;
@@ -140,11 +160,12 @@ struct RideEvents {
         };
         if (!playback) for (auto& p:pack.poses()) if (!p.finished_ms) {
             auto paint=find_bike_paint(p.paint);
-            add(p,&paint);
+            add(p,&paint,{0,std::uint32_t(&p-pack.poses().data()),RivalRider,0});
         }
         for (auto& p:peers) {
             auto paint=find_bike_paint(p.paint);
-            add(p,&paint);
+            const auto seat=p.seat<0?0u:std::uint32_t(p.seat);
+            add(p,&paint,{p.display_track,seat,playback?RecordedRider:NetworkRider,0});
         }
         if (!playback && pack.draft().leader>=0) {
             const auto p=rider.position;

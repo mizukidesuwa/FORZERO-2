@@ -1,16 +1,14 @@
 import { createRadianceGrid } from './radiance-grid.js';
 import { mapLod } from '../data/lighting-field.js';
-import { IDENTITY, ROAD_Y, add, scale } from '../core/math.js';
+import { IDENTITY } from '../core/math.js';
 import { SceneShape, Shape, readShapeGeometry } from '../core/shape.js';
 import { worldState } from '../core/state.js';
 import { groundCover as coverLayout, groundMeshBatching } from '../data/map-assets.js';
-import { brakingPaint } from '../race/records.js';
 import {
-  trafficSources, clearWorldShapes, courseFrame, foliage, lampSites, masonry, offsetVertex,
-  pavement, plannedSpeed, ribbon, road, scenery, signs, terrain, trackBanner, treeSites, urban, water,
+  trafficSources, clearWorldShapes, foliage, lampSites, masonry,
+  pavement, road, scenery, signs, terrain, treeSites, urban, water,
 } from '../world/geometry.js';
 import { getCampusProvider } from '../world/registry.js';
-import { courseDeckRiseAt } from '../world/query.js';
 import { releaseStaging } from './mesh-resources.js';
 import { meshCells } from './bounds.js';
 import { sculptFoliageShape } from './foliage-sculpt.js';
@@ -18,66 +16,6 @@ import { emitTrafficChevron } from '../world/assets/index.js';
 import { buildRoadsideProps } from './roadside-props.js';
 import { ridgelines } from './ridgelines.js';
 import { collectWalls } from './wall-visibility.js';
-
-export function courseDecor(gpu, event, stage) {
-  const paint = new Shape(), arches = new Shape(), decals = [];
-  const from = stage?.from ?? 0, to = Math.min(event.length, (stage?.to ?? event.length) + 12);
-  for (let d = Math.max(5.5, from); d < Math.min(event.length - 3, to); d += 6.65) {
-    const frame = courseFrame(event.path, d);
-    const bend = plannedSpeed(event, d) <= 9.02;
-    for (const side of [-1, 1]) {
-      const p = offsetVertex(frame, side * .47, ROAD_Y + .0108);
-      const tip = add(offsetVertex(frame, 0, ROAD_Y + .0108), scale(frame.f, .65));
-      paint.quad(add(p, scale(frame.f, -.02)), add(p, scale(frame.f, .135)),
-        add(tip, scale(frame.f, .135)), tip, bend ? '#f2b35e' : stage?.color ?? '#dcec9f');
-    }
-  }
-  const provider = getCampusProvider(event.campus, event.mapRevision);
-  const gateBanner = provider?.gateBanner;
-  for (const gate of event.gates) {
-    if (gate.distance < from || gate.distance > to || (event.hasPhysicalStartGate && gate.index === 0)) continue;
-    if (gateBanner) gateBanner(gate, arches, decals);
-    else trackBanner(gate, arches, decals, event.gates.length);
-  }
-  if (event.shortcut) {
-    const path = event.shortcut.path;
-    for (let d = .5; d < path.length - .4; d += 1.86) {
-      ribbon(arches, path, -.12, .12, ROAD_Y + .023, '#f0d990', d, Math.min(d + 1.1, path.length));
-    }
-  }
-  for (const cut of event.londonLines ?? []) {
-    if (cut.from < from - 2 || cut.to > to) continue;
-    for (let d = 1.4; d < cut.path.length - 1.2; d += 2.1) {
-      ribbon(arches, cut.path, -.105, .105, ROAD_Y + .046, '#e9ba72', d, Math.min(d + 1.05, cut.path.length - .8));
-    }
-  }
-  const braking = brakingPaint(event, from, to);
-  if (event.flyover) {
-    for (const shape of [paint, braking]) {
-      const { vertices } = shape;
-      // The first edge of each arrow half and braking ribbon follows travel.
-      // A single workshop course can use both levels at the same XZ crossing.
-      const stride=11;
-      for (let v=0;v<vertices.length;v+=4*stride) {
-        if (provider?.deckAligned && !provider.deckAligned([
-          vertices[v+stride]-vertices[v],0,vertices[v+stride+2]-vertices[v+2],
-        ],vertices[v],vertices[v+2])) continue;
-        for(let i=v;i<v+4*stride;i+=stride)
-          vertices[i+1]+=courseDeckRiseAt(provider,[vertices[i],0,vertices[i+2]],event);
-      }
-    }
-  }
-  const raiseMesh = provider?.raiseMesh;
-  if (raiseMesh) {
-    for (const shape of [paint, arches, braking, ...decals.map(decal => decal.shape)]) raiseMesh(shape);
-  }
-  const marks = [...meshCells(gpu, [arches]), ...decals.map(({ shape, canvas }) => new gpu.Mesh(shape, 5, canvas))];
-  const placed = meshes => meshes.map(mesh => [mesh, IDENTITY]);
-  return {
-    arrows: placed(marks.concat(meshCells(gpu, [paint]))),
-    braking: placed(marks.concat(meshCells(gpu, [braking]))),
-  };
-}
 
 function releaseShapes(...shapes) {
   for (const shape of shapes) {
@@ -145,32 +83,11 @@ export function* uploadRidingLayers(gpu, campus, stage = undefined, lighting = g
   }
 }
 
-// A quality upgrade needs the original triangle order and sculpted trees.
-// Re-emit with the same seed, without replacing a single live mesh or actor.
-export function syncRidingLight(world, campus, enabled, rebuild) {
-  if (!enabled) {
-    world.radiance?.dispose();
-    world.radiance = null;
-  } else if (!world.radiance) {
-    const radiance = createRadianceGrid();
-    try {
-      rebuild();
-      finish(buildCasters({radiance, radianceOnly:true}, campus));
-      world.radiance = radiance;
-    } catch (error) {
-      radiance.dispose();
-      throw error;
-    } finally {
-      clearWorldShapes();
-    }
-  }
-}
-
 function* buildCasters(gpu, campus, stage, prepared) {
   // Only the main camera can select a far range. Keep the original topology
   // for contact, the light field, mirrors and both shadow views.
   const solids=gpu.hlod ? {model:IDENTITY,detail:mapLod.solid,solid:true} : null;
-  const mountains = prepared ? prepared.mountains : ridgelines(campus, !!import.meta.forzeroSix);
+  const mountains = prepared ? prepared.mountains : ridgelines(campus);
   const layers = [masonry, scenery, urban];
   if (mountains) layers.push(mountains);
   const solid = prepared?.solid ?? meshCells(gpu, layers, 0, undefined, solids, true,mountains).map(mesh => [mesh, IDENTITY]);
@@ -178,7 +95,7 @@ function* buildCasters(gpu, campus, stage, prepared) {
   yield;
   stage?.('trees');
   foliage.expand();
-  const sculptedFoliage = sculptFoliageShape(foliage, true, !!import.meta.forzeroSix);
+  const sculptedFoliage = sculptFoliageShape(foliage, true);
   const detail = gpu.hlod ? { model: IDENTITY, detail:mapLod.foliage } : null;
   const foliageMeshes = meshCells(gpu, [sculptedFoliage], 6, undefined, detail, true).map(mesh => [mesh, IDENTITY]);
   releaseShapes(sculptedFoliage);
@@ -193,7 +110,7 @@ function* buildCasters(gpu, campus, stage, prepared) {
 
 function* buildSceneResources(gpu, campus, stage) {
   stage?.('buildings');
-  const prepared=gpu.finishPages?.(ridgelines(campus,!!import.meta.forzeroSix));
+  const prepared=gpu.finishPages?.(ridgelines(campus));
   const walls = prepared?.walls ?? collectWalls([masonry,urban]);
   const { solid, foliageMeshes, horizon, shadowCasters } = yield* buildCasters(gpu, campus, stage, prepared);
   gpu.bake(shadowCasters);

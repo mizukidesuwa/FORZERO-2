@@ -25,6 +25,9 @@
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#ifdef _WIN32
+#include <thread>
+#endif
 
 namespace forzero {
 namespace {
@@ -92,7 +95,7 @@ std::uint64_t limit(string_view name) {
     if(name=="maps.json") return map_limits::index_bytes;
     if(name=="skins/library.json") return 32*MiB;
     if(name=="profile.json" || name=="phone.json" || name=="activities.json" || name==RideJournal::filename ||
-       name=="challenges/archive.json") return 16*MiB;
+       name=="challenges/archive.json" || name=="challenges/archive-v2.json") return 16*MiB;
     if(folder=="scenes" && leaf.ends_with(".fzscene")) return Scenery::file_limit;
     if(folder=="playback" && leaf.ends_with(".jsonl")) return 16*MiB;
     if((folder=="audio" || folder=="audio/bike" || folder=="audio/trail") && (leaf=="checkpoint.wav" ||
@@ -206,8 +209,11 @@ void validate_entry(const fs::path& p,const string& name) {
         validate_archived_story(p);
     } else if(name.starts_with("playback/")) {
         auto ride=read_playback(p);
-        require(name=="playback/"+ride.campus+"_"+ride.kind+".jsonl" ||
-                name=="playback/"+local_stem(ride.campus,ride.record.revision)+"_"+ride.kind+".jsonl","回放与地图不匹配");
+        const auto matches=[&](const string& stem) {
+            const auto base="playback/"+stem+"_"+ride.kind;
+            return name==base+".jsonl" || (ride.version==4 && name==base+"_v4.jsonl");
+        };
+        require(matches(ride.campus) || matches(local_stem(ride.campus,ride.record.revision)),"回放与地图不匹配");
     } else if(name.starts_with("records/")) {
         require(load_record_json(p.string()).has_value(),"备份中的计时纪录无效");
     } else if(name.ends_with(".json")) {
@@ -369,7 +375,22 @@ void ProfileArchive::add_profile(const fs::path& archive) {
     try {
         if(!archive.empty()) extract(archive,stage);
         else require(save_player_profile({},(stage/"profile.json").string()),"无法创建档案");
-        fs::rename(stage,base/id);
+        const auto target=base/id;
+#ifdef _WIN32
+        // A reader of the staging directory or one of its just-closed files
+        // can briefly block a Windows directory rename. Retry only publication.
+        for(int delay=8;;delay*=2) {
+            std::error_code ec;
+            fs::rename(stage,target,ec);
+            if(!ec) break;
+            if(delay>128 || (ec!=std::errc::permission_denied && ec!=std::errc::device_or_resource_busy)
+                         || fs::exists(target))
+                throw fs::filesystem_error("cannot rename",stage,target,ec);
+            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+        }
+#else
+        fs::rename(stage,target);
+#endif
         choose(id);
     } catch(...) {
         // This directory was created exclusively above. No other profile is removed.

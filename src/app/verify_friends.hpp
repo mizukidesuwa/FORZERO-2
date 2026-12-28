@@ -11,14 +11,15 @@ namespace forzero {
 // Two independent game processes. Only the verification clipboard and completion
 // acknowledgement use files. Joining, riding and all results use the game socket.
 struct FriendsCheck : RideUiCheck {
-    bool host=false,shared_map=false,speed=false;
+    bool host=false,shared_map=false,speed=false,cruise=false;
     std::string clipboard,original_route;
     int step=-4, drawn_budget=0, stopped_tick=0;
     int last_step=-5;
     double stalled_at=0;
     bool saw_peer=false,chase=false,district=false,custom=false,saw_loading=false,saw_outage=false;
     void advance(const RideNavigation& nav,Journey& j,const TimeTrialSession& trial,
-                 const MapWorldQuery& world,const MapLibrary& library,bool paused,int ticks,int w,int h,const std::string& dir,double ms) {
+                 const MapWorldQuery& world,const MapLibrary& library,bool paused,int ticks,int w,int h,const std::string& dir,double ms,
+                 const TrafficSystem& traffic) {
         using A=UiAction;
         auto& room=j.friends;
         const auto role=std::string(host?"host":"guest");
@@ -74,6 +75,7 @@ struct FriendsCheck : RideUiCheck {
         }
         switch (step) {
         case -4: {
+            cruise=read("scenario.txt")=="cruise";
             district=read("scenario.txt")=="district";
             chase=district || read("scenario.txt")=="chase";
             speed=read("scenario.txt")=="speed" || read("scenario.txt")=="speed-map";
@@ -102,7 +104,7 @@ struct FriendsCheck : RideUiCheck {
         case 1:
             if (!host) {
                 clipboard=read("invite.txt");
-                if (!clipboard.starts_with(speed?"FZ2-C1 127.0.0.1:":"FZ2-1 127.0.0.1:") || clipboard.find('#')+9!=clipboard.size()) return;
+                if (!clipboard.starts_with(speed?"FZ2-C3 127.0.0.1:":"FZ2-3 127.0.0.1:") || clipboard.find('#')+9!=clipboard.size()) return;
             }
             if (!pick(host?"prepare-host":"preview-invite")) return;
             shot(host?"01-network":"01-preview");
@@ -169,6 +171,11 @@ struct FriendsCheck : RideUiCheck {
             return;
         case 2:
             expect(room.active());
+            if(cruise) {
+                if(host && !pick("copy")) return;
+                step=100;
+                return;
+            }
             if(shared_map && host && !world.preview()) {
                 if(pick("maps")) step=70;
                 return;
@@ -178,11 +185,74 @@ struct FriendsCheck : RideUiCheck {
                 return;
             }
             if (host && custom) clipboard="371-419";
-            if (host && speed && !room.invite().starts_with("FZ2-C1 ")) {
+            if (host && speed && !room.invite().starts_with("FZ2-C3 ")) {
                 pick("speed");
                 return;
             }
             if (host && !chase && !pick(custom?"custom":"random")) return;
+            break;
+        case 100:
+            if(!pick("cruise")) return;
+            if(host) write("invite.txt");
+            break;
+        case 101:
+            if(room.poses().empty()) return;
+            stopped_tick=ticks;
+            break;
+        case 102:
+            if(ticks-stopped_tick<120) return;
+            std::cout<<"[Cruise] "<<role<<" density="<<traffic.density()<<" actors="<<traffic.actors().size()<<std::endl;
+            expect(traffic.density()==3 && !traffic.actors().empty());
+            {
+                std::ofstream layout(base/(role+"-routes.txt"));
+                layout.precision(17);
+                for (auto& a:traffic.actors()) {
+                    layout<<a.kind<<' '<<a.start<<' '<<a.direction<<' '<<a.speed<<' '<<a.offset<<' '<<a.work_site;
+                    if(a.path) for(const auto& p:a.path->rows) layout<<' '<<p.point.x<<' '<<p.point.z;
+                    layout<<'\n';
+                }
+                expect(bool(layout));
+            }
+            shot("cruise");
+            if (!host) key(SDL_SCANCODE_F4);
+            break;
+        case 103:
+            if(host) {
+                if(read("resumed.txt")!="ok") return;
+                key(SDL_SCANCODE_F4);
+                step=107;
+                return;
+            }
+            if(room.poses().empty() || !pick("meet")) return;
+            break;
+        case 104:
+            expect(!j.open() && traffic.density()==3);
+            room.reconnect();
+            break;
+        case 105:
+            if(room.reconnecting()) {saw_outage=true;return;}
+            if(!saw_outage || room.poses().empty()) return;
+            stopped_tick=ticks;
+            break;
+        case 106:
+            if(ticks-stopped_tick<60) return;
+            expect(traffic.density()==3 && !traffic.actors().empty());
+            shot("resumed");
+            clipboard="ok";
+            write("resumed.txt");
+            break;
+        case 107:
+            if(host && !pick("traffic")) return;
+            break;
+        case 108:
+            expect(room.active());
+            if(traffic.density()!=0 || !traffic.actors().empty()) return;
+            if(!host) write("stopped.txt");
+            if(host && read("stopped.txt")!="ok") return;
+            break;
+        case 109:
+            passed=true;
+            std::cout<<"[PASS] "<<role<<" shared traffic, meet, reconnect and off\n";
             break;
         case 3:
             expect(room.active());
@@ -223,7 +293,7 @@ struct FriendsCheck : RideUiCheck {
         case 4:
             expect(room.active());
             if (host) {
-                expect(clipboard==room.invite() && clipboard.starts_with(speed?"FZ2-C1 127.0.0.1:":"FZ2-1 127.0.0.1:"));
+                expect(clipboard==room.invite() && clipboard.starts_with(speed?"FZ2-C3 127.0.0.1:":"FZ2-3 127.0.0.1:"));
                 write("invite.txt");
             }
             if (!pick("ready")) return;

@@ -136,12 +136,16 @@ void SkinStudio::sheet_result(bool ok) {
     message_=ok?"六视图已保存到皮肤库的 exports 文件夹":"无法写入六视图，请检查存档目录";
 }
 
-const RiderSkin* SkinStudio::display() const {
-    if (auto skin = preview()) return skin.get();
+SkinPtr SkinStudio::example() {
     // Illustrate an empty studio without changing the equipped model or
     // making the example available to export, apply or delete until tried.
     static const auto example = parse_skin(to_json_string(skin_data().at("example")));
-    return example.get();
+    return example;
+}
+
+const RiderSkin* SkinStudio::display() const {
+    if (auto skin = preview()) return skin.get();
+    return example().get();
 }
 
 JourneyPage SkinStudio::page() const {

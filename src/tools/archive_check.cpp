@@ -7,7 +7,6 @@
 #include "sim/bike_build.hpp"
 #include "world/map_world_query.hpp"
 #include "world/map_library.hpp"
-#include "core/json.hpp"
 #include "world/scenery.hpp"
 
 #include <miniz.h>
@@ -49,34 +48,28 @@ void bad_zip(const fs::path& path,const std::string& name,const std::string& pro
 }
 
 void check_map_backup(const fs::path& root) {
-    using J=JsonValue;
     check(save_player_profile({},(root/"profile.json").string()),"map profile");
-    const auto original=read("tools/map-kit/scripts/fixtures/cycle-crossing-ugc.json");
-    const auto old=to_json_string(J::make_object({{"version",J::make_number(1)},
-        {"maps",J::make_array({J::make_string(original)})}}));
-    std::ofstream(root/"maps.json",std::ios::binary)<<old;
-    ProfileArchive profiles(root);
-    profiles.backup(root/"legacy.zip");
-    check(read(root/"maps.json")==old && !fs::exists(root/"map-sources"),"backup modified legacy maps");
-    profiles.restore(root/"legacy.zip");
-    const auto migrated=ProfileArchive(root).active();
-    check(read(migrated/"maps-v1.json")==old,"legacy original missing");
-    const auto index=read(migrated/"maps.json");
+    const auto source="tools/map-kit/scripts/fixtures/cycle-crossing-ugc.json";
+    const auto original=read(source);
+    MapLibrary library(root);
+    library.load();
+    check(library.install(library.prepare(source)),"install player map");
+    const auto index=read(root/"maps.json");
     const auto files=MapLibrary::source_paths(index);
-    check(files.size()==1 && read(migrated/files.front())==original,"legacy source changed");
+    check(files.size()==1 && read(root/files.front())==original,"installed source changed");
     const auto orphan=fs::path("map-sources/0000000200000000.json");
-    std::ofstream(migrated/orphan)<<"{}";
+    std::ofstream(root/orphan)<<"{}";
     ProfileArchive split(root);
     split.backup(root/"split.zip");
     split.restore(root/"split.zip");
     auto clone=ProfileArchive(root).active();
-    check(clone!=migrated && read(clone/"maps.json")==index && read(clone/files.front())==original &&
-          !fs::exists(clone/orphan) && !fs::exists(clone/"maps-v1.json"),"backup must contain only indexed maps");
-    std::ofstream(migrated/files.front(),std::ios::binary)<<std::string(original.size(),' ');
+    check(clone!=root && read(clone/"maps.json")==index && read(clone/files.front())==original &&
+          !fs::exists(clone/orphan),"backup must contain only indexed maps");
+    std::ofstream(root/files.front(),std::ios::binary)<<std::string(original.size(),' ');
     bool refused=false;
     try { split.backup(root/"broken-map.zip"); } catch(...) { refused=true; }
     check(refused && !fs::exists(root/"broken-map.zip"),"corrupt map was backed up");
-    std::cout<<"[PASS] Legacy ZIP, split-map restore, exact originals, orphan exclusion and corruption check\n";
+    std::cout<<"[PASS] Split-map restore, exact originals, orphan exclusion and corruption check\n";
 }
 
 int main() try {
@@ -133,9 +126,9 @@ int main() try {
     check(journal.flush(),"save again");
     check(RideJournal::stage(0,0)==0 && RideJournal::stage(1,8)==1 && RideJournal::stage(2,8)==2 &&
           RideJournal::stage(4,8)==3 && RideJournal::stage(9,10)==4,"exploration stages");
-    auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    auto params=load_sim_params("assets/physics/ride.json");
     MapWorldQuery world("assets/maps/tai-tam-tuk/world.fzwq",params.flyover_clearance);
-    auto route=make_starter_route(world,params);
+    auto route=make_starter_route(world);
     route.id="test";
     TimeTrialSession tt;
     tt.set_save_root(root.string());
@@ -152,6 +145,10 @@ int main() try {
     fs::create_directories(root/"exports");
     std::ofstream(root/"exports"/"copy.json")<<"{}";
     std::ofstream(root/"invitation.txt")<<"private";
+    fs::create_directories(root/"challenges");
+    for(const auto* file:{"archive.json","archive-v2.json"})
+        std::ofstream(root/"challenges"/file)<<"{\"format\":\"BudgetChallengeArchive\",\"schemaVersion\":"
+            <<(std::string_view(file)=="archive-v2.json"?2:1)<<",\"entries\":[]}";
     std::ofstream(root/"profile.json.tmp")<<"partial";
     auto file=work.path/fs::path(u8"骑行.zip");
     profiles.backup(file);

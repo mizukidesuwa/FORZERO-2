@@ -51,43 +51,42 @@ int CheckSession::time_trial() const {
     std::cout << "=== P4 VERIFICATION START (map=" << world.campus()
               << " weather=" << weather_str << " " << init_w << "x" << init_h << ") ===\n";
 
-    // 1. Bike build parity vs params.json stock_bike
+    // Independent stock checks. Game tuning has a single source in bike_build.
     const BikeTuning rebuilt = build_vehicle_tuning(VehicleId::Bike, BikeParts{}, params.cornering.landing_stability_cap);
-    const BikeTuning& ref = params.stock_bike;
     auto check_eq = [](const char* name, double a, double b) {
         if (std::abs(a - b) > 1e-12) {
             throw std::runtime_error(std::string("stock_bike mismatch on ") + name +
                                      ": got=" + std::to_string(a) + " expected=" + std::to_string(b));
         }
     };
-    check_eq("road_speed", rebuilt.road_speed, ref.road_speed);
-    check_eq("sprint_speed", rebuilt.sprint_speed, ref.sprint_speed);
-    check_eq("grass_speed", rebuilt.grass_speed, ref.grass_speed);
-    check_eq("force", rebuilt.force, ref.force);
-    check_eq("high_force", rebuilt.high_force, ref.high_force);
-    check_eq("road_grip", rebuilt.road_grip, ref.road_grip);
-    check_eq("grass_grip", rebuilt.grass_grip, ref.grass_grip);
-    check_eq("corner_pace", rebuilt.corner_pace, ref.corner_pace);
-    check_eq("rolling", rebuilt.rolling, ref.rolling);
-    check_eq("grass_rolling", rebuilt.grass_rolling, ref.grass_rolling);
-    check_eq("grass_slowdown", rebuilt.grass_slowdown, ref.grass_slowdown);
-    check_eq("brake_power", rebuilt.brake_power, ref.brake_power);
-    check_eq("brake_turn_loss", rebuilt.brake_turn_loss, ref.brake_turn_loss);
-    check_eq("steer_scale", rebuilt.steer_scale, ref.steer_scale);
-    check_eq("sprint_force", rebuilt.sprint_force, ref.sprint_force);
-    check_eq("sprint_drain", rebuilt.sprint_drain, ref.sprint_drain);
-    check_eq("sprint_recover", rebuilt.sprint_recover, ref.sprint_recover);
-    check_eq("gravel_ratio", rebuilt.gravel_ratio, ref.gravel_ratio);
-    std::cout << "[PASS] Bike build parity: build_bike(stock) matches params.stock_bike (< 1e-12)\n";
+    check_eq("road_speed", rebuilt.road_speed, 11.85);
+    check_eq("sprint_speed", rebuilt.sprint_speed, 15.35);
+    check_eq("grass_speed", rebuilt.grass_speed, 7.15);
+    check_eq("force", rebuilt.force, 1);
+    check_eq("high_force", rebuilt.high_force, 1);
+    check_eq("road_grip", rebuilt.road_grip, 11.15);
+    check_eq("grass_grip", rebuilt.grass_grip, 6.62);
+    check_eq("corner_pace", rebuilt.corner_pace, 1);
+    check_eq("rolling", rebuilt.rolling, 1);
+    check_eq("grass_rolling", rebuilt.grass_rolling, 1.82);
+    check_eq("grass_slowdown", rebuilt.grass_slowdown, 4.25);
+    check_eq("brake_power", rebuilt.brake_power, 1);
+    check_eq("brake_turn_loss", rebuilt.brake_turn_loss, 0.145);
+    check_eq("steer_scale", rebuilt.steer_scale, 1);
+    check_eq("sprint_force", rebuilt.sprint_force, 1);
+    check_eq("sprint_drain", rebuilt.sprint_drain, 1);
+    check_eq("sprint_recover", rebuilt.sprint_recover, 1);
+    check_eq("gravel_ratio", rebuilt.gravel_ratio, 0.87);
+    std::cout << "[PASS] Stock bicycle handling, grip and power (< 1e-12)\n";
 
     // 1b. Neutral DrivingTuning bit-exact parity
     const BikeTuning neutral_tuned = build_tuned_vehicle(VehicleId::Bike, BikeParts{}, DrivingTuning{}, params.cornering.landing_stability_cap);
-    check_eq("neutral.road_speed", neutral_tuned.road_speed, ref.road_speed);
-    check_eq("neutral.road_grip", neutral_tuned.road_grip, ref.road_grip);
-    check_eq("neutral.brake_power", neutral_tuned.brake_power, ref.brake_power);
-    check_eq("neutral.steer_scale", neutral_tuned.steer_scale, ref.steer_scale);
-    check_eq("neutral.force", neutral_tuned.force, ref.force);
-    std::cout << "[PASS] Driving tuning parity: neutral tuning is bit-exact P0 stock\n";
+    check_eq("neutral.road_speed", neutral_tuned.road_speed, 11.85);
+    check_eq("neutral.road_grip", neutral_tuned.road_grip, 11.15);
+    check_eq("neutral.brake_power", neutral_tuned.brake_power, 1);
+    check_eq("neutral.steer_scale", neutral_tuned.steer_scale, 1);
+    check_eq("neutral.force", neutral_tuned.force, 1);
+    std::cout << "[PASS] Driving tuning parity: neutral tuning matches stock\n";
 
     // 2. Budget validation checks
     const auto presets = vehicle_presets(VehicleId::Bike);
@@ -110,8 +109,8 @@ int CheckSession::time_trial() const {
         std::string rev = "1";
         const std::string& campus() const override { return campus_id; }
         const std::string& map_revision() const override { return rev; }
-        Vec3 course_ground(const CourseParams&, const Vec3& spawn) override { return {spawn.x, spawn.y, spawn.z}; }
-        std::string course_surface_kind(const CourseParams&, const Vec3&) override { return "paved"; }
+        Vec3 course_ground(bool, const Vec3& spawn) override { return {spawn.x, spawn.y, spawn.z}; }
+        std::string course_surface_kind(bool, const Vec3&) override { return "paved"; }
         std::optional<double> flyover_at(double, double) override { return std::nullopt; }
         double ride_elevation(double, double) override { return 0.0; }
         std::string surface_kind_at(double, double, bool, bool) override { return "paved"; }
@@ -126,7 +125,7 @@ int CheckSession::time_trial() const {
     FlatPavedWorld flat_world;
     const BikeParts& climb_parts = presets[3].parts;
     auto measure_flat = [&](const BikeParts& p, const DrivingTuning& tun, int ticks, bool sprint) {
-        Rider r = make_cyclist(params, flat_world);
+        Rider r = make_cyclist(flat_world);
         r.bike = build_tuned_vehicle(VehicleId::Bike, p, tun, params.cornering.landing_stability_cap);
         DriveInput in;
         in.gas = true;
@@ -188,7 +187,7 @@ int CheckSession::time_trial() const {
     auto drop_dam_gates = [&]() {
         tt.enter_workshop(world.campus(), world.map_revision());
         for (const auto& dg : dam_gates) {
-            const double gy = world.ride_elevation(dg.x, dg.z) + params.course.spawn.y;
+            const double gy = world.ride_elevation(dg.x, dg.z) + kRoadY;
             if (!tt.drop_gate({dg.x, gy, dg.z}, dg.hdg, world, 10.0)) {
                 throw std::runtime_error("Failed to drop workshop gate");
             }
@@ -209,7 +208,7 @@ int CheckSession::time_trial() const {
     if (custom1_id != "custom-1" || custom2_id != "custom-2") {
         throw std::runtime_error("Expected sequential custom route IDs custom-1/custom-2, got " + custom1_id + "/" + custom2_id);
     }
-    auto listed_routes = route_store.list_routes(world, params, BudgetClass::Open, weather_str, VehicleId::Bike);
+    auto listed_routes = route_store.list_routes(world, BudgetClass::Open, weather_str, VehicleId::Bike);
     if (listed_routes.size() != 3) {
         throw std::runtime_error("Expected 3 routes in library (starter + 2 custom), got " + std::to_string(listed_routes.size()));
     }
@@ -219,7 +218,7 @@ int CheckSession::time_trial() const {
     if (route_store.delete_route(world.campus(), listed_routes.front().route.id)) {
         throw std::runtime_error("Built-in starter route must not be deletable");
     }
-    listed_routes = route_store.list_routes(world, params, BudgetClass::Open, weather_str, VehicleId::Bike);
+    listed_routes = route_store.list_routes(world, BudgetClass::Open, weather_str, VehicleId::Bike);
     if (listed_routes.size() != 2) {
         throw std::runtime_error("Expected 2 routes after delete, got " + std::to_string(listed_routes.size()));
     }
@@ -283,7 +282,7 @@ int CheckSession::time_trial() const {
         hs.race.route_cursor = 1;
         std::vector<RouteLibraryEntry> entries;
         if (routes_open) {
-            entries = route_store.list_routes(world, params, BudgetClass::Open, weather_str, VehicleId::Bike);
+            entries = route_store.list_routes(world, BudgetClass::Open, weather_str, VehicleId::Bike);
             hs.race.route_cursor = std::min(hs.race.route_cursor,int(entries.size())-1);
             hs.race.route_preview = &entries.at(hs.race.route_cursor).route;
             hs.race.route_items = entries;
@@ -469,7 +468,7 @@ int CheckSession::practice() const {
 
     BikeParts stock_parts;
     RideCamera camera;
-    const CustomRoute dam_route = make_starter_route(world, params);
+    const CustomRoute dam_route = make_starter_route(world);
     Rider rider;
     place_rider_at_route_start(rider, camera, params, world, dam_route, stock_parts);
     rider.speed = 11.8;
@@ -762,7 +761,7 @@ int CheckSession::trail() const {
     std::cout << "[PASS] Trail budget rules: CLIMB=Y" << bud_climb.total_price
               << " OK, CIRCUIT rejected in CAP400, ROCKET rejected in OPEN\n";
 
-    const CustomRoute dam_route = make_starter_route(world, params);
+    const CustomRoute dam_route = make_starter_route(world);
     auto steer_to_gate = [&](const Rider& r, int gate_idx) {
         const auto& g = dam_route.gates[static_cast<std::size_t>(std::clamp(gate_idx, 0, static_cast<int>(dam_route.gates.size()) - 1))];
         const double desired = std::atan2(g.pos.z - r.position.z, g.pos.x - r.position.x);

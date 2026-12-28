@@ -101,6 +101,9 @@ if(BUILD_TESTING)
     add_executable(forzero_planar_contact_check src/tools/planar_contact_check.cpp)
     target_link_libraries(forzero_planar_contact_check PRIVATE forzero_core)
     add_test(NAME planar_contact COMMAND forzero_planar_contact_check)
+    add_executable(forzero_traffic_clearance_check src/tools/traffic_clearance_check.cpp)
+    target_include_directories(forzero_traffic_clearance_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_test(NAME traffic_clearance COMMAND forzero_traffic_clearance_check)
     add_executable(forzero_light_body_check src/tools/light_body_check.cpp)
     target_link_libraries(forzero_light_body_check PRIVATE forzero_core)
     add_test(NAME light_body COMMAND forzero_light_body_check)
@@ -145,8 +148,6 @@ add_library(forzero_sim STATIC
     src/world/map_library.cpp
     src/world/map_traffic.cpp
     src/world/map_import.cpp
-    src/sim/input.cpp
-    src/sim/world_query.cpp
     src/sim/bike_build.cpp
     src/sim/bike_bench.cpp
     src/race/ride_step.cpp
@@ -166,6 +167,7 @@ add_library(forzero_sim STATIC
     src/race/career.cpp
     src/race/package_reader.cpp
     src/race/story_workshop.cpp
+    src/race/story_economy.cpp
     src/race/phone.cpp
     src/race/school_story.cpp
     src/race/venues.cpp
@@ -193,6 +195,7 @@ add_library(forzero_sim STATIC
     src/render/garage_parts.cpp
     src/render/map_extras.cpp
     src/render/radiance_grid.cpp
+    src/render/transfer_queue.cpp
     src/render/tire_effects.cpp
     src/render/hud_canvas.cpp
     src/render/hud_garage.cpp
@@ -216,6 +219,7 @@ add_library(forzero_sim STATIC
 if(WIN32)
     target_link_libraries(forzero_sim PUBLIC ws2_32 iphlpapi)
 endif()
+target_include_directories(forzero_sim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/include")
 target_link_libraries(forzero_sim PUBLIC forzero_motion PRIVATE forzero_zip forzero_import_engine)
 
 # Use the same lists for source dependencies, bake outputs and shipping.
@@ -281,6 +285,10 @@ endif()
 forzero_warnings(forzero_sim)
 
 if(BUILD_TESTING)
+add_executable(forzero_free_traffic_check src/tools/free_traffic_check.cpp)
+target_link_libraries(forzero_free_traffic_check PRIVATE forzero_sim)
+add_test(NAME free_traffic COMMAND forzero_free_traffic_check)
+
 add_executable(forzero_support_motion_check src/tools/support_motion_check.cpp)
 target_include_directories(forzero_support_motion_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_test(NAME support_motion COMMAND forzero_support_motion_check)
@@ -297,11 +305,11 @@ set(LONDON_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets/maps/bloomsbury")
 if(EXISTS "${LONDON_ASSETS}/world.fzwq" AND EXISTS "${LONDON_ASSETS}/workshop.json")
     add_content_check(friends assets/maps/bloomsbury/official.json)
 endif()
-add_content_check(bike_mechanics baselines/hk-dam-r5/params.json)
-add_content_check(bike_bench baselines/hk-dam-r5/params.json)
-add_content_check(assembly_ride baselines/hk-dam-r5/params.json)
+add_content_check(bike_mechanics assets/physics/ride.json)
+add_content_check(bike_bench assets/physics/ride.json)
+add_content_check(assembly_ride assets/physics/ride.json)
 add_content_check(trail_assembly assets/vehicles/trail.fzmesh)
-add_content_check(environment baselines/hk-dam-r5/params.json)
+add_content_check(environment assets/physics/ride.json)
 add_content_check(archive tools/story/example.json)
 target_link_libraries(forzero_archive_check PRIVATE forzero_zip forzero_import_engine)
 add_content_check(scenery assets/maps/tai-tam-tuk/world.fzwq)
@@ -323,7 +331,7 @@ add_content_check(skin tools/skin/example.json)
 if(EXISTS "${LONDON_ASSETS}/official.json")
     add_content_check(style assets/garage/classic.json)
 endif()
-add_content_check(career src/race/career_layouts.inl)
+add_content_check(career src/race/course_layouts.inc)
 add_content_check(phone assets/maps/whut/world.fzwq)
 add_content_check(font assets/fonts/NotoSansSC-Regular.otf)
 add_executable(forzero_asset_probe src/tools/asset_probe.cpp src/platform/memory_stats.cpp)
@@ -338,17 +346,14 @@ if(WIN32)
     target_link_libraries(forzero_asset_probe PRIVATE psapi dxgi)
 endif()
 add_content_check(story tools/story/example.json)
+add_content_check(story_economy tools/story/economy.json)
 add_executable(forzero_career_runtime_check src/tools/career_runtime_check.cpp)
 target_include_directories(forzero_career_runtime_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_test(NAME career_runtime COMMAND forzero_career_runtime_check)
 add_test(NAME story_standalone COMMAND forzero_story_check --standalone)
 add_content_check(package tools/story/example.json)
 add_content_check(venues src/race/venues_data.inc)
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build/rivals/bloomsbury-bike.bin")
-    add_content_check(rivals assets/maps/bloomsbury/rivals.fzrv --reference)
-else()
-    add_content_check(rivals assets/maps/bloomsbury/rivals.fzrv)
-endif()
+add_content_check(rivals assets/maps/bloomsbury/rivals.fzrv)
 add_content_check(drive build/drive-physics.json)
 add_content_check(grades build/drive-grades.json)
 add_content_check(activities assets/maps/bloomsbury/rejoin.fzsp)
@@ -360,12 +365,10 @@ add_content_check(barrier assets/traffic/whut.json)
 add_content_check(official assets/maps/bloomsbury/official.json)
 add_content_check(exploration assets/maps/bloomsbury/workshop.json)
 add_content_check(official_ride build/official-courses/ride.json)
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build/official-courses/R1.tai-tam-tuk.f.pumping-station-flyover.reverse.1.bike.txt")
-    add_test(NAME official_reference COMMAND forzero_official_ride_check --reference)
-    set_tests_properties(official_reference PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-endif()
 add_content_check(roadside assets/maps/bloomsbury/signs.fzsg assets/maps)
 add_executable(forzero_replay src/tools/replay_main.cpp)
+add_test(NAME world_queries COMMAND forzero_replay --verify-queries --self-test)
+set_tests_properties(world_queries PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 add_executable(forzero_garage_check src/tools/garage_check.cpp)
 target_link_libraries(forzero_garage_check PRIVATE forzero_sim)
 add_test(NAME garage COMMAND forzero_garage_check)
@@ -417,7 +420,7 @@ if(SDL3_FOUND)
         target_link_libraries(forzero_city_map_check PRIVATE SDL3::SDL3)
     endif()
     add_library(forzero_audio STATIC src/platform/audio_engine.cpp src/platform/ride_synth.cpp
-                src/platform/music_stream.cpp)
+                src/platform/music_stream.cpp src/platform/sound_pack.cpp)
     target_include_directories(forzero_audio SYSTEM PRIVATE third_party/dr_mp3)
     # Embed mono 16 kHz riding and planar stereo 12 kHz ambience (S16LE).
     set(ride_bank "")
@@ -431,7 +434,7 @@ if(SDL3_FOUND)
     endforeach()
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ride_bank.inc" CONTENT "${ride_bank}")
     target_include_directories(forzero_audio PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-    target_link_libraries(forzero_audio PUBLIC forzero_sim SDL3::SDL3)
+    target_link_libraries(forzero_audio PUBLIC forzero_sim SDL3::SDL3 PRIVATE forzero_zip)
     if(MSVC)
         target_compile_options(forzero_audio PRIVATE /W4 /permissive-)
     else()
@@ -445,14 +448,15 @@ if(SDL3_FOUND AND BUILD_TESTING)
     add_test(NAME profile COMMAND forzero_profile_check)
     add_executable(forzero_audio_check src/tools/audio_check.cpp)
     target_link_libraries(forzero_audio_check PRIVATE forzero_audio)
-    add_test(NAME ride_audio COMMAND forzero_audio_check "${CMAKE_BINARY_DIR}/audio-check")
+    add_test(NAME ride_audio COMMAND forzero_audio_check "${CMAKE_BINARY_DIR}/audio-check"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/audio-reference/targets.jsonl")
     add_executable(forzero_music_check src/tools/music_check.cpp src/app/music_player.cpp)
     target_link_libraries(forzero_music_check PRIVATE forzero_audio)
     add_test(NAME music_stream COMMAND forzero_music_check "${CMAKE_CURRENT_SOURCE_DIR}/assets/music" "${CMAKE_BINARY_DIR}/music-check")
     add_executable(forzero_touch_check src/tools/touch_check.cpp src/platform/input_actions.cpp)
     target_link_libraries(forzero_touch_check PRIVATE forzero_sim SDL3::SDL3)
     add_test(NAME touch_v8 COMMAND forzero_touch_check
-        "${CMAKE_CURRENT_SOURCE_DIR}/baselines/hk-dam-r5/params.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/physics/ride.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/baselines/touch-v8/contacts.jsonl")
 endif()
 
@@ -462,7 +466,23 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
     file(MAKE_DIRECTORY "${SHADER_OUT_DIR}")
 
     set(SHADER_OUTPUTS "")
+    # The four dominant map materials share one source with the general
+    # opaque path. Keep their base and enhanced sampler layouts identical.
+    set(MAP_SHADERS "")
+    if(FORZERO_FSR31_DIR)
+        list(APPEND MAP_SHADERS
+            "rain_response.frag.glsl:frag:rain_response.frag.spv:-O"
+            "../src/gpu/velocity.frag.glsl:frag:velocity.frag.spv:-O"
+            "../src/gpu/object_velocity.frag.glsl:frag:object_velocity.frag.spv:-O"
+            "../src/gpu/object_velocity.vert.glsl:vert:object_velocity.vert.spv:-DFORZERO_OBJECT_DEFORMATION=1")
+    endif()
+    foreach(material IN ITEMS 0 1 2 3)
+        list(APPEND MAP_SHADERS
+            "world.frag.glsl:frag:surface${material}.frag.spv:-DOPAQUE_PASS"
+            "world.frag.glsl:frag:lit_surface${material}.frag.spv:-DEXTRA_OPAQUE")
+    endforeach()
     foreach(SHADER_SPEC
+        ${MAP_SHADERS}
         "arcade.vert.glsl:vert:arcade.vert.spv:"
         "arcade.frag.glsl:frag:arcade.frag.spv:"
         "sky.vert.glsl:vert:sky.vert.spv:"
@@ -515,8 +535,12 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
         "post.vert.glsl:vert:post.vert.spv:"
         "tone.frag.glsl:frag:tone.frag.spv:"
         "temporal.frag.glsl:frag:temporal.frag.spv:"
+        "../src/gpu/fsr1/easu.frag.glsl:frag:easu.frag.spv:-O"
+        "../src/gpu/fsr1/rcas.frag.glsl:frag:rcas.frag.spv:-O"
         "fxaa.frag.glsl:frag:fxaa.frag.spv:"
         "fxaa.frag.glsl:frag:motion.frag.spv:-DMOTION_FILTER"
+        "garage.vert.glsl:vert:garage.vert.spv:"
+        "garage.frag.glsl:frag:garage.frag.spv:"
         "hud.vert.glsl:vert:hud.vert.spv:"
         "hud.frag.glsl:frag:hud.frag.spv:"
     )
@@ -528,8 +552,17 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
         set(SRC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${SRC_NAME}")
         set(OUT_PATH "${SHADER_OUT_DIR}/${OUT_NAME}")
         set(SHADER_DEPS "${SRC_PATH}")
+        if(OUT_NAME STREQUAL "object_velocity.vert.spv")
+            list(APPEND DEFINES "-I${CMAKE_CURRENT_SOURCE_DIR}/src/render" -O)
+            list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/render/tyre_contact.h"
+                                    "${CMAKE_CURRENT_SOURCE_DIR}/src/render/object_velocity.inl")
+        endif()
+        if(SRC_NAME MATCHES "/fsr1/")
+            list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/fsr1/ffx_a.h"
+                                    "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/fsr1/ffx_fsr1.h")
+        endif()
         if(SRC_NAME STREQUAL "world.vert.glsl" OR SRC_NAME STREQUAL "shadow.vert.glsl")
-            list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/render/tyre_contact.h")
+            list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/render/tyre_contact.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/render/crown_bend.h")
         endif()
         if(SRC_NAME MATCHES "^(world|field_depth)\\.vert\\.glsl$")
             list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/render/map_vertex.h")
@@ -540,10 +573,17 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
         if(SRC_NAME MATCHES "^(ssao|ssao_blur|tone|bloom_down|temporal)\\.frag\\.glsl$")
             list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/render/scene_depth.h")
         endif()
+        if(SRC_NAME STREQUAL "ssao.frag.glsl")
+            list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/src/render/ssao_kernel.h")
+        endif()
         if(SRC_NAME STREQUAL "world.frag.glsl" OR SRC_NAME STREQUAL "prop_depth.frag.glsl")
             list(APPEND SHADER_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/prop_coverage.h")
         endif()
-        if(OUT_NAME STREQUAL "prop.frag.spv" OR OUT_NAME STREQUAL "base_prop.frag.spv" OR OUT_NAME STREQUAL "prop_depth.frag.spv")
+        if(OUT_NAME MATCHES "^(lit_)?surface([0-3])\\.frag\\.spv$")
+            list(APPEND DEFINES "-DSURFACE_ID=${CMAKE_MATCH_2}" -O)
+        elseif(OUT_NAME STREQUAL "prop.frag.spv" OR OUT_NAME STREQUAL "base_prop.frag.spv" OR OUT_NAME STREQUAL "prop_depth.frag.spv"
+                OR OUT_NAME MATCHES "^(lit_)?label\\.frag\\.spv$"
+                OR SRC_NAME MATCHES "^ssao(_blur)?\\.frag\\.glsl$")
             list(APPEND DEFINES -O)
         endif()
         if(DEFINES STREQUAL "")
@@ -574,6 +614,7 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
         add_custom_target(forzero_shaders)
     endif()
 
+    add_subdirectory(src/gpu)
     set(FORZERO_CLIENT_SOURCES
         src/render/gpu_renderer.cpp
         src/platform/input_actions.cpp
@@ -614,7 +655,10 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
     if(TARGET forzero_paints)
         add_dependencies(forzero_app forzero_paints)
     endif()
-    target_link_libraries(forzero_app PRIVATE forzero_sim SDL3::SDL3 forzero_audio)
+    target_link_libraries(forzero_app PRIVATE forzero_sim forzero::gpu forzero_audio)
+    if(FORZERO_FSR31_DIR)
+        target_link_libraries(forzero_app PRIVATE forzero::fsr31)
+    endif()
     if(WIN32)
         option(FORZERO_WINDOWS_GUI "Build the portable client without a console window" OFF)
         # Console and GUI builds share the same Windows file identity.

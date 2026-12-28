@@ -3,9 +3,11 @@
 #include "core/crc32.hpp"
 #include "core/read_only_file.hpp"
 #include "render/radiance_grid.hpp"
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -35,13 +37,21 @@ public:
         if(map.empty() || map.size()>32 ||
            map.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_")!=std::string::npos)
             return;
-        const auto path="assets/maps/"+map+"/scene.fztr";
+        load_file("assets/maps/"+map+"/scene.fztr",map,revision,mesh_crc);
+    }
+
+    void load_file(const std::filesystem::path& path,const std::string& map,
+                   const std::string& revision,std::uint32_t mesh_crc,
+                   std::size_t page_limit=RadianceGrid::kMaxBricks) {
+        *this={};
         std::error_code ec;
-        const auto size=std::filesystem::file_size(path,ec);
-        if(ec==std::errc::no_such_file_or_directory) return;
+        const auto type=std::filesystem::symlink_status(path,ec);
+        if(type.type()==std::filesystem::file_type::not_found) return;
         status_=Status::Invalid;
-        constexpr auto limit=sizeof(transfer_file::Header)+
-            RadianceGrid::kMaxBricks*(8+4*(RadianceGrid::kHeader+RadianceGrid::kVolume));
+        if(ec || !std::filesystem::is_regular_file(type)) return;
+        const auto size=std::filesystem::file_size(path,ec);
+        const auto limit=sizeof(transfer_file::Header)+
+            std::min<std::size_t>(page_limit,RadianceGrid::kMaxBricks)*(8+4*(RadianceGrid::kHeader+RadianceGrid::kVolume));
         if(ec || size<sizeof(transfer_file::Header) || size>limit) return;
         ReadOnlyFile file;
         if(!file.open(path)) return;
@@ -94,6 +104,34 @@ public:
 private:
     Status status_=Status::Missing;
     RadianceGrid grid_;
+};
+
+// At most one preview job and one previous solution per renderer. A completed
+// job may be adopted once on an explicit camera cut or on the next load.
+class TransferQueue {
+public:
+    TransferQueue();
+    ~TransferQueue();
+    TransferQueue(const TransferQueue&)=delete;
+    TransferQueue& operator=(const TransferQueue&)=delete;
+    void load(TransferCache& cache,const std::string& map,const std::string& revision,
+              std::uint32_t mesh_crc,const RadianceGrid& source);
+    // The client chooses a writable location. Never derive it from a map path or ID.
+    void set_storage(const std::filesystem::path& root) {
+        trim();
+        storage_=root.empty()?root:root/".transfer-light";
+    }
+    void cancel();
+    void trim();
+    bool pending() const;
+    bool prepared() const;
+    bool adopt_on_cut(TransferCache& cache,const std::string& map,const std::string& revision,
+                      std::uint32_t crc,double speed);
+    void advance(Vec3 position,double heading,double speed);
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+    std::filesystem::path storage_;
 };
 
 } // namespace forzero

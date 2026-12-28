@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <unordered_map>
 #include <vector>
 
@@ -49,6 +50,9 @@ public:
     void extract(int origin_x, int origin_y, int origin_z, std::uint8_t* out_rgba) const;
 
     bool valid() const { return !overflow_ && !pages_.empty(); }
+
+    // Only a validated preview bundle can supply a local, read-only sidecar.
+    std::filesystem::path preview_transfer;
 
 private:
     static constexpr int kBatch = kWidth;                    // 64

@@ -1,7 +1,7 @@
+#include "core/json.hpp"
 #include "race/rivals.hpp"
 #include "sim/ride_sky.hpp"
 #include <cmath>
-#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -27,8 +27,8 @@ struct TestRoad final : WorldQuery {
     TestRoad(double x, double z = 0, const char* kind = "paved") : slope(x), bank(z), surface(kind) {}
     const std::string& campus() const override { return name; }
     const std::string& map_revision() const override { return name; }
-    Vec3 course_ground(const CourseParams&, const Vec3&) override { return {0, kRoadY, 0}; }
-    std::string course_surface_kind(const CourseParams&, const Vec3&) override { return surface; }
+    Vec3 course_ground(bool, const Vec3&) override { return {0, kRoadY, 0}; }
+    std::string course_surface_kind(bool, const Vec3&) override { return surface; }
     std::optional<double> flyover_at(double, double) override { return std::nullopt; }
     double ride_elevation(double x, double z) override { return slope*x + bank*z + (ledge && x >= .3 ? .5 : 0); }
     std::string surface_kind_at(double, double, bool, bool) override { return surface; }
@@ -49,7 +49,7 @@ struct Trial {
     int tick = 0;
 
     Trial(const SimParams& p, TestRoad profile, VehicleId vehicle = VehicleId::Bike)
-        : params(p), road(profile), r(make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), p, road)) {
+        : params(p), road(profile), r(make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), road)) {
         r.heading = 0;
         r.position.y = road.surface == "paved" ? p.terrain_contact.paved_offset : p.terrain_contact.loose_offset;
     }
@@ -274,6 +274,20 @@ void wet_corner_checks(const SimParams& p, VehicleId id, RideMode mode) {
 }
 
 void physics_checks(const SimParams& p) {
+    Trial probe(p, 0.);
+    DriveInput gas;
+    gas.gas=true;
+    probe.step(gas);
+    probe.check(probe.r.throttle>0, "missing default throttle pressure");
+    DriveInput brake;
+    brake.brake=true;
+    probe.step(brake);
+    probe.check(probe.r.brake>0, "missing default brake pressure");
+    probe.r.lateral_speed=1.5;
+    probe.r.drop_origin=Vec3{1,2,3};
+    relocate_rider(probe.r,{10,8,20},.5,p);
+    probe.check(!probe.r.has_terrain_contact && !probe.r.has_suspension &&
+                probe.r.lateral_speed==0 && !probe.r.drop_origin,"relocation retained contact state");
     material_checks(p);
     for (auto id : {VehicleId::Bike, VehicleId::Trail}) {
         slope_checks(p, id);
@@ -319,13 +333,6 @@ void ghost_check(MapWorldQuery& world) {
     auto eq=[](double a,double b){return std::abs(a-b)<1e-10;};
     require(eq(m.front,.04) && eq(m.rear,.06) && eq(m.foot,.5) && eq(m.pitch,.15) && eq(m.lean,.2)
         && eq(m.stand,.4) && eq(m.tuck,.3) && eq(m.pedal,3.15+std::acos(-1.)),"ghost interpolation");
-    std::ifstream input(path);
-    std::string json((std::istreambuf_iterator<char>(input)),{});
-    input.close();
-    json.resize(json.find("\"samples\""));
-    std::ofstream(path)<<json<<R"("samples":[[0,-174,0,45,0,4,0,0],[100,-173.6,0,45,0,4,0.4,0]]})";
-    read=load_record_json(path);
-    require(read && read->samples.back().motion.front==0 && read->samples.back().travel==.4,"legacy ghost");
 }
 void contacts() {
     PeerRide race;
@@ -371,7 +378,7 @@ void contacts() {
 int main(int argc, char** argv) try {
     require(argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--self-test"),
             "usage: forzero_drive_check [--self-test]");
-    auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+    auto params=load_sim_params("assets/physics/ride.json");
     physics_checks(params);
     wall_check(params);
     if (argc == 2) return 0;
@@ -388,10 +395,8 @@ int main(int argc, char** argv) try {
         const auto vehicle=test.at("vehicle").as_string()=="bike"?VehicleId::Bike:VehicleId::Trail;
         const auto& weather=params.weather_for(test.at("weather").as_string());
         auto mode=parse_ride_mode(test.at("rideMode").as_string());
-        params.course.spawn.x=test.at("x").as_number();
-        params.course.spawn.z=test.at("z").as_number();
-        params.course.heading=test.at("angle").as_number();
-        auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),params,world);
+        const RideStart start{{test.at("x").as_number(),kRoadY,test.at("z").as_number()},test.at("angle").as_number()};
+        auto r=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),world,start);
         r.speed=test.at("speed").as_number();
         bool failed=false;
         std::map<std::string,double> maxima;

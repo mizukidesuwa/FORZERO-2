@@ -57,7 +57,7 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
         return rows;
     }
     if (free && s.menu.section == SettingsPage::Community)
-        return {{Action::Friends, "实时联机", "F4"}, {Action::Challenges, "预算挑战", "Q"}, {Action::Back, "返回", "Esc"}};
+        return {{Action::Friends, "实时联机", "F4"}, {Action::Challenges, "友人对战", "Q"}, {Action::Back, "返回", "Esc"}};
     if (s.menu.section == SettingsPage::Bindings && !s.input.binding_rows.empty()) return s.input.binding_rows;
     if(s.menu.section==SettingsPage::Guide || s.menu.section==SettingsPage::Shortcuts)
         return {{Action::Back,"返回","Esc"}};
@@ -151,7 +151,7 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
             {Action::Routes, "赛事中心", "L"}, {Action::Garage, "车库", "Tab"},
             {Action::CityMapOpen, "地图与旅行", "M"}, {Action::RideTools, "练习与回放", ""},
             {Action::Create, "创作工坊", ""}, {Action::Activities, "骑行活动", "J"},
-            {Action::Story, "剧情与生涯", "Shift+I"}, {Action::Community, "友人对战", ""},
+            {Action::Story, "剧情与生涯", "Shift+I"}, {Action::Community, "联机", ""},
             {Action::Options, "设置", ""}, {Action::Phone, "手机", "I"},
             {Action::Explore, "探索", ""}, {Action::Honors, "成就", ""}});
         if (s.menu.can_quit) rows.push_back({Action::Quit, "退出游戏", ""});
@@ -174,8 +174,11 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
                 rows.push_back({Action::Garage, "改车再试", "Tab"});
             }
             rows.push_back({Action::Retry, "重新开始", "R"});
+            if(s.race.phase==TrialPhase::Finished && s.practice.from_result)
+                rows.push_back({Action::Section,"练习本局",s.shortcut("F3")});
         }
-        rows.push_back({Action::Leave, s.practice.is_section ? "结束练习，返回骑行" :
+        rows.push_back({Action::Leave, s.race.phase==TrialPhase::ResultPractice ? "结束练习，返回结算" :
+            s.practice.is_section ? "结束练习，返回骑行" :
             s.menu.discard_gates ? "确认放弃已设的检查门" : "退出到自由骑行", ""});
     }
     rows.push_back({Action::Options, "骑行设置", ""});
@@ -278,10 +281,17 @@ void race_poster(Canvas& c, const HudState& s, float x, float y, float w, float 
                Face::Bold, 0, maxW);
         string distance = r->length_m > 0 ? fmt("%.2f km    ", r->length_m * .001) : "";
         auto stats = distance + fmt("%d 道门", r->timed_gate_count());
-        if (!short_card && s.menu.home_best) stats += "    最佳  " + format_race_time(*s.menu.home_best);
+        if(s.menu.home_best) {
+            const auto best="最佳  "+format_race_time(*s.menu.home_best);
+            const auto gap=s.menu.home_medals?medal_gap(*s.menu.home_medals,*s.menu.home_best,false):string{};
+            if(short_card && h>159) {
+                c.text(x+pad,head+35,14,best,white,Face::Bold,0,maxW);
+                if(!gap.empty()) stats=gap;
+            } else if(short_card) stats=gap.empty()?best:gap;
+            else if(!gap.empty()) stats=best+"    "+gap;
+            else stats+="    "+best;
+        }
         c.text(x + pad, base, short_card ? 14.f : 17.f, stats, {1, .815f, .67f, 1}, Face::Bold, 0, maxW);
-        if (short_card && s.menu.home_best && h > 159)
-            c.text(x + pad, head + 35, 13, "最佳  " + format_race_time(*s.menu.home_best), white, Face::Body, 0, maxW);
     } else {
         c.text(x + pad, base, 17, "选择路线", white, Face::Bold);
     }
@@ -405,8 +415,8 @@ void ride_home(Canvas& c, const HudState& s, const std::vector<MenuEntry>& rows)
     const float header = Y + (tall ? 35.f : top - Y > 114 ? 56.f : 42.f);
     const float logo = tall ? std::min(25.f, (W - 177) / 9.2f) : tight ? 25.f : 32.f;
     wordmark(c, X, header - logo * .5f, logo);
-    const float phone = tall ? 48.f : keys ? 115.f : low ? 111.f : 94.f,
-                resume = tall ? 107.f : keys ? 172.f : low ? 160.f : 141.f;
+    const float phone = tall ? 48.f : 115.f,
+                resume = tall ? 107.f : 172.f;
     const float phoneX = R - resume - phone - 10;
     const float quickW=tall?79.f:tight?82.f:low?105.f:94.f;
     const float quickX=(tall?R+10:phoneX)-2*(quickW+10);
@@ -464,9 +474,14 @@ void ride_home(Canvas& c, const HudState& s, const std::vector<MenuEntry>& rows)
 
     frame(1, X, top, posterW, posterH, 13);
     race_poster(c, s, X, top, posterW, posterH, tall, s.menu.focus == 1, keys ? rows[1].detail : "");
-    const string captions[] = {
+    string captions[] = {
         s.ride.vehicle == VehicleId::Bike ? "自行车改装与调校" : "摩托车改装与调校", "切换地图与导航",
         "选段、倒回与回放", "路线、地图与作品"};
+    if(const auto* journal=s.menu.journal) {
+        const auto it=journal->maps.find(journal->current);
+        if(it!=journal->maps.end() && it->second.found>0 && it->second.total>0)
+            captions[1]=fmt("已发现 %d 段，共 %d 段",it->second.found,it->second.total);
+    }
     const float colTop = top + (tall ? posterH + gap : 0);
     const float gutter = tall ? gap : 10.f, tileH = (bot - colTop + gutter) / (tall ? 2 : 4) - gutter;
     for (int k = 0; k < 4; ++k) {
@@ -540,7 +555,7 @@ string menu_title(const HudState& s) {
     switch (s.menu.section) {
     case SettingsPage::RideTools: return "练习与回放";
     case SettingsPage::Create: return "创作工坊";
-    case SettingsPage::Community: return "友人对战";
+    case SettingsPage::Community: return "联机";
     case SettingsPage::Environment: return "骑行环境";
     case SettingsPage::Controls: return "操控与驾驶";
     case SettingsPage::Interface: return "界面与提示";
@@ -628,6 +643,35 @@ void option_row(Canvas& c, const HudState& s, const MenuEntry& row, int i, float
 }
 
 namespace {
+void ride_tools(Canvas& c,const HudState& s,const std::vector<MenuEntry>& rows) {
+    const bool wide=c.w>=750;
+    const float gap=12, w=std::min(c.w-36,wide?1008.f:504.f);
+    const float cw=wide?(w-2*gap)/3:w;
+    const float ch=wide?std::min(360.f,cw*.96f):std::min(156.f,(c.h-150)/3);
+    const float x=(c.w-w)/2,y=(c.h-(wide?ch:3*ch+2*gap)-72)/2;
+    c.rect(0,0,c.w,c.h,{.008f,.022f,.036f,.61f});
+    c.box(x-12,y-6,w+24,(wide?ch:3*ch+2*gap)+90,ink,15);
+    c.chevron(x+11,y+30,-1,s.menu.focus==3?accent:ice);
+    c.text(x+32,y+38,24,"练习与回放",white,Face::Bold);
+    c.hit(Action::Back,3,x,y,182,60);
+    c.rect(x,y+60,w,1,hair);
+    constexpr const char* notes[]{"选一段刚骑过的路，反复练习","回到刚才的位置，重新过弯","录制骑行、观看与导出记录"};
+    for(int i=0;i<3;++i) {
+        const float a=x+(wide?i*(cw+gap):0),b=y+72+(wide?0:i*(ch+gap));
+        const float aw=wide?cw-8:std::min(cw*.39f,ch*1.25f),ah=wide?ch-100:ch-8;
+        const float left=wide?a+15:a+aw+16,base=wide?b+ch-54:b+ch*.5f-6;
+        const bool focus=i==s.menu.focus;
+        c.box(a,b,cw,ch,focus?garage_selected:garage_slate,11);
+        draw_work_art(c,6+i,a+4,b+4,aw,ah);
+        if(focus) c.box(a,base-19,4,49,accent,2);
+        c.text(left,base,20,rows[i].name,white,Face::Bold,0,a+cw-left-67);
+        if(!s.input.touch_ui && !s.input.controller) keycap(c,a+cw-13,base-7,rows[i].detail);
+        else c.chevron(a+cw-20,base-7,1,ice);
+        c.text(left,base+29,15,notes[i],focus?ice:dim,Face::Body,0,a+cw-left-10);
+        c.hit(rows[i].action,i,a,b,cw,ch);
+    }
+}
+
 void community(Canvas& c,const HudState& s,const std::vector<MenuEntry>& rows) {
     const bool wide=c.w>=702;
     const float gap=wide?18:12;
@@ -638,7 +682,7 @@ void community(Canvas& c,const HudState& s,const std::vector<MenuEntry>& rows) {
     c.box(x,y-65,46,46,s.menu.focus==2?accent:panel,10);
     c.chevron(x+22,y-42,-1,s.menu.focus==2?ink:white);
     c.hit(Action::Back,2,x,y-65,46,46);
-    c.text(x+62,y-33,27,"友人对战",white,Face::Bold);
+    c.text(x+62,y-33,27,"联机",white,Face::Bold);
     for(int i=0;i<2;++i) {
         const float l=x+(wide?i*(cw+gap):0), t=y+(wide?0:i*(ch+gap)),r=l+cw,b=t+ch;
         const bool active=s.menu.focus==i;
@@ -673,7 +717,7 @@ void community(Canvas& c,const HudState& s,const std::vector<MenuEntry>& rows) {
         c.text(l+20,b-92,23,rows[i].name,white,Face::Bold);
         if(!s.input.touch_ui && !s.input.controller) keycap(c,r-20,b-100,rows[i].detail,hue);
         c.text(l+20,b-59,16,i?"离线自赛或交换挑战文件":"同一局域网内 2 至 4 人直连",hue,Face::Bold,0,cw-38);
-        c.text(l+20,b-28,15,i?"选好路线与预算，各自配车比用时":"可自由同游，也能准备后一同发车",white,Face::Body,0,cw-52);
+        c.text(l+20,b-28,15,i?"选好路线和档案，各自配车比用时":"可自由同游，也能准备后一同发车",white,Face::Body,0,cw-52);
         c.chevron(r-20,b-33,1,hue);
         c.hit(rows[i].action,i,l,t,cw,ch);
     }
@@ -706,6 +750,10 @@ void draw_menu(Canvas& c, const HudState& s) {
         return;
     }
     const bool settings = s.menu.options_open && !s.journey.online_race;
+    if(s.menu.section==SettingsPage::RideTools && rows.size()==4 && rows[0].action==Action::Section) {
+        ride_tools(c,s,rows);
+        return;
+    }
     if(s.menu.section==SettingsPage::Community && rows.size()==3 && rows[0].action==Action::Friends) {
         community(c,s,rows);
         return;

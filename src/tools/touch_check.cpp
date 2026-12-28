@@ -68,6 +68,40 @@ static void verify(const SimParams& params, const std::vector<JsonValue>& rows, 
               << " maxError=" << worst << "\n";
 }
 
+static void verify_contacts(const SimParams& params) {
+    InputActions input;
+    input.configure_touch(true, false);
+    auto finger = [&](Uint32 type, SDL_FingerID id, int x, int y) {
+        SDL_Event e{};
+        e.type = type;
+        e.tfinger.fingerID = id;
+        e.tfinger.x = x / 1024.f;
+        e.tfinger.y = y / 1024.f;
+        input.handle_event(e, 0, 1024, 1024, params);
+    };
+    auto expect = [&](double steer, double throttle, bool sprint) {
+        const auto in = input.sample(0, 0, params);
+        if (std::abs(in.steering - steer) > 1e-10 ||
+            std::abs(in.gas_pressure.value_or(-1.) - throttle) > 1e-10 || in.sprint != sprint ||
+            in.brake_pressure.value_or(-1.) != 0.)
+            throw std::runtime_error("Touch axes / finger ownership divergence");
+    };
+    finger(SDL_EVENT_FINGER_DOWN, 1, 150, 800);
+    finger(SDL_EVENT_FINGER_MOTION, 1, 158, 792);
+    expect(0, 0, false);
+    finger(SDL_EVENT_FINGER_MOTION, 1, 172, 782);
+    expect(.5, .5, false);
+    finger(SDL_EVENT_FINGER_DOWN, 2, 900, 800);
+    expect(.5, 1, true);
+    finger(SDL_EVENT_FINGER_CANCELED, 2, 900, 800);
+    expect(.5, .5, false);
+    finger(SDL_EVENT_FINGER_DOWN, 2, 900, 800);
+    finger(SDL_EVENT_FINGER_CANCELED, 1, 172, 782);
+    expect(0, 1, true);
+    finger(SDL_EVENT_FINGER_UP, 2, 900, 800);
+    expect(0, 0, false);
+}
+
 static void resize(const SimParams& params) {
     for (const auto& [w,h] : {std::pair{414,896},std::pair{896,414},std::pair{1366,1024}}) {
         for (RideSizes sizes : {RideSizes{50,50,50}, RideSizes{150,300,150}}) {
@@ -103,12 +137,13 @@ static void resize(const SimParams& params) {
 
 int main(int argc, char** argv) {
     try {
-        if (argc != 3) throw std::runtime_error("Expected params.json and contacts.jsonl");
+        if (argc != 3) throw std::runtime_error("Expected ride.json and contacts.jsonl");
         const auto params = load_sim_params(argv[1]);
         const auto rows = parse_jsonl_file(argv[2]);
         if (!SDL_Init(SDL_INIT_EVENTS)) throw std::runtime_error(SDL_GetError());
         verify(params, rows, 1);
         verify(params, rows, 6);
+        verify_contacts(params);
         resize(params);
         SDL_Quit();
         return 0;

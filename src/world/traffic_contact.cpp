@@ -70,6 +70,26 @@ struct Box {
     }
 };
 
+// Select one deepest contact, keeping the chassis centre for the impulse.
+Vec2 rider_contact(const Rider& r,Box& box,const TrafficActor& actor,double road,
+                   double x,double z) {
+    Vec2 point{x,z};
+    double best=box.gap(x,z),shrink=0;
+    if (best>1.6 || std::abs(r.lean)<.01) return point;
+    for (const auto& [offset,radius]:rider_sections(r)) {
+        const double height=r.position.y+offset.y-road;
+        if (height<-radius || (actor.height>0 && height>actor.height+radius)) continue;
+        const double gap=box.gap(x+offset.x,z+offset.z)+r.traffic_radius()-radius;
+        if (gap<best) {
+            best=gap;
+            shrink=r.traffic_radius()-radius;
+            point={x+offset.x,z+offset.z};
+        }
+    }
+    box.ex-=shrink; box.ez-=shrink;
+    return point;
+}
+
 TrafficBody* find_body(TrafficContact& s, int id) {
     for (int j=0;j<s.active;++j) if (s.bodies[j].id==id) return &s.bodies[j];
     return nullptr;
@@ -85,13 +105,16 @@ TrafficPose displaced(TrafficPose p, const TrafficBody& b) {
 }
 
 bool room_to_return(const TrafficActor& car, const TrafficPose& current, const TrafficPose& next,
-                    Rider& rider, const std::vector<TrafficActor>& fleet, double time, WorldQuery& world) {
+                    Rider& rider, const std::vector<TrafficActor>& fleet, double time, WorldQuery& world,
+                    const FreeTraffic* local) {
     const Box old(car,current,0), box(car,next,0);
     auto closer = [&](double x,double z,double margin) {
         const double gap=box.gap(x,z);
         return gap<margin && gap<old.gap(x,z)-1e-8;
     };
     if (closer(rider.position.x,rider.position.z,rider.traffic_radius()+.05)) return false;
+    if (local) for (auto& g:local->guests)
+        if (closer(g.rider.position.x,g.rider.position.z,g.rider.traffic_radius()+.05)) return false;
     const double y=traffic_elevation(world,current);
     for (const auto& a:fleet) {
         if (&a==&car) continue;
@@ -116,7 +139,7 @@ bool room_to_return(const TrafficActor& car, const TrafficPose& current, const T
 // Control forces act between impulses. Track a moving reference with bounded
 // acceleration, not by replacing a struck vehicle's velocity with path speed.
 bool integrate(TrafficBody& b, Rider& rider, const std::vector<TrafficActor>& fleet,
-               double time, double dt, WorldQuery& world) {
+               double time, double dt, WorldQuery& world,const FreeTraffic* local) {
     const auto& a=fleet[b.id];
     auto p=traffic_route_pose(a,time), old=traffic_route_pose(a,time-dt);
     if (!p || !old || p->entering || p->opacity<=0) return false;
@@ -124,6 +147,7 @@ bool integrate(TrafficBody& b, Rider& rider, const std::vector<TrafficActor>& fl
     // Return to the far-field model only outside both the visible and
     // decision ranges, for both the real pose and its route reference.
     auto far=[&](const TrafficPose& pose) {
+        if (local) return !local->replica && local->nearest(pose.point,rider.position)>280*280;
         return std::hypot(pose.point.x-rider.position.x,pose.point.z-rider.position.z)>280;
     };
     if (far(current) && far(*p)) return false;
@@ -150,7 +174,7 @@ bool integrate(TrafficBody& b, Rider& rider, const std::vector<TrafficActor>& fl
     auto next=steer(1);
     const auto reference=displaced(*p,b);
     if ((distance>1e-6 || std::abs(b.yaw)>1e-6) &&
-        !room_to_return(a,reference,displaced(*p,next),rider,fleet,time,world))
+        !room_to_return(a,reference,displaced(*p,next),rider,fleet,time,world,local))
         next=steer(0);
     const auto candidate=displaced(*p,next);
     const Box box(a,candidate,0);
@@ -173,7 +197,7 @@ bool integrate(TrafficBody& b, Rider& rider, const std::vector<TrafficActor>& fl
 }
 
 void collide(Rider& rider, TrafficBody& state, const Box& box, const TrafficActor& a,
-             double x, double z, Vec2 n, double push, double time, const SimParams& params) {
+             double x, double z, Vec2 section, Vec2 n, double push, double time, const SimParams& params) {
     auto& s=rider.traffic;
     const double c=std::cos(rider.heading), h=std::sin(rider.heading);
     const double kg=params.chassis_for(rider.vehicle).mass;
@@ -183,8 +207,8 @@ void collide(Rider& rider, TrafficBody& state, const Box& box, const TrafficActo
                        rider.yaw_rate,kg,contact::Body::rectangle(kg,1.02,radius)};
     contact::Body car{{box.x,box.z},state.velocity,state.spin,other,
                       contact::Body::rectangle(other,a.half_l,a.half_w)};
-    const double u=clamp(box.front(x,z),-a.half_l,a.half_l);
-    const double v=clamp(box.side(x,z),-a.half_w,a.half_w);
+    const double u=clamp(box.front(section.x,section.z),-a.half_l,a.half_l);
+    const double v=clamp(box.side(section.x,section.z),-a.half_w,a.half_w);
     const Vec2 point{box.x+box.fx*u-box.fz*v,box.z+box.fz*u+box.fx*v};
     const bool fresh=time-state.last_contact>.78;
     // First test a sticking tyre contact. The ground can balance only a
@@ -217,6 +241,7 @@ void collide(Rider& rider, TrafficBody& state, const Box& box, const TrafficActo
     rider.speed=c*bike.velocity.x+h*bike.velocity.z;
     rider.lateral_speed=c*bike.velocity.z-h*bike.velocity.x;
     rider.yaw_rate=bike.spin;
+    if (fresh && std::min(j.approach,j.normal/kg)>params.traction.collision_speed) recover_impact(rider,.25,params);
 }
 } // namespace
 
@@ -434,10 +459,12 @@ void TrafficSystem::resolve(Rider& rider, double& x, double& z, double time, Wor
     bool blocked = false;
     const Vec3 target{x, previous.y, z};
     NearTraffic local{s,query,time,params.clock.physics_step,params.chassis_for(VehicleId::Bike).mass};
+    std::span<FreeTraffic::Guest> guests;
+    if (free_) guests=free_->guests;
     auto& region=s.region;
     if (responses_) {
         for (int j=0;j<s.active;) {
-            if (integrate(s.bodies[j],rider,actors_,time,params.clock.physics_step,query)) ++j;
+            if (integrate(s.bodies[j],rider,actors_,time,params.clock.physics_step,query,free_.get())) ++j;
             else {
                 s.bodies[j]=s.bodies[--s.active];
                 for (int k=0;k<s.active;++k) {
@@ -451,10 +478,20 @@ void TrafficSystem::resolve(Rider& rider, double& x, double& z, double time, Wor
         }
         for (int i=0;i<s.active;++i)
             for (auto& t:s.bodies[i].cooldown) if (t) --t;
+        for (auto& g:guests) {
+            auto& cache=g.rider.traffic.region;
+            auto p=g.rider.position;
+            if (cache.since!=region.since || std::abs(p.x-cache.center.x)>4 || std::abs(p.z-cache.center.z)>4)
+                region.since=-INFINITY;
+        }
         if (time<region.since || time-region.since>=.1-1e-9 ||
             std::abs(x-region.center.x)>4 || std::abs(z-region.center.z)>4) {
             region.since=time;
             region.center={x,z};
+            for (auto& g:guests) {
+                g.rider.traffic.region.since=time;
+                g.rider.traffic.region.center={g.rider.position.x,g.rider.position.z};
+            }
             region.size=0;
             region.overflow=false;
             for (const auto& a:actors_) {
@@ -467,8 +504,13 @@ void TrafficSystem::resolve(Rider& rider, double& x, double& z, double time, Wor
                         if (a.grace && a.fade>0) continue;
                     } else {
                         auto& b=a.path->bounds[std::size_t(d/TrafficPath::block)];
-                        const double guard=38+std::abs(a.offset)+std::abs(a.shift)+a.speed*.2;
-                        if (x<b.left-guard || x>b.right+guard || z<b.top-guard || z>b.bottom+guard) continue;
+                        const double extra=a.motion ? std::abs(a.motion->shift(time)) : 0;
+                        const double guard=38+std::abs(a.offset)+std::abs(a.shift)+a.speed*.2+extra;
+                        auto close=[&](Vec3 q) {
+                            return q.x>=b.left-guard && q.x<=b.right+guard && q.z>=b.top-guard && q.z<=b.bottom+guard;
+                        };
+                        if (!close(target) && std::none_of(guests.begin(),guests.end(),
+                            [&](auto& g){return close(g.rider.position);})) continue;
                     }
                 }
                 if (region.size==int(region.ids.size())) { region.overflow=true; break; }
@@ -479,6 +521,7 @@ void TrafficSystem::resolve(Rider& rider, double& x, double& z, double time, Wor
     const bool filtered=responses_ && !region.overflow;
     const int count=filtered?region.size:int(actors_.size());
     bool contacted=false;
+    std::array<bool,3> touched{};
     for (int k=0;k<count;++k) {
         const int i=filtered?region.ids[k]:k;
         const auto& a = actors_[i];
@@ -488,51 +531,94 @@ void TrafficSystem::resolve(Rider& rider, double& x, double& z, double time, Wor
         if (live && p) *p=displaced(*p,*live);
         if (!p || p->entering || p->opacity < a.collision_opacity) continue;
         const double range=std::max(std::abs(p->point.x-target.x),std::abs(p->point.z-target.z));
-        if (responses_ && range<=32) local.add(a,*p,live);
-        if (contacted || range>10) continue;
-        Box b(a, *p, radius);
-        const bool mutual=bool(responses_);
-        if (mutual) {
-            const double length=std::hypot(b.fx,b.fz);
-            if (length<1e-8) continue;
-            b.fx/=length;
-            b.fz/=length;
-            // Keep a foot down across sub-centimetre gaps from rocking on
-            // the brakes. This does not enable an impulse across the gap.
-            if (live && time-live->last_contact<.1 && b.gap(x,z)<.01 && rider.pivot_time>0)
-                s.drive_blocked=true;
+        if (responses_) {
+            auto close=[&](Vec3 q) {return std::max(std::abs(p->point.x-q.x),std::abs(p->point.z-q.z))<=32;};
+            if (range>32 && std::none_of(guests.begin(),guests.end(),[&](auto& g){return close(g.rider.position);})) continue;
+            local.add(a,*p,live);
+            // Solve one vehicle contact per rider against the same live body.
+            // Only the local rider receives pose correction on this machine.
+            auto touch=[&](Rider& r,double tx,double tz) {
+                Box b(a,*p,r.traffic_radius());
+                const double length=std::hypot(b.fx,b.fz);
+                if (length<1e-8) return false;
+                b.fx/=length;
+                b.fz/=length;
+                // Keep a foot down across sub-centimetre gaps from rocking on
+                // the brakes. This does not enable an impulse across the gap.
+                if (live && time-live->last_contact<.1 && b.gap(tx,tz)<.01 && r.pivot_time>0)
+                    r.traffic.drive_blocked=true;
+                if (b.gap(tx,tz)>1.6) return false;
+                const double road=traffic_elevation(query,*p);
+                const auto point=rider_contact(r,b,a,road,tx,tz);
+                if (!b.overlaps(point.x,point.z) || std::abs(road-r.position.y)>2.2) return false;
+                const double lf=b.front(point.x,point.z),lr=b.side(point.x,point.z),pen_f=b.ex-std::abs(lf),pen_r=b.ez-std::abs(lr);
+                const bool side=pen_r<=pen_f;
+                const double sign=(side?lr:lf)>=0 ? 1 : -1;
+                const double nx=sign*(side?-b.fz:b.fx),nz=sign*(side?b.fx:b.fz);
+                if (!live && local.available(1)) {
+                    live=&s.bodies[s.active++];
+                    *live={};
+                    live->id=int(i);
+                    const double dt=params.clock.physics_step;
+                    if (auto before=traffic_route_pose(a,time-dt)) {
+                        live->velocity={(p->point.x-before->point.x)/dt,(p->point.z-before->point.z)/dt};
+                        live->spin=std::atan2(before->forward.x*p->forward.z-before->forward.z*p->forward.x,
+                                              before->forward.x*p->forward.x+before->forward.z*p->forward.z)/dt;
+                    }
+                    s.peak=std::max(s.peak,s.active);
+                    if (local.count && local.cars[local.count-1].actor==&a) local.cars[local.count-1].live=live;
+                }
+                const double push=std::min(pen_f,pen_r)+1e-9;
+                if (live) collide(r,*live,b,a,tx,tz,point,{nx,nz},push,time,params);
+                if (&r!=&rider) return true;
+                if (may_ride(x+nx*push,z+nz*push)) {
+                    x+=nx*push;
+                    z+=nz*push;
+                } else {
+                    x=previous.x;
+                    z=previous.z;
+                }
+                return true;
+            };
+            if (!contacted && range<=10) contacted=touch(rider,x,z);
+            for (std::size_t j=0;j<guests.size();++j) if (!touched[j]) {
+                auto& guest=guests[j];
+                auto& r=guest.rider;
+                if (!live && guest.before_hit && close(r.position)) {
+                    // A packet can span the whole impact. The remote counter
+                    // only requests a check; a real overlap with a recent
+                    // route pose is still required. Move the contact point
+                    // into today's vehicle frame, never rewind the solver.
+                    auto& in=*guest.before_hit;
+                    const double prior=r.speed;
+                    r.speed=in.speed;
+                    const double travel=r.speed*params.clock.physics_step;
+                    const double tx=r.position.x+travel*std::cos(in.heading);
+                    const double tz=r.position.z+travel*std::sin(in.heading);
+                    for (int k=0;k<=16 && !touched[j];++k) {
+                        auto old=traffic_route_pose(a,time-k*params.clock.physics_step);
+                        if (!old || old->entering || old->opacity<a.collision_opacity) break;
+                        if (std::hypot(p->point.x-old->point.x,p->point.z-old->point.z)>5) break;
+                        touched[j]=touch(r,tx+p->point.x-old->point.x,tz+p->point.z-old->point.z);
+                    }
+                    if (touched[j]) { guest.before_hit.reset(); continue; }
+                    r.speed=prior;
+                }
+                const double travel=r.speed*params.clock.physics_step;
+                touched[j]=touch(r,r.position.x+travel*std::cos(r.heading),r.position.z+travel*std::sin(r.heading));
+            }
+            continue;
         }
-        if (!b.overlaps(x, z) || std::abs(traffic_elevation(query, *p) - previous.y) > 2.2) continue;
-        double lf = b.front(x, z), lr = b.side(x, z), pen_f = b.ex - std::abs(lf), pen_r = b.ez - std::abs(lr);
+        if (range>10) continue;
+        Box b(a,*p,radius);
+        if (b.gap(x,z)>1.6) continue;
+        const double road=traffic_elevation(query,*p);
+        const auto point=rider_contact(rider,b,a,road,x,z);
+        if (!b.overlaps(point.x,point.z) || std::abs(road-previous.y)>2.2) continue;
+        double lf = b.front(point.x,point.z), lr = b.side(point.x,point.z), pen_f = b.ex - std::abs(lf), pen_r = b.ez - std::abs(lr);
         bool side = pen_r <= pen_f;
         double sign = (side ? lr : lf) >= 0 ? 1 : -1;
         double nx = sign * (side ? -b.fz : b.fx), nz = sign * (side ? b.fx : b.fz);
-        if (mutual) {
-            if (!live && local.available(1)) {
-                live=&s.bodies[s.active++];
-                *live={};
-                live->id=int(i);
-                const double dt=params.clock.physics_step;
-                if (auto before=traffic_route_pose(a,time-dt)) {
-                    live->velocity={(p->point.x-before->point.x)/dt,(p->point.z-before->point.z)/dt};
-                    live->spin=std::atan2(before->forward.x*p->forward.z-before->forward.z*p->forward.x,
-                                          before->forward.x*p->forward.x+before->forward.z*p->forward.z)/dt;
-                }
-                s.peak=std::max(s.peak,s.active);
-                if (local.count && local.cars[local.count-1].actor==&a) local.cars[local.count-1].live=live;
-            }
-            const double push=std::min(pen_f,pen_r)+1e-9;
-            if (live) collide(rider,*live,b,a,x,z,{nx,nz},push,time,params);
-            if (may_ride(x+nx*push,z+nz*push)) {
-                x+=nx*push;
-                z+=nz*push;
-            } else {
-                x=previous.x;
-                z=previous.z;
-            }
-            contacted=true;
-            continue;
-        }
         // Separate inbound riders only to the surface. Reapplying a 6 cm
         // impact offset every step made a stationary contact oscillate.
         const double hx=std::cos(rider.heading), hz=std::sin(rider.heading);
@@ -557,7 +643,7 @@ void TrafficSystem::resolve(Rider& rider, double& x, double& z, double time, Wor
             }
             s.last = now;
         }
-        if (may_ride(px, pz) && !b.overlaps(px, pz)) {
+        if (may_ride(px, pz) && !b.overlaps(point.x+px-x,point.z+pz-z)) {
             x = px;
             z = pz;
         } else {
@@ -581,7 +667,10 @@ void TrafficSystem::resolve(Rider& rider, double& x, double& z, double time, Wor
             bool room = !deck || (rider.has_terrain_contact && rider.terrain_contact.over_deck) ||
                         *deck - previous.y > 1.9 + 4.2 * 4.2 / (2 * params.terrain_contact.gravity);
             bool launch = !blocked && room && (!rider.has_terrain_contact || rider.terrain_contact.grounded_support);
+            const double approach=(b.fx*speed-std::cos(rider.heading)*rider.speed)*nx+
+                                  (b.fz*speed-std::sin(rider.heading)*rider.speed)*nz;
             if (traffic_impact(rider, a.kind, b.fx * speed, b.fz * speed, nx, nz, launch)) {
+                if (approach>params.traction.collision_speed) recover_impact(rider,.25,params);
                 s.global_until = now + (rider.lift_velocity > 0 ? 1100 : 160);
                 s.vehicle_until[i] = now + 780;
                 ++s.impacts;

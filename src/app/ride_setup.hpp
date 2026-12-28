@@ -5,10 +5,6 @@
 #include "world/map_manager.hpp"
 
 namespace forzero {
-inline constexpr Vec3 kBendEntryPos = {44.01181980057087, 8.043, 155.92305033593516};
-inline constexpr double kBendEntryHeading = 0.6383393881110514;
-inline constexpr Vec3 kRidgeCanopySpawn = {-183.91276346157375, 0.041, -180.2608588223959};
-inline constexpr double kRidgeCanopyHeading = 1.6083649067782826;
 inline constexpr const char* kDefaultExternalGlb = "assets/external/dam-roadblock.glb";
 
 struct ExternalPlacement {

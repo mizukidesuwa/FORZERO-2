@@ -32,12 +32,12 @@ struct ClientPaths {
         // A portable build keeps runtime data next to the executable.
         if(const auto* base=SDL_GetBasePath()) {
             const fs::path executable=path_from_utf8(base);
-            if(fs::exists(executable/"baselines/hk-dam-r5/params.json")) {
+            if(fs::exists(executable/"assets/physics/ride.json")) {
                 fs::current_path(executable);
                 shaders="shaders";
-            } else if(fs::exists(executable/"../baselines/hk-dam-r5/params.json") &&
+            } else if(fs::exists(executable/"../assets/physics/ride.json") &&
                       fs::exists(executable/"shaders/hud.vert.spv")) {
-                if (!fs::exists("baselines/hk-dam-r5/params.json")) fs::current_path(executable/"..");
+                if (!fs::exists("assets/physics/ride.json")) fs::current_path(executable/"..");
                 shaders=(executable/"shaders").string();
             }
         }

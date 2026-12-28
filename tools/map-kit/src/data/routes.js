@@ -3,7 +3,6 @@ import sharedRules from './shared-rules.cjs';
 import { mapDefinition } from './maps.js';
 
 export const routeRules = sharedRules.ROUTE_RULES;
-export const workshopDurationMs = sharedRules.workshopDurationMs;
 
 // All distances are metres along the race line. Turn bands are in degrees.
 export const workshopGates = Object.freeze({
@@ -17,10 +16,6 @@ export const workshopGates = Object.freeze({
   bendWeight: .08, apexWeight: .5, bendCost: 6, detourCost: 5, longGapCost: 2,
   blockSaving: 42, blockRatio: .65, loopSearch: 55, endSearch: 18,
 });
-/** @type {readonly import('./maps.cjs').RouteSource[]} */
-export const routeSources = Object.freeze(['fixed', 'seed', 'network']);
-export const routeDirections = Object.freeze(['forward', 'reverse']);
-
 /** @param {unknown} value */
 export function routeCampus(value) {
   const campus = String(value ?? '').trim().toLowerCase();

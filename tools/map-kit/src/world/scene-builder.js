@@ -1,6 +1,6 @@
 import { randomSource, withRandom } from '../core/math.js';
 import { worldState } from '../core/state.js';
-import { deferCourseBenchmarks } from '../race/records.js';
+import { deferCourseBenchmarks } from '../race/course-benchmarks.js';
 import { indexRidingObstacles, resetStreetIndex } from './collision-index.js';
 import { getCampusProvider } from './registry.js';
 import { buildCommute } from './commute.js';
@@ -74,7 +74,7 @@ function solidStorage(sizes, hint) {
   }));
 }
 
-/** @typedef {{legacyUclFence?:boolean,geometryOnly?:boolean,upload?:boolean,flushSolids?:()=>boolean}} BuildOptions */
+/** @typedef {{geometryOnly?:boolean,upload?:boolean,flushSolids?:()=>boolean}} BuildOptions */
 /** @param {string} campus @param {BuildOptions} [options] */
 export function buildRidingScene(campus,options) {
   const steps=buildRidingSteps(campus,options);
@@ -84,7 +84,7 @@ export function buildRidingScene(campus,options) {
 /** Restore the caller's random stream and writer before returning to the
  * frame loop. Only the destination's random sequence advances on resume.
  * @param {string} campus @param {BuildOptions} [options] */
-export function* buildRidingSteps(campus, { legacyUclFence = false, geometryOnly = false, upload = false, flushSolids } = {}) {
+export function* buildRidingSteps(campus, { geometryOnly = false, upload = false, flushSolids } = {}) {
   const definition = mapDefinition(campus);
   const provider = getCampusProvider(campus, definition?.mapRevision);
   if (!provider?.buildScene) throw new Error('Missing map provider: ' + campus);
@@ -94,7 +94,7 @@ export function* buildRidingSteps(campus, { legacyUclFence = false, geometryOnly
   worldState.groundSurfaces = null;
   resetStreetIndex();
   clearWorldShapes();
-  const sizes = !legacyUclFence && layerSizes.get(provider);
+  const sizes = layerSizes.get(provider);
   const hint = provider.immutableLayout ? surveyStorage[campus] : null;
   if (upload) {
     road.beginUpload(sizes?.road?.vertices ?? 0, sizes?.road?.indices, provider.visualRoads === true,
@@ -122,7 +122,7 @@ export function* buildRidingSteps(campus, { legacyUclFence = false, geometryOnly
     while(!withRandom(random,next).done) yield;
   }
   withRandom(random, () => {
-    if (!paged) provider.buildScene({ legacyUclFence });
+    if (!paged) provider.buildScene();
     if (geometryOnly) return;
     provider?.buildTraffic?.();
     commuters.push(...buildCommute(campus,provider));
@@ -130,13 +130,11 @@ export function* buildRidingSteps(campus, { legacyUclFence = false, geometryOnly
     provider.refineCourses?.();
   });
   // The standard seed and provider revision determine immutable static placements.
-  worldState.seededLayout = legacyUclFence ? null : provider;
-  if (!legacyUclFence) {
-    const capacity = shape => shape.borrowedGeometry ? null : { vertices: shape.vertices.length / 11, indices: shape.indices.length };
-    // Deferred surfaces cache both portions when the last one is materialized.
-    const layers = stagedLayers.map((shape,i)=>paged && [masonry,scenery,urban].includes(shape)
-      ? sizes?.layers?.[i] : capacity(shape));
-    layerSizes.set(provider, { layers, road: road.prefix ? null : capacity(road),
-      terrain: terrain.prefix ? null : capacity(terrain) });
-  }
+  worldState.seededLayout = provider;
+  const capacity = shape => shape.borrowedGeometry ? null : { vertices: shape.vertices.length / 11, indices: shape.indices.length };
+  // Deferred surfaces cache both portions when the last one is materialized.
+  const layers = stagedLayers.map((shape,i)=>paged && [masonry,scenery,urban].includes(shape)
+    ? sizes?.layers?.[i] : capacity(shape));
+  layerSizes.set(provider, { layers, road: road.prefix ? null : capacity(road),
+    terrain: terrain.prefix ? null : capacity(terrain) });
 }

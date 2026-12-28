@@ -1,6 +1,6 @@
 # FORZERO 2 离线地图作者套件
 
-可以新建、编辑、校验和导出 `forzero-map` 地图。二代沿用一代的地图字段，容量扩展后的作品可能无法在旧版本打开。已构建的二代 Windows 源码版可独立试骑。开发版可直接安装 JSON，不需要 Node.js 或一代工程。F12 的 `.fzscene` 只给已有地图增加物件。
+可以新建、编辑、校验和导出 `forzero-map` 地图。容量扩展后的作品可能无法在旧版本打开。已构建的二代 Windows 源码版可独立试骑。开发版可直接安装 JSON，不需要 Node.js。F12 的 `.fzscene` 只给已有地图增加物件。
 
 ## 直接画地图
 
@@ -10,7 +10,7 @@
 
 - `examples/straight.json` 是默认起点。`cycle-crossing.json`、`harbor.json`、`riverworks.json` 在同一目录中，适合看最小完整地图。
 - `examples/deck.json` 演示桥面、桥下、投递和水域。`tai-tam-tuk.json` 是大潭笃整图。
-- 查参数用 `ASSETS.json` 或 `ASSETS.md`，格式与碰撞约定见 [FORMAT.md](FORMAT.md)。目录 1–9，地图格式 1 和 2。容量和一代示例预算见 `MAP-KIT.json`。
+- 查参数用 `ASSETS.json` 或 `ASSETS.md`，格式与碰撞约定见 [FORMAT.md](FORMAT.md)。目录 1–9，地图格式 1 和 2。容量和示例预算见 `MAP-KIT.json`。
 
 ## 在二代安装和骑行
 
@@ -62,6 +62,5 @@ node scripts/ride.mjs scripts/fixtures/cycle-crossing-ugc.json --convert-only
 
 在 `tools/map-kit` 执行 `npm ci` 和 `npm run build`，打开仓库 `build/map-kit` 中的 HTML 或解压同目录的套件。源码里的搜索、示例和校验仅需 Node，打包与源码版三维预览使用 esbuild。运行 `npm test` 检查资产和独立包，`npm run test:editor` 用 Chrome 或 Edge 验证离线编辑和预览。新增建模源码时同步 `sources.txt`。
 
-一代联机、剧情和手机接口的旧约定见[兼容参考](COMPATIBILITY.md)。
 
 移植自 FORZERO 6.0.5，保留原资产定义、模型、校验器和离线编辑器。二代适配了依赖、打包、示例和测试。权利声明见发行包或仓库根目录的 LICENSE。

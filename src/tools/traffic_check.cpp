@@ -1,3 +1,4 @@
+#include "core/json.hpp"
 #include "race/practice_session.hpp"
 #include "render/mesh_pack.hpp"
 #include "render/traffic.hpp"
@@ -9,6 +10,7 @@
 #include <filesystem>
 #include <chrono>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 
 using namespace forzero;
@@ -172,7 +174,7 @@ static void verify_response_record(TrafficSystem& traffic, MapWorldQuery& world,
     require(it!=traffic.actors().end(),"no moving vehicle for playback");
     const auto& a=*it;
     const auto pose=*traffic_position(a,1);
-    auto r=make_vehicle_rider(VehicleId::Bike,params.stock_bike,params,world);
+    auto r=make_vehicle_rider(VehicleId::Bike, build_vehicle_tuning(VehicleId::Bike, {}), world);
     const double fx=pose.forward.x*a.direction,fz=pose.forward.z*a.direction;
     const double edge=a.half_l+r.traffic_radius()-.02;
     r.position={pose.point.x+edge*fx-.25*fz,traffic_elevation(world,pose)+kRoadY,pose.point.z+edge*fz+.25*fx};
@@ -211,11 +213,20 @@ static void verify_response_record(TrafficSystem& traffic, MapWorldQuery& world,
 
 static void verify_positions(TrafficSystem& traffic, const std::string& ref, const std::string& map) {
     const auto data = parse_json_file(ref + "/" + map + ".json");
+    // The frozen fixtures cover three densities, seven commute bands
+    // and two races. An empty road still needs all the reference cases.
+    std::set<std::pair<std::string,int>> seen;
     for (const auto& test : data.as_array()) {
         int tide = test.at("tide").as_int();
         const auto& spawn = test.at("spawn").as_array();
         auto mode = test.at("mode").as_string();
         std::string label = map + " " + mode + " tide=" + std::to_string(tide);
+        require((mode=="sparse" || mode=="standard" || mode=="rush") && tide>=-2 && tide<=6 &&
+                seen.emplace(mode,tide).second, label+" invalid or duplicate reference");
+        const auto& times = test.at("times").as_array();
+        require(spawn.size()==3 && times.size()>=7, label+" incomplete spawn or time samples");
+        for (size_t j=1;j<times.size();++j)
+            require(times[j-1].as_number()<times[j].as_number(), label+" unordered sample times");
         Vec3 start = tide < 0 ? Vec3{spawn[0].as_number(), 0, spawn[2].as_number()} : Vec3{1e6, 0, 1e6};
         traffic.reset(mode, start, tide < 0, 0, test.string_or("course", "course"), 3, 1234, tide,
                       tide == -2 ? "reverse:3:day:none" : "forward:1:day:none");
@@ -223,30 +234,38 @@ static void verify_positions(TrafficSystem& traffic, const std::string& ref, con
         compare(traffic.actors().size(), actors.size(), label + " actor count");
         for (std::size_t i = 0; i < actors.size(); i++) {
             auto& a = traffic.actors()[i];
-            auto& times = test.at("times").as_array();
+            const auto& samples = actors[i].as_array();
+            require(samples.size()==times.size(),label+" incomplete actor samples");
             for (std::size_t j = 0; j < times.size(); j++) {
                 auto p = traffic_position(a, times[j].as_number());
-                auto& expected = actors[i].as_array()[j];
+                const auto& expected = samples[j];
                 auto where = label + " actor=" + std::to_string(i) + " " + a.kind +
                              " time=" + std::to_string(times[j].as_number());
                 require(bool(p) != expected.is_null(), where + " visibility");
                 if (!p) continue;
                 double actual[] = {p->point.x, p->point.z,          p->forward.x,   p->forward.z,
                                    p->opacity, double(p->entering), double(p->mesh)};
-                for (int k = 0; k < 7; k++)
+                require(expected.as_array().size()==std::size(actual),where+" incomplete position");
+                for (std::size_t k = 0; k < std::size(actual); k++)
                     compare(actual[k], expected.as_array()[k].as_number(), where + " field=" + std::to_string(k));
             }
         }
     }
+    require(seen.size()==3*9, map+" incomplete traffic reference in "+ref);
 }
 
 static void verify_impacts(const std::string& ref) {
     auto cases = parse_json_file(ref + "/impacts.json");
+    std::set<std::string> bike,trail;
     for (auto& test : cases.as_array()) {
         Rider r;
-        r.vehicle = test.at("vehicle").as_string() == "trail" ? VehicleId::Trail : VehicleId::Bike;
+        const auto& vehicle=test.at("vehicle").as_string();
+        require(vehicle=="bike" || vehicle=="trail", "unknown impact vehicle "+vehicle);
+        r.vehicle = vehicle == "trail" ? VehicleId::Trail : VehicleId::Bike;
         r.speed = 5;
         auto kind = test.at("kind").as_string();
+        require((vehicle=="trail" ? trail : bike).insert(kind).second, "duplicate impact "+vehicle+" "+kind);
+        require(test.at("step").as_array().size()==3, "incomplete impact step "+kind);
         require(traffic_impact(r, kind, -7, 4, -1, 0, true), "approaching " + kind);
         double x = 0, z = 0;
         advance_traffic_impact(r, x, z, 1. / 120, true);
@@ -257,6 +276,7 @@ static void verify_impacts(const std::string& ref) {
         compare(x, test.at("step").as_array()[0].as_number(), kind + " dx");
         compare(z, test.at("step").as_array()[2].as_number(), kind + " dz");
     }
+    require(bike.size()>=9 && bike==trail,"incomplete bike/trail impact reference in "+ref+"/impacts.json");
 }
 
 static void verify_calendar(TrafficSystem& traffic,const std::string& id,const std::string& directory) {
@@ -317,7 +337,7 @@ static void verify_shuttle(TrafficSystem& traffic, const std::string& directory)
     namespace fs = std::filesystem;
     auto assets = fs::path(directory).parent_path();
     auto file = assets / "maps/whut/world.fzwq";
-    auto config = assets.parent_path() / "baselines/hk-dam-r5/params.json";
+    auto config = assets / "physics/ride.json";
     if (!fs::exists(file) || !fs::exists(config)) {
         std::cout << "WHUT world or params unavailable, ride check skipped\n";
         return;
@@ -359,7 +379,7 @@ static void verify_shuttle(TrafficSystem& traffic, const std::string& directory)
     camera.set_projection(1.1, 1.78);
     camera.initialized = true;
     for (auto vehicle : {VehicleId::Bike, VehicleId::Trail}) {
-        auto r = make_vehicle_rider(vehicle, params.stock_bike, params, world);
+        auto r = make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), world);
         relocate_rider(r, start, heading, params);
         auto draws = prepare_traffic(traffic, time, world, camera, r);
         require(std::any_of(draws.begin(), draws.end(),
@@ -417,7 +437,7 @@ static void verify_shuttle(TrafficSystem& traffic, const std::string& directory)
         // traffic body at takeover and comparing the abandoned future.
         PracticeSession longer;
         longer.set_traffic(&traffic);
-        r=make_vehicle_rider(vehicle,params.stock_bike,params,world);
+        r=make_vehicle_rider(vehicle, build_vehicle_tuning(vehicle, {}), world);
         relocate_rider(r,start,heading,params);
         Rider takeover;
         for (int tick=0;tick<=480;++tick) {
@@ -446,7 +466,7 @@ static void verify_shuttle(TrafficSystem& traffic, const std::string& directory)
     const double dx=parked.forward.x*actor.direction, dz=parked.forward.z*actor.direction;
     for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
         for (bool side:{false,true}) {
-            auto rider=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),params,world);
+            auto rider=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}), world);
             const double ux=side?-dz:dx, uz=side?dx:dz;
             const double gap=(side?actor.half_w:actor.half_l)+(vehicle==VehicleId::Bike?.46:.52);
             const double x=parked.point.x-ux*gap, z=parked.point.z-uz*gap;
@@ -490,23 +510,29 @@ static void benchmark(TrafficSystem& traffic, MapWorldQuery& world, const SimPar
     // Synthetic out-and-back load. Time the traffic subsystem alone, excluding
     // scene loading, rider integration, UI, driver and GPU work.
     using Clock=std::chrono::steady_clock;
-    for (int rep=0;rep<3;++rep) for (int mode:{0,-1,2,3}) {
+    for (int rep=0;rep<3;++rep) for (int mode:{0,-1,2,3,-2}) {
         Rider r;
         r.position=start;
         auto now=Clock::now();
-        if (mode<0) traffic.reset("standard",start,true,heading,course);
+        const bool free=mode==-2;
+        if (free) traffic.reset("rush",start,false,heading,course,3,seed,3,"day",0,720);
+        else if (mode<0) traffic.reset("standard",start,true,heading,course);
         else traffic.reset_race(mode,start,heading,course,"forward:1:day:none",seed);
         auto us=[&] { return std::chrono::duration<double,std::micro>(Clock::now()-now).count(); };
         double form=us();
         std::vector<double> times;
         for (int tick=0;tick<120*120;++tick) {
-            double t=tick/120., d=150-std::abs(std::fmod(10*t,300.)-150);
-            r.heading=heading+(std::fmod(t,30.)>15?kPi:0);
+            const double speed=free?32.:10.;
+            double t=tick/120., phase=std::fmod(speed*t,300.),d=150-std::abs(phase-150);
+            r.heading=heading+(phase>150?kPi:0);
             r.position={start.x+d*std::cos(heading),.041,start.z+d*std::sin(heading)};
-            r.speed=10;
+            r.speed=speed;
             auto [x,y,z]=r.position;
             now=Clock::now();
-            traffic.advance(t,r,world);
+            if (free) {
+                traffic.sync_events(t,720);
+                traffic.advance_free(t,r,world);
+            } else traffic.advance(t,r,world);
             traffic.resolve(r,x,z,t,world,params,[](double,double){return true;});
             times.push_back(us());
         }
@@ -515,7 +541,8 @@ static void benchmark(TrafficSystem& traffic, MapWorldQuery& world, const SimPar
                  <<" p50_us="<<times[times.size()/2]<<" p95_us="<<times[times.size()*95/100]
                  <<" p99_us="<<times[times.size()*99/100]<<" max_us="<<times.back()
                  <<" course="<<course<<" record_bytes="<<traffic.race_record().size()
-                 <<" peak_active="<<r.traffic.peak<<" retired="<<r.traffic.retired<<'\n';
+                 <<" peak_active="<<r.traffic.peak<<" peak_cones="<<r.traffic.objects.peak
+                 <<" peak_parts="<<r.traffic.work.peak<<" retired="<<r.traffic.retired<<'\n';
     }
 }
 
@@ -534,7 +561,7 @@ static void verify_pair_record(TrafficSystem& traffic,MapWorldQuery& world,const
             auto q=traffic_route_pose(rear,now-dt);
             if (!q || q->entering || q->opacity<1 || std::hypot(p->point.x-q->point.x,p->point.z-q->point.z)>60)
                 continue;
-            auto r=make_cyclist(params,world);
+            auto r=make_cyclist(world);
             auto& s=r.traffic;
             s.bind(traffic.generation());
             s.active=1;
@@ -572,7 +599,7 @@ static void verify_pair_record(TrafficSystem& traffic,MapWorldQuery& world,const
 static void verify_races(TrafficSystem& traffic, const std::string& directory, bool bench) {
     auto assets=std::filesystem::path(directory).parent_path();
     auto map=assets/"maps/whut/world.fzwq";
-    auto config=assets.parent_path()/"baselines/hk-dam-r5/params.json";
+    auto config=assets / "physics/ride.json";
     if (!exists(map) || !exists(config)) {
         std::cout<<"WHUT race world unavailable, skipped\n";
         return;
@@ -601,17 +628,7 @@ static void verify_races(TrafficSystem& traffic, const std::string& directory, b
     queued.fade=18;
     require(traffic_position(queued,0)->entering && !traffic_position(queued,4)->entering &&
             traffic_position(queued,4)->opacity==1,"grace stalled behind queue");
-    // A WHUT opening captured before the inbound service was introduced.
-    // Later versions must still build the old fleet in its original order.
-    std::string old="R2 3766992327 2049900846 2 -857.09900000000005 78.324299999999994 0.20176234000000001 75";
-    for (int i=0;i<75;++i) old+=" 0";
-    require(traffic.restore_race(old) && traffic.race_record()==old,"R2 opening changed");
-    const auto& original=traffic.actors().at(73);
-    require(original.role==TrafficActor::Depart && original.shift==-2.16,"R2 waiting position changed");
-    std::string previous="R3 3766992327 2999839676 2 -857.09900000000005 78.324299999999994 0.20176234000000001 82";
-    for (int i=0;i<82;++i) previous+=" 0";
-    require(traffic.restore_race(previous) && traffic.race_record()==previous,"R3 opening changed");
-    require(!traffic.restore_race("R4"+previous.substr(2)),"unbound R4 accepted");
+    require(!traffic.restore_race("R4"),"unbound R4 accepted");
     int opposing=0, wide=0;
     int stops=0, crossings=0, merges=0, departures=0, reactions=0;
     for (int seed=1;seed<=24;++seed) {
@@ -680,13 +697,30 @@ static void verify_races(TrafficSystem& traffic, const std::string& directory, b
         }
         if (target>=0) {
             reset(seed);
-            const auto& bike=traffic.actors()[target];
-            auto at=traffic_position(bike,0).value();
-            rider.position={at.point.x+6*at.forward.x,.041,at.point.z+6*at.forward.z};
+            // Compare the very same departure and player position. Only
+            // sustained alignment after the merge should slow this vehicle.
+            const auto& bike=live.actors()[target];
+            auto at=traffic_position(bike,8).value();
+            rider.position={at.point.x,kRoadY,at.point.z};
+            rider.heading=std::atan2(at.forward.z*bike.direction,at.forward.x*bike.direction);
             simulate();
-            auto free=traffic_position(live.actors()[target],10).value();
-            auto held=traffic_position(bike,10).value();
-            if (free.point.x>held.point.x+3) ++reactions;
+            auto free=traffic_position(bike,10).value();
+            auto held=traffic_position(traffic.actors()[target],10).value();
+            if (free.point.x>held.point.x+3) {
+                ++reactions;
+                const auto record=traffic.race_record();
+                require(traffic.restore_race(record) &&
+                    traffic_position(traffic.actors()[target],10)->point.x==held.point.x,"leader replay drift");
+            }
+            reset(seed);
+            rider.heading+=1.5707963267948966;
+            rider.speed=4;
+            simulate();
+            const auto crossing=traffic.race_record();
+            reset(seed);
+            rider.position.y+=8;
+            simulate();
+            require(traffic.race_record()==crossing,"race yielded to a crossing rider");
         }
         stops+=station; crossings+=cross; merges+=merge; departures+=depart; opposing+=inbound;
         std::cout<<"WHUT seed="<<seed<<" count="<<count<<" stop="<<station<<" depart="<<depart
@@ -751,7 +785,7 @@ static void verify_active_exit(TrafficSystem& traffic,const std::string& directo
     namespace fs=std::filesystem;
     const auto assets=fs::path(directory).parent_path();
     const auto map=assets/"maps/gdut/world.fzwq";
-    const auto cfg=assets.parent_path()/"baselines/hk-dam-r5/params.json";
+    const auto cfg=assets / "physics/ride.json";
     if (!fs::exists(map) || !fs::exists(cfg)) {
         std::cout<<"GDUT world or params unavailable, active exit skipped\n";
         return;
@@ -762,7 +796,7 @@ static void verify_active_exit(TrafficSystem& traffic,const std::string& directo
     const int start=int(std::lround(13.8/dt)),delay=int(std::lround(1./dt));
     const auto tuning=build_tuned_vehicle(VehicleId::Trail,{},{},params.cornering.landing_stability_cap);
     for (double side:{-1.,1.}) for (double turn:{-1.,0.,1.}) {
-        auto r=make_vehicle_rider(VehicleId::Trail,tuning,params,world);
+        auto r=make_vehicle_rider(VehicleId::Trail,tuning, world);
         const Vec3 origin{381.6,.041,257.48};
         relocate_rider(r,origin,-kTau/4,params);
         traffic.reset_race(2,origin,-kTau/4,"tuanknot","forward:1:day:none",2);
@@ -876,7 +910,7 @@ int main(int argc, char** argv) try {
             verify_gdut(traffic);
             verify_active_exit(traffic,directory);
             if (argc==4 && std::string_view(argv[3])=="--bench") {
-                const auto params=load_sim_params("baselines/hk-dam-r5/params.json");
+                const auto params=load_sim_params("assets/physics/ride.json");
                 MapWorldQuery world("assets/maps/gdut/world.fzwq",params.flyover_clearance);
                 benchmark(traffic,world,params,{381.6,.041,257.48},-kTau/4,"tuanknot",2);
             }

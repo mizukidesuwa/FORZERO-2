@@ -52,6 +52,7 @@ import {
  * @property {MapRoad[]} roads
  * @property {MapCourse[]} courses
  * @property {MapAsset[]} assets
+ * @property {{version: number, music?: string, ambient?: string}} [audio]
  * @property {CourierSite[]} [courierSites]
  * @property {MapWater[]} [water]
  * @property {Bounds[]} [cliffs]
@@ -397,6 +398,8 @@ export function findUnsupportedMapFieldDetails(raw, normalized = validateMapPack
       : [...Object.keys(norm), ...(isCourse && !Object.hasOwn(norm, 'flyover') ? ['flyover'] : [])];
     for (const key of Object.keys(src)) {
       if (Object.hasOwn(norm, key)) continue;
+      // Source-only derived data. Never include it in the canonical room map.
+      if (!path && key === 'lightingTransfer') continue;
       if (isCourse && key === 'flyover' && typeof src[key] === 'boolean') continue;
       if (assetParams && (key === 'id' || key === 'collides' || Object.hasOwn(assetParams, key))) continue;
       details.push({ path: path ? `${path}.${key}` : key, key, parent: src, expected });
@@ -479,9 +482,29 @@ function versionThreeTraffic(value, roadIds) {
   return { leftHand: source.leftHand, routes, works };
 }
 
+/** @param {unknown} input */
+function mapAudio(input) {
+  const source = object(input, 'audio');
+  if (source.version !== 1) return fail('audio.version', 'requires audio version 1');
+  const {music, ambient} = source;
+  if (music === undefined && ambient === undefined) return fail('audio', 'missing music or ambient');
+  if (music !== undefined && (typeof music !== 'string' || !['firstlight','coastline','slipstream','reservoir'].includes(music))) {
+    return fail('audio.music', 'unknown music ID');
+  }
+  if (ambient !== undefined && ambient !== 'ripples') return fail('audio.ambient', 'unknown ambient ID');
+  return {version:1, ...(music !== undefined && {music}), ...(ambient !== undefined && {ambient})};
+}
+
 /** @param {unknown} input @param {{ allowUnknownFields?: boolean }} [options] @returns {MapPackage} */
 export function validateMapPackage(input, { allowUnknownFields = false } = {}) {
   const data = object(input, 'map');
+  if (Object.hasOwn(data, 'lightingTransfer')) {
+    const field = data.lightingTransfer;
+    if (typeof field !== 'string' || !field.length || field.length > limits.bytes ||
+        field.length % 2 || /[^0-9a-f]/.test(field)) {
+      return fail('lightingTransfer', 'expected a lowercase hexadecimal lighting cache');
+    }
+  }
   const schemaVersion = data.schemaVersion;
   if (data.format !== mapPackageFormat || (schemaVersion !== legacyMapPackageVersion && schemaVersion !== mapPackageVersion && schemaVersion !== trafficMapPackageVersion)) {
     return fail('schemaVersion', 'requires ' + mapPackageFormat + ' version ' + legacyMapPackageVersion + ', ' + mapPackageVersion + ' or ' + trafficMapPackageVersion);
@@ -539,6 +562,7 @@ export function validateMapPackage(input, { allowUnknownFields = false } = {}) {
     spawn: start, resetPoints, roads, courses, assets,
     ...(schemaVersion >= mapPackageVersion && versionTwoFields(data, bounds, courses)),
     ...(hasTraffic && { traffic: versionThreeTraffic(data.traffic, roadIds) }),
+    ...(Object.hasOwn(data, 'audio') && { audio: mapAudio(data.audio) }),
   };
   if (!allowUnknownFields) {
     const details = findUnsupportedMapFieldDetails(data, result);

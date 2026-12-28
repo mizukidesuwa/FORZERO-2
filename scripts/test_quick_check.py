@@ -18,10 +18,51 @@ class QuickCheckTests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
         return path
 
+    def test_save_streams(self):
+        self.write("src/race/record.cpp", '#include <fstream>\nstd::ifstream in(path);\n'
+                   'AtomicFile out(path); // formerly std::ofstream\n'
+                   'out.stream() << "fstream"; return out.commit();\n')
+        self.write("src/tools/fixture.cpp", 'std::ofstream out(path);\n')
+        self.assertEqual(qc.check_file_io_boundaries(self.root), [])
+        self.write("src/race/player_profile.cpp", 'std::ofstream ofs(path, std::ios::trunc);\n')
+        self.write("src/race/playback.cpp", '#include <fstream>\n'
+                   'std::ofstream out(temp,std::ios::binary|std::ios::trunc);\n')
+        errors = qc.check_file_io_boundaries(self.root)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(all("AtomicFile" in error for error in errors))
+        self.assertIn("src/race/playback.cpp:2:", "\n".join(errors))
+
+    def test_sdl_local_loaders(self):
+        self.write("src/platform/sdl_file.hpp", 'return SDL_LoadPNG(file.c_str());\n')
+        self.write("src/platform/doc.cpp", 'SDL_IOFromFile(uri.c_str(),"rb");\n')
+        self.write("src/render/view.cpp", 'sdl_file::load_png("assets/ui/views.png");\n')
+        self.assertEqual(qc.check_file_io_boundaries(self.root), [])
+        self.write("src/render/view.cpp", 'UiSurface png(SDL_LoadPNG("assets/ui/views.png"),SDL_DestroySurface);\n')
+        self.write("src/platform/audio.cpp", 'if (!SDL_LoadWAV(path.c_str(), &src_spec, &wav_buf, &wav_len)) {\n')
+        errors = qc.check_file_io_boundaries(self.root)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn("sdl_file::load_png", "\n".join(errors))
+        self.assertIn("sdl_file::load_wav", "\n".join(errors))
+
+    def test_configured_build_must_register_ui_copy(self):
+        build = self.root / "build"
+        self.write("build/CTestTestfile.cmake", "")
+        self.assertTrue(qc.check_ctest_ui_copy(build))
+        self.write("build/CTestTestfile.cmake", 'add_test(ui_copy "cmake" "-E" "true")\n')
+        self.assertEqual(qc.check_ctest_ui_copy(build), [])
+
+    def test_verification_survives_python_optimization(self):
+        self.write("scripts/verify_library_android.py", 'assert device.read_bytes(path)==raw.encode()\n')
+        self.write("scripts/audit_collision.py", 'assert magic == b"FZWQ"\n')
+        self.write("scripts/check_client_launch.py", 'if not ok:\n    raise RuntimeError("check failed")\n')
+        errors = qc.check_python_syntax(self.root)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(all("Python -O" in error for error in errors))
+
     def test_layer_boundaries_clean_and_violations(self):
-        self.write("src/core/math.hpp", '#pragma once\n#include <cmath>\n#include "core/crc32.hpp"\n')
+        self.write("src/core/local.hpp", '#pragma once\n#include <cmath>\n#include "core/crc32.hpp"\n')
         self.write("src/career/runtime.hpp", '#pragma once\n#include <string>\n#include "career/itinerary.hpp"\n')
-        self.write("src/sim/rider.cpp", '#include "core/math.hpp"\n#include "world/traffic.hpp"\n')
+        self.write("src/sim/game.cpp", '#include "core/math.hpp"\n#include "world/traffic.hpp"\n')
         self.write("src/race/skin.cpp", '#include "render/skin_geometry.hpp"\n#include "sim/params.hpp"\n')
         self.write("src/online/friends.cpp", '#include "race/time_trial.hpp"\n')
         self.write("CMakeLists.txt", "target_link_libraries(forzero_sim PRIVATE forzero_zip)\n")
@@ -53,6 +94,36 @@ class QuickCheckTests(unittest.TestCase):
         self.write("src/engine/bad.hpp", '#include "race/story.hpp"\n#include <SDL3/SDL.h>\n#include "../world/map.hpp"\n')
         self.assertEqual(len(qc.check_layer_boundaries(self.root)), 4)
 
+    def test_optional_gpu_boundary(self):
+        self.write("src/gpu/device.cpp", '#include "gpu/device.hpp"\n#include <SDL3/SDL.h>\n#include <memory>\n')
+        self.write("CMakeLists.txt", "target_link_libraries(forzero_app PRIVATE forzero::gpu)\n")
+        self.assertEqual(qc.check_layer_boundaries(self.root), [])
+        self.write("src/gpu/bad.cpp", '#include "render/camera.hpp"\n#include "../race/phone.hpp"\n')
+        self.write("src/core/bad.hpp", '#include "gpu/device.hpp"\n')
+        self.write("src/sim/bad.cpp", '#include "gpu/upload.hpp"\n')
+        self.write("src/race/bad.hpp", '#include "gpu/device.hpp"\n')
+        self.write("CMakeLists.txt", "target_link_libraries(forzero_sim PRIVATE forzero::gpu)\n")
+        errors = qc.check_layer_boundaries(self.root)
+        self.assertEqual(len(errors), 6, errors)
+
+    def test_optional_modules_stay_independent(self):
+        self.write("src/sim/terrain_contact.cpp", '#include "core/math.hpp"\n')
+        self.write("src/sim/rider.cpp", '#include "sim/terrain_contact.hpp"\n')
+        self.write("CMakeLists.txt", "target_link_libraries(forzero_motion PUBLIC forzero_terrain)\n"
+                                    "# target_link_libraries(forzero_core PRIVATE forzero_app)\n")
+        self.assertEqual(qc.check_layer_boundaries(self.root), [])
+        self.write("src/sim/terrain_contact.cpp", '# include "sim/rider_motion.hpp"\n')
+        self.write("src/sim/planar_contact.hpp", '#include "world/map.hpp"\n')
+        self.write("src/sim/rider.cpp", '#include <race/story.hpp>\n')
+        self.write("src/core/math.hpp", '# include "../app/input.hpp"\n')
+        self.write("CMakeLists.txt", 'TARGET_LINK_LIBRARIES(forzero_terrain\n PRIVATE "forzero_sim")\n'
+                                    'target_link_libraries(forzero_core PRIVATE SDL3::SDL3)\n')
+        errors = qc.check_layer_boundaries(self.root)
+        for name in ("sim/rider_motion.hpp", "world/map.hpp", "race/story.hpp", "../app/input.hpp",
+                     "forzero_sim", "SDL3::SDL3"):
+            with self.subTest(name=name):
+                self.assertTrue(any(name in e for e in errors), errors)
+
     def test_no_runtime_shell_exec(self):
         self.write(
             "src/app/clean.cpp",
@@ -75,6 +146,20 @@ class QuickCheckTests(unittest.TestCase):
         self.assertIn("src/app/bad.cpp:1", joined)
         self.assertIn("src/app/bad.cpp:2", joined)
         self.assertIn("src/app/bad.cpp:3", joined)
+
+    def test_generation_boundaries(self):
+        self.write("src/app/clean.cpp", '// Ported from FORZERO-6/src/ride/models.js\n')
+        self.write("src/tools/check.cpp", 'const auto s = "baselines/touch-v8/contacts.jsonl";\n')
+        self.write("CMakeLists.txt", 'add_test(NAME example COMMAND test "baselines/test")\n')
+        self.assertEqual(qc.check_generation_boundaries(self.root), [])
+        self.write("tools/export.mjs", "import '../../../FORZERO-6/src/world.js';\n")
+        self.write("scripts/compile.py", 'root = Path("..") / "FORZERO-6"\n')
+        self.write("src/app/bad.cpp", 'auto name = "baselines/hk-dam-r5/params.json";\n')
+        self.write("scripts/runtime_content.py", 'yield "baselines/old.json"\n')
+        self.write("tools/smoke.mjs", "await wait('globalThis.__SIX_READY__');\n")
+        self.write("tools/map-kit/src/render/test.js", "draw(import.meta.forzeroSix);\n")
+        errors = qc.check_generation_boundaries(self.root)
+        self.assertEqual(len(errors), 6, errors)
 
     def test_no_plans_runtime_dep(self):
         self.write("CMakeLists.txt", "project(forzero2)\n")
@@ -114,7 +199,14 @@ class QuickCheckTests(unittest.TestCase):
         self.write("tools/playback/README.md", "# Playback\n")
         self.write("tools/skin/README.md", "# Skin\n")
         self.write("plans/PLAN.md", "# Plan\n\n## Current Stage\n")
+        self.write("plans/DIRECTIONS.md", "[Start](PLAN.md#current-stage) · [FSR](directions/FSR-3.1.md)\n")
+        self.write("plans/directions/FSR-3.1.md", "[Changes](../../CHANGELOG.md#changelog)\n")
+        self.write("docs/ENGINE.md", "[Kit](ENGINE_KIT.md)\n")
+        self.write("docs/ENGINE_KIT.md", "# Kit\n")
         self.assertEqual(qc.check_docs(self.root), [])
+        self.write("CHANGELOG.md", "# Renamed\n")
+        self.assertIn("plans/directions/FSR-3.1.md:1: missing anchor #changelog", "\n".join(qc.check_docs(self.root)))
+        self.write("CHANGELOG.md", "# Changelog\n\nSee [README](README.md).\n")
 
         self.write(
             "AGENTS.md",

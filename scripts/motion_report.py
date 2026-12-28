@@ -1,6 +1,6 @@
 """Bundle unedited, aligned frame pairs and aggregate motion observations offline.
 
-Run compare-scenes.mjs first. Performance rows are optional. A matching native
+Run with --capture to compare the native standard and clear presets. Performance rows are optional. A matching native
 before/after pair must use the same device, resolution, tick count and mode.
 Never turn frame times into pass/fail thresholds.
 """
@@ -9,15 +9,20 @@ import argparse
 from collections import defaultdict
 import json
 from pathlib import Path
+import math
 import statistics
 import shutil
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 
 from runtime_content import ROOT, MAPS, checked, digest
 from release_version import COMPARISON
+from render_samples import capture
 
 MOTION=ROOT/"build/motion"
-SCENES=ROOT/"build/scene-comparison"
+SCENES=ROOT/"build/native-scenes"
+TICKS=(120,360,720)
+PRESETS=("standard","clear")
+LIGHTING={"day":("12:00","clear"),"rain":("12:00","rain"),"sunset":("17:50","cloudy"),"night":("21:00","clear")}
 NAMES={"tai-tam-tuk":"香港大潭水坝","bloomsbury":"伦敦布卢姆斯伯里","yuehai":"深圳大学粤海校区",
        "whut":"武汉理工大学","shunde":"顺峰山公园","shunde2":"栖霭湖","gdut":"广东工业大学","zzu":"郑州大学"}
 TIMES=("mean","p50","p95","p99")
@@ -49,10 +54,6 @@ def comparisons(after):
                 device=r["adapter"]
                 group=(adapter,device,key or r["quality"],r["weather"],tuple(r["size"]),int(stats["ticks"]))
                 groups[group].append(stats)
-    for file in sorted(MOTION.glob("web-[0-9]*/*.json")):
-        s=load(file)["summary"]
-        if s["syncReadback"] or s["quality"]!="clear": continue
-        groups[("web",s["meta"]["renderer"],"web",s["weather"],tuple(s["drawn"]),s["tick"])].append(s["frameMs"])
     rows=measure(groups)
     for row in rows:
         if row["quality"] not in ("standard","clear","ultra","economy"): continue
@@ -63,24 +64,65 @@ def comparisons(after):
     return rows
 
 
-def make(bundle: bool,after: str,include_film=False):
-    rows=load(SCENES/"report.json")
-    pairs=set()
+def capture_pairs(build, sites, lighting):
+    SCENES.mkdir(parents=True,exist_ok=False)
+    rows=[]
+    for site in sites:
+        for weather in (LIGHTING if lighting else ("day","rain")):
+            clock,sky=LIGHTING[weather]
+            traces=[]
+            for preset in PRESETS:
+                dest=SCENES/site/weather/preset
+                capture(build,dest,site,[],clock,sky,TICKS,size=(1600,900),low_power=False,quality=preset)
+                poses=[json.loads(line) for line in checked(dest/"motion.jsonl").read_text(encoding="utf8").splitlines()]
+                if [p["tick"] for p in poses]!=list(range(2,TICKS[-1]+1,2)):
+                    raise ValueError(f"Incomplete motion trace in {dest}")
+                if "quality="+preset not in (dest/"capture.log").read_text(encoding="utf8",errors="replace"):
+                    raise ValueError(f"Unexpected quality preset in {dest}")
+                traces.append(poses)
+            def deviation(field):
+                diffs=[math.dist(a[field],b[field]) for a,b in zip(*traces,strict=True)]
+                if any(not d<=1e-6 for d in diffs):
+                    raise ValueError(f"Unaligned {field} for {site}/{weather}")
+                peak=max(diffs)
+                return dict(max=peak,mean=statistics.mean(diffs),tick=2*(1+diffs.index(peak)))
+            rows.append(dict(id=site,weather=weather,presets=PRESETS,images=TICKS,frames=len(poses),
+                             eyeMetres=deviation("eye"),backVector=deviation("back"),
+                             positionMetres=deviation("position"),travel=poses[-1]["travel"]))
+    (SCENES/"report.json").write_text(json.dumps(rows,indent=2)+"\n",encoding="utf8")
+
+
+def paired_images(rows):
+    if not isinstance(rows,list) or not rows:
+        raise ValueError("Missing native comparison sequences")
+    seen=defaultdict(set)
     pictures=[]
-    names=[]
     for row in rows:
-        site=row["id"]
-        weather=row["weather"]
-        if site not in MAPS or weather not in ("day","rain","sunset","night") or (site,weather) in pairs:
-            raise ValueError("Unrecognized scene "+site)
-        pairs.add((site,weather))
-        if site not in names: names.append(site)
-        paths=[]
-        for n,tick in enumerate(row["images"],start=1):
-            tick=int(tick)
-            paths.append([f"{site}/{weather}/web-{tick}.png",f"{site}/{weather}/frame-{n:02d}-tick{tick}.bmp"])
-            pictures.extend(paths[-1])
+        if (not isinstance(row,dict) or row.get("presets")!=list(PRESETS) or
+                row.get("images")!=list(TICKS) or row.get("frames")!=TICKS[-1]//2):
+            raise ValueError("Re-capture native preset pairs with --capture")
+        site,weather=row.get("id"),row.get("weather")
+        if site not in MAPS or weather not in LIGHTING or weather in seen[site]:
+            raise ValueError(f"Unknown or duplicate scene {site}/{weather}")
+        seen[site].add(weather)
+        for key in ("eyeMetres","backVector","positionMetres"):
+            peak=row.get(key,{}).get("max")
+            if type(peak) not in (float,int) or not 0<=peak<=1e-6:
+                raise ValueError(f"Unaligned {key} for {site}/{weather}")
+        paths=[[f"{site}/{weather}/{mode}/frame-{n:02d}-tick{tick}.bmp" for mode in PRESETS]
+               for n,tick in enumerate(TICKS,start=1)]
         row["paths"]=paths
+        pictures.extend(name for pair in paths for name in pair)
+    if (any(weather!=seen[rows[0]["id"]] for weather in seen.values())
+            or seen[rows[0]["id"]] not in (set(LIGHTING),{"day","rain"})):
+        raise ValueError("Incomplete lighting coverage")
+    return pictures
+
+
+def make(bundle: bool,after: str,include_film=False,delivery=ROOT/"build/delivery"):
+    rows=load(SCENES/"report.json")
+    pictures=paired_images(rows)
+    names=dict.fromkeys(row["id"] for row in rows)
     for name in pictures: checked(SCENES/name)
     metrics=comparisons(after)
     data={"scenes":rows,"names":{k:NAMES[k] for k in names},"metrics":metrics}
@@ -89,7 +131,7 @@ def make(bundle: bool,after: str,include_film=False):
         info=load(source.with_suffix(".json"))
         if info["sha256"]!=digest(source): raise ValueError("Video and chapters do not match")
         data["film"]=info
-        for directory in (SCENES,ROOT/"build/delivery"):
+        for directory in (SCENES,delivery):
             directory.mkdir(parents=True,exist_ok=True)
             copy=directory/source.name
             shutil.copyfile(source,copy.with_suffix(".tmp"))
@@ -103,7 +145,7 @@ def make(bundle: bool,after: str,include_film=False):
     print("max eye error (m)",max(r["eyeMetres"]["max"] for r in rows))
     for r in metrics: print(r["adapter"],r["quality"],r["weather"],r["repeat"],r["mean"],r["p95"],r.get("delta",""))
     if bundle:
-        out=ROOT/"build/delivery"/(COMPARISON+".zip")
+        out=delivery/(COMPARISON+".zip")
         out.parent.mkdir(exist_ok=True,parents=True)
         temp=out.with_suffix(".tmp")
         with ZipFile(temp,"w",compression=ZIP_DEFLATED,compresslevel=4) as z:
@@ -118,10 +160,19 @@ def make(bundle: bool,after: str,include_film=False):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
+    p.add_argument("--capture",action="store_true",help="Record both presets into a fresh directory")
+    p.add_argument("--lighting",action="store_true",help="Include sunset and night captures")
+    p.add_argument("--maps",choices=MAPS,nargs="+",default=MAPS)
+    p.add_argument("--build",type=Path,default=ROOT/"build")
+    p.add_argument("--out",type=Path,default=SCENES)
+    p.add_argument("--delivery-dir",type=Path,default=ROOT/"build/delivery")
     p.add_argument("--film",action="store_true",help="Attach the native recording built by record_ride.py")
     p.add_argument("--bundle",action="store_true",help="Also make a self-contained archive with the original captures")
     p.add_argument("--after",default="after",help="Prefix for paired directory labels, e.g. light-low and light-high")
     args=p.parse_args()
     if not args.after.replace("-","").replace("_","").isalnum():
         p.error("Use a report label, not a path")
-    make(args.bundle,args.after,args.film)
+    SCENES=args.out.resolve()
+    if args.capture:
+        capture_pairs(args.build, args.maps, args.lighting)
+    make(args.bundle,args.after,args.film,args.delivery_dir.resolve())

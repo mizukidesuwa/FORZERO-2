@@ -84,7 +84,7 @@ private:
     std::optional<BudgetLaunch> launch_;
     std::optional<BudgetDocument> exchange_;
     std::optional<BudgetDocument> document(std::string_view kind) const;
-    int limit_ = 400;
+    BudgetClass draft_budget_ = BudgetClass::Cap400;
     bool read_only_ = false;
     void persist(JsonValue next);
 };

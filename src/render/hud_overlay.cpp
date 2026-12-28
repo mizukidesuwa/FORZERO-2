@@ -65,7 +65,7 @@ static void music_strip(hud::Canvas& c,const HudState& s,bool prompt) {
     }
 }
 
-void build_game_hud_into(const HudState& s, int width, int height,std::vector<HudVertex>& vertices,
+static void draw_hud_pass(const HudState& s, int width, int height,std::vector<HudVertex>& vertices,
                          std::vector<UiButton>* buttons,HudMargins margins,
                          JourneyLayout* out_journey_layout) {
     using namespace hud;
@@ -139,6 +139,28 @@ void build_game_hud_into(const HudState& s, int width, int height,std::vector<Hu
     if(s.menu.pending_confirmation!=Action::None || (s.menu.open && !s.input.waiting_for.empty()))
         draw_confirmation(c,s);
 
+    // Draw feedback from this frame's hit map. Buttons use the safe viewport
+    // even on screens which rescale the logical canvas for narrow displays.
+    if(buttons && (s.menu.open || s.journey.view || s.menu.maps_open || s.garage.open ||
+                    s.events.panel_open || s.race.routes_open || s.race.result || s.race.studio)) {
+        const auto& input=s.input;
+        const auto& held=input.pressed;
+        const bool pressed=held.action!=Action::None;
+        if(pressed || (!input.touch_ui && !input.controller)) {
+            for(auto it=buttons->rbegin();it!=buttons->rend();++it) {
+                if(!it->contains(input.pointer_x,input.pointer_y)) continue;
+                if(it->action==Action::SceneGround || it->action==Action::None ||
+                   (pressed && (held.action!=it->action || held.index!=it->index))) break;
+                const float x=c.w*it->x,y=c.h*it->y,w=c.w*it->w,h=c.h*it->h;
+                if(w*h<c.w*c.h*.31f && w>=15 && h>=15) {
+                    c.box(x+1,y+1,w-2,h-2,{1,1,1,pressed?.18f:.065f},7);
+                    c.box(x+2,y+h*.21f,3,h*.58f,pressed?accent:ice,1.5f);
+                }
+                break;
+            }
+        }
+    }
+
     // The workbench has a reserved feedback line beside the current action.
     const bool bench_note = s.garage.open && (s.garage.tab == 2 || (s.garage.tab == 0 && s.garage.state &&
                             (!s.garage.state->styling || s.garage.state->view.open)));
@@ -164,6 +186,16 @@ void build_game_hud_into(const HudState& s, int width, int height,std::vector<Hu
         c.box((c.w - tw) / 2, y, tw, 44, ink);
         c.text(c.w / 2, y + 28, 16, message, white, Face::Bold, .5f, tw - 24);
     }
+}
+
+void build_game_hud_into(const HudState& s,int width,int height,std::vector<HudVertex>& vertices,
+                         std::vector<UiButton>* buttons,HudMargins margins,
+                         JourneyLayout* out_journey_layout) {
+    draw_hud_pass(s,width,height,vertices,buttons,margins,out_journey_layout);
+    // Never recycle under already emitted quads. Rebuild the whole visible
+    // page once, including hit regions and layout, before submitting this frame.
+    if (recycle_full_font_sheet())
+        draw_hud_pass(s,width,height,vertices,buttons,margins,out_journey_layout);
 }
 
 std::vector<HudVertex> build_game_hud(const HudState& s,int width,int height,

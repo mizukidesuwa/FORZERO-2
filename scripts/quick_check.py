@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import sys
 
+import engine_kit
+
 ROOT = Path(__file__).resolve().parent.parent
 STEERING_DOCS = (
     "AGENTS.md",
@@ -22,12 +24,16 @@ STEERING_DOCS = (
     "GLOSSARY.md",
     "README.md",
     "docs/VERIFY.md",
+    "docs/ENGINE.md",
+    "docs/ENGINE_KIT.md",
     "docs/TRAIL_WORKSHOP.md",
     "docs/CAREER_STORIES.md",
     "platform/ios/README.md",
     "tools/playback/README.md",
     "tools/skin/README.md",
     "plans/PLAN.md",
+    "plans/DIRECTIONS.md",
+    "plans/directions/FSR-3.1.md",
 )
 DOC_COMMAND_FILES = (
     "AGENTS.md",
@@ -55,6 +61,7 @@ PLANS_DEP_SUFFIXES = CPP_SUFFIXES | {
 INTERNAL_LAYERS = {
     "core",
     "engine",
+    "gpu",
     "sim",
     "career",
     "race",
@@ -64,13 +71,12 @@ INTERNAL_LAYERS = {
     "platform",
     "app",
 }
-INCLUDE_RE = re.compile(r'^\s*#include\s*[<"]([^>"]+)[>"]')
+INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
 BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 SHELL_EXEC_RE = re.compile(
     r"(?<![.\w>])(?:std::)?(?:system|popen|_popen|CreateProcess[AW]?|ShellExecute(?:Ex)?[AW]?)\s*\("
 )
 PLANS_REF_RE = re.compile(r"(?<![A-Za-z0-9_])plans/")
-SIM_SDL_LINK_RE = re.compile(r"target_link_libraries\s*\(\s*forzero_sim\b[^)]*SDL3")
 
 
 def heading_slug(text: str) -> str:
@@ -113,13 +119,23 @@ def check_ui_copy() -> list[str]:
     return []
 
 
-def check_python_syntax() -> list[str]:
+def check_python_syntax(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
-    for path in sorted((ROOT / "scripts").glob("*.py")):
+    for path in sorted((root / "scripts").glob("*.py")):
         try:
             py_compile.compile(str(path), doraise=True)
         except py_compile.PyCompileError as exc:
-            errors.append(f"Python syntax error in {path.relative_to(ROOT)}: {exc}")
+            errors.append(f"Python syntax error in {path.relative_to(root)}: {exc}")
+            continue
+        if not path.name.startswith(("verify", "audit_", "check_")):
+            continue
+        tree = ast.parse(path.read_bytes(), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assert):
+                errors.append(
+                    f"{path.relative_to(root).as_posix()}:{node.lineno}: Python -O removes assert "
+                    "and its checks; use an explicit if and raise RuntimeError or ValueError."
+                )
     return errors
 
 
@@ -149,8 +165,6 @@ def check_docs(root: Path = ROOT) -> list[str]:
                 raw = match.group(1)
                 if raw.startswith(("http://", "https://", "mailto:", "file://")):
                     continue
-                if "FORZERO-6" in raw:
-                    continue
                 if raw.startswith("#"):
                     target_part, anchor = "", raw[1:]
                     resolved = path.resolve()
@@ -179,7 +193,7 @@ def check_layer_boundaries(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     src_root = root / "src"
     if src_root.is_dir():
-        for layer in ("core", "engine", "career", "sim", "race", "online"):
+        for layer in ("core", "engine", "gpu", "career", "sim", "race", "online"):
             layer_dir = src_root / layer
             if not layer_dir.is_dir():
                 continue
@@ -188,15 +202,20 @@ def check_layer_boundaries(root: Path = ROOT) -> list[str]:
                     continue
                 rel = path.relative_to(root).as_posix()
                 for lineno, line in enumerate(
-                    path.read_text(encoding="utf-8", errors="replace").splitlines(),
+                    _strip_cpp_comments(path.read_text(encoding="utf-8", errors="replace")).splitlines(),
                     start=1,
                 ):
                     match = INCLUDE_RE.match(line)
                     if not match:
                         continue
-                    inc = match.group(1)
+                    delimiter, inc = match.groups()
+                    inc = inc.replace("\\", "/")
                     is_sdl = inc.startswith("SDL3")
                     prefix = inc.split("/", 1)[0] if "/" in inc else ""
+                    if rel in engine_kit.SOURCE_MODULE and (delimiter == '"' or prefix in INTERNAL_LAYERS):
+                        if error := engine_kit.check_dependency(rel, "src/" + inc):
+                            errors.append(f"{rel}:{lineno}: {error}")
+                            continue
                     if layer == "core":
                         if is_sdl or (prefix in INTERNAL_LAYERS and prefix != "core"):
                             errors.append(
@@ -209,6 +228,12 @@ def check_layer_boundaries(root: Path = ROOT) -> list[str]:
                                 f"{rel}:{lineno}: src/engine must depend only on C++ stdlib, core/ and engine/ "
                                 f"(found #include {inc})."
                             )
+                    elif layer == "gpu":
+                        if (prefix and prefix not in {"SDL3", "gpu"}) or ".." in inc.split("/"):
+                            errors.append(
+                                f"{rel}:{lineno}: src/gpu must depend only on C++ stdlib, SDL3 and gpu/ "
+                                f"(found #include {inc})."
+                            )
                     elif layer == "career":
                         if is_sdl or (prefix in INTERNAL_LAYERS and prefix != "career"):
                             errors.append(
@@ -216,7 +241,7 @@ def check_layer_boundaries(root: Path = ROOT) -> list[str]:
                                 f"(found #include {inc}); pass game facts via adapter code in src/race/."
                             )
                     elif layer == "sim":
-                        if is_sdl or prefix in {"platform", "app", "render"}:
+                        if is_sdl or prefix in {"platform", "app", "render", "gpu"}:
                             errors.append(
                                 f"{rel}:{lineno}: src/sim must stay decoupled from platform/rendering/app "
                                 f"(found #include {inc}); move platform or GPU code to src/platform/, src/render/, or src/app/."
@@ -224,7 +249,7 @@ def check_layer_boundaries(root: Path = ROOT) -> list[str]:
                     elif layer in {"race", "online"}:
                         if (
                             is_sdl
-                            or prefix in {"platform", "app"}
+                            or prefix in {"platform", "app", "gpu"}
                             or inc in {"render/gpu_renderer.hpp", "render/mesh_upload.hpp"}
                         ):
                             errors.append(
@@ -234,11 +259,24 @@ def check_layer_boundaries(root: Path = ROOT) -> list[str]:
 
     cmake_path = root / "CMakeLists.txt"
     if cmake_path.is_file():
-        cm_text = cmake_path.read_text(encoding="utf-8", errors="replace")
-        if SIM_SDL_LINK_RE.search(cm_text):
-            errors.append(
-                "CMakeLists.txt: forzero_sim must not link SDL3; link SDL3 only on platform/audio/app targets."
-            )
+        cm_text = _strip_cmake_comments(cmake_path.read_text(encoding="utf-8", errors="replace"))
+        for command, args in _iter_cmake_commands(cm_text):
+            if command != "target_link_libraries":
+                continue
+            target, *libs = re.findall(r'[^";\s]+', args) or [""]
+            if target == "forzero_sim" and {"forzero_gpu", "forzero::gpu"}.intersection(libs):
+                errors.append("CMakeLists.txt: link the GPU extension only in the client.")
+            if target == "forzero_sim" and any("SDL3" in lib for lib in libs):
+                errors.append(
+                    "CMakeLists.txt: forzero_sim must not link SDL3; link SDL3 only on platform/audio/app targets."
+                )
+            module = target.removeprefix("forzero_")
+            if target.startswith("forzero_") and module in engine_kit.MODULE_DEPS:
+                allowed = {f"forzero_{dep}" for dep in engine_kit.MODULE_DEPS[module]}
+                for lib in libs:
+                    if lib.startswith(("forzero_", "SDL3")) and lib not in allowed:
+                        errors.append(f"CMakeLists.txt: {target} cannot link {lib}; "
+                                      "link game and platform libraries in the consumer instead.")
     return errors
 
 
@@ -248,6 +286,39 @@ def _strip_cpp_comments(text: str) -> str:
 
     no_block = BLOCK_COMMENT_RE.sub(_preserve_newlines, text)
     return "\n".join(re.sub(r"//.*", "", line) for line in no_block.splitlines())
+
+
+def check_file_io_boundaries(root: Path = ROOT) -> list[str]:
+    """Catch direct file APIs that bypass the runtime's checked writers and loaders."""
+    errors: list[str] = []
+    streams = re.compile(r"\b(?:basic_|w)?o?fstream\b")
+    loaders = re.compile(r"\bSDL_Load(PNG|WAV)\b")
+    for path in sorted((root / "src").rglob("*")):
+        if path.suffix not in CPP_SUFFIXES or not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        if rel.startswith("src/tools/") or rel == "src/platform/sdl_file.hpp":
+            continue
+        source = path.read_text(encoding="utf-8")
+        saves = rel.startswith("src/race/")
+        if not saves and "SDL_Load" not in source:
+            continue
+        code = _strip_cpp_comments(source)
+        for lineno, line in enumerate(code.splitlines(), 1):
+            if INCLUDE_RE.match(line):
+                continue
+            line = re.sub(r'"(?:\\.|[^"\\])*"', '', line)
+            if match := loaders.search(line):
+                errors.append(
+                    f"{rel}:{lineno}: use sdl_file::load_{match[1].lower()} (platform/sdl_file.hpp) "
+                    f"instead of {match[0]} so SDL receives an absolute UTF-8 path on Android."
+                )
+            if saves and (match := streams.search(line)):
+                errors.append(
+                    f"{rel}:{lineno}: use AtomicFile (core/atomic_file.hpp) and check commit() "
+                    f"instead of {match[0]} for saves; use std::ifstream for reads."
+                )
+    return errors
 
 
 def check_no_runtime_shell_exec(root: Path = ROOT) -> list[str]:
@@ -270,6 +341,36 @@ def check_no_runtime_shell_exec(root: Path = ROOT) -> list[str]:
                     f"{rel}:{lineno}: runtime C++ must not spawn external shell/Node/browser processes "
                     f"({match.group(0).strip()}); implement runtime logic in native C++ or offline exporters under tools/."
                 )
+    return errors
+
+
+def check_generation_boundaries(root: Path = ROOT) -> list[str]:
+    """Allow provenance notes and test fixtures, never an implicit sibling checkout."""
+    errors = []
+    sibling = re.compile(r"""(?:\.\.[\\/]+|['"\x60])FORZERO-6(?:[\\/]|['"\x60])""", re.I)
+    baseline = re.compile(r"""(?<!\w)baselines(?:[\\/]|['"\x60])""", re.I)
+    web_client = re.compile(r"\b(?:__SIX_READY__|__SIX_FRAME__|import\.meta\.forzeroSix)\b")
+    targets = [root/"CMakeLists.txt"]
+    for folder in ("src", "scripts", "tools", "platform"):
+        targets.extend(p for p in (root/folder).rglob("*") if p.suffix in
+                       (CPP_SUFFIXES | {".py",".ps1",".sh",".js",".mjs",".cjs",".cmake"}) and
+                       "node_modules" not in p.parts)
+    for p in targets:
+        if not p.is_file():
+            continue
+        rel = p.relative_to(root).as_posix()
+        if rel in {"scripts/quick_check.py", "scripts/test_quick_check.py"}:
+            continue
+        client = rel.startswith("src/") and not rel.startswith("src/tools/")
+        runtime = client or rel in {"scripts/runtime_content.py", "scripts/prepare_content.py",
+                                   "scripts/build.ps1", "scripts/package_windows.py"}
+        text = p.read_text(encoding="utf-8", errors="replace")
+        if sibling.search(text):
+            errors.append(f"{rel}: do not load source or data from the previous game checkout")
+        if rel.startswith("tools/") and web_client.search(text):
+            errors.append(f"{rel}: offline exporters must not depend on the former browser game")
+        if runtime and baseline.search(text):
+            errors.append(f"{rel}: runtime assets must be independent of archived test fixtures")
     return errors
 
 
@@ -333,11 +434,30 @@ def _extract_verify_suites(verify_path: Path) -> tuple[str, ...]:
 def _extract_script_flags(script_path: Path) -> set[str]:
     flags: set[str] = {"--help"}
     tree = ast.parse(script_path.read_text(encoding="utf-8", errors="replace"), filename=str(script_path))
+    # Resolve direct registrations like "for flag in VISUAL_FLAGS: p.add_argument(flag, ...)"
+    # without importing or executing any of the scripts being checked.
+    groups = {
+        stmt.targets[0].id: stmt.value.elts
+        for stmt in tree.body
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)
+        and isinstance(stmt.value, (ast.List, ast.Tuple))
+    }
+
+    def registered(call: ast.AST) -> bool:
+        return isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "add_argument"
+
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_argument":
-            for arg in node.args:
-                if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.startswith("--"):
-                    flags.add(arg.value)
+        if registered(node):
+            args = node.args
+        elif (isinstance(node, ast.For) and isinstance(node.target, ast.Name) and isinstance(node.iter, ast.Name)
+              and len(node.body) == 1 and isinstance(node.body[0], ast.Expr) and registered(node.body[0].value)
+              and any(isinstance(a, ast.Name) and a.id == node.target.id for a in node.body[0].value.args)):
+            args = groups.get(node.iter.id, ())
+        else:
+            continue
+        for arg in args:
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.startswith("--"):
+                flags.add(arg.value)
     return flags
 
 
@@ -666,15 +786,14 @@ def check_contracts_sync() -> list[str]:
     return errors
 
 
-def check_ctest_ui_copy() -> list[str]:
-    build_dir = ROOT / "build"
+def check_ctest_ui_copy(build_dir: Path = ROOT / "build") -> list[str]:
     if not (build_dir / "CTestTestfile.cmake").is_file():
-        return []
+        return check_ui_copy()
     ctest = shutil.which("ctest")
     if not ctest:
         return ["ctest not found on PATH"]
     proc = subprocess.run(
-        [ctest, "--test-dir", str(build_dir), "-R", "^ui_copy$", "--output-on-failure"],
+        [ctest, "--test-dir", str(build_dir), "-R", "^ui_copy$", "--no-tests=error", "--output-on-failure"],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -688,22 +807,22 @@ def check_ctest_ui_copy() -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ctest", action="store_true", help="Also run ctest -R ^ui_copy$ if build/ is configured")
+    parser.add_argument("--ctest", action="store_true", help="Run ui_copy via CTest if build/ is configured")
     args = parser.parse_args()
 
     checks = [
-        ("ui_copy", check_ui_copy),
+        ("ui_copy", check_ctest_ui_copy if args.ctest else check_ui_copy),
         ("py_compile", check_python_syntax),
         ("docs", check_docs),
         ("doc_commands", check_doc_commands),
         ("shader_deps", check_shader_deps),
         ("contracts", check_contracts_sync),
         ("layer_boundaries", check_layer_boundaries),
+        ("file_io_boundaries", check_file_io_boundaries),
         ("no_runtime_shell_exec", check_no_runtime_shell_exec),
+        ("generation_boundaries", check_generation_boundaries),
         ("no_plans_runtime_dep", check_no_plans_runtime_dep),
     ]
-    if args.ctest:
-        checks.append(("ctest:ui_copy", check_ctest_ui_copy))
 
     failures: list[str] = []
     for name, fn in checks:

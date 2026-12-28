@@ -1,4 +1,5 @@
 #version 450
+#extension GL_EXT_control_flow_attributes : require
 #extension GL_GOOGLE_include_directive : require
 #include "../src/render/scene_depth.h"
 
@@ -34,12 +35,16 @@ void main() {
     vec2 stepUv = 1.0 / vec2(textureSize(uAo,0));
     float sum = 0.0;
     float totalW = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
+    [[unroll]] for (int y = -1; y <= 1; ++y) {
+        [[unroll]] for (int x = -1; x <= 1; ++x) {
             vec2 uv = vUv + vec2(float(x), float(y)) * stepUv;
             ivec2 sPx = clamp(basePx + ivec2(x, y) * stride, ivec2(0), maxPx);
-            float zS = linearize(texelFetch(uDepth, sPx, 0).r);
-            float w = exp(-abs(zS - zC) * 1.4);
+            // The centre already passed the depth test and has unit weight.
+            float w = 1.0;
+            if (x != 0 || y != 0) {
+                float zS = linearize(texelFetch(uDepth, sPx, 0).r);
+                w = exp(-abs(zS - zC) * 1.4);
+            }
             sum += texture(uAo, uv).r * w;
             totalW += w;
         }

@@ -183,7 +183,6 @@ void clear_motion(RiderMotion& rider, const SimParams& params) {
     release_grip(rider, params);
     rider.front_lift = 0.0;
     rider.rear_lift = 0.0;
-    rider.chair_roll = 0.0;
     rider.crash_time = 0.0;
     rider.lean = 0.0;
 }
@@ -449,7 +448,6 @@ void wheel_dynamics(RiderMotion& b, const WheelDynamicsStep& s, const SimParams&
     b.slip = std::max({b.slip, std::min(1.0, scrub_angle), b.rear_slip * 0.73, b.front_slip * 0.72, b.brake_lock});
     b.front_lift = mix(b.front_lift, clamp((tyre_accel + (s.boosting ? 1.4 : 0.0) * clamp(1.0 - v / 8.0, 0.0, 1.0) - car.wheelie) * 0.085, 0.0, 0.44), blend_rate(10.0, dt));
     b.rear_lift = mix(b.rear_lift, clamp((-tyre_accel - car.stop) * 0.085, 0.0, 0.34), blend_rate(12.0, dt));
-    b.chair_roll = mix(b.chair_roll, 0.0, blend_rate(7.0, dt));
 }
 
 void settle_flight(RiderMotion& b, double stability, double impact, const SimParams& params,

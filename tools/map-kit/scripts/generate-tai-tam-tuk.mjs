@@ -1,23 +1,18 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
-import { runInNewContext } from 'node:vm';
-import { PHYSICS_STEP } from '../src/core/clock.js';
-import { clamp, subtract } from '../src/core/math.js';
+import { clamp } from '../src/core/math.js';
 import { readShapeGeometry } from '../src/core/shape.js';
-import { setActiveCampus, setStorage } from '../src/core/state.js';
+import { setActiveCampus } from '../src/core/state.js';
 import { cycleBridgeStyle } from '../src/data/map-authoring.js';
-import { MAX_SPRINT_SPEED } from '../src/data/vehicles.js';
+import { crossesRaceLine } from './lib/map-gates.mjs';
 import { courseIsLoop, getCourseVariant } from '../src/race/course-variants.js';
-import { crossesRaceLine, medalName } from '../src/race/records.js';
-import { stepRivals } from '../src/race/rivals.js';
-import { TimeTrial } from '../src/race/time-trial.js';
 import { createCycleFootbridge } from '../src/world/assets/index.js';
-import { along, courseFrame, foliage, indexStreets, joinTrack, lampSites, plannedSpeed, pointDistance, road, scenery,
+import { along, courseFrame, foliage, indexStreets, joinTrack, lampSites, pointDistance, road, scenery,
   street, streetCell, terrain, treeSites, water } from '../src/world/geometry.js';
 import { parseMapPackage } from '../src/world/map-package-format.js';
 import { createMapPackageScene } from '../src/world/map-package-scene.js';
-import { installMapPackage } from '../src/world/map-packages.js';
+import { registerBundledMapPackage } from '../src/world/map-packages.js';
 import { createWorldQuery } from '../src/world/query.js';
 import { buildRidingScene, coursesByCampus } from '../src/world/scene-builder.js';
 
@@ -1024,53 +1019,19 @@ function verifyGeometry(pack, scene) {
   assert.ok(total <= 175_000, 'Triangle budget exceeded: ' + total);
   console.log(trees + ' grove trees, ' + treeSites.length + ' foliage anchors, ' + lampSites.length + ' registered lamps.');
 }
-async function verifyRaces(events, stationParking) {
+// Check authoring ranges and both travel directions. Native clients exercise the
+// actual rides, retries, rivals and traffic on the assets rebuilt by map_production.
+function verifyRoutes(events) {
   const range = [[2600, 3500], [1100, 1600], [1000, 1450], [25, 180]];
-  const source = await readFile(new URL('./lib/drive-path.js', import.meta.url), 'utf8');
-  let trial, mode;
-  class AuditedTrial extends TimeTrial {
-    constructor(event) {
-      super(event);
-      this.raceMode = mode;
-      this.aiCount = 3;
-      trial = this;
-    }
-  }
-  // The production trial records every race rejoin, including water and cliff recovery.
-  const ride = runInNewContext(`${source}\nrideTest;`, {
-    TimeTrial: AuditedTrial, along, clamp, subtract, plannedSpeed, MAX_SPRINT_SPEED, medalName,
-  });
-  for (const [i, event] of events.entries()) {
+  assert.equal(events.length, range.length);
+  for (const [i,event] of events.entries()) {
     const [min, max] = range[i];
-    assert.ok(event.length >= min && event.length <= max, `${event.id}: ${round(event.length)} m outside ${min}–${max} m`);
-    const maxSeconds = Math.ceil(event.length / 5) + 30;
-    const describe = run => `${event.id}: ${JSON.stringify(run)}`;
-    for (const direction of ['forward', 'reverse']) {
-      const route = getCourseVariant(event, { direction });
-      mode = 'solo';
-      const run = ride(route, false, maxSeconds);
-      assert.equal(run.phase, 'done', describe(run));
-      assert.equal(run.passed, route.gates.length, describe(run));
-      assert.equal(trial.lastRejoin, -Infinity, event.id + ' solo rejoin');
-      mode = 'team';
-      const player = ride(route, false, maxSeconds);
-      assert.equal(player.phase, 'done', describe(player));
-      assert.equal(player.passed, route.gates.length, describe(player));
-      assert.equal(trial.lastRejoin, -Infinity, event.id + ' team rejoin');
-      assert.equal(trial.rivals.length, 3);
-      // The game settles the player at the line. Clear the lane before timing the remaining riders.
-      trial.rider.position = [...stationParking];
-      for (let i = 0; i < 45 / PHYSICS_STEP && trial.rivals.some(actor => actor.finished === null); i++) {
-        trial.trafficElapsed += PHYSICS_STEP;
-        stepRivals(trial, PHYSICS_STEP);
-        trial.elapsed += PHYSICS_STEP * 1000;
-      }
-      for (const actor of trial.rivals) {
-        assert.ok(Number.isFinite(actor.finished) && actor.splits.length === route.gates.length,
-          `${event.id} rival ${actor.name}: finish ${actor.finished}, ${actor.splits.length}/${route.gates.length} gates, progress ${actor.progress}/${event.length}, clock ${actor.clock}/${actor.run.time} ms`);
-      }
-      const finishes = trial.rivals.map(actor => round(actor.finished / 1000, 3)).join(', ');
-      console.log(`${event.id} ${direction} (${round(event.length, 1)} m): solo ${run.elapsed/1000} s, team ${player.elapsed/1000} s, AI ${finishes} s.`);
+    assert.ok(event.length >= min && event.length <= max, event.id + ' length');
+    for (const direction of ['forward','reverse']) {
+      const route = getCourseVariant(event,{direction});
+      assert.equal(route.gates.length,event.gates.length);
+      assert.equal(route.benchmark.splits.length,route.gates.length);
+      assert.ok(route.benchmark.splits.every((t,i,list)=> Number.isFinite(t) && (!i || t>list[i-1])));
     }
   }
 }
@@ -1089,15 +1050,13 @@ checkRoads(scene);
 checkJunctions(scene);
 checkScenery(scene, pack);
 checkShoreline(scene, pack);
-const storage = new Map();
-setStorage({ getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) });
-assert.equal(installMapPackage(text).id, pack.id);
+assert.equal(registerBundledMapPackage(pack).id, pack.id);
 setActiveCampus(pack.id);
 buildRidingScene(pack.id);
 verifyGeometry(pack, scene);
 const events = coursesByCampus[pack.id];
 verifyCourseSurfaces(pack, events);
-await verifyRaces(events, scene.arrival.p);
+verifyRoutes(events);
 if (process.argv.includes('--check')) {
   const current = (await readFile(output, 'utf8')).replaceAll('\r\n', '\n');
   assert.ok(current === text, 'Stale Tai Tam package. Run node scripts/generate-tai-tam-tuk.mjs to regenerate.');

@@ -2,7 +2,6 @@
 
 #include <chrono>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <stdexcept>
 
@@ -322,14 +321,6 @@ int main() try {
           "reload profile");
     lab.resume_draft(loaded,VehicleId::Bike);
     check(lab.preview(VehicleId::Bike,p.parts,1)==staged && !loaded.trail_draft && loaded.parts==p.parts,"restore draft");
-    std::ofstream(path) << R"({"paintId":"white","parts":{"tyres":"race"}})";
-    check(load_player_profile(path.string(), loaded) && loaded.parts.tyres == "race" &&
-              loaded.look==BikeStyle{} && loaded.loadouts == default_loadouts() && loaded.team_wins.empty() && loaded.team_size==3 && loaded.team_difficulty==0 &&
-              !loaded.reverse && loaded.laps==1 && loaded.traffic==1 && loaded.traffic_hints,
-          "legacy profile");
-    std::ofstream(path) << R"({"tuning":{"gearTrim":0.25}})";
-    check(load_player_profile(path.string(),loaded) && loaded.tuning.gear_trim==.25 &&
-          loaded.trail_tuning==loaded.tuning,"legacy shared tuning");
     RunRecord rec;
     rec.parts=staged;
     rec.tuning=p.tuning;

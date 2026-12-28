@@ -1,6 +1,7 @@
 #include "platform/audio_engine.hpp"
 #include "platform/ride_audio_targets.hpp"
 #include "platform/ride_tones.hpp"
+#include "platform/sdl_file.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +17,7 @@ namespace forzero {
 namespace {
 
 constexpr int kSampleRate = 48000;
+constexpr float map_ambient_gain=.04f;
 } // namespace
 
 AudioEngine::~AudioEngine() {
@@ -33,12 +35,10 @@ void AudioEngine::ensure_default_clips() {
 bool AudioEngine::load_wav_file(const fs::path& path, SoundClip& out) {
     std::error_code ec;
     if(!fs::is_regular_file(fs::symlink_status(path,ec)) || fs::file_size(path,ec)>16*1024*1024) return false;
-    const auto location=fs::absolute(path,ec).u8string();
-    if(ec) return false;
     SDL_AudioSpec src_spec{};
     Uint8* wav_buf = nullptr;
     Uint32 wav_len = 0;
-    if (!SDL_LoadWAV(reinterpret_cast<const char*>(location.c_str()), &src_spec, &wav_buf, &wav_len))
+    if (!sdl_file::load_wav(path, &src_spec, &wav_buf, &wav_len))
         return false;
     const auto frame_bytes=SDL_AUDIO_FRAMESIZE(src_spec);
     if(src_spec.channels<1 || src_spec.channels>8 || src_spec.freq<4000 || src_spec.freq>384000 ||
@@ -67,9 +67,8 @@ bool AudioEngine::load_wav_file(const fs::path& path, SoundClip& out) {
     return true;
 }
 
-namespace {
 // Keep both spellings of the first-generation gate slot readable and recoverable.
-fs::path wav_target(const fs::path& folder,int slot) {
+fs::path AudioEngine::wav_target(const fs::path& folder,int slot) {
     const auto file=folder/sound_slots[slot].file;
     if(slot==Gate) {
         std::error_code ec;
@@ -82,7 +81,7 @@ fs::path wav_target(const fs::path& folder,int slot) {
 
 // A player may have placed a WAV in the profile manually. Keep a recoverable
 // copy on replacement or removal. Never operate on an asset pack or a link.
-fs::path keep_previous(const fs::path& target) {
+fs::path AudioEngine::keep_previous(const fs::path& target) {
     if (!fs::is_regular_file(fs::symlink_status(target)))
         throw std::runtime_error("找不到原音效副本，请重新扫描");
     const auto archive=target.parent_path()/"removed";
@@ -90,7 +89,6 @@ fs::path keep_previous(const fs::path& target) {
     if (!fs::is_directory(fs::symlink_status(archive)))
         throw std::runtime_error("无法保留旧副本，音效未更改");
     return archive/(std::to_string(std::chrono::system_clock::now().time_since_epoch().count())+"-"+target.filename().string());
-}
 }
 
 void AudioEngine::retire_wav(int slot, const fs::path& player_audio) {
@@ -185,7 +183,18 @@ void AudioEngine::set_use_custom_wavs(bool enabled) {
 
 void AudioEngine::apply_settings(const AudioSettings& next) {
     if(settings_.slots!=next.slots) voices_.clear();
+    if(settings_.map_ambient!=next.map_ambient && !ambient_path_.empty()) {
+        if(next.map_ambient) ambient_.play(ambient_path_,0,map_ambient_gain,true);
+        else ambient_.stop();
+    }
     settings_=next;
+}
+
+void AudioEngine::set_map_ambient(std::string_view id,const fs::path& assets,bool offline) {
+    ambient_.offline(offline);
+    ambient_path_=id=="ripples"?assets/"ripples.mp3":fs::path{};
+    if(settings_.map_ambient && !ambient_path_.empty()) ambient_.play(ambient_path_,0,map_ambient_gain,true);
+    else ambient_.stop();
 }
 
 SlotSetting AudioEngine::effective_slot(int slot,int scope) const {
@@ -263,6 +272,8 @@ bool AudioEngine::init(bool enabled, const std::string& wav_dir,const fs::path& 
 
 void AudioEngine::shutdown() {
     music_.close();
+    ambient_.close();
+    ambient_path_.clear();
     if (stream_) {
         SDL_DestroyAudioStream(stream_);
         stream_ = nullptr;
@@ -344,11 +355,13 @@ void AudioEngine::mix_stereo(std::span<audio::Stereo> output, const Rider& rider
     if(!active || !targets.freewheel_rate) freehub_phase_=0;
     constexpr std::size_t frames=512;
     std::array<float,frames> vehicle,wind;
-    std::array<audio::Stereo,frames> score;
+    std::array<audio::Stereo,frames> score,ambience;
+    const bool hear_map=active && settings_.map_ambient && !ambient_path_.empty();
     while(!output.empty()) {
         const auto n=std::min(output.size(),frames);
         synth_.render(vehicle.data(),int(n),targets,active,wind.data());
         music_.read(std::span(score).first(n));
+        if(hear_map) ambient_.read(std::span(ambience).first(n));
         if(active && targets.freewheel_rate>0) {
             const double advance=targets.freewheel_rate/kSampleRate;
             for(std::size_t i=0;i<n;++i) {
@@ -366,7 +379,8 @@ void AudioEngine::mix_stereo(std::span<audio::Stereo> output, const Rider& rider
             const auto scene=surroundings_.next(vehicle[i]);
             const auto ride=scene.self*((vehicle[i]+scene.reflection)*level(AudioBus::Vehicle))+
                             scene.wind*(wind[i]*level(AudioBus::Wind));
-            const auto backing=scene.environment*level(AudioBus::Ambient)+scene.others*level(AudioBus::Others)
+            const auto environment=hear_map?scene.environment+ambience[i]:scene.environment;
+            const auto backing=environment*level(AudioBus::Ambient)+scene.others*level(AudioBus::Others)
                                +score[i]*level(AudioBus::Music);
             audio::Stereo front=ride;
             bool priority=false;
