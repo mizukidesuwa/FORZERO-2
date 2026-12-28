@@ -17,6 +17,7 @@ EffectNote explain(Action action) {
     case Action::Quality: return {"自动档会根据骑行时的帧耗调整画质和比例。","切换档位会保留六项独立效果的选择。"};
     case Action::Fsr: return {"超高质量保留更多细节，性能档降低渲染负担。","自定义可调渲染比例，锐化在高级画质中设置。"};
     case Action::FsrAlgorithm: return {"FSR 1 放大单帧，FSR 3.1 结合前后帧细节。","选择算法后，在 FSR 档位中开启。"};
+    case Action::PerformanceExport: return {"导出本次骑行的性能记录，只在本机保存。","切换帧生成前后各骑一段，再导出同一份 CSV。"};
     case Action::FrameGeneration: return {"骑行时在两帧之间生成一帧，可独立于超分开启。","建议稳定 60 帧后使用，可能增加延迟和拖影。"};
     case Action::FsrSharpness: return {"仅在 FSR 生效时使用，设为 0% 可关闭锐化。","高速骑行时若护栏或轮辐闪烁，可降低锐化。"};
     case Action::RenderScale: return {"只改变场景分辨率，文字保持清晰。","调整固定档的比例会切到 FSR 自定义。"};
@@ -110,6 +111,8 @@ void option_help(Canvas& c,const HudState& s,const MenuEntry& row,float x,float 
     const bool selected31=m.graphics.fsr_algorithm==FsrAlgorithm::Fsr31;
     if(row.action==Action::FrameGeneration && !m.generation_available) {
         note={"当前版本或设备无法使用帧生成。","继续显示原始帧，超分选项不受影响。"};
+    } else if(row.action==Action::FrameGeneration && m.generation_caution) {
+        note={"骑行时在两帧之间生成一帧。","可独立于超分开启。"};
     } else if((row.action==Action::FsrAlgorithm || (row.action==Action::Fsr && selected31)) && !m.fsr31_available) {
         note={"当前版本或设备无法使用 FSR 3.1。",m.fsr_available?
               "放大时改用 FSR 1，100% 比例保持原生。":"可手动调整渲染比例，使用普通缩放。"};
@@ -172,7 +175,15 @@ void option_help(Canvas& c,const HudState& s,const MenuEntry& row,float x,float 
 void graphics_page(Canvas& c,const HudState& s,const std::vector<MenuEntry>& rows,
                    float x,float top,float width,float height,bool wide) {
     const auto& m=s.menu;
-    const int n=int(rows.size())-1;
+    const bool diagnostic=m.graphics_tab==0;
+    const int n=int(rows.size())-1-int(diagnostic);
+    if(diagnostic) {
+        const float w=std::clamp(width-(width<410?244.f:268.f),84.f,194.f),h=wide?70.f:50.f;
+        const float a=x+width-110-w,b=top*.5f-h*.5f;
+        c.box(a,b,w,h,m.focus==n?accent:garage_selected,9);
+        c.text(a+w*.5f,b+h*.5f+7,20,rows[n].name,m.focus==n?ink:ice,Face::Bold,.5f,w-8);
+        c.hit(Action::PerformanceExport,n,a,b,w,h);
+    }
     const float tabs=wide?56:48;
     const float tw=(width-12)/3;
     constexpr const char* titles[]{"基础画质","高级画质","独立效果"};
@@ -189,33 +200,46 @@ void graphics_page(Canvas& c,const HudState& s,const std::vector<MenuEntry>& row
     c.text(x+4,top+tabs+18,15,report,ice,Face::Bold,0,width-88);
     c.text(x+width-5,top+tabs+18,16,m.frame_rate>0?fmt("%d FPS",m.frame_rate):"— FPS",white,Face::Bold,1,83);
     const float body=top+tabs+31,space=height-tabs-31;
-    const float left=wide?std::min(width*.48f,435.f):width;
-    const float pitch=wide?std::min(66.f,space/n):std::min(58.f,(space-(m.graphics_tab==2?157.f:99.f))/n);
+    // Use the space next to the options for larger touch targets in landscape.
+    const bool split=s.input.touch_ui && diagnostic && width>=850 && n==11;
+    const float left=split?(width-20)*.5f:wide?std::min(width*.48f,435.f):width;
+    const float pitch=split?std::min(space/6,(space-82)/5):
+        wide?std::min(66.f,space/n):std::min(58.f,(space-(m.graphics_tab==2?157.f:99.f))/n);
     for(int i=0;i<n;++i) {
         const auto& row=rows[i];
-        const float y=body+i*pitch,mid=y+pitch/2;
+        const float a=x+(split && i>=6?left+20:0);
+        const float y=body+(split?i%6:i)*pitch,mid=y+pitch/2;
         const bool focus=i==m.focus;
         const auto fg=focus?warning:ice;
         if(focus) {
-            c.box(x,y+1,left,pitch-2,{.255f,.171f,.132f,1},8);
-            c.box(x,mid-11,4,22,accent,2);
-        } else c.rect(x+10,y+pitch-1,left-20,1,hair);
+            c.box(a,y+1,left,pitch-2,{.255f,.171f,.132f,1},8);
+            c.box(a,mid-11,4,22,accent,2);
+        } else c.rect(a+10,y+pitch-1,left-20,1,hair);
         const bool adjust=menu_adjustable(row.action);
         const bool reset=row.action==Action::ResetGraphics;
-        const float rx=x+left;
-        const float box=std::min(37.f,pitch-6);
-        const float range=adjust?std::min(left*.53f,182.f):reset?90.f:73.f;
-        c.text(x+14,mid+6,17,row.name,white,Face::Bold,0,left-range-18);
-        c.hit(Action::GraphicsFocus,i,x,y,left-range,pitch);
+        const float rx=a+left;
+        const float box=std::min(split?52.f:37.f,pitch-6);
+        const float range=adjust?std::min(left*.55f,split?248.f:182.f):reset?90.f:split?97.f:73.f;
+        const bool caution=row.action==Action::FrameGeneration && m.generation_caution && m.generation_available;
+        const float label=left-range-18;
+        if(caution && pitch>=44) {
+            c.text(a+14,mid-2,split?21:16,row.name,white,Face::Bold,0,label);
+            c.text(a+14,mid+(split?19:16),split?17:14,"部分设备支持可能不佳",warning,Face::Body,0,label);
+        } else {
+            c.text(a+14,mid+(split?8:6),split?22:17,caution?"FSR 帧生成（部分设备支持可能不佳）":row.name,
+                   white,Face::Bold,0,label);
+        }
+        c.hit(Action::GraphicsFocus,i,a,y,left-range,pitch);
         if(adjust) {
             for(int k:{0,1}) {
-                const float center=rx-(k?23:range-23);
+                const float half=split?34.f:22.f;
+                const float center=rx-(k?half+1:range-half-1);
                 c.box(center-box*.5f,mid-box*.5f,box,box,{1,1,1,.09f},6);
                 c.stroke(center-6,mid,center+6,mid,2,fg);
                 if(k) c.stroke(center,mid-6,center,mid+6,2,fg);
-                c.hit(k?row.action:Action::GraphicsDecrease,i,center-22,y,44,pitch);
+                c.hit(k?row.action:Action::GraphicsDecrease,i,center-half,y,2*half,pitch);
             }
-            c.text(rx-range*.5f,mid+5,15,row.detail,fg,Face::Bold,.5f,range-84);
+            c.text(rx-range*.5f,mid+6,split?18:15,row.detail,fg,Face::Bold,.5f,range-(split?136:84));
         } else if(reset) {
             c.text(rx-18,mid+5,15,"查看范围",fg,Face::Bold,1);
             c.hit(row.action,i,rx-range,y,range,pitch);
@@ -223,13 +247,16 @@ void graphics_page(Canvas& c,const HudState& s,const std::vector<MenuEntry>& row
             const bool on=row.detail=="开启";
             const bool blocked=on && ((m.graphics_tab==2 && !applied(m,row.action).active) ||
                 (row.action==Action::FrameGeneration && !m.generation_available));
-            c.box(rx-58,mid-12,46,24,on?(blocked?warning:ice):Color{.24f,.30f,.34f,1},12);
-            c.disc(rx-(on?24:46),mid,9,on?ink:white);
+            const float k=split?1.35f:1.f;
+            c.box(rx-12-46*k,mid-12*k,46*k,24*k,on?(blocked?warning:ice):Color{.24f,.30f,.34f,1},12*k);
+            c.disc(rx-12-(on?12:34)*k,mid,9*k,on?ink:white);
             c.hit(row.action,i,rx-range,y,range,pitch);
         }
     }
-    const int focus=std::clamp(m.focus,0,n);
-    if(wide) {
+    const int focus=std::clamp(m.focus,0,int(rows.size())-1);
+    if(split) {
+        option_help(c,s,rows[focus],x+left+20,body+5*pitch+3,left,space-5*pitch-3);
+    } else if(wide) {
         const float help_height=explain(rows[focus].action).sample<0 ? std::min(space,146.f) : space;
         option_help(c,s,rows[focus],x+left+20,body,width-left-20,help_height);
     }
@@ -500,6 +527,7 @@ std::vector<MenuEntry> display_options(const HudState& s) {
             {Action::AirMotes,"空气粒子",on_off(g.air_motes)},
             {Action::Developer,"开发者模式",on_off(g.developer)},
             {Action::ResetGraphics,"恢复默认画质",""},
+            {Action::PerformanceExport,"导出性能报告",""},
             {Action::Back,"返回",""}};
 }
 
@@ -516,7 +544,7 @@ void draw_settings(Canvas& c,const HudState& s,const std::vector<MenuEntry>& row
     c.gradient(0,0,panel_width,top+106,{.14f,.22f,.27f,.60f},{.1f,.16f,.21f,0});
     const float mid=top*.5f;
     c.stroke(pad+4,mid+11,pad+9,mid-12,6,accent);
-    c.text(pad+24,mid+9,26,graphics?"显示与画质":environment?"骑行环境":controls?"操控与驾驶":"设置",white,Face::Bold);
+    c.text(pad+24,mid+9,graphics && width<410?20:26,graphics?"显示与画质":environment?"骑行环境":controls?"操控与驾驶":"设置",white,Face::Bold);
     const int back=int(rows.size())-1;
     const bool active=s.menu.focus==back;
     const float bx=panel_width-pad-94;

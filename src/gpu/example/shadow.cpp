@@ -58,6 +58,43 @@ void run(Device& gpu) {
     } catch (const std::invalid_argument&) {}
     frame(origin, true);
     frame(origin, false);
+    auto split = [&](bool cancel) {
+        auto* cmd = SDL_AcquireGPUCommandBuffer(device);
+        check(cmd!=nullptr,"Missing preparation commands");
+        maps.prepare_far(cmd,origin);
+        check(!maps.can_resume_far(origin),"Incomplete preparation");
+        maps.end();
+        check(maps.needs_far_update(origin) && maps.can_resume_far(origin),"Partial cache hit");
+        auto changed=origin;
+        ++changed.light_version;
+        check(!maps.can_resume_far(changed),"Wrong light resumed");
+        changed=origin;
+        changed.x+=6;
+        check(!maps.can_resume_far(changed),"Outdated centre resumed");
+        changed=origin;
+        changed.force=true;
+        check(!maps.can_resume_far(changed),"Forced refresh resumed");
+        changed=origin;
+        changed.cache=false;
+        check(!maps.can_resume_far(changed),"Disabled cache resumed");
+        if (cancel) {
+            maps.invalidate();
+            SDL_CancelGPUCommandBuffer(cmd);
+            check(!maps.can_resume_far(origin),"Cancelled preparation survived");
+            return;
+        }
+        check(gpu.submit_and_wait(cmd),"Submit preparation");
+        cmd=SDL_AcquireGPUCommandBuffer(device);
+        changed=origin;
+        changed.x+=1;
+        maps.resume_far(cmd,changed);
+        maps.end();
+        check(gpu.submit_and_wait(cmd),"Submit completion");
+        changed.x+=5;
+        check(!maps.needs_far_update(origin) && maps.needs_far_update(changed),"Resume moved anchor");
+    };
+    split(true);
+    split(false);
     auto moved = origin;
     moved.x += 3;
     moved.y += 4;

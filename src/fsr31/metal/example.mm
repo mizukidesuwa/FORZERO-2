@@ -1,9 +1,11 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#include "ffx31_metal.h"
+#include "upscale_timing.hpp"
 #include <cmath>
 #include <cstdio>
+#include <iomanip>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -48,7 +50,69 @@ static void submit(id<MTLCommandBuffer> cmd) {
         throw std::runtime_error("submission");
     }
 }
-static void run(id<MTLDevice> device, unsigned w, unsigned h, unsigned ow, unsigned oh) {
+struct TimedRun {
+    UpscaleTiming timing;
+    MTLTimestamp cpuStart{}, gpuStart{};
+    std::ostringstream csv;
+
+    bool open(id<MTLDevice> device) {
+        if (![device supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary]) return false;
+        id<MTLCounterSet> timestamps=nil;
+        for (id<MTLCounterSet> set in device.counterSets) {
+            if (![set.name isEqualToString:MTLCommonCounterSetTimestamp]) continue;
+            for (id<MTLCounter> counter in set.counters)
+                if ([counter.name isEqualToString:MTLCommonCounterTimestamp]) timestamps=set;
+        }
+        if (!timestamps) return false;
+        auto spec=[MTLCounterSampleBufferDescriptor new];
+        spec.counterSet=timestamps;
+        spec.storageMode=MTLStorageModeShared;
+        spec.sampleCount=2*UpscaleTiming::capacity;
+        NSError* error=nil;
+        timing.samples=[device newCounterSampleBufferWithDescriptor:spec error:&error];
+        if (!timing.samples) NSLog(@"Failed to allocate Metal timestamp samples %@",error);
+        require(timing.samples!=nil,"timestamp buffer");
+        csv<<"render_w,render_h,output_w,output_h,frame,reset,sharpness,pass,gpu_ms\n"
+           <<std::fixed<<std::setprecision(6);
+        return true;
+    }
+
+    void begin(id<MTLDevice> device) {
+        timing.count=0;
+        [device sampleTimestamps:&cpuStart gpuTimestamp:&gpuStart];
+    }
+
+    void collect(id<MTLDevice> device, unsigned w, unsigned h, unsigned ow, unsigned oh,
+                 unsigned frame, const Ffx31Frame& input) {
+        MTLTimestamp cpuEnd{},gpuEnd{};
+        [device sampleTimestamps:&cpuEnd gpuTimestamp:&gpuEnd];
+        require(cpuEnd>cpuStart && gpuEnd>gpuStart &&
+                cpuEnd!=MTLCounterErrorValue && gpuEnd!=MTLCounterErrorValue,"invalid clock calibration");
+        // Metal CPU timestamps are in ns. The paired timestamps calibrate
+        // the GPU clock only. Both endpoints of every pass come from the GPU.
+        const double msPerTick=double(cpuEnd-cpuStart)/double(gpuEnd-gpuStart)/1e6;
+        const bool sharp=input.sharpness>0;
+        require(timing.count==(sharp ? 8u : 7u),"incomplete FSR pass sequence");
+        auto data=[timing.samples resolveCounterRange:NSMakeRange(0,2*timing.count)];
+        require(data.length==2*timing.count*sizeof(MTLCounterResultTimestamp),"incomplete timestamp data");
+        auto stamps=static_cast<const MTLCounterResultTimestamp*>(data.bytes);
+        NSString* expected[]={@"FSR3-PREPARE-INPUTS",@"FSR3-LUMA-PYRAMID",
+            @"FSR3-SHADING-CHANGE-PYRAMID",@"FSR3-SHADING-CHANGE",@"FSR3-PREPARE-REACTIVITY",
+            @"FSR3-LUMA-INSTABILITY",sharp ? @"FSR3-ACCUM_SHARP" : @"FSR3-ACCUMULATE",@"FSR3-RCAS"};
+        for (unsigned j=0;j<timing.count;++j) {
+            auto label=timing.labels[j];
+            require([label isEqualToString:expected[j]],"unexpected FSR pass");
+            auto start=stamps[2*j].timestamp, end=stamps[2*j+1].timestamp;
+            require(start>=gpuStart && end<=gpuEnd && start && end>start &&
+                    end!=MTLCounterErrorValue,"invalid or stale GPU timestamp");
+            csv<<w<<','<<h<<','<<ow<<','<<oh<<','<<frame<<','<<input.reset<<','<<input.sharpness
+               <<','<<label.UTF8String<<','<<(end-start)*msPerTick<<'\n';
+        }
+    }
+};
+
+static void run(id<MTLDevice> device, unsigned w, unsigned h, unsigned ow, unsigned oh,
+                TimedRun* profile=nullptr) {
     auto queue=[device newCommandQueue];
     require(queue!=nil,"command queue");
     Ffx31* context=nullptr;
@@ -65,8 +129,12 @@ static void run(id<MTLDevice> device, unsigned w, unsigned h, unsigned ow, unsig
     std::vector<uint8_t> pixels(w*h*4), reactive(w*h), result(ow*oh*4);
     std::vector<uint32_t> motion(w*h);
     constexpr float jx[]{0,-.25f,.25f,-.375f}, jy[]{-1.f/6,1.f/6,-7.f/18,-1.f/18};
-    for (unsigned i=0;i<8;++i) @autoreleasepool {
+    // One warmup sweep, then ten paired sweeps. Hold the reactive mask
+    // constant across both sharpening settings in the timed comparison.
+    for (unsigned i=0;i<(profile ? 88u : 8u);++i) @autoreleasepool {
         unsigned k=i%4;
+        bool sharp=i%8>=4;
+        if (profile && i==8) ffx31_enable_timing(context,profile->timing);
         for (unsigned y=0;y<h;++y) for (unsigned x=0;x<w;++x) {
             unsigned index=y*w+x;
             float u=x+.5f-jx[k]-2*k, v=y+.5f-jy[k];
@@ -87,15 +155,17 @@ static void run(id<MTLDevice> device, unsigned w, unsigned h, unsigned ow, unsig
         Ffx31Frame f{};
         f.color.image=(__bridge void*)color;
         f.velocity.image=(__bridge void*)velocity;
-        if (i>=4) f.reactive.image=(__bridge void*)mask;
+        if (profile || sharp) f.reactive.image=(__bridge void*)mask;
         f.output.image=(__bridge void*)output;
         f.jitter_x=jx[k]; f.jitter_y=jy[k];
         f.near_z=.1f; f.far_z=2000; f.vertical_radians=1; f.elapsed_ms=16.67f;
-        f.reset=!k; f.sharpness=i>=4 ? .35f : 0.f;
+        f.reset=!k; f.sharpness=sharp ? .35f : 0.f;
         if (!i) require(ffx31_dispatch(context,(__bridge void*)cmd,&f)!=0,"missing depth accepted");
         f.depth.image=(__bridge void*)depth;
+        if (profile && i>=8) profile->begin(device);
         check(ffx31_dispatch(context,(__bridge void*)cmd,&f),"dispatch");
         submit(cmd);
+        if (profile && i>=8) profile->collect(device,w,h,ow,oh,i-8,f);
         [output getBytes:result.data() bytesPerRow:4*ow fromRegion:MTLRegionMake2D(0,0,ow,oh) mipmapLevel:0];
         double expected=(w*.5+2*k)*ow/w;
         unsigned good=0, red=0;
@@ -106,7 +176,7 @@ static void run(id<MTLDevice> device, unsigned w, unsigned h, unsigned ow, unsig
                    p[1]>20 && p[1]<180);
         }
         double actual=double(red)/oh;
-        std::printf("%ux%u -> %ux%u frame %u valid %u/%u red %.2f expected %.2f\n",
+        if (!profile) std::printf("%ux%u -> %ux%u frame %u valid %u/%u red %.2f expected %.2f\n",
                     w,h,ow,oh,i,good,ow*oh,actual,expected);
         require(good>=.98*ow*oh && std::abs(actual-expected)<=2.0,"wrong pixels or motion");
     }
@@ -164,13 +234,26 @@ static void generation(id<MTLDevice> device,unsigned scale) {
     }
 }
 
-int main() {
+int main(int argc, char** argv) {
     @autoreleasepool {
         setbuf(stdout,nullptr);
         try {
+            require(argc==1 || (argc==2 && std::string(argv[1])=="--gpu-timing"),
+                    "usage: metal_readback [--gpu-timing]");
             auto device=MTLCreateSystemDefaultDevice();
             require(device!=nil,"no Metal device");
             NSLog(@"Metal %@ read/write tier %lu",device.name,(unsigned long)device.readWriteTextureSupport);
+            if (argc==2) {
+                TimedRun profile;
+                if (!profile.open(device)) {
+                    std::fprintf(stderr,"SKIP Metal GPU timestamps at stage boundaries unsupported\n");
+                    return 77;
+                }
+                run(device,1592,1112,2388,1668,&profile);
+                require(profile.csv.good() && std::fputs(profile.csv.str().c_str(),stdout)>=0 &&
+                        !std::fflush(stdout),"timing CSV output");
+                return 0;
+            }
             run(device,320,192,480,288);
             run(device,213,127,320,191);
             run(device,320,192,320,192);

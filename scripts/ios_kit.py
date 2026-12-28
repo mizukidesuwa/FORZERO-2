@@ -102,7 +102,8 @@ def package(build: Path, cross: Path, sdl: Path, *, fsr31=False):
     files=content(build,metal=True)
     extra={}
     if fsr31:
-        for shader in ("velocity.frag", "object_velocity.vert", "object_velocity.frag", "rain_response.frag"):
+        for shader in ("velocity.frag", "object_velocity.vert", "object_velocity.frag",
+                       "rain_response.frag", "shadow_velocity.frag"):
             if "shaders/"+shader+".msl" not in files:
                 raise ValueError("Configure host with -DFORZERO_IOS_FSR31_SHADERS=ON")
         extra=metal_backend(build, cross)

@@ -1,6 +1,10 @@
 #version 450
+#extension GL_EXT_control_flow_attributes : require
 #if defined(EXTRA_OPAQUE)
 #define OPAQUE_PASS
+#define EXTRA_LIGHTING
+#elif defined(EXTRA_MIRROR)
+#define MIRROR_PASS
 #define EXTRA_LIGHTING
 #elif defined(EXTRA_LABEL)
 #define LABEL_PASS
@@ -393,8 +397,10 @@ float shadowsTent(sampler2DShadow depth, vec3 ndc, float bias, float spread) {
     }
     vec2 tap = (spread / size) * 0.62;
     float lit = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
+    // Expose all nine independent wide PCF reads with constant offsets
+    // and weights. Keep the original accumulation order.
+    [[unroll]] for (int y = -1; y <= 1; ++y) {
+        [[unroll]] for (int x = -1; x <= 1; ++x) {
             float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
             lit += w * texture(depth, vec3(uv + vec2(float(x), float(y)) * tap, z - bias));
         }
@@ -443,6 +449,9 @@ float ggxSpec(vec3 n, vec3 v, vec3 l, float rough, float f0) {
 }
 
 vec3 streetLightAt(vec3 world, vec3 normal) {
+#ifdef MIRROR_PASS
+    return vec3(0.0); // The mirror view submits zero local lights.
+#endif
     int count = int(uLightMeta.x + 0.5);
     if (count <= 0) return vec3(0.0);
     if (any(lessThan(world.xz, uStreetBounds.xy)) || any(greaterThan(world.xz, uStreetBounds.zw))) {
@@ -526,10 +535,16 @@ float tyreShade(vec4 wheel,vec2 fwd) {
 }
 
 void main() {
+#ifdef MIRROR_PASS
+    // Static solids, foliage and ridgelines only. Reflected signs use
+    // their own shader. Keep the same waterline discard and far shadow.
+    const bool isMirror = true, hasReflect = false, farOnly = true;
+#else
     int flags = int(uParams.z + 0.5);
     bool isMirror = (flags & 1) != 0;
     bool hasReflect = (flags & 2) != 0;
     bool farOnly = (flags & 4) != 0;
+#endif
 
 #ifndef OPAQUE_PASS
     if (isMirror && vWorld.y < uFillHigh.w + 0.007) discard;
@@ -672,6 +687,7 @@ void main() {
     }
 
     vec4 field = vec4(0.0, 0.0, 0.5, 0.5);
+#ifndef MIRROR_PASS
     float asphalt = 0.5;
     float roadFootprint = 0.0;
 
@@ -709,6 +725,7 @@ void main() {
         }
     }
 
+#endif
     float sunDot = max(dot(n, sunDir), 0.0);
     float wrapSun = isFoliageMat ? max((dot(n, sunDir) + 0.18) / 1.18, 0.0) : sunDot;
     float shadow = 1.0;
@@ -729,6 +746,7 @@ void main() {
         shadow *= 1.0 - daylight * (1.-smoothstep(0.,.1,wetness)) * cloudShadow * smoothstep(0.34, 0.71, skyCover);
     }
 
+#ifndef MIRROR_PASS
     // Water surface with planar reflection (matId == 4, FORZERO-6 shaders.js:426-457)
     if (matId == 4) {
         float ripple = sin(dot(vWorld.xz, vec2(2.35, 3.85)) - 2.4 * timeSec);
@@ -797,6 +815,7 @@ void main() {
         return;
     }
 
+#endif
     float rough = 0.72;
     float f0 = 0.03;
     float metallic = 0.0;
@@ -825,6 +844,7 @@ void main() {
         else color = mix(color, rock, 1.0 - smoothstep(0.56, 0.78, n.y));
     }
 
+#ifndef MIRROR_PASS
     if (matId == 1) {
         // Meadow & turf palette + groundCover canopy shade / verge shoulder (FORZERO-6 shaders.js:490-521)
         float slope = 1.0 - smoothstep(0.56, 0.78, n.y);
@@ -1001,7 +1021,9 @@ void main() {
         metallic = clamp(uMatProps.y, 0.0, 1.0);
         f0 = mix(0.04, 0.85, metallic);
         allowSpec = true;
-    } else if (!isFoliageMat) {
+    } else
+#endif
+    if (!isFoliageMat) {
         rough = isFrontage ? 0.48 : 0.44;
         f0 = isFrontage ? 0.05 : 0.04;
         allowSpec = true;
@@ -1086,6 +1108,7 @@ void main() {
 #endif
     vec3 light = fill + (uSunColor.rgb * wrapSun * shadow) + streetLightAt(vWorld, n);
 
+#ifndef MIRROR_PASS
     // Use the street lamps for wet highlights. Bicycle lamps stay on the vehicle.
     bool roadGlint = matId == 2 && wetness > .1;
     float film = 0.;
@@ -1120,6 +1143,7 @@ void main() {
         }
     }
 
+#endif
     if (isFoliageMat) {
         float leafSun = dot(n, sunDir);
         float sss = pow(clamp(dot(viewDir, -sunDir), 0.0, 1.0), 3.0) * (0.20 + 0.80 * shadow) * (1.0 - 0.45 * occ);

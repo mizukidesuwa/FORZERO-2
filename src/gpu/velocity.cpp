@@ -100,7 +100,16 @@ bool VelocityPass::resize(Uint32 width,Uint32 height) {
 }
 
 SDL_GPUTexture* VelocityPass::record(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* depth,
-                                     SDL_GPUSampler* nearest,const VelocityFrame& frame) const {
+                                     SDL_GPUSampler* nearest,const VelocityFrame& frame,
+                                     const VelocityLayer* layer) const {
+    if (layer && frame.reuse) {
+        const auto& r=layer->area;
+        if (!layer->pipeline || !layer->pipeline->get() || r.x<0 || r.y<0 || r.w<=0 || r.h<=0 ||
+            Uint32(r.x)+Uint32(r.w)>width_ || Uint32(r.y)+Uint32(r.h)>height_) {
+            SDL_SetError("Invalid velocity layer");
+            return nullptr;
+        }
+    }
     if (!cmd || !texture_ || (frame.reuse && (!depth || depth==texture_ || !nearest ||
             !(frame.near_z>0 && frame.far_z>frame.near_z) || !std::isfinite(frame.far_z)))) {
         SDL_SetError("Invalid velocity inputs");
@@ -119,6 +128,15 @@ SDL_GPUTexture* VelocityPass::record(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* d
         SDL_BindGPUFragmentSamplers(pass,0,&binding,1);
         SDL_PushGPUFragmentUniformData(cmd,0,&block,sizeof(block));
         SDL_DrawGPUPrimitives(pass,3,1,0,0);
+        if (layer) {
+            SDL_SetGPUScissor(pass,&layer->area);
+            try {
+                record_primitives(cmd,pass,*layer->pipeline,layer->draw);
+            } catch (...) {
+                SDL_EndGPURenderPass(pass);
+                throw;
+            }
+        }
     }
     SDL_EndGPURenderPass(pass);
     return texture_;

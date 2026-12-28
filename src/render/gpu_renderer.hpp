@@ -57,6 +57,8 @@ const char* weather_kind_name(WeatherKind w);
 struct FrameGpuStats {
     bool rendered = false;
     double swapchain_wait_ms = 0.0;
+    double second_acquire_ms = 0.0; // Included in swapchain_wait_ms.
+    bool direct_generation = false;
     double limbs_upload_ms = 0.0;
     double indirect_ms = 0.0;
     double shadow_ms = 0.0;
@@ -383,7 +385,7 @@ private:
         gpu::SurfacePipeline surfaces_[int(MaterialVariant::Depth)][2][2]{};
         gpu::SurfacePipeline world_cull_pipeline_;
         gpu::SurfacePipeline world_nocull_pipeline_;
-        SDL_GPUGraphicsPipeline* map_reflect_pipeline_ = nullptr;
+        gpu::SurfacePipeline mirror_[2]{};
         gpu::SurfacePipeline prop_visible_pipeline_;
         SDL_GPUGraphicsPipeline* label_pipeline_ = nullptr;
         gpu::SurfacePipeline ghost_pipeline_;
@@ -415,7 +417,15 @@ private:
     bool generation_seeded_=false,fsr31_targets_=false;
     gpu::VelocityPass velocity_;
     gpu::ObjectVelocity object_velocity_;
-    gpu::SurfacePipeline rain_response_;
+    gpu::DynamicBuffer alternate_player_;
+    std::vector<std::uint32_t> previous_body_indices_;
+    std::size_t previous_body_size_=0;
+    bool alternate_submitted_=false;
+    gpu::SurfacePipeline rain_response_,shadow_velocity_;
+    Vec3 previous_rider_{};
+    double previous_heading_=0;
+    std::uint64_t previous_rider_generation_=0;
+    bool previous_shadow_=false;
     Mat4 fsr31_previous_{};
     bool fsr31_available_=false,fsr31_active_=false,fsr31_reported_=false;
 #endif

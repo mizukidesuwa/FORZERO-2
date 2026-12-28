@@ -207,6 +207,23 @@ python -B -X utf8 scripts/measure_performance.py --name fsr-dam --fsr quality --
 
 客户端参数为 `--fsr=off|ultra-quality|quality|balanced|performance|custom` 和 `--fsr-sharpness=0..100`。自定义档可搭配 `--render-scale=75`。检查退出日志中的 `render`、`fsrActive`、`fsrSharpness`，连续帧检查路面、窗格、护栏与轮辐。核对同图轨迹、高速 P99 和峰值工作集。后台 `--verify-environment` 覆盖横竖屏菜单切档和设置读写，尺寸分别传 1280 × 720、414 × 896。另测真实窗口、全屏切换、移动真机持续负载及功耗。
 
+### iOS 真机性能报告
+
+在同一路段固定镜头、画质、渲染比例和帧率上限。先关帧生成骑 30 秒，开帧生成骑 30 秒，再关掉骑 30 秒。用同一台设备、同一次启动，尽量保持相近的速度、天气和视角。暂停进入「设置 → 显示与画质 → 基础画质」，点右上方「导出性能报告」。在「文件 → 浏览 → 我的 iPhone → FORZERO 2」取出 `FORZERO-performance-*.csv`。导出不清空记录，重启应用前先保存。设备只是样机，测试结果不作为硬件准入条件。
+
+在仓库根目录运行 `python -B -X utf8 scripts/ride_report.py <报告路径> --full-only`，可用 `--first 153 --last 180` 限定首尾采样编号。脚本按连续编号、骑行段、画质细项、实际超分算法、帧生成请求和分辨率拆组。`--full-only` 排除短于一秒的组，起步预热需按实际编号另行排除。旧报告缺项用 `null` 表示。`applied` 为 `mixed` 时单独检查该组各算法实际帧数。
+
+- 内存只保留最近 600 组。常规约每秒一组，暂停、切档和自动调节都会提前分组。菜单、加载和回放不计入骑行。按 `segment` 区分暂停前后，排除每段起步和结束的短组。档位改变时核对实际分辨率。
+- `real_frames` 与 `generated_submits` 分别是完成渲染的原始帧和提交的中间帧。用原始帧合计除以 `elapsed_ms` 合计并乘 1000 得原始 FPS。检查 `fg_request`、`fg_available_frames` 和中间帧数，区分关闭、不可用和实际提交。菜单的 FPS 只算原始帧。
+- 增强版 iOS 用呈现回调统计 `presented` 与时间戳为零的 `dropped`，`display_fps` 由同组首次和末次上屏时间差计算。回调尚未抵达、样本不足或不支持时，速率留空。分别看 `work_ms`、`swap_wait_ms`、`p95_ms` 与 `worst_ms`，前两项是每原始帧的主循环工作时间和其中等待可显示纹理的时间，后两项是帧间隔。
+- 新报告在旧列后追加等待和画质信息。按真实帧数对 `first_acquire_ms` 和 `second_acquire_ms` 加权，二者之和应与 `swap_wait_ms` 相符（逐行允许 0.002 ms 舍入误差）。后者只在插帧提交后再次取显示纹理时累加，未发生的帧按零计入分母。这两项是 CPU 等待，无法直接分解成 GPU 光流和插值耗时。
+- iOS 设备上的 `acquire_samples` 记录成功取显示纹理的次数。`fence_wait_sum_ms` 和 `drawable_wait_sum_ms` 分别累计 SDL 等队列栅栏和调用 `nextDrawable` 的 CPU 时间。两者覆盖首次与再次获取，已包含在上述总等待中，另有少量 SDL 管理开销。模拟器和未接入的平台留空。
+- 每行用 `real_frames + generated_submits` 分别核对获取次数、GPU 样本数与呈现回调数（含丢帧）。分析脚本只在对应计数逐行完整时给出每真实帧耗时或上屏速率。跨行上屏速率以各行呈现间隔数总和除以行内呈现时长总和，时长由导出的速率反推，跨行间隙未知。
+- 在 Xcode GPU Capture 中关闭帧生成，按 `FSR3-*` 编码器标签检查超分阶段，再开启帧生成观察 `FSR3 Interpolation Prepare`、`FSR3 Optical Flow` 与 `FSR3 Interpolation`。清除、拷贝和屏障会拆开编码器，需检查同阶段的全部调度。分别对照转弯时的骑手、轮影和遮挡边缘。CSV 不含这些阶段的 GPU 时间。
+- Metal 上同时使用 FSR 3.1 超分和帧生成时，`fg_direct_submits` 记录直接复用超分颜色纹理的插帧提交数，稳定运行时应等于 `generated_submits`。切换到 FSR 1、关闭帧生成或未实际提交插帧时该项应为零。复查切图、切镜头、横竖屏变化和暂停恢复，确保真实画面与插帧顺序正确，HUD 不进入光流。
+- 对照 `shadow_tier` 至 `place_dressing` 各列，区分自定义档位的细项。记录的是本帧档位和选项，部分效果会被其他算法取代，例如 FSR 3.1 接管抗锯齿。旧报告没有这些列时按未知处理，不能假设两段设置相同。
+- `gpu_sum_ms` 累加这组带呈现请求的命令缓冲区 GPU 时间，结合 `gpu_samples` 判断采样是否完整。这个值不能当作整机 GPU 占用率。`thermal` 从 0 到 3 代表正常、略热、严重、危急。报告只记状态和数值，不含录音、轨迹或设备标识。
+
 ### 远处建筑闪烁
 
 先运行 `build/forzero_frame_prepare_check.exe --projection` 验证通用深度排序和距离还原，再从游戏入口连续采集武理「佰港城夜归」。需要 Pillow。检查每扇窗与窗框的对比度及相邻帧变化，结果写入 `build/scratch/scene-depth-*/report.json`。两条命令按可用显卡选择，实际设备见各场景的 `capture.log`。定位与数据见[渲染对照](RENDER_PROBES.md#专题二远景与实骑)。
@@ -386,6 +403,7 @@ python -X utf8 scripts/compare_frames.py build/performance/old-day build/perform
 - 截图、逐阶段 GPU 等待与正式计时分开跑。首访可能命中系统文件缓存，首帧提交不衡量面板显示延迟。`compare_frames.py` 需要 Pillow，无运动记录的截图去掉 `--motion-out`。
 - 单图脚本沿用 `--weather rain` 表示小雨，大雨用 `--weather heavy`（客户端 `--sky=rain`）。`--traffic-density 0/1/2/3` 依次选择关闭、稀疏、标准、高密度。显式指定时，测速与 `--capture` 都使用相同的自由骑行种子，并核对实际密度和生成数量。生成数量包含镜头外的交通。省略时沿用原来的测速和采图默认设置，两者的车流可能不同。固定用例 `ride` 和 `maps` 不接受这些覆盖参数。
 - `measure_performance.py` 去除前 120 帧，平均值、P95、P99 取逐帧间隔（ms）。每次的 1% Low 为 1000 除以最慢 1% 帧的平均间隔，帧数向上取整。正式对照同卡同设置交替运行三次，分别取中位数。报告分别记录客户端和着色器摘要，避免同一批混入另一套着色器。旧报告可由原始日志补算 1% Low。
+- `--quality economy|standard|clear|ultra` 固定画质，省略时仍为清晰。极致档对照可分别用 `--quality ultra --cases avenue --time 12:00 --traffic-density 3` 与 `--quality ultra --cases yuehai --weather heavy --time 20:00 --traffic-density 3`。分段诊断的 `shadow_ms` 计阴影图生成，场景着色器内的阴影采样归主场景。
 - `avenue` 从武理长直道的首段取起点和朝向，使用自由骑行输入，持续加速并请求冲刺，共 1,221 帧。可同时指定天气、时刻和车流。输入文件随日志保存。原有 `ride` 仍覆盖晴天骑行和手机操作。
 - `fast` 单独统计水平速度达到 40 km/h 的样本。按相邻两帧的水平位移和相差的两个 120 Hz 模拟步计算速度，统计耗时仍用实测帧间隔。全程统计包含停车和暂停。先看 `fast.wall.count` 判断高速片段长度，没有高速样本时不输出这组指标。`over_60hz` 和 `over_30hz` 分别计数超过 16⅔ ms 和 33⅓ ms 的帧。对照脚本从原始日志重算，核对非换图场景的逐帧模拟步和水平轨迹，有差异就拒绝比较。
 
@@ -401,6 +419,25 @@ python -B -X utf8 scripts/measure_performance.py --name temporal-check --build b
 ```
 
 迁移对照使用同一版光照、反射平面和路面材质，启用 `scripts/compare_frames.py` 的 `--exact`。更换美术后单列 RGB 差异，仍要求运动一致。玩家缓存另见[验证方法](LIGHTING_REFERENCE.md#v2-玩家地图渐进计算)。
+
+### Android 骑行报告与热状态
+
+在画质设置中导出骑行 CSV，使用 `python -B -X utf8 scripts/ride_report.py <报告路径> --split-thermal`。Android 按每个采样区间结束时的系统热状态填入已有的 `thermal` 列，读不到时留空。此选项在热状态变化或缺失时拆组，默认仍按连续骑行段与画质设置汇总。`worst_ms` 是组内最长帧间隔，`max_sample_p95_ms` 是各采样区间 P95 的最大值，不能据此推算整段 P95。iOS 与 Android 的热等级定义不同，按平台分别解读。
+
+### 极致雨夜持续负载
+
+在独立存档目录中运行 Windows 离屏客户端，或使用已构建的增强版 x86_64 APK 在一次性模拟器中复测。
+
+```powershell
+& '.\build\FORZERO 2.exe' --headless --no-audio --map=yuehai --endurance-seconds=180 --quality=ultra --width=1600 --height=900 --render-scale=100 --fps-limit=120 --low-power --sky=rain --time=20:00 --sky-lighting --surface-response --motion-filter --temporal --place-dressing --transfer-lighting --fsr=off --no-frame-generation
+python -B -X utf8 tools/fsr31/android/verify.py --ultra-soak 180
+```
+
+按分钟核对 `[RIDE]` 里的距离、跳帧、P50、P95、P99、最大帧间隔及内存。结束行确认生效的天气、画质和分辨率。耐久驾驶使用官方路线，不套用车流 3 的脚本基线。Android 另记 [PowerManager 热状态](https://developer.android.com/reference/android/os/PowerManager#getCurrentThermalStatus())，0 到 6 表示从无热限制到即将关机，`unknown` 表示无法读取。模拟器只能验采样和回归。真机需记录机型、供电、环境温度和刷新率，建议在相同路线延长至 30 分钟，结合热状态与帧间隔判断持续负载影响。热状态本身不能给出 GPU 频率。
+
+若需定位慢帧，另跑一趟，追加 `--perf-frames --warmup-frames=120` 并保存完整日志。运行 `python -B -X utf8 scripts/render_hotspots.py <单趟日志路径>`。在 `all_speeds` 中先取预热后所有帧里最慢的 1%，再按远影、反射和光场是否刷新分组。`tail_shadow_reflection` 是最慢帧中同时刷新远影和反射的帧数。它只能说明两项刷新与长帧的重合情况。单独开启 `--profile-gpu=stages` 可检查包含同步等待的分段耗时，不能与普通计时直接混用。按现实时间运行的耐久路线每趟帧数可能不同，分别分析。
+
+极致远影在反射刷新且缓存中心移出 9.5 米后，可在本帧最后一次读取后预绘静态物体，下个室外帧补齐其余投射物。两帧都记为有远影绘制，比较时同时看单帧阴影三角形峰值和 P99。缓存失效、光照变化或超出 10 米范围时，先完整重画。反射按水面四边形裁到视口后再加波纹和过滤余量。独立 GPU 样例 `gpu_shadow` 核对缓存边界和取消，`gpu_caster` 跨两次提交回读遮挡深度，`gpu_reflection` 核对视口边缘。客户端在同一路线连续采集预绘前后画面和运动轨迹，检查岸边、水面和远景。
 
 ### 伦敦雨夜与大潭连续骑行
 

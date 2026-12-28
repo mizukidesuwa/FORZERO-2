@@ -38,20 +38,27 @@ public:
     // Both passes clear depth to 1 and store it. End before submitting or
     // cancelling the borrowed command buffer. Only end() commits a far pass.
     SDL_GPURenderPass* begin_far(SDL_GPUCommandBuffer* commands, const FarShadowRequest& request);
+    // Optional two-part update using the same depth target. Record the first
+    // part only after all readers. A partial map is never a cache hit. Resume
+    // with the ORIGINAL matrix or start a fresh clear if the view has changed.
+    SDL_GPURenderPass* prepare_far(SDL_GPUCommandBuffer* commands, const FarShadowRequest& request);
+    [[nodiscard]] bool can_resume_far(const FarShadowRequest& request) const;
+    SDL_GPURenderPass* resume_far(SDL_GPUCommandBuffer* commands, const FarShadowRequest& request);
     SDL_GPURenderPass* begin_near(SDL_GPUCommandBuffer* commands);
     void end() noexcept;
     // Close a partial pass without caching. The caller still owns commands.
     void abort() noexcept { invalidate(); end(); }
 
 private:
-    SDL_GPURenderPass* begin(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* target);
+    SDL_GPURenderPass* begin(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* target, bool load=false);
+    bool matches(const FarShadowRequest& request) const;
 
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUTexture* near_ = nullptr;
     SDL_GPUTexture* far_ = nullptr;
     std::uint32_t near_size_ = 0, far_size_ = 0;
     SDL_GPURenderPass* pass_ = nullptr;
-    enum class State { Invalid, Recording, Valid };
+    enum class State { Invalid, Preparing, Partial, Recording, Valid };
     State state_ = State::Invalid;
     double x_ = 0, y_ = 0;
     std::uint64_t light_version_ = 0;

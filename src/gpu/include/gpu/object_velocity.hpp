@@ -24,18 +24,18 @@ public:
                Uint32 width, Uint32 height, bool reuse);
     void add(MotionPart part, const MotionMatrix& model, SurfaceMesh mesh, IndexedDraw range,
              bool back_cull = false, std::array<float,4> deformation = {});
-    // For procedural geometry with a stable local coordinate system but no
-    // vertex correspondence. Only the parent frame is tracked. No previous
-    // vertex or local deformation is inferred. Match the host depth viewport.
+    // Generated surfaces normally track their parent alone. A host that can
+    // guarantee vertex correspondence may supply the last submitted positions
+    // with the same stride and indices. Borrowed through end(), never retained.
     void add_anchor(MotionPart part, const MotionMatrix& parent, SurfaceMesh mesh,
-                    IndexedDraw range, float min_depth = 0);
+                    IndexedDraw range, float min_depth = 0, SDL_GPUBuffer* previous_vertices = nullptr);
     Uint32 end();
 
     // Commit after successful command submission only. Invalidate a failed
     // frame or a gap before resuming this view. Neither path waits for the GPU.
     void commit() noexcept;
     void invalidate() noexcept;
-    bool ready() const noexcept { return solid_.get() && culled_.get(); }
+    bool ready() const noexcept { return solid_.get() && culled_.get() && paired_.get(); }
 
 private:
     struct Sample {
@@ -50,7 +50,7 @@ private:
         IndexedDraw range;
         bool cull;
     };
-    SurfacePipeline solid_, culled_;
+    SurfacePipeline solid_, culled_, paired_;
     SDL_GPUCommandBuffer* commands_{};
     SurfaceTargets targets_{};
     MotionMatrix raster_{}, camera_{}, previous_camera_{};

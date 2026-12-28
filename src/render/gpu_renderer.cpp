@@ -933,6 +933,13 @@ void GpuRenderer::init(
         } catch (const std::exception& e) {
             SDL_Log("FSR 3.1 optional rain mask unavailable: %s",e.what());
         }
+        try {
+            auto* correction=load_shader(spv("shadow_velocity.frag.spv"),SDL_GPU_SHADERSTAGE_FRAGMENT,1,2);
+            shadow_velocity_.create(device_,{post_vs,correction,{},SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT,
+                                              SDL_GPU_TEXTUREFORMAT_INVALID,gpu::SurfaceMode::Overlay});
+        } catch (const std::exception& e) {
+            SDL_Log("FSR 3.1 optional shadow velocity unavailable: %s",e.what());
+        }
     }
 #endif
     SDL_GPUShader* mote_vs             = load_shader(spv("mote.vert.spv"),             SDL_GPU_SHADERSTAGE_VERTEX,   1, 0);
@@ -1127,8 +1134,12 @@ void GpuRenderer::init(
         scene.world_nocull_pipeline_.create(device_,actor);
         actor.cull=SDL_GPU_CULLMODE_BACK;
         scene.world_cull_pipeline_.create(device_,actor);
-        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        scene.map_reflect_pipeline_=map_layout(pi,map_vs);
+        auto* mirror_fs=load_shader(spv(extra ? "lit_mirror.frag.spv" : "mirror.frag.spv"),
+                                    SDL_GPU_SHADERSTAGE_FRAGMENT,1,extra ? 10 : 9);
+        scene.mirror_[0].create(device_,{world_vs,mirror_fs,pi.vertex_input_state,hdr_format_,
+                                         SDL_GPU_TEXTUREFORMAT_D32_FLOAT});
+        scene.mirror_[1].create(device_,{map_vs,mirror_fs,{&map_vb,1,map_attrs,2},hdr_format_,
+                                         SDL_GPU_TEXTUREFORMAT_D32_FLOAT});
 
         auto make_surface = [&](MaterialVariant variant, SDL_GPUShader* shader) {
             // Keep clip coordinates bit-identical across depth and colour.
@@ -2019,7 +2030,20 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     if (generate && ((!use31 && !velocity_.resize(target_w_,target_h_)) ||
                      !generation_.prepare(gpu_,target_w_,target_h_,sw_w,sw_h)))
         disable_generation(SDL_GetError());
-    if (generate && (!generation_color_ || generation_w_!=sw_w || generation_h_!=sw_h)) {
+    // Metal's FSR 3.1 output is already display-size, opaque RGBA8 with
+    // shader-read usage. The plain output pass would only copy it. Borrow
+    // it for both submits, before the HUD, on the same tracked Metal queue.
+#if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_MACOS)
+    const bool direct_generation=generate && use31;
+#else
+    constexpr bool direct_generation=false;
+#endif
+    if (direct_generation && generation_color_) {
+        SDL_ReleaseGPUTexture(device_,generation_color_);
+        generation_color_=nullptr;
+        generation_seeded_=false;
+    }
+    if (generate && !direct_generation && (!generation_color_ || generation_w_!=sw_w || generation_h_!=sw_h)) {
         if (generation_color_) SDL_ReleaseGPUTexture(device_,generation_color_);
         SDL_GPUTextureCreateInfo t{};
         t.type=SDL_GPU_TEXTURETYPE_2D;
@@ -2095,7 +2119,8 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
 #ifdef FORZERO_FSR31
     gpu::PixelJitter jitter{};
     bool reuse31=false;
-    bool rain_mask=false;
+    bool rain_mask=false,stable_body=false,track_shadow=false,shadow_motion=false;
+    SDL_GPUBuffer* previous_body=nullptr;
     Uint32 object_draws=0;
     gpu::Fsr31Frame generation_frame{};
     if (use31 || generate) {
@@ -2205,7 +2230,21 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
 
     const auto& body = rider_draw_list_.player_limbs;
     const auto& grips = rider_draw_list_.player_grips;
-    gpu::DynamicWrite player{&player_mesh_,bytes(body.vertices),bytes(body.indices)};
+    // Keep the previous GPU stream alive through the velocity draw. Only stock
+    // builders have a stable emission order, and a change in topology breaks it.
+    auto* current_player=&player_mesh_;
+#ifdef FORZERO_FSR31
+    stable_body=(use31 || generate) && !rider_draw_list_.draw_grips &&
+        !rider_draw_list_.player_hidden && !body.indices.empty() &&
+        !(rider_skin_ && (rider_draw_list_.player_is_trail ? rider_skin_->trail : rider_skin_->bike));
+    track_shadow=(use31 || generate) && shadow_velocity_.get() && !first_person_ &&
+        !rider_draw_list_.player_hidden && !rider.airtime && wp.sun[1]>.35f && wp.daylight>.5f && wp.wetness<.1f;
+    if (stable_body && !alternate_submitted_) current_player=&alternate_player_;
+    if (stable_body && reuse31 && previous_body_size_==body.vertices.size() &&
+        previous_body_indices_==body.indices)
+        previous_body=(alternate_submitted_ ? alternate_player_ : player_mesh_).vertices();
+#endif
+    gpu::DynamicWrite player{current_player,bytes(body.vertices),bytes(body.indices)};
     if (rider_draw_list_.draw_grips) {
         player.extra_vertices=bytes(grips.vertices);
         player.extra_indices=bytes(grips.indices);
@@ -2238,7 +2277,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         if (item.dynamic_slot != RiderDynamicSlot::None) {
             switch (item.dynamic_slot) {
                 case RiderDynamicSlot::PlayerLimbs:
-                    return {player_mesh_.vertices(), player_mesh_.indices(), static_cast<std::uint32_t>(body.indices.size()), false};
+                    return {current_player->vertices(), current_player->indices(), static_cast<std::uint32_t>(body.indices.size()), false};
                 case RiderDynamicSlot::GhostLimbs:
                     return {ghost_mesh_.vertices(), ghost_mesh_.indices(), static_cast<std::uint32_t>(ghost.indices.size()), false};
                 case RiderDynamicSlot::StreetPeer0:
@@ -2373,7 +2412,8 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     const gpu::FarShadowRequest far_request{
         far_center.x, far_center.z, 10.0, static_cast<std::uint64_t>(weather), shadow_cache_enabled_, relight};
     const bool refresh_far_shadow = shadows_.needs_far_update(far_request);
-    const Mat4 far_light_vp = refresh_far_shadow
+    const bool resume_far = shadows_.can_resume_far(far_request);
+    const Mat4 far_light_vp = refresh_far_shadow && !resume_far
         ? compute_light_vp(far_center, wp.sun, 145.0, 320.0, 720.0, budget_.far_shadow)
         : cached_far_light_vp_;
     const Mat4 near_light_vp = compute_light_vp(near_center, wp.sun, 22.0, 260.0, 353.0, budget_.near_shadow);
@@ -2520,8 +2560,8 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     auto* prop_inst_vb_ = prop_instances_.vertices();
     auto* gate_vb_ = gate_mesh_.vertices();
     auto* gate_ib_ = gate_mesh_.indices();
-    auto* limb_vb_ = player_mesh_.vertices();
-    auto* limb_ib_ = player_mesh_.indices();
+    auto* limb_vb_ = current_player->vertices();
+    auto* limb_ib_ = current_player->indices();
     auto* track_vb_ = track_mesh_.vertices();
     auto* particle_vb_ = particle_mesh_.vertices();
     auto* wake_vb_ = wake_mesh_.vertices();
@@ -2706,6 +2746,9 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         FrustumPlanes frustum;
         gpu::ReflectionClip clip;
     };
+    // world.frag clips the mirror 7 mm above the plane. Keep crossing
+    // geometry on that path, including 16 mm bob, 9 mm sway and roundoff.
+    constexpr double mirror_height_margin = .05;
     auto draw_mirror_indices = [&](SDL_GPURenderPass* pass, const GpuSubmesh& m, const MirrorView& mirror,
                                     bool allow_lod, double max_dist_sq,
                                     std::uint32_t& draw_calls, std::uint32_t& tris, auto bind) {
@@ -2713,6 +2756,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         const bool limited = max_dist_sq < 1e17;
         double distance_sq = 0;
         auto visible = [&](const auto& part) {
+            if (part.aabb_max.y < water_level_ - mirror_height_margin) return false;
             if (limited || allow_lod) distance_sq = aabb_horiz_dist_sq(cam.eye,part.aabb_min,part.aabb_max);
             if (limited && distance_sq > max_dist_sq) return false;
             return mirror.clip.intersects(part.aabb_min,part.aabb_max) &&
@@ -2738,41 +2782,43 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     // -------------------------------------------------------------------------
     // Pass 1: 2-Cascade Directional Shadow Maps (Far cached + Near per frame)
     // -------------------------------------------------------------------------
+    ShadowUBO subo{};
+    auto count_casters = [&](const gpu::CasterPass& pass) {
+        stats.draw_calls_shadow += pass.stats().calls;
+        stats.tris_shadow += pass.stats().triangles;
+    };
+    enum class Casters { All, Buildings, Remaining };
+    auto draw_shadow_static = [&](gpu::CasterPass& pass, const Mat4& vp_mat, const FrustumPlanes& frustum,
+                                  const std::vector<PropDrawSpan>& pspans, Casters group=Casters::All) {
+        std::memcpy(subo.light_vp, vp_mat.m.data(), sizeof(subo.light_vp));
+        std::memcpy(subo.model, ident.m.data(), sizeof(subo.model));
+        pass.uniforms(&subo,sizeof(subo));
+        for (const auto& m : static_meshes_) {
+            if (m.material_id == 4u || m.material_id == 7u) continue;
+            if (group!=Casters::All && (m.material_id==0u)!=(group==Casters::Buildings)) continue;
+            const auto& pipeline = m.attributes ? map_shadow_pipeline_ : shadow_pipeline_;
+            const auto size = m.short_indices ? SDL_GPU_INDEXELEMENTSIZE_16BIT : SDL_GPU_INDEXELEMENTSIZE_32BIT;
+            const gpu::SurfaceMesh mesh{m.vertex_buffer,m.index_buffer,size};
+            gpu::indexed_draws(m.index_count,m.chunks,
+                [&](const auto& ch) { return aabb_intersects_frustum(frustum,ch.aabb_min,ch.aabb_max); },
+                [](const MeshChunk&) { return false; },
+                [&](gpu::IndexedDraw range) { pass.draw(pipeline,mesh,range); },m.groups);
+        }
+        if (group==Casters::Buildings || !prop_inst_vb_ || pspans.empty()) return;
+        struct PropShadow { std::array<float,16> vp; std::array<float,4> wind; };
+        PropShadow props{vp_mat.m,{}};
+        if (environment) props.wind={float(environment->wind.x),float(environment->wind.z),0,0};
+        pass.uniforms(&props,sizeof(props));
+        for (const auto& sp : pspans) {
+            const auto& pr = prop_protos_[sp.proto_idx];
+            const gpu::SurfaceMesh mesh{pr.vb,pr.ib,SDL_GPU_INDEXELEMENTSIZE_32BIT,nullptr,prop_inst_vb_};
+            pass.draw(prop_shadow_pipeline_,mesh,{0,pr.index_count,0},sp.count,sp.first_instance);
+        }
+    };
     {
         std::unique_ptr<SDL_GPUCommandBuffer,decltype(abandon_output)> shadow_commands(
             per_stage ? SDL_AcquireGPUCommandBuffer(device_) : nullptr,abandon_output);
         SDL_GPUCommandBuffer* c = per_stage ? shadow_commands.get() : cmd;
-        ShadowUBO subo{};
-        auto count_casters = [&](const gpu::CasterPass& pass) {
-            stats.draw_calls_shadow += pass.stats().calls;
-            stats.tris_shadow += pass.stats().triangles;
-        };
-        auto draw_shadow_static = [&](gpu::CasterPass& pass, const Mat4& vp_mat, const FrustumPlanes& frustum,
-                                      const std::vector<PropDrawSpan>& pspans) {
-            std::memcpy(subo.light_vp, vp_mat.m.data(), sizeof(subo.light_vp));
-            std::memcpy(subo.model, ident.m.data(), sizeof(subo.model));
-            pass.uniforms(&subo,sizeof(subo));
-            for (const auto& m : static_meshes_) {
-                if (m.material_id == 4u || m.material_id == 7u) continue;
-                const auto& pipeline = m.attributes ? map_shadow_pipeline_ : shadow_pipeline_;
-                const auto size = m.short_indices ? SDL_GPU_INDEXELEMENTSIZE_16BIT : SDL_GPU_INDEXELEMENTSIZE_32BIT;
-                const gpu::SurfaceMesh mesh{m.vertex_buffer,m.index_buffer,size};
-                gpu::indexed_draws(m.index_count,m.chunks,
-                    [&](const auto& ch) { return aabb_intersects_frustum(frustum,ch.aabb_min,ch.aabb_max); },
-                    [](const MeshChunk&) { return false; },
-                    [&](gpu::IndexedDraw range) { pass.draw(pipeline,mesh,range); },m.groups);
-            }
-            if (!prop_inst_vb_ || pspans.empty()) return;
-            struct PropShadow { std::array<float,16> vp; std::array<float,4> wind; };
-            PropShadow props{vp_mat.m,{}};
-            if (environment) props.wind={float(environment->wind.x),float(environment->wind.z),0,0};
-            pass.uniforms(&props,sizeof(props));
-            for (const auto& sp : pspans) {
-                const auto& pr = prop_protos_[sp.proto_idx];
-                const gpu::SurfaceMesh mesh{pr.vb,pr.ib,SDL_GPU_INDEXELEMENTSIZE_32BIT,nullptr,prop_inst_vb_};
-                pass.draw(prop_shadow_pipeline_,mesh,{0,pr.index_count,0},sp.count,sp.first_instance);
-            }
-        };
         auto draw_shadow_dynamic = [&](gpu::CasterPass& pass) {
             // The near light matrix was set by the static pass above.
             auto draw_one = [&](SDL_GPUBuffer* vb, SDL_GPUBuffer* ib, std::uint32_t idx_count, const Mat4& model) {
@@ -2802,8 +2848,10 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
 
         try {
             if (refresh_far_shadow) {
-                gpu::CasterPass far_pass(c,shadows_.begin_far(c, far_request));
-                draw_shadow_static(far_pass, far_light_vp, far_light_frustum, prop_far_sh_spans);
+                gpu::CasterPass far_pass(c,resume_far ? shadows_.resume_far(c,far_request) :
+                                                      shadows_.begin_far(c,far_request));
+                draw_shadow_static(far_pass, far_light_vp, far_light_frustum, prop_far_sh_spans,
+                                   resume_far ? Casters::Remaining : Casters::All);
                 count_casters(far_pass);
                 shadows_.end();
                 cached_far_light_vp_ = far_light_vp;
@@ -3088,7 +3136,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         for (const auto& m : static_meshes_) {
             if (m.material_id != 0u && m.material_id != 3u && m.material_id != 7u) continue;
             const auto bind_mirror=[&] {
-                auto* want=m.attributes?scene.map_reflect_pipeline_:scene.world_nocull_pipeline_.get();
+                auto* want=scene.mirror_[m.attributes ? 1 : 0].get();
                 if(mirror_pipeline!=want) {
                     SDL_BindGPUGraphicsPipeline(rpass,want);
                     SDL_BindGPUVertexSamplers(rpass,0,&vol_vert_bind,1);
@@ -3572,7 +3620,19 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
                 };
                 gpu::VelocityFrame vf{fsr31_previous_.m,axis(cam.eye),axis(cam.right,cam.tan_half_fov_x),
                     axis(cam.up,cam.tan_half_fov_y),axis(cam.back,-1.),float(cam.near_z),float(cam.far_z),jitter,reuse31};
-                auto* velocity_texture=velocity_.record(c,depth_target_,nearest_sampler_,vf);
+                gpu::VelocityLayer shadow_layer{};
+                ShadowMotion shadow;
+                SDL_GPUTextureSamplerBinding samples[]={{depth_target_,nearest_sampler_},
+                                                        {shadows_.near_target(),nearest_sampler_}};
+                if (track_shadow && reuse31 && previous_shadow_ && previous_rider_generation_==input.rider_generation &&
+                    shadow.prepare(vf,cam.vp,near_light_vp,wp.sun,rider.position,rider.heading,
+                                   previous_rider_,previous_heading_,target_w_,target_h_,shadow_layer.area)) {
+                    shadow_layer.pipeline=&shadow_velocity_;
+                    shadow_layer.draw={3,1,nullptr,nullptr,0,&shadow,sizeof(shadow),{{},samples}};
+                    shadow_motion=true;
+                }
+                auto* velocity_texture=velocity_.record(c,depth_target_,nearest_sampler_,vf,
+                                                         shadow_motion ? &shadow_layer : nullptr);
                 if (!velocity_texture) throw std::runtime_error(SDL_GetError());
                 object_velocity_.begin(c,velocity_texture,depth_target_,cam.vp.m,unjitteredVP.m,
                                        target_w_,target_h_,reuse31);
@@ -3650,6 +3710,32 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         if (per_stage) stats.tone_ms = submit_and_wait_ms(c);
     }
 
+    // With a live mirror there may be no cheap frame to move a whole
+    // cascade into. After the last reader, start the next static map on
+    // the same D32 target. The next outdoor frame must finish or clear it
+    // before sampling. The original 10 m cache limit remains a hard bound.
+    auto early=far_request;
+    early.threshold-=.5;
+    if (refresh_reflection && !refresh_far_shadow && budget_.far_shadow>=3072 &&
+        shadows_.needs_far_update(early)) {
+        const auto vp=compute_light_vp(far_center,wp.sun,145.0,320.0,720.0,budget_.far_shadow);
+        std::unique_ptr<SDL_GPUCommandBuffer,decltype(abandon_output)> staged(
+            per_stage ? SDL_AcquireGPUCommandBuffer(device_) : nullptr,abandon_output);
+        auto* c=per_stage ? staged.get() : cmd;
+        try {
+            gpu::CasterPass partial(c,shadows_.prepare_far(c,far_request));
+            draw_shadow_static(partial,vp,extract_frustum_planes_zo(vp),prop_far_sh_spans,Casters::Buildings);
+            count_casters(partial);
+            shadows_.end();
+            cached_far_light_vp_=vp;
+            stats.shadow_refresh=true;
+        } catch (...) {
+            shadows_.abort();
+            throw;
+        }
+        if (per_stage) stats.shadow_ms+=submit_and_wait_ms(staged.release());
+    }
+
     // A skipped drawable or an arcade frame did not update outdoor
     // lighting. Keep the previous key until these passes are recorded.
     lighting_key_ = key;
@@ -3712,8 +3798,13 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     bool generated=false;
     Uint64 real_deadline=0;
     if (generate) {
-        SDL_EndGPURenderPass(scene_pass(generation_color_,true));
-        completed=generation_color_;
+        if (direct_generation) {
+            completed=display_source;
+            stats.direct_generation=true;
+        } else {
+            SDL_EndGPURenderPass(scene_pass(generation_color_,true));
+            completed=generation_color_;
+        }
         generation_frame.color=completed;
         generation_frame.reset=generation_frame.reset || !generation_seeded_;
         auto* middle=generation_.record(cmd,generation_frame);
@@ -3749,6 +3840,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
             const double prior_wait=stats.swapchain_wait_ms;
             if (!begin_output()) { previous_frame_={}; return stats; }
             output_commands.reset(cmd);
+            stats.second_acquire_ms=stats.swapchain_wait_ms;
             stats.swapchain_wait_ms+=prior_wait;
             if (sw_w!=width || sw_h!=height) {
                 // A resize between presents must not reuse old-size history.
@@ -3828,6 +3920,15 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     generation_seeded_=generate;
     if (use31 || generate) {
         object_velocity_.commit();
+        previous_shadow_=track_shadow;
+        previous_rider_=rider.position;
+        previous_heading_=rider.heading;
+        previous_rider_generation_=input.rider_generation;
+        if (stable_body) {
+            alternate_submitted_=!alternate_submitted_;
+            previous_body_size_=rider_draw_list_.player_limbs.vertices.size();
+            previous_body_indices_.swap(rider_draw_list_.player_limbs.indices);
+        } else previous_body_size_=0;
         fsr31_previous_=unjitteredVP;
         fsr31_active_=use31;
         upscale_guard.committed=true;
@@ -3835,8 +3936,8 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     if (use31) {
         fsr31_.finish(true);
         if (reuse31 && !fsr31_reported_) {
-            SDL_Log("FSR 3.1 active: %ux%u -> %ux%u, object draws=%u, rain mask=%d",
-                    target_w_,target_h_,sw_w,sw_h,object_draws,int(rain_mask));
+            SDL_Log("FSR 3.1 active: %ux%u -> %ux%u, object draws=%u, rain mask=%d, previous body=%d, shadow motion=%d",
+                    target_w_,target_h_,sw_w,sw_h,object_draws,int(rain_mask),int(previous_body!=nullptr),int(shadow_motion));
             fsr31_reported_=true;
         }
     }
@@ -3932,7 +4033,13 @@ void GpuRenderer::shutdown() {
     generation_active_=generation_failed_=generation_seeded_=false;
     fsr31_.reset();
     rain_response_.reset();
+    shadow_velocity_.reset();
+    previous_shadow_=false;
     object_velocity_.reset();
+    alternate_player_.reset();
+    alternate_submitted_=false;
+    previous_body_size_=0;
+    previous_body_indices_.clear();
     velocity_.reset();
     fsr31_targets_=fsr31_active_=fsr31_available_=fsr31_reported_=false;
 #endif
@@ -3960,7 +4067,7 @@ void GpuRenderer::shutdown() {
     for (auto& scene:scene_pipelines_) {
         rel_pip(scene.sky_pipeline_);
         for (auto& mode:scene.surfaces_) for(auto& layouts:mode) for (auto& pipeline:layouts) pipeline.reset();
-        rel_pip(scene.map_reflect_pipeline_);
+        for (auto& pipeline:scene.mirror_) pipeline.reset();
         scene.world_cull_pipeline_.reset(); scene.world_nocull_pipeline_.reset();
         scene.prop_visible_pipeline_.reset();
         rel_pip(scene.label_pipeline_); scene.ghost_pipeline_.reset();

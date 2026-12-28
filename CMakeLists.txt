@@ -483,6 +483,7 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (APPLE AND FORZERO_IOS_CONTENT)))
     if(FORZERO_FSR31_DIR OR FORZERO_IOS_FSR31_SHADERS)
         list(APPEND MAP_SHADERS
             "rain_response.frag.glsl:frag:rain_response.frag.spv:-O"
+            "shadow_velocity.frag.glsl:frag:shadow_velocity.frag.spv:-O"
             "../src/gpu/velocity.frag.glsl:frag:velocity.frag.spv:-O"
             "../src/gpu/object_velocity.frag.glsl:frag:object_velocity.frag.spv:-O"
             "../src/gpu/object_velocity.vert.glsl:vert:object_velocity.vert.spv:-DFORZERO_OBJECT_DEFORMATION=1")
@@ -506,6 +507,8 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (APPLE AND FORZERO_IOS_CONTENT)))
         "world.vert.glsl:vert:label.vert.spv:-DLABEL_PASS"
         "world.frag.glsl:frag:world.frag.spv:"
         "world.frag.glsl:frag:lit_world.frag.spv:-DEXTRA_LIGHTING"
+        "world.frag.glsl:frag:mirror.frag.spv:-DMIRROR_PASS"
+        "world.frag.glsl:frag:lit_mirror.frag.spv:-DEXTRA_MIRROR"
         "world.frag.glsl:frag:lit_opaque.frag.spv:-DEXTRA_OPAQUE"
         "world.frag.glsl:frag:lit_label.frag.spv:-DEXTRA_LABEL"
         "prop_depth.frag.glsl:frag:prop_depth.frag.spv:"
@@ -593,7 +596,7 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (APPLE AND FORZERO_IOS_CONTENT)))
         if(OUT_NAME MATCHES "^(lit_)?surface([0-3])\\.frag\\.spv$")
             list(APPEND DEFINES "-DSURFACE_ID=${CMAKE_MATCH_2}" -O)
         elseif(OUT_NAME STREQUAL "prop.frag.spv" OR OUT_NAME STREQUAL "base_prop.frag.spv" OR OUT_NAME STREQUAL "prop_depth.frag.spv"
-                OR OUT_NAME MATCHES "^(lit_)?label\\.frag\\.spv$"
+                OR OUT_NAME MATCHES "^(lit_)?(label|mirror)\\.frag\\.spv$"
                 OR SRC_NAME MATCHES "^ssao(_blur)?\\.frag\\.glsl$")
             list(APPEND DEFINES -O)
         endif()

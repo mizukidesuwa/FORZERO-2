@@ -27,28 +27,49 @@ ClipPt transform_clip(const std::array<float,16>& vp, const ReflectionRegion::Po
 
 void ReflectionRegion::add(const std::array<float,16>& vp, const std::array<Point,4>& quad) {
     const auto mix=[](double a,double b,double t) { return a+(b-a)*t; };
-    const ClipPt corners[]{transform_clip(vp,quad[0]), transform_clip(vp,quad[1]),
-                           transform_clip(vp,quad[2]), transform_clip(vp,quad[3])};
-    auto extend = [&](const ClipPt& c) {
-        if (c.w <= 1e-5) return;
+    // Clip before taking the bounds. A near corner outside the left or
+    // right edge can otherwise expand a thin strip to the full height.
+    // A convex quad gains at most one vertex per clipping plane.
+    ClipPt a[11], b[11]; // two extra slots for the last edge of a malformed quad
+    for (int i=0;i<4;++i) a[i]=transform_clip(vp,quad[i]);
+    ClipPt *src=a, *dst=b;
+    int count=4;
+    auto clip=[&](auto distance) {
+        int n=0;
+        if (count>9) return;
+        for (int i=0;i<count;++i) {
+            const auto& p=src[i];
+            const auto& q=src[(i+1)%count];
+            const double dp=distance(p), dq=distance(q);
+            if (dp>=0) dst[n++]=p;
+            if ((dp<0 && dq>0) || (dp>0 && dq<0)) {
+                const double t=dp/(dp-dq);
+                dst[n++]={mix(p.x,q.x,t),mix(p.y,q.y,t),mix(p.z,q.z,t),mix(p.w,q.w,t)};
+            }
+            if (n>9) break;
+        }
+        count=n;
+        std::swap(src,dst);
+    };
+    clip([](const ClipPt& p){return p.w-p.z;}); // reversed near
+    clip([](const ClipPt& p){return p.w+p.x;});
+    clip([](const ClipPt& p){return p.w-p.x;});
+    clip([](const ClipPt& p){return p.w+p.y;});
+    clip([](const ClipPt& p){return p.w-p.y;});
+    if (count>9) {
+        left_=bottom_=-1;
+        right_=top_=1;
+        return;
+    }
+    for (int i=0;i<count;++i) {
+        const auto& c=src[i];
+        if (c.w <= 1e-5) continue;
         const double nx = c.x / c.w;
         const double ny = c.y / c.w;
         left_ = std::min(left_, nx);
         right_ = std::max(right_, nx);
         bottom_ = std::min(bottom_, ny);
         top_ = std::max(top_, ny);
-    };
-    for (int i = 0; i < 4; ++i) {
-        const ClipPt& a = corners[i];
-        const ClipPt& b = corners[(i + 1) & 3];
-        // Reversed camera depth places the near plane at z = w.
-        const double da = a.w - a.z;
-        const double db = b.w - b.z;
-        if (da >= 0.0) extend(a);
-        if ((da < 0.0) != (db < 0.0)) {
-            const double t = da / (da - db);
-            extend({mix(a.x, b.x, t), mix(a.y, b.y, t), mix(a.z, b.z, t), mix(a.w, b.w, t)});
-        }
     }
 }
 

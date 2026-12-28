@@ -6,6 +6,9 @@
 #include <iomanip>
 #include <sstream>
 #include <SDL3/SDL.h>
+#ifdef SDL_PLATFORM_ANDROID
+#include "platform/android_thermal.hpp"
+#endif
 #include <memory>
 #include <numeric>
 
@@ -78,6 +81,12 @@ public:
                  <<" p50="<<sample(.5)<<" p95="<<sample(.95)<<" p99="<<sample(.99)<<" max="<<frames_.back()
                  <<" ws="<<m.working_set_mb<<" priv="<<m.private_mb<<" peak="<<m.peak_working_set_mb
                  <<" staticGPU="<<gpu_mb;
+#ifdef SDL_PLATFORM_ANDROID
+        const auto thermal=android_thermal_status();
+        report<<" thermal=";
+        if (thermal<0) report<<"unknown";
+        else report<<thermal;
+#endif
         std::cout<<report.str()<<std::endl;
         frames_.clear();
         skips_=0;

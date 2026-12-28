@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from measure_performance import split_ao_ms
-from render_hotspots import aligned_tail, analyze, shadow_tail
+from render_hotspots import aligned_tail, analyze, refresh_groups, shadow_tail
 
 
 def trace(first_ms=10, last_ms=10, last_refresh=(0, 0, 0)):
@@ -27,6 +27,56 @@ def trace(first_ms=10, last_ms=10, last_refresh=(0, 0, 0)):
 
 
 class HotspotTest(unittest.TestCase):
+    def test_all_speeds_rank_before_grouping(self):
+        rows = [dict(frame=i+121, interval=10, shadow=0, reflection=0, field=0)
+                for i in range(101)]
+        rows[0].update(interval=25, shadow=1, reflection=1, field=1)
+        rows[1].update(interval=24, reflection=1)
+        rows[2].update(interval=23, shadow=1, reflection=1)
+        stats = refresh_groups(rows, False)
+        self.assertEqual(stats['tail_frames'], [121, 122])
+        self.assertEqual(stats['tail_shadow_reflection'], 1)
+        self.assertEqual(stats['interval_ms']['p99'], 24)
+        groups = {(g['shadow'],g['reflection'],g['field']): g for g in stats['groups']}
+        self.assertEqual(groups[0,0,0]['interval_ms']['count'], 98)
+        self.assertEqual(groups[1,1,1]['tail_count'], 1)
+        self.assertEqual(groups[1,1,0]['tail_count'], 0)
+        self.assertEqual(groups[0,1,0]['tail_count'], 1)
+        self.assertNotIn('reflect_ms', groups[0,1,0])
+
+    def test_paced_ride_keeps_slow_frames_and_per_run_tail(self):
+        with TemporaryDirectory() as folder:
+            paths = [Path(folder)/name for name in ('a.log', 'b.log')]
+            for path, last_ms in zip(paths, (15, 9)):
+                # Nonuniform tick steps disqualify both measured frames
+                # from the fixed-step high-speed analysis.
+                text = trace(10, last_ms, (0,1,1)).replace('121,242,','121,241,')
+                path.write_text(text, encoding='utf8')
+            stats = analyze(paths)
+            self.assertEqual(stats['fast_40_kmh']['fast'], 0)
+            a, b = (stats['all_speeds'][str(p)] for p in paths)
+            self.assertEqual(a['interval_ms']['count'], 2)
+            self.assertEqual(a['tail_shadow_reflection'], 1)
+            self.assertEqual(b['tail_shadow_reflection'], 0)
+            self.assertEqual(a['groups'][1]['ssao_ms'], 3)
+            self.assertNotIn('shadow_ms', a['groups'][1])
+
+    def test_shadow_groups_require_valid_stage_times(self):
+        lines = trace(last_refresh=(0, 1, 1)).splitlines()
+        for i, line in enumerate(lines):
+            if line.startswith('[FIELDS]'):
+                lines[i] += ',shadow_ms'
+            if line.startswith('[FRAME]'):
+                lines[i] += ',2' if line.startswith('[FRAME] 122,') else ',1'
+        with TemporaryDirectory() as folder:
+            path = Path(folder)/'probe.log'
+            path.write_text('\n'.join(lines), encoding='utf8')
+            groups = analyze([path])['all_speeds'][str(path)]['groups']
+            self.assertEqual([group['shadow_ms'] for group in groups], [1, 2])
+            path.write_text('\n'.join(lines).replace('shadow=1.5', 'shadow=1.6'), encoding='utf8')
+            with self.assertRaisesRegex(ValueError, 'shadow_ms'):
+                analyze([path])
+
     def test_filtered_neighbors_and_tail_rounding(self):
         rows = [dict(frame=i+1, tick=2*i, x=i, z=0, interval=500 if i<120 else 10,
                      field=0, shadow=0, reflection=0) for i in range(221)]

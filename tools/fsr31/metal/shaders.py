@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from shader_options import OPTIONS, PASSES
+from shader_options import CACHED_EXPOSURE, OPTIONS, PASSES, upscaler_shader
 import fg_shaders as fg
 
 DEPTH_READ = "r_reconstructed_previous_nearest_depth"
@@ -59,8 +59,7 @@ def callbacks(sdk, work):
 
 def compile_pass(sdk, work, cross, name):
     include = sdk / "include/FidelityFX/gpu"
-    source = sdk / "src/backends/vk/shaders/fsr3upscaler"
-    shader = source / f"ffx_fsr3upscaler_{name.removesuffix('_sharpen')}_pass.glsl"
+    shader = upscaler_shader(sdk, work, name)
     if name in ("prepare_inputs", "prepare_reactivity"):
         # These two kernels use no group barriers. Reject padded lanes before
         # they can scatter into a valid texel on the edge of the target.
@@ -189,6 +188,10 @@ def metadata(name, reflection, msl, host, *, pass_enum=None, buffer_roles=None):
         raise ValueError(f"Texture and buffer aliasing in {name}")
     if name in ("prepare_inputs", "prepare_reactivity") and "threadgroup_barrier(" in msl:
         raise ValueError(f"Padded thread guard conflicts with a group barrier in {name}")
+    if name in CACHED_EXPOSURE and msl.count("r_input_exposure.read(") != 1:
+        raise ValueError(f"Expected one exposure fetch in {name}")
+    if name == "shading_change_pyramid" and re.search(r"\bspdIntermediate[BA]\b", msl):
+        raise ValueError("Unexpected unused shading change channels in group memory")
     spd = ("atomic_fetch_add_explicit", "atomic_exchange_explicit")
     scatter = ("atomic_fetch_max_explicit",)
     required = {

@@ -14,6 +14,7 @@
 #include "platform/external_audio.hpp"
 #include "app/puddle_trace.hpp"
 #include "app/graphics_options.hpp"
+#include "app/ride_report.hpp"
 #include "app/verify_environment.hpp"
 #include "app/verify_traffic_stop.hpp"
 #include "app/verify_light.hpp"
@@ -204,7 +205,7 @@ int main(int argc, char** argv) {
         CameraTrace trace;
         PuddleTrace puddle_trace;
         bool trace_camera=false, trace_puddles=false, capture_sound=false, capture_hud=false;
-        bool isolate_script_input=false;
+        bool isolate_script_input=false,script_midpoints=false;
         std::optional<MusicPlayer::Scene> capture_music;
         bool capture_traffic=false;
         BikeLabCheck lab_check;
@@ -218,6 +219,11 @@ int main(int argc, char** argv) {
         bool cli_weather_set = false;
         EnvironmentOptions sky_options;
         GraphicsOptions graphics_options;
+#ifdef SDL_PLATFORM_IOS
+        constexpr bool generation_caution=true;
+#else
+        constexpr bool generation_caution=false;
+#endif
         bool cli_preset_set = false;
         bool cli_vehicle_set = false;
         int init_w = 1280;
@@ -302,6 +308,7 @@ int main(int argc, char** argv) {
             else if (arg == "--try-bike-lab") try_lab=true;
             else if (arg == "--version") show_version=true;
             else if (arg == "--trace-camera") trace_camera=true;
+            else if (arg == "--script-midpoints") script_midpoints=true;
             else if (arg == "--isolate-script-input") isolate_script_input=true;
             else if (arg == "--trace-puddles") trace_puddles=true;
             else if (arg == "--capture-ride") capture_sound=trace_camera=true;
@@ -347,6 +354,9 @@ int main(int argc, char** argv) {
         }
         using Check=ClientCheck;
         const auto task=verification.task();
+        if (script_midpoints && (!headless || task!=Check::None || script_inputs_path.empty() ||
+                                 !trace_camera || capture_sound || endurance.enabled()))
+            throw std::runtime_error("--script-midpoints requires a headless --script-inputs --trace-camera ride");
         const bool perf_ride=task==Check::PerfRide, perf_maps=task==Check::PerfMaps;
         // A scripted benchmark uses an isolated profile. Allow the normal
         // free-ride presets for both timing and deterministic camera captures.
@@ -1402,6 +1412,7 @@ int main(int argc, char** argv) {
         };
         double accumulator = 0.0;
         RidePose ride_pose;
+        RideReport ride_report;
         double fps_timer = 0.0;
         int fps_frames = 0;
         double current_fps = 0.0;
@@ -1468,6 +1479,7 @@ int main(int argc, char** argv) {
             if(lifecycle.failed()) show_toast("后台保存失败，请检查设备存储");
             const Uint64 frame_ns = SDL_GetTicksNS();
             const double frame_interval=std::chrono::duration<double>(now-prev_time).count();
+            ride_report.tick(frame_interval);
             const double frame_dt=fixed_test ? 1./60 : std::min(.05,frame_interval);
             prev_time = now;
             const double elapsed_ms = std::chrono::duration<double, std::milli>(now - app_start).count();
@@ -3629,6 +3641,18 @@ int main(int argc, char** argv) {
                     if(notice==Notice::Ride || notice==Notice::Message) toast_text.clear();
                     persist_profile();
                     break;
+                case A::PerformanceExport: {
+                    if(files.busy()) { show_toast("请等待文件操作完成"); break; }
+                    auto csv=ride_report.csv(FZ_VERSION,FZ_BUILD);
+                    if(csv.empty()) { show_toast("请先骑行一段再导出"); break; }
+                    files.save(DocumentTransfer::Type::Performance,[csv=std::move(csv)](const auto& path) {
+                        std::ofstream file(path,std::ios::binary);
+                        file.exceptions(std::ios::badbit|std::ios::failbit);
+                        file<<csv;
+                        file.close();
+                    },"已导出性能报告");
+                    break;
+                }
                 case A::Graphics:
                     nav.graphics_tab=0;
                     nav.compare_after=true;
@@ -5345,7 +5369,10 @@ int main(int argc, char** argv) {
             } else parked_time=0;
             if (!frozen) {
                 if (!scripted_inputs.empty()) {
-                    for (int k = 0; k < 2; ++k) {
+                    // One initial physics tick shifts the capture phase by half a
+                    // render interval. All subsequent frames still advance two ticks.
+                    const int steps=script_midpoints && sim_ticks==0 ? 1 : 2;
+                    for (int k = 0; k < steps; ++k) {
                         advance_sky();
                         if (perf.trace && k==0) input_start=PerformanceCheck::Clock::now();
                         const DriveInput in = (static_cast<std::size_t>(sim_ticks) < scripted_inputs.size())
@@ -5802,6 +5829,7 @@ int main(int argc, char** argv) {
                 hs.menu.fsr_available=renderer.fsr_available();
                 hs.menu.fsr31_available=renderer.fsr31_available();
                 hs.menu.generation_available=renderer.generation_available();
+                hs.menu.generation_caution=generation_caution;
                 hs.menu.fsr31_active=renderer.fsr31_active();
                 hs.menu.temporal_available=renderer.temporal_available();
                 hs.menu.transfer_active=renderer.transfer_ready();
@@ -6158,6 +6186,12 @@ int main(int argc, char** argv) {
                     pb.active()?*pb.sky():sky_frame,
                     pb.active()?pb.scene_time():trim.open?practice.source(trim.cursor).clock_sec:
                     sim_ticks*params.clock.physics_step);
+            const bool pause_generation=frozen || modal() || studio.editing() || map_loader.state()==AsyncLoadState::Loading;
+            const auto& choice=renderer.choice();
+            const auto& settings=profile.graphics;
+            const auto prior_generated=renderer.generated_frames();
+            ride_report.begin((interactive_profile || task==Check::Environment) && !pause_generation && !pb.active(),
+                {settings,choice,pacer.target(),pix_w,pix_h});
             const FrameGpuStats st = renderer.render_frame({
                 .cam = &cam, .rider = &shown,
                 .weather = pb.active() ? pb.weather() : (is_rain ? WeatherKind::Rain : WeatherKind::Day),
@@ -6179,12 +6213,16 @@ int main(int argc, char** argv) {
                 .view_key = studio.editing()?9u:pb.active()?(0x80000000u | pb.view_generation()):
                             events.bus.onboard()?5u:unsigned(active_camera_view),
                 .reset_history = reset_history,
-                .pause_generation = frozen || modal() || studio.editing() || map_loader.state()==AsyncLoadState::Loading,
+                .pause_generation = pause_generation,
                 .rider_generation = pb.active()?pb.view_generation():time_trial.attempt_serial(),
                 .ghost_generation = pb.active()?pb.view_generation():
                     time_trial.attempt_serial()*4+(events.session.chase()?2u:in_practice?1u:0u),
             });
 
+            ride_report.finish(st.rendered,
+                std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-now).count(),
+                st.swapchain_wait_ms,unsigned(renderer.generated_frames()-prior_generated),renderer,audio,
+                st.second_acquire_ms,st.direct_generation);
             if (st.rendered) {
                 history_reused=st.history_reused;
                 ++valid_frames;
@@ -6382,7 +6420,8 @@ int main(int argc, char** argv) {
         bool checking=false;
         for(int i=1;i<argc;++i) {
             const std::string_view arg=argv[i];
-            if(arg.starts_with("--verify-") || arg.starts_with("--endurance-seconds=")) checking=true;
+            if(arg.starts_with("--verify-") || arg.starts_with("--endurance-seconds=") ||
+               arg=="--isolate-script-input") checking=true;
         }
         if(!checking) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "FORZERO 2", ex.what(), nullptr);
 #elif defined(SDL_PLATFORM_WINDOWS)

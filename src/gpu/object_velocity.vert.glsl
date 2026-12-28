@@ -8,6 +8,7 @@ vec3 deformPosition(vec3 p, vec4 parameters) { return p; }
 #endif
 
 layout(location=0) in vec3 position;
+layout(location=1) in vec3 previousPosition;
 layout(set=1,binding=0) uniform ObjectVelocity {
     mat4 raster;
     mat4 camera;
@@ -26,7 +27,7 @@ void main() {
     // Keep the same model then VP multiplication as the scene depth pass.
     vec4 world = model * vec4(deformPosition(position,deformation),1.0);
     gl_Position = raster * world;
-    vec4 oldWorld = previousModel * vec4(deformPosition(position,previousDeformation),1.0);
+    vec4 oldWorld = previousModel * vec4(deformPosition(previousPosition,previousDeformation),1.0);
     currentClip = (camera * world).xyw;
     previousClip = (previousCamera * oldWorld).xyw;
     scale = pixels.xy;

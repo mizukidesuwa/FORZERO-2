@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
 from emulator_suite import emulator, PACKAGE, TestDevice
 from runtime_content import checked, digest
+from ride_report import analyze
+from compare_frames import motion
 
 WORK = ROOT / "build/scratch/fsr31-mobile/x86_64"
 ACTIVE = re.compile(r"FSR 3\.1 active: (\d+)x(\d+) -> (\d+)x(\d+)")
@@ -22,11 +24,25 @@ PROVIDER = re.compile(r"FSR provider 3\.1\.4, (\d+)x(\d+) -> (\d+)x(\d+)")
 def run(connection, report, args):
     device = TestDevice(*connection, report)
     device.run(args, timeout=240)
+    if "--trace-camera" in args:
+        (report/"motion.jsonl").write_bytes(device.read_bytes(device.path + "/motion.jsonl"))
     log = (report / "android.log").read_text("utf8", errors="replace")
     rows = [tuple(map(int, match)) for match in ACTIVE.findall(log)]
     if not rows or "FSR provider 3.1.4," not in log or re.search(
             r"FSR 3\.1 (?:unavailable|allocation failed|dispatch failed)", log):
         raise RuntimeError(f"Missing active FSR 3.1 or unexpected fallback in {report}")
+    if "--verify-environment" in args:
+        # Read the report exported by the actual settings UI on the test AVD.
+        files = device.private(f"find {device.path}/test -name FORZERO-performance.csv").decode().splitlines()
+        if len(files) != 1:
+            raise RuntimeError(f"Expected one exported ride report in {report}")
+        path = report / "FORZERO-performance.csv"
+        path.write_bytes(device.read_bytes(files[0]))
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            groups = analyze(stream, split_thermal=True)
+        if any(g["mode"]["platform"] != "Android" or g["thermal_max"] is None for g in groups):
+            raise RuntimeError(f"Expected Android thermal readings on the test AVD in {path}")
+        (report / "performance.json").write_text(json.dumps(groups, indent=2), encoding="utf8")
     print("FSR 3.1 active", rows, flush=True)
     return rows
 
@@ -74,10 +90,82 @@ def check_generation(connection, folder, scale, enabled):
             "captures": {p.name: digest(p) for p in real + middle}}
 
 
+def check_turn(connection, report):
+    """Exercise the high-resolution shadow variant and the actual frame generator."""
+    device = TestDevice(*connection, report)
+    device.private("mkdir -p " + device.path)
+    device.put("ride.jsonl", (ROOT / "tools/render/ride.jsonl").read_text("utf8"))
+    controls = device.private("pwd").decode().strip() + "/" + device.path + "/ride.jsonl"
+    results = {}
+    for enabled in (False, True):
+        folder = report / ("turn-fg" if enabled else "turn")
+        run(connection, folder, ["--map=yuehai", "--vehicle=bike", "--script-inputs=" + controls,
+            "--camera=third", "--isolate-script-input", "--weather=day", "--time=12:00",
+            "--trace-camera", "--perf-frames", "--traffic-density=3",
+            "--quality=ultra", "--fsr-algorithm=fsr31", "--fsr=quality",
+            "--frame-generation" if enabled else "--no-frame-generation",
+            "--capture-ticks=598,600,602,604,606", "--exit-after-ticks=620"])
+        log = (folder / "android.log").read_text("utf8", errors="replace")
+        real = [f"frame-{i:02}-tick{t}.bmp" for i, t in enumerate(range(598, 607, 2), 1)]
+        middle = ["fg-" + name for name in real] if enabled else []
+        if ("previous body=1, shadow motion=1" not in log or "quality=ultra" not in log or
+                f"frameGeneration={int(enabled)}" not in log or
+                sorted(p.name for p in folder.glob("*.bmp")) != sorted(real + middle)):
+            raise RuntimeError(f"Incomplete third-person turn in {folder}")
+        if enabled and any(r["frames"] != 310 or r["changed"] for r in motion(report/"turn", folder)):
+            raise RuntimeError(f"Generation changed the turn trajectory in {folder}")
+        frames = {name: digest(folder/name) for name in real + middle}
+        if len(set(frames.values())) != len(frames):
+            raise RuntimeError(f"Repeated turn captures in {folder}")
+        if enabled and any(results["turn"][name] != frames[name] for name in real):
+            raise RuntimeError(f"Generation changed real turn captures in {folder}")
+        results[folder.name] = frames
+    return results
+
+
+def ultra_soak(connection, folder, seconds):
+    device = TestDevice(*connection, folder)
+    device.run([f"--endurance-seconds={seconds}", "--map=yuehai", "--quality=ultra",
+                "--render-scale=100", "--fps-limit=120", "--sky=rain", "--time=20:00",
+                "--sky-lighting", "--surface-response", "--motion-filter", "--temporal",
+                "--place-dressing", "--transfer-lighting", "--fsr=off", "--no-frame-generation"],
+               timeout=seconds+180)
+    log = (folder / "android.log").read_text("utf8", errors="replace")
+    summary = next((s for s in log.splitlines() if "[OK] FORZERO 2 app exited cleanly:" in s), "")
+    fields = dict(re.findall(r"(\w+)=([^ ]+)", summary))
+    expected = {"weather":"rain", "time":"20:00", "quality":"ultra", "scale":"100",
+                "frameGeneration":"0", "fsrApplied":"off"}
+    if any(fields.get(key) != value for key, value in expected.items()):
+        raise RuntimeError(f"Unexpected rain or graphics settings in {folder}: {summary}")
+    rows = []
+    last = 0
+    for line in log.splitlines():
+        if "[RIDE] second=" not in line:
+            continue
+        row = dict(re.findall(r"(\w+)=([^ ]+)", line))
+        end = int(row["second"])
+        if (not 0 < end-last <= 65 or int(row["frames"]) <= 0 or
+                not 0 < float(row["p50"]) <= float(row["p95"]) <= float(row["p99"]) <= float(row["max"]) or
+                row.get("thermal") not in ("unknown", "0", "1", "2", "3", "4", "5", "6")):
+            raise RuntimeError(f"Invalid endurance window in {folder}: {line}")
+        rows.append(row)
+        last = end
+        print(line, flush=True)
+    if last < seconds or float(rows[-1]["metres"]) <= 0:
+        raise RuntimeError(f"Incomplete endurance ride in {folder}")
+    return {"summary": summary, "minutes": rows}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--generation-only", action="store_true", help="Run just the three frame generation cases")
+    subset = parser.add_mutually_exclusive_group()
+    subset.add_argument("--generation-only", action="store_true", help="Run just the three frame generation cases")
+    subset.add_argument("--turn-only", action="store_true", help="Compare ultra turn captures with generation off/on")
+    subset.add_argument("--ultra-soak", type=int, metavar="SECONDS",
+                        help="Run only the ultra rain ride with per-minute thermal reports (60 to 86400 s)")
     args = parser.parse_args()
+    if args.ultra_soak is not None and not 60 <= args.ultra_soak <= 86400:
+        parser.error("--ultra-soak needs 60..86400 seconds")
     apk = checked(WORK / "FORZERO-2-FSR31-x86_64.apk")
     report = WORK / datetime.now(timezone.utc).strftime("emu-%Y%m%d-%H%M%S")
     report.mkdir()
@@ -94,6 +182,16 @@ def main():
             raise RuntimeError("APK did not install")
         device.shell("wm user-rotation lock 1")
         time.sleep(1)
+        if args.turn_only:
+            results.update(check_turn(connection, report))
+            (report / "turn.json").write_text(json.dumps(results, indent=2), encoding="utf8")
+            print(f"Verified ultra turn: {report}")
+            return
+        if args.ultra_soak:
+            results["ultra"] = ultra_soak(connection, report / "ultra", args.ultra_soak)
+            (report / "ultra.json").write_text(json.dumps(results, indent=2), encoding="utf8")
+            print(f"Verified ultra rain ride: {report}")
+            return
         for name, scale, enabled in (("fg-quality", "quality", True), ("fg-only", "off", True),
                                      ("fg-disabled", "custom", False)):
             results[name] = check_generation(connection, report / name, scale, enabled)

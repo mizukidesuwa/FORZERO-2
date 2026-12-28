@@ -54,6 +54,8 @@ public:
     void set_use_custom_wavs(bool use_custom);
     bool use_custom_wavs() const { return use_custom_wavs_; }
     bool active() const { return stream_ != nullptr; }
+    bool playing() const { return stream_ && !SDL_AudioStreamDevicePaused(stream_); }
+    bool sent_signal() const { return sent_signal_; }
 
     // Scans wav_dir (or last configured dir if empty) for custom WAV overrides.
     // Works even when no audio playback device is open (useful for automated checks).
@@ -96,6 +98,7 @@ private:
     };
 
     SDL_AudioStream* stream_ = nullptr;
+    bool sent_signal_=false;
     bool audio_inited_ = false;
     bool muted_ = false;
     float master_volume_ = 1.f;

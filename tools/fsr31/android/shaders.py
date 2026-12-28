@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from shader_options import OPTIONS, PASSES
+from shader_options import OPTIONS, PASSES, upscaler_shader
 import fg_shaders as fg
 
 # Field order from FfxShaderBlob. Device support for FP16 / wave size or LUT
@@ -111,7 +111,6 @@ def frame_tables(sdk, work, cross):
 
 def generate(sdk, work, cross, *, frame_generation=False):
     include = sdk / "include/FidelityFX/gpu"
-    source = sdk / "src/backends/vk/shaders/fsr3upscaler"
     host = (sdk / "src/components/fsr3upscaler/ffx_fsr3upscaler.cpp").read_text("utf8")
     command = ["glslc", "--target-env=vulkan1.1", "-O", "-g", "-fshader-stage=comp",
                f"-I{work}", f"-I{include}", f"-I{include}/fsr3upscaler",
@@ -124,7 +123,7 @@ def generate(sdk, work, cross, *, frame_generation=False):
     size = 0
     for name in PASSES:
         sharpen = name == "accumulate_sharpen"
-        shader = source / f"ffx_fsr3upscaler_{name.removesuffix('_sharpen')}_pass.glsl"
+        shader = upscaler_shader(sdk, work, name)
         binary = work / (name + ".spv")
         subprocess.run([*command, f"-DFFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING={int(sharpen)}",
                         shader, "-o", binary], check=True)

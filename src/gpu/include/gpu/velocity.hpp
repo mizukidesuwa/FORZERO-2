@@ -1,6 +1,6 @@
 #pragma once
 
-#include <SDL3/SDL.h>
+#include "gpu/surface.hpp"
 #include <array>
 
 namespace forzero::gpu {
@@ -24,6 +24,14 @@ struct VelocityFrame {
     bool reuse{};
 };
 
+// Optional local corrections to camera motion, in the same RG16F render
+// pass. Coordinates are render pixels. All resources are borrowed for record().
+struct VelocityLayer {
+    const SurfacePipeline* pipeline;
+    SDL_Rect area;
+    PrimitiveDraw draw;
+};
+
 // One pass per view. The host owns all input resources. The returned RG16F
 // texture holds previous minus current pixel coordinates excluding jitter.
 // It can be used as a color target for object velocities after record().
@@ -39,7 +47,8 @@ public:
     bool resize(Uint32 width,Uint32 height);
     // Depth and output must have the same extent. Invalid history clears to zero.
     SDL_GPUTexture* record(SDL_GPUCommandBuffer*,SDL_GPUTexture* depth,
-                           SDL_GPUSampler* nearest,const VelocityFrame&) const;
+                           SDL_GPUSampler* nearest,const VelocityFrame&,
+                           const VelocityLayer* layer=nullptr) const;
     SDL_GPUTexture* texture() const { return texture_; }
     void release_target() noexcept;
     void reset() noexcept;

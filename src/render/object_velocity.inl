@@ -2,8 +2,8 @@
 #include "tyre_contact.h"
 vec3 deformPosition(vec3 p, vec4 parameters) { return tyreContact(p,parameters); }
 #else
-// Replay depth-writing surfaces only. Procedural limbs and grips use the
-// movement of their local reference frame without matching vertex indices.
+// Replay only visible depth-writing surfaces. Unmatched generated meshes
+// retain parent motion without inferring a vertex correspondence.
 if (traffic) for (const auto& item : *traffic) {
     if (!item.part.key.domain) continue;
     const auto& m = traffic_meshes_.at(item.mesh);
@@ -14,9 +14,12 @@ for (const auto& item : rider_draw_list_.opaque_draws) {
     if (!item.main_pass) continue;
     const auto m = resolve_rider_draw(item);
     if (!m.vb || !m.ib || !m.index_count) continue;
-    if (item.dynamic_slot!=RiderDynamicSlot::None && item.part.deformation==gpu::Deformation::Generated)
-        object_velocity_.add_anchor(item.part,item.model.m,{m.vb,m.ib},{0,m.index_count,0});
-    else
+    if (item.dynamic_slot!=RiderDynamicSlot::None && item.part.deformation==gpu::Deformation::Generated) {
+        auto part=item.part;
+        part.corresponding_vertices=item.dynamic_slot==RiderDynamicSlot::PlayerLimbs && stable_body;
+        object_velocity_.add_anchor(part,item.model.m,{m.vb,m.ib},{0,m.index_count,0},0,
+                                    part.corresponding_vertices ? previous_body : nullptr);
+    } else
         object_velocity_.add(item.part,item.model.m,{m.vb,m.ib},{0,m.index_count,0},m.back_cull,item.tyre);
 }
 if (rider_draw_list_.draw_grips && limb_vb_ && limb_ib_) {

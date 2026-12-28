@@ -246,13 +246,13 @@ def avenue_inputs(base):
 FSR_RATIOS={'ultra-quality':13,'quality':15,'balanced':17,'performance':20}
 
 
-def check_resolution(row, mode, scale, sharpness):
+def check_resolution(row, mode, scale, sharpness, quality='clear'):
     ratio=FSR_RATIOS.get(mode)
     def edge(n):
         return (n*10+ratio//2)//ratio if ratio else (n*scale+50)//100
     expected=(1000+ratio//2)//ratio if ratio else scale
     if (row['drawable']!='1600x900' or row['render']!=f'{edge(1600)}x{edge(900)}' or
-            row['quality']!='clear' or row['scale']!=expected):
+            row['quality']!=quality or row['scale']!=expected):
         raise ValueError("Unexpected graphics settings")
     if (row.get('fsr','off')!=mode or row.get('fsrActive',0)!=int(mode!='off' and expected<100)
             or (mode!='off' and row.get('fsrSharpness')!=sharpness)):
@@ -263,7 +263,7 @@ def run(args,folder,case,index):
     exe=checked(ROOT/args.build/'FORZERO 2.exe')
     name=f'{case}-{args.adapter}-{args.gpu}-{index}'
     base=folder/name
-    cmd=[str(exe),'--no-audio','--width=1600','--height=900','--quality=clear',f'--render-scale={args.render_scale}',
+    cmd=[str(exe),'--no-audio','--width=1600','--height=900','--quality='+args.quality,f'--render-scale={args.render_scale}',
          '--present-mode=immediate','--warmup-frames=120','--save-dir='+(base/'profiles').as_posix()]
     if args.fsr!='off':
         cmd.extend(['--fsr='+args.fsr,f'--fsr-sharpness={args.fsr_sharpness}'])
@@ -316,7 +316,7 @@ def run(args,folder,case,index):
     if args.time and row['time']!=args.time:
         raise ValueError('Unexpected time in '+str(path))
     try:
-        check_resolution(row,args.fsr,args.render_scale,args.fsr_sharpness)
+        check_resolution(row,args.fsr,args.render_scale,args.fsr_sharpness,args.quality)
     except ValueError as e:
         raise ValueError(f'{e} in {path}') from e
     row.update(case=case,log=path.name,command=cmd,sha256=digest(exe),capture=args.capture,gpu=args.gpu)
@@ -365,6 +365,7 @@ def main():
     p.add_argument('--baseline-build',type=Path,
                    help='Interleave timing runs with a preserved client and write <name>-baseline alongside <name>')
     p.add_argument('--name',required=True)
+    p.add_argument('--quality',choices=('economy','standard','clear','ultra'),default='clear')
     p.add_argument('--fsr',choices=('off',*FSR_RATIOS,'custom'),default='off')
     p.add_argument('--render-scale',type=int,choices=range(50,101,5),default=100)
     p.add_argument('--fsr-sharpness',type=int,choices=range(101),metavar='0..100',default=25)
@@ -417,6 +418,7 @@ def main():
                   round(median(r['transition_max'] for r in selected),3),'ms')
     if args.capture:
         key=[args.adapter,args.gpu,args.weather,args.time,sorted(args.cases)]
+        if args.quality!='clear': key.append(args.quality)
         if args.traffic_density is not None: key.append(args.traffic_density)
         if rows[0]['visuals']: key.append(rows[0]['visuals'])
         if args.fsr!='off' or args.render_scale!=100:

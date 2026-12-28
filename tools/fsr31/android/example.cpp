@@ -14,7 +14,13 @@
             exit(1);                                                                                         \
         }                                                                                                    \
     } while (0)
+#ifdef FZ_FSR31_GPU_TIMING
+constexpr bool timing = true;
+constexpr uint32_t W = 1592, H = 1112, U = 2388, V = 1668;
+#else
+constexpr bool timing = false;
 constexpr uint32_t W = 320, H = 192, U = 480, V = 288;
+#endif
 constexpr VkDeviceSize N = W * H * 4, M = U * V * 4;
 VkDevice device;
 VkPhysicalDevice physical;
@@ -74,12 +80,36 @@ struct Tex {
         vkFreeMemory(device, mem, nullptr);
     }
 };
-// Observe the actual dispatch count without changing recorded GPU work.
+// Only the standalone diagnostic inserts timestamps. The SDK emits these
+// eight dispatches in a fixed order with RCAS enabled (3.1.4, no debug view).
+constexpr unsigned stages = 8, queryCount = 2 * stages + 2;
+static VkQueryPool queries;
+static void timestamp(VkCommandBuffer buf, unsigned index) {
+    vkCmdWriteTimestamp(buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries, index);
+    // Keep subsequent dispatches from starting before this marker. This
+    // deliberately serializes the diagnostic, without a per-pass CPU wait.
+    vkCmdPipelineBarrier(buf, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                         0, 0, nullptr, 0, nullptr, 0, nullptr);
+}
+
 int calls;
 VKAPI_ATTR void VKAPI_CALL dispatch(VkCommandBuffer buf, uint32_t x, uint32_t y, uint32_t z) {
-    ++calls;
-    printf(" dispatch %d %u %u %u\n", calls, x, y, z);
+    if (timing) {
+        constexpr uint32_t tiles[stages] = {8, 64, 64, 16, 8, 8, 8, 16};
+        if (calls >= int(stages)) exit(11);
+        const uint32_t tile = tiles[calls];
+        if (z != 1 || x != ((calls < 6 ? W : U) + tile - 1) / tile ||
+            y != ((calls < 6 ? H : V) + tile - 1) / tile) {
+            printf("Unexpected dispatch %d: %u %u %u\n", calls, x, y, z);
+            exit(11);
+        }
+        timestamp(buf, 2 * calls + 1);
+    } else {
+        printf(" dispatch %d %u %u %u\n", calls + 1, x, y, z);
+    }
     vkCmdDispatch(buf, x, y, z);
+    ++calls;
+    if (timing) timestamp(buf, 2 * calls);
 }
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL getAddr(VkDevice d, const char* name) {
     if (!strcmp(name, "vkCmdDispatch"))
@@ -87,7 +117,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL getAddr(VkDevice d, const char* name) {
 
     return vkGetDeviceProcAddr(d, name);
 }
-// Two four-frame sweeps. The second adds RCAS after resetting history.
+// Normally two four-frame sweeps, adding RCAS after a history reset.
+// The timing run keeps RCAS enabled throughout one continuous sweep.
 // Split the scene into red and blue surfaces, translated by two input
 // pixels per step, with a finer moving pattern in the green channel.
 void fill(uint8_t* cpu, const Ffx31Frame& d, unsigned step) {
@@ -113,6 +144,7 @@ void check_frame(const uint8_t* dst, unsigned f, bool interpolated = false) {
     FILE* file = fopen(path, "wb");
     if (!file || fwrite(dst, 1, M, file) != M || fclose(file))
         exit(6);
+    const unsigned step = timing ? f : f % 4;
     int good = 0;
     double boundary = 0;
     for (uint32_t y = 0; y < V; y++)
@@ -120,17 +152,17 @@ void check_frame(const uint8_t* dst, unsigned f, bool interpolated = false) {
             auto px = dst + 4 * (y * U + x);
             if (px[0] > px[2])
                 boundary += 1.0 / V;
-            if ((x < U / 2 + 3 * (f % 4) ? (px[0] > 180 && px[2] < 75) : (px[2] > 180 && px[0] < 75)) &&
+            if ((x < U / 2 + 3 * step ? (px[0] > 180 && px[2] < 75) : (px[2] > 180 && px[0] < 75)) &&
                 px[1] > 20 && px[1] < 180)
                 ++good;
         }
-    double expected = U * .5 + 3 * (f % 4);
+    double expected = U * .5 + 3 * step;
     if (interpolated && f % 4) expected -= 1.5;
     printf("%s frame=%u calls=%d valid=%d/%u red-width=%.2f expected=%.2f\n",
            interpolated ? "FG" : "SR", f, calls, good, U * V, boundary,
            expected);
     // A 1px midpoint tolerance rejects either endpoint of a 3px movement.
-    const int expectedCalls = interpolated ? (f % 4 ? 34 : 29) : 7 + (f >= 4);
+    const int expectedCalls = interpolated ? (f % 4 ? 34 : 29) : 7 + (timing || f >= 4);
     if (calls != expectedCalls || good < U * V * .98 ||
         fabs(boundary - expected) > (interpolated ? 1 : 2))
         exit(7);
@@ -198,8 +230,20 @@ int main() {
     OK(ffx31_create(&fsr, device, physical, getAddr, W, H, U, V));
     puts("context created");
     Ffx31Fg* fg = nullptr;
-    OK(ffx31_fg_create(&fg, device, physical, getAddr, W, H, U, V));
-    puts("frame generation context created");
+    const unsigned bits = qf[i].timestampValidBits;
+    const double period = pr.limits.timestampPeriod;
+    if (timing) {
+        printf("GPU timing %ux%u -> %ux%u FG=off RCAS=0.35 valid_bits=%u period_ns=%g\n",
+               W, H, U, V, bits, period);
+        if (!bits || bits > 64 || !std::isfinite(period) || period <= 0) return 12;
+        VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        info.queryCount = queryCount;
+        OK(vkCreateQueryPool(device, &info, nullptr, &queries));
+    } else {
+        OK(ffx31_fg_create(&fg, device, physical, getAddr, W, H, U, V));
+        puts("frame generation context created");
+    }
 
     Tex color(VK_FORMAT_R8G8B8A8_UNORM, W, H, false), depth(VK_FORMAT_D32_SFLOAT, W, H, false),
         mv(VK_FORMAT_R16G16_SFLOAT, W, H, false);
@@ -218,7 +262,8 @@ int main() {
     OK(vkMapMemory(device, mem, 0, VK_WHOLE_SIZE, 0, &mapped));
     auto cpu = (uint8_t*)mapped;
 
-    for (unsigned f = 0; f < 8; f++) {
+    constexpr unsigned frames = timing ? 80 : 8;
+    for (unsigned f = 0; f < frames; f++) {
         calls = 0;
         Ffx31Frame d{};
         d.color = color.ffx;
@@ -227,9 +272,9 @@ int main() {
         d.output = out.ffx;
         if (f >= 2)
             d.reactive = mask.ffx;
-        d.sharpness = f >= 4 ? .35f : 0.f;
+        d.sharpness = timing || f >= 4 ? .35f : 0.f;
         d.elapsed_ms = 16.66f;
-        d.reset = f % 4 == 0;
+        d.reset = timing ? f == 0 : f % 4 == 0;
         d.near_z = .1f;
         d.far_z = 1000;
         d.vertical_radians = 1;
@@ -237,7 +282,7 @@ int main() {
         constexpr float jx[]{0, -.25f, .25f, -.375f}, jy[]{-1.f / 6, 1.f / 6, -7.f / 18, -1.f / 18};
         d.jitter_x = jx[f % 4];
         d.jitter_y = jy[f % 4];
-        fill(cpu, d, f % 4);
+        fill(cpu, d, timing ? f : f % 4);
 
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         OK(vkBeginCommandBuffer(cb, &begin));
@@ -270,22 +315,35 @@ int main() {
                 return 9;
         }
 
+        if (timing) {
+            vkCmdResetQueryPool(cb, queries, 0, queryCount);
+            timestamp(cb, 0);
+        }
         OK(ffx31_dispatch(fsr, cb, &d));
+        if (timing) {
+            if (calls != int(stages)) return 13;
+            timestamp(cb, queryCount - 1);
+        }
         const int srCalls = calls;
         calls = 0;
-        barrier(out.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        if (!f && !ffx31_fg_dispatch(fg, cb, &d)) return 10;
-        d.color = out.ffx;
-        d.output = middle.ffx;
-        OK(ffx31_fg_dispatch(fg, cb, &d));
-        barrier(out.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        if (!timing) {
+            barrier(out.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            if (!f && !ffx31_fg_dispatch(fg, cb, &d)) return 10;
+            d.color = out.ffx;
+            d.output = middle.ffx;
+            OK(ffx31_fg_dispatch(fg, cb, &d));
+        }
+        barrier(out.image, timing ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         region.imageExtent = {U, V, 1};
         vkCmdCopyImageToBuffer(cb, out.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &region);
         barrier(out.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
-        region.bufferOffset += M;
-        barrier(middle.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        vkCmdCopyImageToBuffer(cb, middle.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &region);
-        barrier(middle.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+        if (!timing) {
+            region.bufferOffset += M;
+            barrier(middle.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            vkCmdCopyImageToBuffer(cb, middle.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &region);
+            barrier(middle.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+        }
         VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
@@ -297,11 +355,25 @@ int main() {
         submit.pCommandBuffers = &cb;
         OK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
         OK(vkQueueWaitIdle(queue));
-        check_frame(cpu + 3 * N + M, f, true);
+        if (timing) {
+            uint64_t ticks[queryCount];
+            OK(vkGetQueryPoolResults(device, queries, 0, queryCount, sizeof(ticks), ticks,
+                                     sizeof(uint64_t), VK_QUERY_RESULT_64_BIT));
+            const uint64_t maskBits = UINT64_MAX >> (64 - bits);
+            auto ms = [&](unsigned a, unsigned b) { return ((ticks[b] - ticks[a]) & maskBits) * period * 1e-6; };
+            printf("GPU_MS %u %.9f", f, ms(0, queryCount - 1));
+            for (unsigned s = 0; s < stages; ++s)
+                printf(" %.9f", ms(2 * s + 1, 2 * s + 2));
+            puts("");
+            if (f + 1 < frames) continue;
+        } else {
+            check_frame(cpu + 3 * N + M, f, true);
+        }
         calls = srCalls;
         check_frame(cpu + 3 * N, f);
     }
-    ffx31_fg_destroy(fg);
+    if (timing) vkDestroyQueryPool(device, queries, nullptr);
+    else ffx31_fg_destroy(fg);
     ffx31_destroy(fsr);
     for (auto t : {&color, &depth, &mv, &mask, &out, &middle})
         t->release();

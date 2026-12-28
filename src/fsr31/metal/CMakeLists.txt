@@ -28,6 +28,8 @@ target_compile_options(forzero_fsr31_metal PRIVATE
 target_link_libraries(forzero_fsr31_metal PUBLIC "-framework Metal" "-framework Foundation")
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND BUILD_TESTING)
+    # The game builds this library as a subdirectory without the sampling hook.
+    target_compile_definitions(forzero_fsr31_metal PRIVATE FORZERO_METAL_READBACK)
     add_executable(metal_readback example.mm)
     set_target_properties(metal_readback PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
     target_compile_options(metal_readback PRIVATE -fobjc-arc)

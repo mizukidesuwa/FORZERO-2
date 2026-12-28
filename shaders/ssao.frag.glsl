@@ -95,12 +95,14 @@ void main() {
             samplePos.x / max(-samplePos.z * uClipTan.z, 1e-4) * 0.5 + 0.5,
             0.5 - samplePos.y / max(-samplePos.z * uClipTan.w, 1e-4) * 0.5);
         bool inside = all(bvec4(greaterThan(sUv, vec2(0.001)), lessThan(sUv, vec2(0.999))));
-        ivec2 sPx = clamp(ivec2(sUv * vec2(depthSize)), ivec2(0), maxPx);
+        // Only UVs strictly inside the inset can select sPx below.
+        ivec2 sPx = ivec2(sUv * vec2(depthSize));
         bool possible = all(bvec2(inside, -samplePos.z >= minTapZ));
         float sZ = linearize(texelFetch(uDepth, possible ? sPx : px, 0).r);
         float dz = (-sZ) - samplePos.z;
         float stepHeight = abs(zC - sZ);
-        float curbMask = smoothstep(0.12, 0.34, stepHeight + max(0.0, dz));
+        // A contributing tap has dz >= bias > 0.
+        float curbMask = smoothstep(0.12, 0.34, stepHeight + dz);
         float rangeCheck = smoothstep(0.0, 1.0, radius / max(stepHeight, 1e-4));
         occ += all(bvec2(inside, dz >= bias)) ? rangeCheck * curbMask : 0.0;
     }

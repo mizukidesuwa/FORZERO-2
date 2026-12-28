@@ -1,5 +1,8 @@
 #include "ffx31_metal.h"
 #import <Metal/Metal.h>
+#ifdef FORZERO_METAL_READBACK
+#include "upscale_timing.hpp"
+#endif
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
 #include "../mobile/ffx31_fg.hpp"
 #include "ffx31_msl.h"
@@ -38,8 +41,13 @@ struct Backend {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     id<MTLCommandBuffer> commands = nil;
+    id<MTLComputeCommandEncoder> computeEncoder = nil;
     id<MTLSamplerState> samplers[2]{};
     id<MTLComputePipelineState> pipelines[maxPasses]{};
+    NSString* labels[maxPasses]{};
+#ifdef FORZERO_METAL_READBACK
+    UpscaleTiming* timing = nullptr;
+#endif
     Image images[maxResources]{};
     int permanent = 1, dynamic = dynamicStart;
     // Optical flow uploads two base blocks and a new block at each of seven levels.
@@ -47,6 +55,12 @@ struct Backend {
     unsigned staged = 0;
     unsigned executed = 0;
     FfxErrorCode error = FFX_OK;
+
+    void endCompute() {
+        if (!computeEncoder) return;
+        [computeEncoder endEncoding];
+        computeEncoder = nil;
+    }
 
     // 3.1.4 discards several callback returns in its dispatch path.
     FfxErrorCode fail(FfxErrorCode status = FFX_ERROR_BACKEND_API_ERROR) {
@@ -246,6 +260,11 @@ FfxErrorCode createPipeline(FfxInterface* api, FfxEffect effect, FfxPass pass, u
     out->constCount = shader->cbCount;
     out->passId = pass;
     std::wmemcpy(out->name, desc->name, std::wcslen(desc->name) + 1);
+    if (effect == FFX_EFFECT_FSR3UPSCALER) {
+        // Preserve the SDK's individual FSR3-* pass names in GPU captures.
+        b.labels[pass] = [[NSString alloc] initWithBytes:desc->name
+            length:std::wcslen(desc->name) * sizeof(wchar_t) encoding:NSUTF32LittleEndianStringEncoding];
+    }
     NSError* error = nil;
     MTLCompileOptions* options = [MTLCompileOptions new];
     options.languageVersion = MTLLanguageVersion2_4;
@@ -331,11 +350,23 @@ FfxErrorCode compute(Backend& b, const FfxComputeJobDescription& job) {
     unsigned pass = job.pipeline.passId;
     if (pass >= maxPasses || !b.pipelines[pass]) return b.fail(FFX_ERROR_INVALID_ENUM);
     auto& shader = *ffx31_shader(b.effect, pass);
-    id<MTLComputeCommandEncoder> encoder = [b.commands computeCommandEncoder];
-    if (!encoder) return b.fail();
+    // Adjacent FG dispatches use one serial encoder. Rebind every declared
+    // resource and constant on every dispatch. Only samplers are invariant.
+    if (!b.computeEncoder) {
+#ifdef FORZERO_METAL_READBACK
+        if (b.timing) b.computeEncoder = b.timing->encoder(b.commands, b.labels[pass]);
+        else
+#endif
+        b.computeEncoder = [b.commands computeCommandEncoderWithDispatchType:MTLDispatchTypeSerial];
+        if (!b.computeEncoder) return b.fail();
+        b.computeEncoder.label = b.effect == FFX_EFFECT_OPTICALFLOW ? @"FSR3 Optical Flow" :
+            b.effect == FFX_EFFECT_FRAMEINTERPOLATION ?
+                (b.executed ? @"FSR3 Interpolation" : @"FSR3 Interpolation Prepare") : b.labels[pass];
+        [b.computeEncoder setSamplerState:b.samplers[0] atIndex:0];
+        [b.computeEncoder setSamplerState:b.samplers[1] atIndex:1];
+    }
+    id<MTLComputeCommandEncoder> encoder = b.computeEncoder;
     [encoder setComputePipelineState:b.pipelines[pass]];
-    [encoder setSamplerState:b.samplers[0] atIndex:0];
-    [encoder setSamplerState:b.samplers[1] atIndex:1];
     for (unsigned i = 0; i < shader.srvCount; ++i)
         bindImage(b, encoder, shader.srv[i], job.srvTextures[i].resource);
     for (unsigned i = 0; i < shader.uavCount; ++i)
@@ -358,16 +389,17 @@ FfxErrorCode compute(Backend& b, const FfxComputeJobDescription& job) {
         auto threads = MTLSizeMake(shader.threadsX, shader.threadsY, shader.threadsZ);
         [encoder dispatchThreadgroups:groups threadsPerThreadgroup:threads];
     }
-    [encoder endEncoding];
+    if (b.effect == FFX_EFFECT_FSR3UPSCALER || b.error) b.endCompute();
     return b.error;
 }
 
 // The command buffer is known before entering the SDK. Encode jobs immediately
 // in SDK order, avoiding copies of its large, short-lived pipeline descriptions.
-// Each encoder ends before the next reads its writes. Resources are tracked,
-// never aliased, so Metal orders accesses on the same queue across frames too.
+// Keep encoder boundaries at explicit barriers, clears, copies and effect
+// transitions. Tracked resources remain on the same queue across frames.
 FfxErrorCode schedule(FfxInterface* api, const FfxGpuJobDescription* job) {
     auto& b = state(api);
+    if (job->jobType != FFX_GPU_JOB_COMPUTE) b.endCompute();
     if (b.error) return b.error;
     if (!b.commands) return b.fail(FFX_ERROR_INVALID_ARGUMENT);
     switch (job->jobType) {
@@ -425,6 +457,7 @@ void configure(FfxInterface& api, Backend& b) {
     api.fpScheduleGpuJob = schedule;
     api.fpExecuteGpuJobs = [](FfxInterface* api, FfxCommandList list, uint32_t) -> FfxErrorCode {
         auto& b = state(api);
+        b.endCompute();
         if (!list || list != (__bridge void*)b.commands) return b.fail();
         ++b.executed;
         return b.error;
@@ -578,6 +611,12 @@ int ffx31_dispatch(Ffx31* ctx, void* commands, const Ffx31Frame* frame) {
     }
 }
 
+#ifdef FORZERO_METAL_READBACK
+void ffx31_enable_timing(Ffx31* context, UpscaleTiming& timing) {
+    context->backend.timing = &timing;
+}
+#endif
+
 void ffx31_destroy(Ffx31* ctx) {
     delete ctx;
 }
@@ -635,6 +674,10 @@ int ffx31_fg_dispatch(Ffx31Fg* ctx, void* commands, const Ffx31Frame* frame) {
         of.commands = fi.commands = cmd;
         of.executed = fi.executed = 0;
         int status = ctx->host.dispatch(commands, color, depth, velocity, output, f);
+        // An early SDK error can skip fpExecuteGpuJobs. Return SDL an idle
+        // command buffer even when this frame falls back to the real image.
+        of.endCompute();
+        fi.endCompute();
         of.commands = fi.commands = nil;
         if (status) return fi.fail(status);
         if (of.error) return of.error;

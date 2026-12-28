@@ -25,6 +25,13 @@ void run(Device& gpu) {
     check(region.scissor(128,64,0,0,bounds) && bounds.x==64 && bounds.y==0 &&
           bounds.w==64 && bounds.h==32,"Near-plane clipping");
     check(region.scissor(128,64,0,4,bounds) && bounds.x==60 && bounds.h==36,"Filter margin");
+    ReflectionRegion strip;
+    strip.add(identity, {{{0,0,0},{2,-1,0},{2,0,0},{0,.5,0}}});
+    check(strip.scissor(128,64,0,0,bounds) && bounds.x==64 && bounds.y==16 &&
+          bounds.w==64 && bounds.h==32,"Offscreen corner enlarged the reflection");
+    ReflectionRegion full;
+    full.add(identity, {{{-2,-2,0},{2,-2,0},{2,2,0},{-2,2,0}}});
+    check(full.scissor(128,64,0,0,bounds) && bounds.w==128 && bounds.h==64,"Enclosing receiver lost");
     const SDL_Rect rect{64,0,64,32};
     const ReflectionClip clip(identity,128,64,rect,.05);
     auto inside=[&](Point p) { return clip.intersects(p,p); };

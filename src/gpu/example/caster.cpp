@@ -63,14 +63,21 @@ void run(Device& gpu, const std::filesystem::path& dir) {
     require(commands != nullptr, "Acquire depth commands");
     const FarShadowRequest request{0,0,5,1};
     try {
-        CasterPass pass(commands.get(), maps.begin_far(commands.get(), request));
+        CasterPass pass(commands.get(), maps.prepare_far(commands.get(), request));
         constexpr float light[]{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
         pass.uniforms(light, sizeof(light));
         pass.draw(pipeline, small, {0,3,4}, 2, 1);
         pass.draw(pipeline, small, {3,3,4}, 2, 1);
         pass.draw(pipeline, small, {0,6,4}, 0);
-        pass.draw(pipeline, large, {0,6,0});
-        if (pass.stats().calls != 3 || pass.stats().triangles != 6)
+        maps.end();
+        require(gpu.submit_and_wait(commands.release()), "Submit first casters");
+        commands.reset(SDL_AcquireGPUCommandBuffer(device));
+        require(commands != nullptr, "Acquire remaining depth commands");
+        CasterPass rest(commands.get(), maps.resume_far(commands.get(), request));
+        rest.uniforms(light, sizeof(light));
+        rest.draw(pipeline, large, {0,6,0});
+        if (pass.stats().calls != 2 || pass.stats().triangles != 4 ||
+            rest.stats().calls != 1 || rest.stats().triangles != 2)
             throw std::runtime_error("Incorrect shadow draw counts");
         maps.end();
     } catch (...) {

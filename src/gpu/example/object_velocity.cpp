@@ -39,6 +39,8 @@ void run(Device& device, const std::filesystem::path& dir) {
     const SurfaceMesh mesh{upload.buffer(SDL_GPU_BUFFERUSAGE_VERTEX,vertices,sizeof(vertices)),
                            upload.buffer(SDL_GPU_BUFFERUSAGE_INDEX,indices,sizeof(indices)),
                            SDL_GPU_INDEXELEMENTSIZE_16BIT};
+    constexpr float oldVertices[][3]{{-.375f,-.5f,.5f},{.125f,-.5f,.5f},{.125f,.5f,.5f},{-.375f,.5f,.5f}};
+    auto* old=upload.buffer(SDL_GPU_BUFFERUSAGE_VERTEX,oldVertices,sizeof(oldVertices));
     require(upload.advance(true),"Upload panel");
     scene.install(upload);
 
@@ -53,7 +55,7 @@ void run(Device& device, const std::filesystem::path& dir) {
 
     const MotionPart actor{{1,18,1,2},42}, distant{{1,19,1,2},42};
     const MotionPart generated{{1,20,1,2},42,Deformation::Generated,false};
-    enum class Case { Normal, Duplicate, Cancel, Rotation, Anchor };
+    enum class Case { Normal, Duplicate, Cancel, Rotation, Anchor, Paired };
     auto frame=[&](bool reuse, bool first, MotionPart part, Uint32 expected, Case mode=Case::Normal) {
         std::unique_ptr<SDL_GPUCommandBuffer,decltype(&SDL_CancelGPUCommandBuffer)> cmd(
             SDL_AcquireGPUCommandBuffer(d),SDL_CancelGPUCommandBuffer);
@@ -76,7 +78,11 @@ void run(Device& device, const std::filesystem::path& dir) {
         raster[12]+=(first ? -1.f : 1.f)/64.f;
         objects.begin(cmd.get(),velocity.get(),depth.get(),raster,camera,w,h,reuse);
         auto visible=[&] {
-            if (mode==Case::Anchor) objects.add_anchor(part,model,mesh,{0,6,0});
+            if (mode==Case::Paired) {
+                auto current=mesh;
+                if (first) current.vertices=old;
+                objects.add_anchor(part,model,current,{0,6,0},0,first ? nullptr : old);
+            } else if (mode==Case::Anchor) objects.add_anchor(part,model,mesh,{0,6,0});
             else objects.add(part,model,mesh,{0,6,0},mode==Case::Rotation);
         };
         if (first) visible();
@@ -112,7 +118,8 @@ void run(Device& device, const std::filesystem::path& dir) {
         // With rotation the local sample (0,-.28125) went from
         // clip (.21875,0,*,2) to (.125,-.03125,*,1), i.e. (-0.5,-0.5).
         const bool center=expected!=2 ? sample(36,0x3800,0x3800) :
-            mode==Case::Rotation ? sample(36,0xb800,0xb800) : sample(36,0xc600,0x4400);
+            mode==Case::Rotation ? sample(36,0xb800,0xb800) :
+            mode==Case::Paired ? sample(36,0xc900,0x4400) : sample(36,0xc600,0x4400);
         const bool good=center && sample(12,0x3800,0x3800) && sample(52,0x3800,0x3800);
         SDL_UnmapGPUTransferBuffer(d,pixels.get());
         require(good,"Velocity direction, jitter cancellation and depth rejection");
@@ -138,6 +145,12 @@ void run(Device& device, const std::filesystem::path& dir) {
     frame(true,false,procedural,2,Case::Anchor);
     ++procedural.source;
     frame(true,false,procedural,1,Case::Anchor);
+    procedural.corresponding_vertices=true;
+    // The old local X is another four pixels left of the rigid prediction.
+    frame(false,true,procedural,0,Case::Paired);
+    frame(true,false,procedural,2,Case::Paired);
+    ++procedural.key.generation;
+    frame(true,false,procedural,1,Case::Paired);
     std::puts("[PASS] Object velocity, rotation, perspective, reorder, occlusion, jitter, generation, source, duplicates and cancellation");
 }
 } // namespace

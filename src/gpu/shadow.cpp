@@ -51,19 +51,22 @@ void ShadowMaps::reset() noexcept {
     device_ = nullptr;
 }
 
-bool ShadowMaps::needs_far_update(const FarShadowRequest& request) const {
-    return !request.cache || request.force || state_ != State::Valid ||
-        request.light_version != light_version_ ||
-        std::hypot(request.x - x_, request.y - y_) > request.threshold;
+bool ShadowMaps::matches(const FarShadowRequest& request) const {
+    return request.cache && !request.force && request.light_version == light_version_ &&
+        std::hypot(request.x - x_, request.y - y_) <= request.threshold;
 }
 
-SDL_GPURenderPass* ShadowMaps::begin(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* target) {
+bool ShadowMaps::needs_far_update(const FarShadowRequest& request) const {
+    return state_ != State::Valid || !matches(request);
+}
+
+SDL_GPURenderPass* ShadowMaps::begin(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* target, bool load) {
     if (pass_) throw std::logic_error("Shadow pass already open");
     if (!commands || !target) throw std::invalid_argument("Missing shadow command buffer or target");
     SDL_GPUDepthStencilTargetInfo depth{};
     depth.texture = target;
     depth.clear_depth = 1.f;
-    depth.load_op = SDL_GPU_LOADOP_CLEAR;
+    depth.load_op = load ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
     depth.store_op = SDL_GPU_STOREOP_STORE;
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
@@ -81,6 +84,24 @@ SDL_GPURenderPass* ShadowMaps::begin_far(SDL_GPUCommandBuffer* commands, const F
     return pass;
 }
 
+SDL_GPURenderPass* ShadowMaps::prepare_far(SDL_GPUCommandBuffer* commands, const FarShadowRequest& request) {
+    if (!request.cache) throw std::invalid_argument("Partial shadow needs a cache");
+    auto* pass = begin_far(commands,request);
+    state_ = State::Preparing;
+    return pass;
+}
+
+bool ShadowMaps::can_resume_far(const FarShadowRequest& request) const {
+    return state_ == State::Partial && matches(request);
+}
+
+SDL_GPURenderPass* ShadowMaps::resume_far(SDL_GPUCommandBuffer* commands, const FarShadowRequest& request) {
+    if (!can_resume_far(request)) throw std::logic_error("No matching partial shadow");
+    auto* pass = begin(commands,far_,true);
+    state_ = State::Recording;
+    return pass;
+}
+
 SDL_GPURenderPass* ShadowMaps::begin_near(SDL_GPUCommandBuffer* commands) {
     return begin(commands, near_);
 }
@@ -90,6 +111,7 @@ void ShadowMaps::end() noexcept {
     SDL_EndGPURenderPass(pass_);
     pass_ = nullptr;
     if (state_ == State::Recording) state_ = State::Valid;
+    else if (state_ == State::Preparing) state_ = State::Partial;
 }
 
 } // namespace forzero::gpu

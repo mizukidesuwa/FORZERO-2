@@ -10,19 +10,27 @@ void ObjectVelocity::create(SDL_GPUDevice* device, SDL_GPUShader* vertex, SDL_GP
                             Uint32 stride) {
     if (stride < 3*sizeof(float)) throw std::invalid_argument("Invalid velocity vertex stride");
     reset();
-    SDL_GPUVertexBufferDescription stream{0, stride, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
-    SDL_GPUVertexAttribute position{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
-    SurfacePipelineInfo config{vertex,fragment,{&stream,1,&position,1},
+    SDL_GPUVertexBufferDescription streams[]{{0,stride,SDL_GPU_VERTEXINPUTRATE_VERTEX,0},
+                                             {1,stride,SDL_GPU_VERTEXINPUTRATE_VERTEX,0}};
+    // Rigid geometry uses the same local position at both times.
+    SDL_GPUVertexAttribute positions[]{{0,0,SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3,0},
+                                       {1,0,SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3,0}};
+    SurfacePipelineInfo config{vertex,fragment,{streams,1,positions,2},
         SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SurfaceMode::Equal};
     solid_.create(device,config);
     config.cull = SDL_GPU_CULLMODE_BACK;
     culled_.create(device,config);
+    config.cull = SDL_GPU_CULLMODE_NONE;
+    config.layout.num_vertex_buffers = 2;
+    positions[1].buffer_slot = 1;
+    paired_.create(device,config);
 }
 
 void ObjectVelocity::reset() noexcept {
     invalidate();
     solid_.reset();
     culled_.reset();
+    paired_.reset();
 }
 
 void ObjectVelocity::begin(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* velocity, SDL_GPUTexture* depth,
@@ -52,12 +60,14 @@ void ObjectVelocity::add(MotionPart part, const MotionMatrix& model, SurfaceMesh
 }
 
 void ObjectVelocity::add_anchor(MotionPart part, const MotionMatrix& parent, SurfaceMesh mesh,
-                                IndexedDraw range, float min_depth) {
+                                IndexedDraw range, float min_depth, SDL_GPUBuffer* previous_vertices) {
     if (!commands_) throw std::logic_error("No velocity frame");
     if (!part.key.domain || !range.count) return;
     if (part.deformation!=Deformation::Generated || !(min_depth>=0 && min_depth<1) ||
-        !mesh.vertices || !mesh.indices || mesh.attributes || mesh.instances)
+        !mesh.vertices || !mesh.indices || mesh.attributes || mesh.instances ||
+        (previous_vertices && (!part.corresponding_vertices || previous_vertices==mesh.vertices)))
         throw std::invalid_argument("Invalid velocity anchor");
+    mesh.instances=previous_vertices; // Second per-vertex stream in paired_.
     pending_.push_back({part,parent,{},draws_.size(),min_depth});
     draws_.push_back({mesh,range,false});
 }
@@ -99,7 +109,7 @@ Uint32 ObjectVelocity::end() {
             const SDL_GPUViewport viewport{0,0,float(width_),float(height_),viewport_min,1.f};
             SDL_SetGPUViewport(pass.native(),&viewport);
         }
-        pass.bind(draw.cull ? culled_ : solid_);
+        pass.bind(draw.mesh.instances ? paired_ : draw.cull ? culled_ : solid_);
         const Uniform u{raster_,camera_,previous_camera_,current.model,previous.model,
                         current.deformation,previous.deformation,{.5f*width_,-.5f*height_,0,0}};
         pass.uniforms(&u,sizeof(u));

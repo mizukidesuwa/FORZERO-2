@@ -31,6 +31,9 @@ class FrameTailTest(unittest.TestCase):
         row=dict(drawable="1600x900",render="1067x600",scale=67,quality="clear",
                  fsr="quality",fsrActive=1,fsrSharpness=25)
         check_resolution(row,"quality",100,25)
+        check_resolution(dict(row,quality="ultra"),"quality",100,25,quality="ultra")
+        with self.assertRaises(ValueError):
+            check_resolution(row,"quality",100,25,quality="ultra")
         with self.assertRaises(ValueError):
             check_resolution(dict(row,fsrActive=0),"quality",100,25)
         with self.assertRaises(ValueError):

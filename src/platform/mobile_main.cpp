@@ -39,7 +39,8 @@ public:
     CheckOutput(int argc,char** argv) {
         for(int i=1;i<argc;++i) {
             const std::string_view arg=argv[i];
-            if(arg.starts_with("--verify-") || arg.starts_with("--endurance-seconds=")) {
+            if(arg.starts_with("--verify-") || arg.starts_with("--endurance-seconds=") ||
+               arg=="--isolate-script-input") {
 #ifdef SDL_PLATFORM_IOS
                 if(auto* trace=std::getenv("FORZERO_TEST_LOG")) trace_.open(trace);
 #endif

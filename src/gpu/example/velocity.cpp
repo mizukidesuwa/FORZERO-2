@@ -41,6 +41,10 @@ void run(Device& gpu,const std::filesystem::path& dir) {
     Shader fs(gpu.load_shader(dir/"velocity.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,1),free_shader);
     VelocityPass velocity;
     require(velocity.create(device,vs.get(),fs.get()),"Create velocity pipeline");
+    Shader tint(gpu.load_shader(dir/"post_output.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,1),free_shader);
+    SurfacePipeline local;
+    local.create(device,{vs.get(),tint.get(),{},SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT,
+                         SDL_GPU_TEXTUREFORMAT_INVALID,SurfaceMode::Overlay});
     vs.reset();
     fs.reset();
     require(velocity.resize(8,4) && velocity.resize(width,height),"Resize velocity target");
@@ -51,7 +55,7 @@ void run(Device& gpu,const std::filesystem::path& dir) {
     // Camera looks down -Z, near=1, far=3 and tan(half FOV)=(2,1).
     VelocityFrame frame{{.5f,0,0,0, 0,1,0,0, 0,0,.5f,-1, 0,0,1.5f,0},
                         {},{2,0,0},{0,1,0},{0,0,-1},1,3,{},true};
-    auto check=[&](float d,float dx,float dy,bool roll=false) {
+    auto check=[&](float d,float dx,float dy,bool roll=false,bool overlay=false) {
         std::unique_ptr<SDL_GPUCommandBuffer,decltype(&SDL_CancelGPUCommandBuffer)> cmd(
             SDL_AcquireGPUCommandBuffer(device),SDL_CancelGPUCommandBuffer);
         require(cmd!=nullptr,"Acquire velocity commands");
@@ -63,7 +67,11 @@ void run(Device& gpu,const std::filesystem::path& dir) {
         auto* pass=SDL_BeginGPURenderPass(cmd.get(),nullptr,0,&clear);
         require(pass,"Begin depth pass");
         SDL_EndGPURenderPass(pass);
-        require(velocity.record(cmd.get(),depth.get(),sampler.get(),frame)==target,"Record velocity");
+        const float color[]={3,0,0,1};
+        const SDL_GPUTextureSamplerBinding input{depth.get(),sampler.get()};
+        const VelocityLayer layer{&local,{3,2,4,6},{3,1,nullptr,nullptr,0,color,sizeof(color),{{},{&input,1}}}};
+        require(velocity.record(cmd.get(),depth.get(),sampler.get(),frame,overlay ? &layer : nullptr)==target,
+                "Record velocity");
         auto* copy=SDL_BeginGPUCopyPass(cmd.get());
         require(copy,"Begin readback");
         SDL_GPUTextureRegion region{};
@@ -79,7 +87,8 @@ void run(Device& gpu,const std::filesystem::path& dir) {
         require(rg,"Map RG16F");
         bool valid=true;
         for (Uint32 y=0;y<height;++y) for (Uint32 x=0;x<width;++x) {
-            const float vx=roll ? width-2.f*(x+.5f-frame.jitter.x) : dx;
+            const bool inside=overlay && frame.reuse && x>=3 && x<7 && y>=2 && y<8;
+            const float vx=inside ? 3.f : roll ? width-2.f*(x+.5f-frame.jitter.x) : dx;
             const float vy=roll ? height-2.f*(y+.5f-frame.jitter.y) : dy;
             const auto* pixel=rg+2*(y*width+x);
             valid=valid && std::abs(half_value(pixel[0])-vx)<.001f && std::abs(half_value(pixel[1])-vy)<.001f;
@@ -102,6 +111,7 @@ void run(Device& gpu,const std::filesystem::path& dir) {
     jitter_projection(vp,width,height,frame.jitter);
     require(vp[8]==-1.f/64 && vp[9]==-3.f/64 && vp[10]==.5f && vp[11]==-1,"Projection shift");
     check(.25f,0,0); // A jittered static view must have no velocity.
+    check(1,0,0,false,true);
     frame.eye={1,2,0};
     check(.25f,4,-8); // View distance 2.
     check(1,8,-16);
@@ -110,6 +120,7 @@ void run(Device& gpu,const std::filesystem::path& dir) {
     frame.previous[5]=-1;
     check(0,0,0,true); // 180-degree roll around the unjittered center.
     frame.reuse=false;
+    check(1,0,0,false,true);
     check(.25f,0,0);
     frame.reuse=true;
     frame.jitter={};
