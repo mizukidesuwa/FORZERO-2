@@ -6,7 +6,7 @@ sdk="$PWD/vendor/fsr31"
 out="$PWD/build-metal-check"
 mkdir -p "$out"
 set -- "$sdk"/metal/*.metal
-test "$#" -eq 11
+test "$#" -eq 29
 for src do
     name=$(basename "$src" .metal)
     echo "Checking $name"
