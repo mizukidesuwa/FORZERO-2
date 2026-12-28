@@ -158,7 +158,7 @@ def ride(device, bundle, data, label, mode):
     print("PASS", label)
 
 
-def simulator_support(device):
+def compile_probe():
     # Ask the installed runtime, not the host GPU. Some hosted simulators only
     # expose Apple2 and lack read_write textures even on Apple Silicon.
     probe = build / "gpu-capabilities.mm"
@@ -177,8 +177,12 @@ int main() {
     binary = build / "gpu-capabilities"
     run("xcrun", "--sdk", "iphonesimulator", "clang++", "-std=c++20", "-target",
         "arm64-apple-ios16.3-simulator", "-fobjc-arc", probe, "-framework", "Foundation",
-        "-framework", "Metal", "-o", binary)
-    family, tier = map(int, sim("spawn", device, binary).split())
+        "-framework", "Metal", "-o", binary, timeout=180)
+    return binary
+
+
+def simulator_support(device, binary):
+    family, tier = map(int, sim("spawn", device, binary, timeout=90).split())
     status = f"iOS Simulator Metal: Apple3={family}, read/write tier={tier}"
     (report / "capabilities.log").write_text(status + "\n")
     print(status)
@@ -195,13 +199,14 @@ def main():
     if info["DTPlatformName"] != "iphonesimulator":
         raise RuntimeError("Expected an iOS simulator app")
     bundle = info["CFBundleIdentifier"]
+    # Avoid compiling SDK modules during the simulator's first boot.
+    probe = compile_probe()
     device = create_device()
     try:
-        sim("boot", device, timeout=90)
-        if not simulator_support(device):
+        sim("bootstatus", device, "-b", timeout=360)
+        if not simulator_support(device, probe):
             print("::notice::SKIP iOS Simulator rides: SDL requires Apple3 and FSR requires read/write Tier 2")
             sys.exit(77)
-        sim("bootstatus", device, "-b", timeout=220)
         with tempfile.TemporaryDirectory(dir=build) as temp:
             copy = Path(temp) / app.name
             run("ditto", app, copy)
