@@ -1,8 +1,8 @@
-# Windows Vulkan 超分实验
+# Windows 与 Android Vulkan 超分
 
-渲染范围是 FSR 3.1.4 时域超分。客户端沿用现有 FSR 档位、输入尺寸和锐化设置，在画质设置中分别选择算法与档位。默认使用原有 FSR 1 偏好，档位关闭时两种算法都停用。普通构建和移动端不附带 AMD DLL 或定制 SDL。没有接入帧生成。
+渲染范围是 FSR 3.1.4 时域超分。客户端沿用现有 FSR 档位、输入尺寸和锐化设置，在画质设置中分别选择算法与档位。默认使用原有 FSR 1 偏好，档位关闭时两种算法都停用。普通构建不附带 AMD DLL 或定制 SDL。没有接入帧生成。
 
-## 从仓库根目录复建
+## 从仓库根目录复建 Windows
 
 需要 64 位 Windows、MSYS2 UCRT64、CMake、Ninja、GLSLang、glslc、Vulkan 导入库，Python 3.12 以上和 Pillow。先按[互操作说明](interop/README.md)备好对应版本 SDL 源码压缩包。首次准备会从 AMD 官方仓库下载固定提交的 4 份头文件和 1 个 DLL，逐个核对 SHA-256。已有且匹配的文件可离线复用。
 
@@ -34,7 +34,24 @@ cmake --build "$dir/app" --target forzero_app --parallel 6
 
 - 在固定画质下使用 `--fsr-algorithm=fsr31 --fsr=custom --render-scale=100` 开启原生抗锯齿。自动画质会随帧耗调整自定义比例。检查退出日志的 `fsrAlgorithm`（请求）和 `fsrApplied`（实际）。切换算法时释放上一个算法的专用纹理并重置历史。
 - Windows 在上述工具链就绪后运行 `python -B -X utf8 scripts/package_windows.py --fsr31`，生成带 `-FSR31` 后缀的独立 ZIP。解压测试会检查 3.1.4 提供方及历史帧复用。默认打包命令继续使用普通 SDL 和 FSR 1。
-- Android Vulkan 和 iOS Metal 共用设置和回退逻辑。移动端未接入 AMD 3.1 计算后端。选择 3.1 时界面说明不可用，缩放时优先用 FSR 1，100% 时保留原生渲染。iOS 构建见[平台说明](../../platform/ios/README.md)。
+- iOS Metal 和未安装 3.1 后端的构建共用回退逻辑。选择 3.1 时界面说明不可用，缩放时优先用 FSR 1，100% 时保留原生渲染。iOS 构建见[平台说明](../../platform/ios/README.md)。
+
+## Android Vulkan 可选包
+
+使用 Windows 上项目现有的 Android NDK r30、Android 36 打包工具和 SDL 3.4.18 开发包。另需上述 SDL 源码包、SPIRV-Cross、glslc、spirv-opt、spirv-val 和 Ninja。用 [Android 工具脚本](../../scripts/build_android.py)与 [Metal 源包脚本](../../scripts/ios_kit.py) 的准备流程可以获得相同版本工具。首次构建从 AMD 仓库拉取固定版本的源文件，按 [SHA-256 清单](android/sdk.sha256) 逐项校验。下载缓存位于 `build/scratch/fsr31-mobile/source`。
+
+```powershell
+python -B -X utf8 tools/fsr31/android/standalone.py
+python -B -X utf8 tools/fsr31/android/package.py --abi arm64-v8a
+python -B -X utf8 tools/fsr31/android/package.py --abi x86_64 --reuse-sdk
+python -B -X utf8 tools/fsr31/android/verify.py
+```
+
+[独立验证](android/EXAMPLE.md)和客户端检查需要项目的 Android 模拟器工具链与 Pillow。先以隔离样例回读计算结果，再核对客户端日志中的实际提供方、质量档和原生分辨率。默认 APK 不带此扩展。
+
+输出在 `build/scratch/fsr31-mobile/<ABI>/`，只用 x86_64 包测试模拟器。默认 APK 仍通过原有脚本构建。可选包把 AMD 3.1.4 的超分源代码与 11 份计算着色器静态链接到游戏，私有 SDL 提供相同的设备和纹理交接接口。当前组合使用 FP32、反向深度、内部尺寸运动矢量和可选锐化。移植脚本修正亮度历史纹理格式、Vulkan 1.1 入口与内存对齐。切换尺寸或取消录制时旧上下文在下一次准备前释放。
+
+运行时核对 Vulkan 存储图像、计算子组、工作组大小、原子操作和尺寸约束。硬件或驱动不满足要求时保留 FSR 1。模拟器使用宿主 GPU，不能推断手机的帧耗、功耗、热降频和稳定性。
 
 ## 接口与回退
 

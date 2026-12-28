@@ -22,15 +22,16 @@ def write_changed(path, content):
         path.write_bytes(content)
 
 
-def build(jobs):
-    WORK.mkdir(parents=True, exist_ok=True)
+def patch(work):
+    work.mkdir(parents=True, exist_ok=True)
+    tree = work / VERSION
     if sha256(ARCHIVE.read_bytes()).hexdigest() != DIGEST:
         raise ValueError(f"Expected the official {VERSION} tarball")
     with tarfile.open(ARCHIVE, "r:gz") as archive:
-        if not (SOURCE / "CMakeLists.txt").is_file():
-            archive.extractall(WORK, filter="data")
+        if not (tree / "CMakeLists.txt").is_file():
+            archive.extractall(work, filter="data")
         original = archive.extractfile(f"{VERSION}/{BACKEND.as_posix()}").read()
-    source = SOURCE / BACKEND
+    source = tree / BACKEND
     # Retain the actual creation info on each image, including cycled and
     # defragmented replacements. SDL3's public texture ABI stays opaque.
     for marker, insert in (
@@ -45,6 +46,11 @@ def build(jobs):
     write_changed(source, original)
     for name in ("forzero_vk.h", "forzero_vk.inl"):
         write_changed(source.parent / name, (HERE / name).read_bytes())
+    return tree
+
+
+def build(jobs):
+    patch(WORK)
     flags = []
     local = ROOT / "build/local-gcc"
     if (local / "cc1.exe").is_file() and shutil.which("gcc"):

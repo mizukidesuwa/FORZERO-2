@@ -831,11 +831,8 @@ void GpuRenderer::init(
     bool enable_shadow_cache, const SignPack* signs, const PropPack* roadside,RadianceGrid* light) {
 #ifdef SDL_PLATFORM_ANDROID
     try {
-        gpu_.open(window, present_mode, prefer_low_power);
-    } catch (const std::runtime_error& e) {
-        throw std::runtime_error(android_gpu::startup_error("初始化图形设备", e.what()));
-    }
-#elif defined(FORZERO_FSR31)
+#endif
+#ifdef FORZERO_FSR31
     fsr31_available_=fsr31_.open(gpu_,window,present_mode,prefer_low_power);
     if (!fsr31_available_) {
         SDL_Log("FSR 3.1 unavailable, using standard device: %s",SDL_GetError());
@@ -843,6 +840,11 @@ void GpuRenderer::init(
     }
 #else
     gpu_.open(window, present_mode, prefer_low_power);
+#endif
+#ifdef SDL_PLATFORM_ANDROID
+    } catch (const std::runtime_error& e) {
+        throw std::runtime_error(android_gpu::startup_error("初始化图形设备", e.what()));
+    }
 #endif
     device_ = gpu_.get();
     map_scene_.emplace(device_);

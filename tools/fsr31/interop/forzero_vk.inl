@@ -3,8 +3,13 @@
 #include "forzero_vk.h"
 
 #define FZ_MAX_INPUTS 8
+#ifdef __ANDROID__
+#define FZ_EXPORT __attribute__((visibility("default")))
+#else
+#define FZ_EXPORT __declspec(dllexport)
+#endif
 
-__declspec(dllexport) bool FZ_GetVulkanDevice(SDL_GPUDevice *device, FZ_VulkanDevice *native)
+FZ_EXPORT bool FZ_GetVulkanDevice(SDL_GPUDevice *device, FZ_VulkanDevice *native)
 {
     if (!device || !native || device->DestroyDevice != VULKAN_DestroyDevice) {
         return SDL_SetError("Vulkan interop requires an SDL Vulkan device");
@@ -49,7 +54,7 @@ static void FZ_Barrier(VulkanCommandBuffer *cmd, VulkanTexture **textures,
         0, 0, NULL, 0, NULL, inputCount + 1, barriers);
 }
 
-__declspec(dllexport) bool FZ_DispatchVulkan(SDL_GPUCommandBuffer *commands,
+FZ_EXPORT bool FZ_DispatchVulkan(SDL_GPUCommandBuffer *commands,
                                             SDL_GPUTexture *const *inputs, Uint32 inputCount,
                                             SDL_GPUTexture *output, FZ_VulkanCallback callback, void *userdata)
 {

@@ -36,12 +36,18 @@ def prepare():
     unpack(TOOLS/"SDL3-devel-3-zip/SDL3-3.4.18.aar",TOOLS/"sdl-android")
 
 
-def native(build: Path, ndk: Path, sdl: Path, jobs: int):
+def native(build: Path, ndk: Path, sdl: Path, jobs: int, *, fsr31: Path | None = None):
+    # Always clear opt-in cache variables when configuring a normal Android build.
+    options = ("-UFORZERO_FSR31_DIR", "-UFORZERO_ANDROID_SDL_LIBRARY")
+    if fsr31:
+        options = ("-DFORZERO_FSR31_DIR=" + (fsr31 / "sdk").as_posix(),
+                   "-DFORZERO_ANDROID_SDL_LIBRARY=" + checked(fsr31 / "sdl/libSDL3.so").as_posix())
     run("cmake", "-S", ROOT, "-B", build, "-G", "Ninja",
         "-DCMAKE_TOOLCHAIN_FILE=" + checked(ndk/"build/cmake/android.toolchain.cmake").as_posix(),
         "-DCMAKE_MAKE_PROGRAM=" + Path(shutil.which("ninja")).as_posix(),
         "-DGLSLC_EXECUTABLE=" + Path(shutil.which("glslc")).as_posix(),
         "-DFORZERO_SDL_AAR=" + sdl.as_posix(), "-DCMAKE_BUILD_TYPE=Release",
+        *options,
         "-DANDROID_PLATFORM=android-28", "-DANDROID_ABI="+ABI, "-DANDROID_STL=c++_static",
         "-DFORZERO_REQUIRE_GAME=ON")
     run("cmake", "--build", build, "--target", "forzero_app", "--parallel", jobs)
@@ -69,7 +75,7 @@ def soak_manifest(source: Path, output: Path, smoke: bool):
 
 
 def pack(build: Path, ndk: Path, sdl: Path, platform: Path, bt: Path, out: Path, tmp: Path,
-         tools: Path = TOOLS, *, soakcheck=False, soak_smoke=False):
+         tools: Path = TOOLS, *, soakcheck=False, soak_smoke=False, fsr31: Path | None = None):
     if soak_smoke and not soakcheck:
         raise ValueError("Smoke mode is only available for the isolated QA package")
     if soakcheck and ABI!=("x86_64" if soak_smoke else "arm64-v8a"):
@@ -109,11 +115,17 @@ def pack(build: Path, ndk: Path, sdl: Path, platform: Path, bt: Path, out: Path,
         raise RuntimeError("Soak package requires the paired Tai Tam transfer cache")
     binary_licenses = common_binary_license_files(ROOT)
     generated_licenses = common_generated_licenses(ROOT)
+    if fsr31:
+        sdl_library = tmp / "libSDL3.so"
+        run(llvm/"llvm-strip.exe", "--strip-unneeded", "-o", sdl_library,
+            checked(fsr31 / "sdl/libSDL3.so"))
+        binary_licenses["fsr31.txt"] = checked(fsr31 / "sdk/LICENSE.txt")
+    else:
+        sdl_library = checked(sdl/f"prefab/modules/SDL3-shared/libs/android.{ABI}/libSDL3.so")
     with ZipFile(apk, "a", compression=ZIP_DEFLATED, compresslevel=5) as z:
         z.write(tmp/"classes.dex", "classes.dex")
         z.write(tmp/"libmain.so", f"lib/{ABI}/libmain.so", compress_type=ZIP_STORED)
-        z.write(checked(sdl/f"prefab/modules/SDL3-shared/libs/android.{ABI}/libSDL3.so"),
-                f"lib/{ABI}/libSDL3.so", compress_type=ZIP_STORED)
+        z.write(sdl_library, f"lib/{ABI}/libSDL3.so", compress_type=ZIP_STORED)
         for name, path in binary_licenses.items():
             z.write(path, "assets/licenses/"+name)
         z.write(checked(tools/"SDL3-devel-3-zip/LICENSE.txt"), "assets/licenses/SDL3.txt")
