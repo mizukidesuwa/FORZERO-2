@@ -8,6 +8,18 @@
 extern "C" {
 #endif
 
+#ifdef SDL_PLATFORM_IOS
+enum { FZ_METAL_WINDOWS = 600 };
+typedef struct FZ_Presentation {
+    Uint64 serial;
+    Uint32 presented, dropped, gpu_samples;
+    double first, last, gpu_ms;
+    int thermal;
+} FZ_Presentation;
+void FZ_SelectPresentationWindow(Uint64 serial);
+FZ_Presentation FZ_ReadPresentationWindow(Uint64 serial);
+#endif
+
 // Private static-link API for the pinned SDL build. No retained native objects.
 typedef struct FZ_MetalBinding {
     SDL_GPUTexture *texture;

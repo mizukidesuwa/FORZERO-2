@@ -153,7 +153,8 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
             {Action::Create, "创作工坊", ""}, {Action::Activities, "骑行活动", "J"},
             {Action::Story, "剧情与生涯", "Shift+I"}, {Action::Community, "联机", ""},
             {Action::Options, "设置", ""}, {Action::Phone, "手机", "I"},
-            {Action::Explore, "探索", ""}, {Action::Honors, "成就", ""}});
+            {Action::Explore, "探索", ""}, {Action::Honors, "成就", ""},
+            {Action::ReturnToTrack,"返回赛道",""}});
         if (s.menu.can_quit) rows.push_back({Action::Quit, "退出游戏", ""});
         return rows;
     } else {
@@ -162,13 +163,15 @@ std::vector<MenuEntry> ride_menu(const HudState& s) {
         } else if (s.events.active) {
             rows.push_back({Action::Retry, "重新开始", "R"});
             if (s.events.active->running()) rows.push_back({Action::CityMapOpen, "查看大地图", ""});
-            if (s.events.active->phase() == ActivityPhase::Chasing) rows.push_back({Action::EventRecover, "回到路上", ""});
+            if (s.events.active->phase() == ActivityPhase::Chasing) rows.push_back({Action::EventRecover, "返回赛道  +2 秒", ""});
         } else if (s.race.phase == TrialPhase::Workshop) {
             rows.push_back({Action::Place, "放置检查门", "C"});
             rows.push_back({Action::Undo, "撤销上一道门", "Shift+C"});
             rows.push_back({Action::Start, "保存并挑战", "Enter"});
             rows.push_back({Action::SaveRoute, "仅保存路线，不发车", ""});
         } else if (s.practice.phase == PracticePhase::Off || s.practice.is_section) {
+            if (s.race.phase==TrialPhase::Racing && s.practice.phase==PracticePhase::Off)
+                rows.push_back({Action::ReturnToTrack,"返回赛道  +2 秒",""});
             if (s.practice.is_section) {
                 rows.push_back({Action::Section, "调整区间", "F3"});
                 rows.push_back({Action::Garage, "改车再试", "Tab"});
@@ -420,23 +423,27 @@ void ride_home(Canvas& c, const HudState& s, const std::vector<MenuEntry>& rows)
     const float phoneX = R - resume - phone - 10;
     const float quickW=tall?79.f:tight?82.f:low?105.f:94.f;
     const float quickX=(tall?R+10:phoneX)-2*(quickW+10);
+    const float returnW=tall?96.f:tight?108.f:137.f;
+    const float returnX=quickX-10-returnW;
     const float quickY=tall?header+52:header;
     {
         const float loc = tall ? X : X + 1.67f * logo + c.measure("FORZERO2", 1.37f * logo, Face::Sport) + 49,
                     mid = tall ? quickY-9 : header;
-        const float available = quickX-loc-12;
-        if (!tall) c.rect(loc - 20, mid - 14, 1, 28, {1, 1, 1, .32f});
-        c.disc(loc + 6, mid - 2, 5.8f, ice);
-        c.disc(loc + 6, mid - 2, 2.3f, ink);
-        c.stroke(loc + 2, mid + 1, loc + 6, mid + 8, 1.8f, ice);
-        c.stroke(loc + 10, mid + 1, loc + 6, mid + 8, 1.8f, ice);
-        const float size = tall ? 14.f : low ? 19.f : 16.f;
-        const bool stacked=tall || available<290;
-        const float label = std::min(c.measure(s.ride.map_label, size, Face::Bold), available - (stacked?20:142));
-        c.text(loc+20,mid+size*.36f-(stacked&&!tall?10:0),size,s.ride.map_label,white,Face::Bold,0,label);
-        c.text(stacked?loc+20:loc+label+36,mid+size*.36f+(stacked?(tall?19:12):0),
-               stacked?14:size,s.env.clock_label+"   "+weather_text(s),stacked?dim:white,Face::Body,0,
-               stacked?available-20:available-label-36);
+        const float available = returnX-loc-12;
+        if (available>60) {
+            if (!tall) c.rect(loc - 20, mid - 14, 1, 28, {1, 1, 1, .32f});
+            c.disc(loc + 6, mid - 2, 5.8f, ice);
+            c.disc(loc + 6, mid - 2, 2.3f, ink);
+            c.stroke(loc + 2, mid + 1, loc + 6, mid + 8, 1.8f, ice);
+            c.stroke(loc + 10, mid + 1, loc + 6, mid + 8, 1.8f, ice);
+            const float size = tall ? 14.f : low ? 19.f : 16.f;
+            const bool stacked=tall || available<290;
+            const float label = std::min(c.measure(s.ride.map_label, size, Face::Bold), available - (stacked?20:142));
+            c.text(loc+20,mid+size*.36f-(stacked&&!tall?10:0),size,s.ride.map_label,white,Face::Bold,0,label);
+            c.text(stacked?loc+20:loc+label+36,mid+size*.36f+(stacked?(tall?19:12):0),
+                   stacked?14:size,s.env.clock_label+"   "+weather_text(s),stacked?dim:white,Face::Body,0,
+                   stacked?available-20:available-label-36);
+        }
     }
     auto frame = [&](int i, float x, float y, float w, float h, float radius) {
         const bool active = s.menu.focus == i;
@@ -446,6 +453,10 @@ void ride_home(Canvas& c, const HudState& s, const std::vector<MenuEntry>& rows)
         c.hit(rows[i].action, i, x, y, w, h);
     };
     const float bh = low ? 57.f : 46.f;
+    const float rh=tall?44.f:s.input.touch_ui?std::min(76.f,top-Y-12):bh;
+    frame(13,returnX,quickY-rh/2,returnW,rh,9);
+    c.box(returnX,quickY-rh/2,returnW,rh,s.menu.focus==13?lit:surface,9);
+    c.text(returnX+returnW/2,quickY+7,tall?17.f:tight?20.f:23.f,rows[13].name,ice,Face::Bold,.5f);
     for(int i=11;i<=12;++i) {
         const float qx=quickX+(i-11)*(quickW+10);
         const float qh=tall?44.f:bh;

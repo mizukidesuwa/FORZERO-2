@@ -39,8 +39,17 @@ def patch(tree):
         if patched.count(before) != 1:
             raise ValueError("Unexpected SDL Metal transfer pitch")
         patched = patched.replace(before, after)
+    previous = patched
+    marker = b"            [metalCommandBuffer->handle presentDrawable:windowData->drawable];"
+    if patched.count(marker) != 1:
+        raise ValueError("Unexpected SDL Metal presentation")
+    patched = patched.replace(marker, (
+        b"#ifdef SDL_PLATFORM_IOS\n"
+        b"            extern void FZ_ObservePresent(id<MTLCommandBuffer>, id<CAMetalDrawable>);\n"
+        b"            FZ_ObservePresent(metalCommandBuffer->handle, windowData->drawable);\n"
+        b"#endif\n" + marker))
     backend = tree / BACKEND
-    if backend.resolve() != backend.absolute() or backend.read_bytes() not in (original, patched):
+    if backend.resolve() != backend.absolute() or backend.read_bytes() not in (original, previous, patched):
         raise ValueError(f"Refusing to replace modified SDL source: {backend}")
     files = {backend.parent / name: (BRIDGE / name).read_bytes()
              for name in ("forzero_metal.h", "forzero_metal.inl")}

@@ -44,7 +44,8 @@ constexpr Format formats[]={
     {{"FORZERO Result","json"},"ChallengeResult",MiB},
     {{"MP3","mp3"},"music",64*MiB},
     {{"FORZERO Sound Pack","zip"},"sounds",65*MiB},
-    {{"FORZERO Legacy Ride","json"},"legacy-ride",10000000}
+    {{"FORZERO Legacy Ride","json"},"legacy-ride",10000000},
+    {{"FORZERO Performance","csv"},"performance",2*MiB}
 };
 void require(bool ok,const char* why) {
     if(!ok) throw std::runtime_error(why);

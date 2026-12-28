@@ -1,5 +1,6 @@
 #pragma once
 #include "app/verify_ride_ui.hpp"
+#include <fstream>
 #include "race/player_profile.hpp"
 #include "render/gpu_renderer.hpp"
 #include "render/ride_font.hpp"
@@ -358,6 +359,26 @@ public:
         case 29: tap(UiAction::Weather); break;
         case 30:
             if(sky.mode==preset) throw std::runtime_error("Weather control ignored");
+            key(SDL_SCANCODE_ESCAPE); break;
+        case 31: tap(UiAction::Graphics); break;
+        case 32: save("performance.bmp"); tap(UiAction::PerformanceExport); break;
+        case 33: {
+            const auto path=std::filesystem::path(profile).parent_path()/"exchange"/"FORZERO-performance.csv";
+            std::ifstream report(path);
+            std::string header, data;
+            if(!std::getline(report,header) || !std::getline(report,data)) return;
+            if(header.find("generated_submits")==std::string::npos ||
+               header.find("display_fps")==std::string::npos ||
+               std::count(header.begin(),header.end(),',')!=std::count(data.begin(),data.end(),',') ||
+               data.find(FZ_VERSION ",")!=0)
+                throw std::runtime_error("Missing ride performance data");
+            key(SDL_SCANCODE_ESCAPE); break;
+        }
+        case 34: key(SDL_SCANCODE_ESCAPE); break;
+        case 35: if(nav.reveal<1) return; save("pause.bmp"); break;
+        case 36: tap(UiAction::ReturnToTrack); save("return.bmp"); break;
+        case 37:
+            if(nav.root) throw std::runtime_error("Return to track left the pause menu open");
             passed=true;
             break;
         }

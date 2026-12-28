@@ -14,6 +14,7 @@
 #include "platform/external_audio.hpp"
 #include "app/puddle_trace.hpp"
 #include "app/graphics_options.hpp"
+#include "app/ride_report.hpp"
 #include "app/verify_environment.hpp"
 #include "app/verify_traffic_stop.hpp"
 #include "app/verify_light.hpp"
@@ -1402,6 +1403,7 @@ int main(int argc, char** argv) {
         };
         double accumulator = 0.0;
         RidePose ride_pose;
+        RideReport ride_report;
         double fps_timer = 0.0;
         int fps_frames = 0;
         double current_fps = 0.0;
@@ -1468,6 +1470,7 @@ int main(int argc, char** argv) {
             if(lifecycle.failed()) show_toast("后台保存失败，请检查设备存储");
             const Uint64 frame_ns = SDL_GetTicksNS();
             const double frame_interval=std::chrono::duration<double>(now-prev_time).count();
+            ride_report.tick(frame_interval);
             const double frame_dt=fixed_test ? 1./60 : std::min(.05,frame_interval);
             prev_time = now;
             const double elapsed_ms = std::chrono::duration<double, std::milli>(now - app_start).count();
@@ -3503,6 +3506,25 @@ int main(int argc, char** argv) {
                         for(int i=0;i<int(catalog.size());++i) if(catalog[i].id==visit_map) map_cursor=i;
                     nav.invalidate();
                     break;
+                case A::ReturnToTrack: {
+                    const bool racing=time_trial.phase()==TrialPhase::Racing;
+                    if(journey.online_race || events.busy() || practice.phase()!=PracticePhase::Off ||
+                       (!free_ride() && !racing)) break;
+                    if(!(racing?time_trial.return_to_track(rider,*world,params):
+                                time_trial.return_to_road(rider,*world,params))) {
+                        show_toast("没有找到附近的安全路面");
+                        break;
+                    }
+                    close_for_action();
+                    prep.exploration.reset();
+                    if(racing) practice.clear_history();
+                    camera.reset(); tire_effects.reset(); ride_pose.reset();
+                    rider_feedback={};
+                    audio.play(SoundSlot::Rejoin);
+                    show_toast(!racing?"已回到附近路面":time_trial.speed_result()?
+                        "已返回赛道，保速中断  +2 秒":"已返回赛道  +2 秒");
+                    break;
+                }
                 case A::Retry:
                     if (events.bus.active()) break;
                     if (story.task()=="courier") {
@@ -3629,6 +3651,18 @@ int main(int argc, char** argv) {
                     if(notice==Notice::Ride || notice==Notice::Message) toast_text.clear();
                     persist_profile();
                     break;
+                case A::PerformanceExport: {
+                    if(files.busy()) { show_toast("请等待文件操作完成"); break; }
+                    auto csv=ride_report.csv(FZ_VERSION,FZ_BUILD);
+                    if(csv.empty()) { show_toast("请先骑行一段再导出"); break; }
+                    files.save(DocumentTransfer::Type::Performance,[csv=std::move(csv)](const auto& path) {
+                        std::ofstream file(path,std::ios::binary);
+                        file.exceptions(std::ios::badbit|std::ios::failbit);
+                        file<<csv;
+                        file.close();
+                    },"已导出性能报告");
+                    break;
+                }
                 case A::Graphics:
                     nav.graphics_tab=0;
                     nav.compare_after=true;
@@ -6158,6 +6192,13 @@ int main(int argc, char** argv) {
                     pb.active()?*pb.sky():sky_frame,
                     pb.active()?pb.scene_time():trim.open?practice.source(trim.cursor).clock_sec:
                     sim_ticks*params.clock.physics_step);
+            const bool pause_generation=frozen || modal() || studio.editing() || map_loader.state()==AsyncLoadState::Loading;
+            const auto& choice=renderer.choice();
+            const auto& settings=profile.graphics;
+            const auto prior_generated=renderer.generated_frames();
+            ride_report.begin((interactive_profile || task==Check::Environment) && !pause_generation && !pb.active(),
+                {settings.mode,choice.quality,choice.scale,settings.fps,pacer.target(),settings.fsr,settings.fsr_algorithm,
+                 settings.frame_generation,pix_w,pix_h});
             const FrameGpuStats st = renderer.render_frame({
                 .cam = &cam, .rider = &shown,
                 .weather = pb.active() ? pb.weather() : (is_rain ? WeatherKind::Rain : WeatherKind::Day),
@@ -6179,12 +6220,15 @@ int main(int argc, char** argv) {
                 .view_key = studio.editing()?9u:pb.active()?(0x80000000u | pb.view_generation()):
                             events.bus.onboard()?5u:unsigned(active_camera_view),
                 .reset_history = reset_history,
-                .pause_generation = frozen || modal() || studio.editing() || map_loader.state()==AsyncLoadState::Loading,
+                .pause_generation = pause_generation,
                 .rider_generation = pb.active()?pb.view_generation():time_trial.attempt_serial(),
                 .ghost_generation = pb.active()?pb.view_generation():
                     time_trial.attempt_serial()*4+(events.session.chase()?2u:in_practice?1u:0u),
             });
 
+            ride_report.finish(st.rendered,
+                std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-now).count(),
+                st.swapchain_wait_ms,unsigned(renderer.generated_frames()-prior_generated),renderer,audio);
             if (st.rendered) {
                 history_reused=st.history_reused;
                 ++valid_frames;

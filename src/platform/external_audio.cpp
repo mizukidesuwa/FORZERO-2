@@ -63,7 +63,9 @@ bool outside_audio(bool opening,bool previous) {
     return busy;
 #elif defined(SDL_PLATFORM_IOS)
     (void)previous;
-    if(opening) SDL_SetHint(SDL_HINT_AUDIO_CATEGORY,"ambient");
+    // SDL 3.4.18 defaults to Playback + MixWithOthers for output only.
+    // The explicit "playback" hint would also interrupt other audio apps.
+    (void)opening;
     return FZOutsideAudio();
 #else
     (void)opening;

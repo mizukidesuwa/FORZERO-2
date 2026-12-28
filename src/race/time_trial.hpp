@@ -254,6 +254,7 @@ public:
 
     // Called after movement, before scoring the swept segment.
     bool return_to_road(Rider&, MapWorldQuery&,const SimParams&);
+    bool return_to_track(Rider&, MapWorldQuery&,const SimParams&);
     bool recover_hazard(Rider&, MapWorldQuery&, const SimParams&, bool timed=true);
     TrialStepEvent step(const Vec3& prev_pos, const Rider& rider, MapWorldQuery& world, double step_ms, bool chase=false);
     std::optional<GhostPose> current_ghost(MapWorldQuery& world) const;
@@ -267,6 +268,7 @@ public:
     std::string route_path_for(const CustomRoute& route) const;
 
 private:
+    bool recover_pose(Rider&, MapWorldQuery&, const SimParams&, bool racing);
     std::optional<SpeedChallenge> speed_;
     std::uint64_t attempt_serial_ = 0;
     int traffic_density_=0;

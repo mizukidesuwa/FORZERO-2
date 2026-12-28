@@ -403,6 +403,7 @@ void AudioEngine::mix_stereo(std::span<audio::Stereo> output, const Rider& rider
 }
 
 void AudioEngine::update(const Rider& rider, bool active) {
+    sent_signal_=false;
     if (!stream_ || muted_ || master_volume_ <= 0) {
         voices_.clear();
         return;
@@ -414,7 +415,11 @@ void AudioEngine::update(const Rider& rider, bool active) {
     if (count < 128) return;
     mix_buf_.resize(count);
     mix_stereo(mix_buf_,rider,active);
-    SDL_PutAudioStreamData(stream_,mix_buf_.data(),count*int(sizeof(audio::Stereo)));
+    if(SDL_PutAudioStreamData(stream_,mix_buf_.data(),count*int(sizeof(audio::Stereo)))) {
+        sent_signal_=std::any_of(mix_buf_.begin(),mix_buf_.end(),[](auto sample) {
+            return std::abs(sample.left)>.0001f || std::abs(sample.right)>.0001f;
+        });
+    }
 }
 
 } // namespace forzero

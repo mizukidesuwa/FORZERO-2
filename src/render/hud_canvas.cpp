@@ -201,6 +201,10 @@ bool TouchDashboard::shown(const HudState& s) {
 TouchDashboard::TouchDashboard(const Canvas& c, const HudState& s) {
     wide = c.w >= 865 && c.w > c.h;
     u = s.input.sizes.hud ? 1.f : wide ? std::clamp(c.w / 1080.f, 1.f, 1.28f) : std::clamp(c.w / 425.f, 1.f, 1.32f);
+    // A short landscape display already hits the height cap on HUD scale.
+    // Keep the touch tools large enough even with a manual instrument size.
+    if (wide && s.input.touch_ui && c.h<=675)
+        u=std::max(u,std::clamp(c.w/745.f,1.f,1.72f));
     pad = 12 * u;
     gap = 6 * u;
     row = 44 * u;
