@@ -1,41 +1,23 @@
 """Build the opt-in Vulkan FSR 3.1.4 static library using the project's Android NDK."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import NamedTemporaryFile
-import urllib.request
+import sys
 
 from shaders import generate
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from sdk_source import verified_sources
 BUILD = HERE.parents[2] / "build"
 WORK = BUILD / "scratch/fsr31-mobile"
 TOOLS = BUILD / "mobile-tools"
 NDK = TOOLS / "android-ndk-r30-windows-zip/android-ndk-r30"
 CROSS = TOOLS / "spirv-cross/obj/spirv-cross.exe"
 TARGETS = {"arm64-v8a": "aarch64", "x86_64": "x86_64"}
-BASE = ("https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/"
-        "c6efa6bf7f2027b3ec94f28578bb5965eabb9e55/")
-
-
-def fetch(entry):
-    digest, name = entry.split()
-    dst = WORK / "source" / name
-    if dst.exists():
-        data = dst.read_bytes()
-    else:
-        with urllib.request.urlopen(BASE + name, timeout=60) as response:
-            data = response.read()
-    if hashlib.sha256(data).hexdigest() != digest:
-        raise ValueError(f"AMD source mismatch: {name}")
-    if not dst.exists():
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(dir=dst.parent, delete=False) as temp:
-            temp.write(data)
-        Path(temp.name).replace(dst)
 
 
 def patch(source, output, changes):
@@ -79,10 +61,8 @@ def main():
     target = "--target=" + TARGETS[args.abi] + "-linux-android28"
     obj = WORK / args.abi / "obj"
     out = WORK / args.abi / "sdk"
-    sdk = WORK / "source/sdk"
+    sdk = verified_sources()
     out.mkdir(parents=True, exist_ok=True)
-    with ThreadPoolExecutor(6) as pool:
-        list(pool.map(fetch, (HERE / "sdk.sha256").read_text("utf8").splitlines()))
     upscaler = sdk / "src/components/fsr3upscaler"
     shared = sdk / "src/shared"
     sources = [prepare(sdk, obj), upscaler / "ffx_fsr3upscaler.cpp",

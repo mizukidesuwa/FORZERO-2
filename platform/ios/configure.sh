@@ -10,6 +10,12 @@ case "${1-}" in
     --simulator) sdk=iphonesimulator; build=build-ios-simulator; shift ;;
     *) sdk=iphoneos; build=build-ios ;;
 esac
+provider=
+if [ -f vendor/fsr31/metal/ffx31_msl.h ]; then
+    python3 tools/fsr31/metal/patch_sdl.py "$SDL"
+    provider="$PWD/vendor/fsr31"
+fi
 cmake -G Xcode -S . -B "$build" -DCMAKE_SYSTEM_NAME=iOS \
-    -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+    -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_DEPLOYMENT_TARGET=16.3 \
+    -DFORZERO_FSR31_DIR="$provider" \
     -DFORZERO_SDL_SOURCE="$PWD/$SDL" -DFORZERO_IOS_CONTENT="$PWD/content" "$@"

@@ -39,12 +39,13 @@ jobs:
             -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_ALSA=OFF \
             -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF
           cmake -G Ninja -S . -B build/ios-host -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_TESTING=OFF -DFORZERO_REQUIRE_GAME=ON -DSDL3_DIR="$PWD/build/host-sdl"
+            -DBUILD_TESTING=OFF -DFORZERO_REQUIRE_GAME=ON -DSDL3_DIR="$PWD/build/host-sdl" \
+            -DFORZERO_IOS_FSR31_SHADERS=ON
       - name: Bake maps and convert Metal shaders once
         id: pack
         run: |
-          python3 -B -X utf8 scripts/ios_kit.py --prepare -j 3 --build "$PWD/build/ios-host"
-          mv build/delivery/FORZERO-2-*-iOS-source.zip kit.zip
+          python3 -B -X utf8 scripts/ios_kit.py --prepare --fsr31 -j 3 --build "$PWD/build/ios-host"
+          mv build/delivery/FORZERO-2-*-iOS-source-FSR31.zip kit.zip
           echo "sha256=$(sha256sum kit.zip | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -56,6 +57,14 @@ jobs:
 
   build:
     needs: kit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: iphoneos
+            output: build-ios
+          - sdk: iphonesimulator
+            output: build-ios-simulator
     runs-on: macos-15
     timeout-minutes: 40
     permissions: {}
@@ -72,19 +81,26 @@ jobs:
           unzip -q kit.zip -d kit
           xcodebuild -version
           cmake --version
-      - name: Build unsigned iPhone and iPad app
-        run: sh kit/platform/ios/build-unsigned.sh iphoneos
+      - name: Compile all Metal kernels and check GPU readbacks
+        run: sh kit/platform/ios/check-metal.sh
+      - name: Build unsigned ${{ matrix.sdk }} app
+        run: sh kit/platform/ios/build-unsigned.sh "${{ matrix.sdk }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: kit/build-ios/FORZERO-2-iphoneos-arm64-unsigned.zip
+          path: kit/${{ matrix.output }}/FORZERO-2-${{ matrix.sdk }}-arm64-unsigned.zip
           archive: false
           retention-days: 5
           if-no-files-found: error
-      - name: Build Apple Silicon simulator app
-        run: sh kit/platform/ios/build-unsigned.sh iphonesimulator
+      - name: Ride with FSR 3.1 and Native AA in iOS Simulator
+        if: matrix.sdk == 'iphonesimulator'
+        timeout-minutes: 12
+        run: sh kit/platform/ios/check-fsr31.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.sdk == 'iphonesimulator'
         with:
-          path: kit/build-ios-simulator/FORZERO-2-iphonesimulator-arm64-unsigned.zip
-          archive: false
+          name: ios-metal-evidence-${{ github.sha }}
+          path: |
+            kit/build-metal-check/Testing/Temporary/LastTest.log
+            kit/build-ios-simulator/fsr31-report/
           retention-days: 5
-          if-no-files-found: error
+          if-no-files-found: warn

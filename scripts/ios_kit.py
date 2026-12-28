@@ -6,6 +6,7 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 from bake_content import build_host
@@ -61,20 +62,61 @@ def transform(build: Path, cross: Path):
     print(f"Converted {len(names)} Metal shaders. Source and binding checks only.")
 
 
-def package(build: Path, cross: Path, sdl: Path):
+def metal_backend(build: Path, cross: Path):
+    """Stage a self-contained Metal provider. No SDK or downloads on the Mac."""
+    tools = ROOT/"tools/fsr31"
+    sys.path.insert(0, str(tools))
+    from sdk_source import verified_sources, MANIFEST
+    from metal.shaders import generate
+    from shader_options import PASSES
+
+    sdk = verified_sources()
+    output = build/"fsr31/metal"
+    output.mkdir(parents=True, exist_ok=True)
+    generate(sdk, output, cross)
+    entries = {
+        "vendor/fsr31/compat.h": tools/"android/compat.h",
+        "vendor/fsr31/LICENSE.txt": sdk.parent/"LICENSE.txt",
+        "vendor/fsr31/metal/ffx31_msl.h": checked(output/"ffx31_msl.h"),
+        "tools/fsr31/metal/patch_sdl.py": tools/"metal/patch_sdl.py",
+        "src/fsr31/CMakeLists.txt": ROOT/"src/fsr31/CMakeLists.txt",
+        "src/fsr31/metal/CMakeLists.txt": ROOT/"src/fsr31/metal/CMakeLists.txt",
+    }
+    for name in PASSES:
+        entries["vendor/fsr31/metal/"+name+".metal"] = checked(output/(name+".metal"))
+    for line in MANIFEST.read_text("utf8").splitlines():
+        _, relative = line.split()
+        if relative.startswith(("sdk/include/", "sdk/src/shared/", "sdk/src/components/",
+                                "sdk/src/backends/shared/")):
+            entries["vendor/fsr31/"+relative] = checked(sdk.parent/relative)
+    return entries
+
+
+def package(build: Path, cross: Path, sdl: Path, *, fsr31=False):
     if digest(sdl)!=SDL_SHA:
         raise ValueError("Expected the official SDL3-3.4.18.tar.gz release")
     build_host("forzero_shaders", "forzero_scenes", "forzero_transfers", "forzero_paints", build=build)
     transform(build,cross)
     plistlib.loads((ROOT/"platform/ios/Info.plist.in").read_bytes())
     files=content(build,metal=True)
+    extra={}
+    if fsr31:
+        for shader in ("velocity.frag", "object_velocity.vert", "object_velocity.frag", "rain_response.frag"):
+            if "shaders/"+shader+".msl" not in files:
+                raise ValueError("Configure host with -DFORZERO_IOS_FSR31_SHADERS=ON")
+        extra=metal_backend(build, cross)
+        files["licenses/fsr31.txt"]=extra["vendor/fsr31/LICENSE.txt"]
     for name, path in common_binary_license_files(ROOT).items():
         files["licenses/"+name]=path
     generated_content = {f"licenses/{name}": data for name, data in common_generated_licenses(ROOT).items()}
     generated_content["licenses/SDL3.txt"] = extract_sdl3_license_from_tar(sdl)
     target=ROOT/"build/delivery"/APPLE
+    if fsr31:
+        target=target.with_name(target.stem+"-FSR31.zip")
     target.parent.mkdir(exist_ok=True,parents=True)
     with ZipFile(target.with_suffix(".tmp"),"w",compression=ZIP_DEFLATED,compresslevel=6) as z:
+        for name, path in sorted(extra.items()):
+            z.write(checked(path),name)
         for name in RIDE_AUDIO_SOURCES:
             z.write(checked(ROOT/name),name)
         for file in [ROOT/"version.json",ROOT/"CMakeLists.txt",ROOT/"src/gpu/CMakeLists.txt",
@@ -87,7 +129,9 @@ def package(build: Path, cross: Path, sdl: Path):
                 z.write(checked(file),file.relative_to(ROOT).as_posix())
         for folder in ("src","platform/ios"):
             for f in (ROOT/folder).rglob("*"):
-                if f.is_file() and not f.is_symlink() and f.suffix in {".cpp",".hpp",".h",".inc",".inl",".in",".cmake",".sh",".md",".m"}:
+                if not fsr31 and f.is_relative_to(ROOT/"src/fsr31"):
+                    continue
+                if f.is_file() and not f.is_symlink() and f.suffix in {".cpp",".hpp",".h",".inc",".inl",".in",".cmake",".sh",".md",".m",".mm"}:
                     z.write(f,f.relative_to(ROOT).as_posix())
         for icon in ("Contents.json","AppIcon.appiconset/Contents.json","AppIcon.appiconset/Ride.png"):
             name="platform/ios/Icons.xcassets/"+icon
@@ -109,6 +153,7 @@ def package(build: Path, cross: Path, sdl: Path):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--prepare",action="store_true",help="Obtain the pinned SDL source and build SPIRV-Cross locally")
+    parser.add_argument("--fsr31",action="store_true",help="Include the optional Metal upscaler and private SDL bridge")
     parser.add_argument("-j",type=int,default=6)
     parser.add_argument("--cross",type=Path)
     parser.add_argument("--sdl",type=Path,default=TOOLS/"SDL3-3.4.18.tar.gz")
@@ -119,4 +164,4 @@ if __name__=="__main__":
         obtain(SDL+"SDL3-3.4.18.tar.gz",args.sdl,SDL_SHA)
         if not args.cross: args.cross=prepare_cross(args.j)
     cross=args.cross or shutil.which("spirv-cross") or TOOLS/"spirv-cross/obj/spirv-cross.exe"
-    package(args.build,Path(cross),args.sdl)
+    package(args.build,Path(cross),args.sdl,fsr31=args.fsr31)

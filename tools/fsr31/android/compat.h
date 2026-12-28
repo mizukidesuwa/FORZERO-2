@@ -1,6 +1,7 @@
 #pragma once
 
-// Private forced include for the SDK's Windows CRT calls in the Android build.
+// Private forced include for the SDK's Windows CRT calls on mobile.
+#include <bit>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>

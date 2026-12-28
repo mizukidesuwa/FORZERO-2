@@ -34,6 +34,13 @@ done
 for shader in world.frag easu.frag rcas.frag; do
     test -s "$app/content/shaders/$shader.msl"
 done
+if test -f vendor/fsr31/metal/ffx31_msl.h; then
+    for shader in velocity.frag object_velocity.frag object_velocity.vert rain_response.frag; do
+        test -s "$app/content/shaders/$shader.msl"
+    done
+    test -s "$app/content/licenses/fsr31.txt"
+    strings -a "$binary" | grep -Fq 'FSR 3.1 active:'
+fi
 while IFS= read -r path; do
     cmp "content/$path" "$app/content/$path"
 done < content/index.txt

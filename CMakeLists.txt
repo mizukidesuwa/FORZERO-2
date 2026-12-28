@@ -412,6 +412,9 @@ if(ANDROID AND FORZERO_SDL_AAR)
         INTERFACE_INCLUDE_DIRECTORIES "${prefab}/SDL3-Headers/include")
     set(SDL3_FOUND TRUE)
 elseif(IOS AND FORZERO_SDL_SOURCE)
+    if(FORZERO_FSR31_DIR)
+        enable_language(OBJCXX)
+    endif()
     enable_language(C OBJC)
     set(SDL_SHARED OFF CACHE BOOL "" FORCE)
     set(SDL_STATIC ON CACHE BOOL "" FORCE)
@@ -477,7 +480,7 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (IOS AND FORZERO_IOS_CONTENT)))
     # The four dominant map materials share one source with the general
     # opaque path. Keep their base and enhanced sampler layouts identical.
     set(MAP_SHADERS "")
-    if(FORZERO_FSR31_DIR)
+    if(FORZERO_FSR31_DIR OR FORZERO_IOS_FSR31_SHADERS)
         list(APPEND MAP_SHADERS
             "rain_response.frag.glsl:frag:rain_response.frag.spv:-O"
             "../src/gpu/velocity.frag.glsl:frag:velocity.frag.spv:-O"
