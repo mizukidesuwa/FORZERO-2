@@ -626,6 +626,10 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (APPLE AND FORZERO_IOS_CONTENT)))
     endif()
 
     add_subdirectory(src/gpu)
+    if(APPLE AND NOT IOS AND FORZERO_IOS_CONTENT AND FORZERO_FSR31_DIR)
+        add_executable(forzero_metal_upload EXCLUDE_FROM_ALL src/gpu/example/dynamic.cpp)
+        target_link_libraries(forzero_metal_upload PRIVATE forzero::gpu)
+    endif()
     set(FORZERO_CLIENT_SOURCES
         src/render/gpu_renderer.cpp
         src/platform/input_actions.cpp
