@@ -64,7 +64,7 @@ struct cbOF_t
 
 struct rw_optical_flow_scd_output
 {
-    uint rw_optical_flow_scd_output_data[1];
+    uint rw_optical_flow_scd_output_data[3];
 };
 
 constant uint3 gl_WorkGroupSize [[maybe_unused]] = uint3(4u);

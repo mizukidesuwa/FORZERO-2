@@ -51,17 +51,17 @@ void spvImageFence(ImageT img) { img.fence(); }
 
 struct rw_optical_flow_scd_histogram
 {
-    uint rw_optical_flow_scd_histogram_data[1];
+    uint rw_optical_flow_scd_histogram_data[2304];
 };
 
 struct rw_optical_flow_scd_temp
 {
-    uint rw_optical_flow_scd_temp_data[1];
+    uint rw_optical_flow_scd_temp_data[3];
 };
 
 struct rw_optical_flow_scd_output
 {
-    uint rw_optical_flow_scd_output_data[1];
+    uint rw_optical_flow_scd_output_data[3];
 };
 
 constant uint3 gl_WorkGroupSize [[maybe_unused]] = uint3(256u, 1u, 1u);

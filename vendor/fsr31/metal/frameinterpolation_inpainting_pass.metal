@@ -80,7 +80,7 @@ struct cbFI_t
 
 struct r_optical_flow_scd
 {
-    uint r_optical_flow_scd_data[1];
+    uint r_optical_flow_scd_data[3];
 };
 
 constant uint3 gl_WorkGroupSize [[maybe_unused]] = uint3(8u, 8u, 1u);

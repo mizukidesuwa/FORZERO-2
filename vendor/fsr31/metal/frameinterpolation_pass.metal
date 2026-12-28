@@ -97,7 +97,7 @@ struct r_optical_flow_motion_vector_field_y
 
 struct FrameInterpolationCounters_t
 {
-    uint data[1];
+    uint data[2];
 };
 
 constant uint3 gl_WorkGroupSize [[maybe_unused]] = uint3(8u, 8u, 1u);

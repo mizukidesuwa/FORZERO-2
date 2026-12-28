@@ -39,7 +39,7 @@ struct cbFI_t
 
 struct r_optical_flow_scd
 {
-    uint r_optical_flow_scd_data[1];
+    uint r_optical_flow_scd_data[3];
 };
 
 struct rw_game_motion_vector_field_x
@@ -64,7 +64,7 @@ struct rw_optical_flow_motion_vector_field_y
 
 struct FrameInterpolationRWCounters_t
 {
-    uint data[1];
+    uint data[2];
 };
 
 constant uint3 gl_WorkGroupSize [[maybe_unused]] = uint3(8u, 8u, 1u);

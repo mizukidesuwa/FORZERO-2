@@ -117,7 +117,7 @@ struct r_game_motion_vector_field_y
 
 struct FrameInterpolationRWCounters_t
 {
-    uint data[1];
+    uint data[2];
 };
 
 constant uint3 gl_WorkGroupSize [[maybe_unused]] = uint3(256u, 1u, 1u);
