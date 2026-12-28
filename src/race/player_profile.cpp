@@ -273,6 +273,7 @@ bool ProfileFile::save(const PlayerProfile& p) const {
         << "  \"fsr1Mode\": " << int(p.graphics.fsr) << ",\n"
         << "  \"fsr1Sharpness\": " << p.graphics.sharpness << ",\n"
         << "  \"fsrAlgorithm\": " << int(p.graphics.fsr_algorithm) << ",\n"
+        << "  \"frameGeneration\": " << (p.graphics.frame_generation?"true":"false") << ",\n"
         << "  \"fpsLimit\": " << p.graphics.fps << ",\n"
         << "  \"showFps\": " << (p.graphics.show_fps?"true":"false") << ",\n"
         << "  \"developerHud\": " << (p.graphics.developer?"true":"false") << ",\n"
@@ -425,6 +426,7 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
         };
         p.graphics.fsr=FsrMode(level("fsr1Mode",0,int(FsrMode::Custom),0));
         p.graphics.sharpness=level("fsr1Sharpness",0,100,25);
+        p.graphics.frame_generation=root.bool_or("frameGeneration",false);
         p.graphics.fsr_algorithm=FsrAlgorithm(level("fsrAlgorithm",0,int(FsrAlgorithm::Fsr31),0));
         auto& detail=p.graphics.custom;
         const auto legacy_aa=root.bool_or("fxaa",true)?FxaaQuality::Medium:FxaaQuality::Off;

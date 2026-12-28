@@ -107,9 +107,10 @@ def package(build: Path, output: Path, jobs: int, visible=False, fsr31=False):
         run_game(exe,report,"settings","--verify-environment","--sky=showers","--time=20:00")
         if fsr31:
             run_game(exe,report,"fsr31","--quality=clear","--fsr=quality","--fsr-algorithm=fsr31",
-                     "--map=yuehai","--exit-after-ticks=60")
+                     "--frame-generation","--map=yuehai","--exit-after-ticks=60")
             log=(report/"fsr31.log").read_bytes()
-            if b"FSR provider 3.1.4," not in log or b"FSR 3.1 active:" not in log:
+            if (b"FSR provider 3.1.4," not in log or b"FSR 3.1 active:" not in log
+                    or b"FSR frame generation active:" not in log or b"frameGeneration=1" not in log):
                 raise RuntimeError(f"Packaged FSR 3.1 failed to activate. See {report}/fsr31.log")
         run_game(exe,report,"ride","--verify-ride-ui")
         run_game(exe,report,"first-ride","--verify-first-ride")

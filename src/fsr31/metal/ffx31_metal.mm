@@ -1,6 +1,7 @@
 #include "ffx31_metal.h"
 #import <Metal/Metal.h>
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
+#include "../mobile/ffx31_fg.hpp"
 #include "ffx31_msl.h"
 
 #include <algorithm>
@@ -12,11 +13,13 @@
 #include <new>
 
 namespace {
-// One 3.1.4 upscaler, no frame generation or bindless resources. Index zero
-// is the SDK's null resource. External textures occupy the tail during a frame.
-constexpr int maxResources = 40;
-constexpr int dynamicStart = 32;
+// One backend per SDK effect. Optical flow has 31 internal resources and
+// two shared outputs. Index zero is null; frame imports occupy the tail.
+constexpr int maxResources = 56;
+constexpr int dynamicStart = 40;
 constexpr unsigned maxLevels = 15;
+constexpr unsigned maxPasses = std::max({unsigned(FFX_FSR3UPSCALER_PASS_COUNT),
+    unsigned(FFX_OPTICALFLOW_PASS_COUNT), unsigned(FFX_FRAMEINTERPOLATION_PASS_COUNT)});
 
 struct Image {
     FfxResourceDescription desc{};
@@ -31,16 +34,18 @@ struct Image {
 };
 
 struct Backend {
+    FfxEffect effect = FFX_EFFECT_FSR3UPSCALER;
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     id<MTLCommandBuffer> commands = nil;
     id<MTLSamplerState> samplers[2]{};
-    id<MTLComputePipelineState> pipelines[FFX_FSR3UPSCALER_PASS_COUNT]{};
+    id<MTLComputePipelineState> pipelines[maxPasses]{};
     Image images[maxResources]{};
     int permanent = 1, dynamic = dynamicStart;
-    alignas(16) uint32_t constants[FFX_MAX_NUM_CONST_BUFFERS][256]{};
+    // Optical flow uploads two base blocks and a new block at each of seven levels.
+    alignas(16) uint32_t constants[9][256]{};
     unsigned staged = 0;
-    bool executed = false;
+    unsigned executed = 0;
     FfxErrorCode error = FFX_OK;
 
     // 3.1.4 discards several callback returns in its dispatch path.
@@ -64,6 +69,11 @@ Backend& state(FfxInterface* api) {
 
 MTLPixelFormat format(FfxSurfaceFormat f) {
     switch (f) {
+    case FFX_SURFACE_FORMAT_R8_UINT: return MTLPixelFormatR8Uint;
+    case FFX_SURFACE_FORMAT_R8G8_UNORM: return MTLPixelFormatRG8Unorm;
+    // OF reads and writes this texture in one kernel. Metal Tier 2 supports
+    // RGBA16Sint for that access, and both effects use only its xy channels.
+    case FFX_SURFACE_FORMAT_R16G16_SINT: return MTLPixelFormatRGBA16Sint;
     case FFX_SURFACE_FORMAT_R8_UNORM: return MTLPixelFormatR8Unorm;
     case FFX_SURFACE_FORMAT_R16_FLOAT: return MTLPixelFormatR16Float;
     case FFX_SURFACE_FORMAT_R16_SNORM: return MTLPixelFormatR16Snorm;
@@ -84,14 +94,16 @@ FfxErrorCode createImage(FfxInterface* api, const FfxCreateResourceDescription* 
     auto& image = b.images[b.permanent];
     auto& d = image.desc = info->resourceDescription;
     auto& init = info->initData;
-    if (!d.width || !d.height || d.type != FFX_RESOURCE_TYPE_TEXTURE2D || d.depth != 1)
+    if (!d.width || !d.height || d.depth != 1 ||
+        (d.type != FFX_RESOURCE_TYPE_TEXTURE2D && d.type != FFX_RESOURCE_TYPE_BUFFER))
         return b.fail(FFX_ERROR_INVALID_SIZE);
     if (!d.mipCount) d.mipCount = std::bit_width(std::max(d.width, d.height));
     if (d.mipCount > maxLevels) return b.fail(FFX_ERROR_INVALID_SIZE);
 
-    if (d.format == FFX_SURFACE_FORMAT_R32_UINT) {
+    if (d.type == FFX_RESOURCE_TYPE_BUFFER || d.format == FFX_SURFACE_FORMAT_R32_UINT) {
         // Both reads and atomics use the same tightly packed uint[] in MSL.
-        NSUInteger bytes = NSUInteger(d.width) * d.height * sizeof(uint32_t);
+        NSUInteger bytes = d.type == FFX_RESOURCE_TYPE_BUFFER ? d.size :
+                           NSUInteger(d.width) * d.height * sizeof(uint32_t);
         if (bytes > b.device.maxBufferLength) return b.fail(FFX_ERROR_INVALID_SIZE);
         if (init.type == FFX_RESOURCE_INIT_DATA_TYPE_VALUE && !init.value && bytes == 4) {
             const uint32_t zero = 0;
@@ -114,7 +126,7 @@ FfxErrorCode createImage(FfxInterface* api, const FfxCreateResourceDescription* 
         spec.storageMode = MTLStorageModePrivate;
         const bool upload = init.type != FFX_RESOURCE_INIT_DATA_TYPE_UNINITIALIZED;
         if (upload) {
-            // Only the immutable LUT and the two 1x1 fallback inputs are uploaded.
+            // Only the immutable LUT and 1x1 fallback inputs are uploaded.
             spec.storageMode = MTLStorageModeShared;
 #if TARGET_OS_OSX
             if (!b.device.hasUnifiedMemory) spec.storageMode = MTLStorageModeManaged;
@@ -125,7 +137,7 @@ FfxErrorCode createImage(FfxInterface* api, const FfxCreateResourceDescription* 
         image.texture = [b.device newTextureWithDescriptor:spec];
         if (!image.texture) return b.fail(FFX_ERROR_OUT_OF_MEMORY);
         if (upload) {
-            const size_t stride = pixel == MTLPixelFormatR16Snorm ? 2 :
+            const size_t stride = pixel == MTLPixelFormatR16Snorm || pixel == MTLPixelFormatRG8Unorm ? 2 :
                                   pixel == MTLPixelFormatRG32Float ? 8 : 1;
             const void* data = init.type == FFX_RESOURCE_INIT_DATA_TYPE_BUFFER ? init.buffer :
                 init.type == FFX_RESOURCE_INIT_DATA_TYPE_VALUE && init.size == 1 ? &init.value : nullptr;
@@ -134,12 +146,22 @@ FfxErrorCode createImage(FfxInterface* api, const FfxCreateResourceDescription* 
             [image.texture replaceRegion:MTLRegionMake2D(0, 0, d.width, 1)
                              mipmapLevel:0 withBytes:data bytesPerRow:init.size];
         }
-        // SPD samples the full texture but writes distinct single-level UAVs.
+        // SPD samples the full chain but writes distinct single-level UAVs.
         if (d.mipCount > 1) {
             for (unsigned i = 0; i < d.mipCount; ++i) {
                 image.levels[i] = [image.texture newTextureViewWithPixelFormat:pixel
                     textureType:MTLTextureType2D levels:NSMakeRange(i, 1) slices:NSMakeRange(0, 1)];
                 if (!image.levels[i]) return b.fail();
+            }
+            // The interpolation shader declares the entire mip UAV array even at
+            // small sizes. Give trailing, unused slots distinct writable views
+            // to avoid overlapping bindings under Metal validation.
+            if (b.effect == FFX_EFFECT_FRAMEINTERPOLATION) {
+                spec.width = spec.height = spec.mipmapLevelCount = 1;
+                for (unsigned i = d.mipCount; i < 12; ++i) {
+                    image.levels[i] = [b.device newTextureWithDescriptor:spec];
+                    if (!image.levels[i]) return b.fail(FFX_ERROR_OUT_OF_MEMORY);
+                }
             }
         }
     }
@@ -170,15 +192,25 @@ FfxErrorCode registerImage(FfxInterface* api, const FfxResource* resource, uint3
     }
     if (b.dynamic >= maxResources) return b.fail(FFX_ERROR_INSUFFICIENT_MEMORY);
     auto& image = b.images[b.dynamic];
-    image.texture = (__bridge id<MTLTexture>)resource->resource;
     image.desc = resource->description;
+    // Scene change detection is produced by the optical-flow backend and
+    // imported by the separate interpolation backend as the same buffer.
+    if (image.desc.type == FFX_RESOURCE_TYPE_BUFFER || image.desc.format == FFX_SURFACE_FORMAT_R32_UINT)
+        image.atomic = (__bridge id<MTLBuffer>)resource->resource;
+    else
+        image.texture = (__bridge id<MTLTexture>)resource->resource;
     *out = {b.dynamic++};
     return FFX_OK;
 }
 
 FfxErrorCode unregisterImages(FfxInterface* api, FfxCommandList, uint32_t) {
     auto& b = state(api);
-    while (b.dynamic > dynamicStart) b.images[--b.dynamic].texture = nil;
+    while (b.dynamic > dynamicStart) {
+        auto& image = b.images[--b.dynamic];
+        image.texture = nil;
+        image.atomic = nil;
+    }
+    b.staged = 0;
     return b.error;
 }
 
@@ -197,16 +229,20 @@ bool copyBindings(FfxResourceBinding (&dst)[N], const Ffx31Binding* bindings, un
 FfxErrorCode createPipeline(FfxInterface* api, FfxEffect effect, FfxPass pass, uint32_t,
                             const FfxPipelineDescription* desc, uint32_t, FfxPipelineState* out) {
     auto& b = state(api);
-    if (effect != FFX_EFFECT_FSR3UPSCALER || pass >= FFX_FSR3UPSCALER_PASS_COUNT)
+    if (effect != b.effect || pass >= maxPasses)
         return b.fail(FFX_ERROR_INVALID_ENUM);
-    auto* shader = ffx31_shader(pass);
+    auto* shader = ffx31_shader(effect, pass);
     if (!shader) return b.fail(FFX_ERROR_INCOMPLETE_INTERFACE);
     if (!copyBindings(out->srvTextureBindings, shader->srv, shader->srvCount) ||
         !copyBindings(out->uavTextureBindings, shader->uav, shader->uavCount) ||
+        !copyBindings(out->srvBufferBindings, shader->srvBuffer, shader->srvBufferCount) ||
+        !copyBindings(out->uavBufferBindings, shader->uavBuffer, shader->uavBufferCount) ||
         !copyBindings(out->constantBufferBindings, shader->cb, shader->cbCount))
         return b.fail(FFX_ERROR_INVALID_SIZE);
     out->srvTextureCount = shader->srvCount;
     out->uavTextureCount = shader->uavCount;
+    out->srvBufferCount = shader->srvBufferCount;
+    out->uavBufferCount = shader->uavBufferCount;
     out->constCount = shader->cbCount;
     out->passId = pass;
     std::wmemcpy(out->name, desc->name, std::wcslen(desc->name) + 1);
@@ -219,11 +255,15 @@ FfxErrorCode createPipeline(FfxInterface* api, FfxEffect effect, FfxPass pass, u
     if (fn) b.pipelines[pass] = [b.device newComputePipelineStateWithFunction:fn error:&error];
     auto pipeline = b.pipelines[pass];
     if (!pipeline) {
-        NSLog(@"FSR 3.1 Metal pipeline %u failed: %@", pass, error);
+        NSLog(@"FSR 3.1 Metal effect %u pipeline %u failed: %@", unsigned(effect), pass, error);
         return b.fail();
     }
     if (shader->threadsX * shader->threadsY * shader->threadsZ > pipeline.maxTotalThreadsPerThreadgroup)
         return b.fail(FFX_ERROR_INVALID_SIZE);
+    // AMD's V5 search partitions its 64 threads into at most two SIMD groups.
+    if (effect == FFX_EFFECT_OPTICALFLOW && pass == FFX_OPTICALFLOW_PASS_COMPUTE_OPTICAL_FLOW_ADVANCED_V5 &&
+        pipeline.threadExecutionWidth != 32 && pipeline.threadExecutionWidth != 64)
+        return b.fail(FFX_ERROR_BACKEND_API_ERROR);
     out->pipeline = (__bridge void*)pipeline;
     return FFX_OK;
 }
@@ -231,7 +271,7 @@ FfxErrorCode createPipeline(FfxInterface* api, FfxEffect effect, FfxPass pass, u
 FfxErrorCode stageConstants(FfxInterface* api, void* data, uint32_t bytes, FfxConstantBuffer* out) {
     auto& b = state(api);
     if (!data || !bytes || bytes % 4 || bytes > sizeof(b.constants[0]) ||
-        b.staged >= FFX_MAX_NUM_CONST_BUFFERS) return b.fail(FFX_ERROR_INVALID_SIZE);
+        b.staged >= std::size(b.constants)) return b.fail(FFX_ERROR_INVALID_SIZE);
     auto* dst = b.constants[b.staged++];
     std::memcpy(dst, data, bytes);
     // SPIRV-Cross can round a constant block's tail out to a 16-byte boundary.
@@ -246,7 +286,7 @@ FfxErrorCode clear(Backend& b, const FfxClearFloatJobDescription& job) {
     if (!image) return b.error;
     auto* color = job.color;
     if (image->atomic) {
-        // Reversed nearest depth and the SPD atomic counter both clear to zero.
+        // The SDK clears all atomic resources to zero for inverted depth.
         if (color[0] != 0) return b.fail(FFX_ERROR_INVALID_ARGUMENT);
         id<MTLBlitCommandEncoder> encoder = [b.commands blitCommandEncoder];
         if (!encoder) return b.fail();
@@ -277,7 +317,11 @@ void bindImage(Backend& b, id<MTLComputeCommandEncoder> encoder, const Ffx31Bind
         if (!image->atomic || mip > 0) { b.fail(FFX_ERROR_INVALID_ARGUMENT); return; }
         [encoder setBuffer:image->atomic offset:0 atIndex:binding.slot];
     } else {
-        if (!image->texture || mip >= int(image->desc.mipCount)) { b.fail(FFX_ERROR_INVALID_ARGUMENT); return; }
+        if (!image->texture || mip >= int(maxLevels) ||
+            (mip >= int(image->desc.mipCount) && !image->levels[mip])) {
+            b.fail(FFX_ERROR_INVALID_ARGUMENT);
+            return;
+        }
         auto texture = mip >= 0 && image->desc.mipCount > 1 ? image->levels[mip] : image->texture;
         [encoder setTexture:texture atIndex:binding.slot];
     }
@@ -285,8 +329,8 @@ void bindImage(Backend& b, id<MTLComputeCommandEncoder> encoder, const Ffx31Bind
 
 FfxErrorCode compute(Backend& b, const FfxComputeJobDescription& job) {
     unsigned pass = job.pipeline.passId;
-    if (pass >= FFX_FSR3UPSCALER_PASS_COUNT || !b.pipelines[pass]) return b.fail(FFX_ERROR_INVALID_ENUM);
-    auto& shader = *ffx31_shader(pass);
+    if (pass >= maxPasses || !b.pipelines[pass]) return b.fail(FFX_ERROR_INVALID_ENUM);
+    auto& shader = *ffx31_shader(b.effect, pass);
     id<MTLComputeCommandEncoder> encoder = [b.commands computeCommandEncoder];
     if (!encoder) return b.fail();
     [encoder setComputePipelineState:b.pipelines[pass]];
@@ -296,6 +340,10 @@ FfxErrorCode compute(Backend& b, const FfxComputeJobDescription& job) {
         bindImage(b, encoder, shader.srv[i], job.srvTextures[i].resource);
     for (unsigned i = 0; i < shader.uavCount; ++i)
         bindImage(b, encoder, shader.uav[i], job.uavTextures[i].resource, int(job.uavTextures[i].mip));
+    for (unsigned i = 0; i < shader.srvBufferCount; ++i)
+        bindImage(b, encoder, shader.srvBuffer[i], job.srvBuffers[i].resource);
+    for (unsigned i = 0; i < shader.uavBufferCount; ++i)
+        bindImage(b, encoder, shader.uavBuffer[i], job.uavBuffers[i].resource);
     for (unsigned i = 0; i < shader.cbCount; ++i) {
         auto& cb = job.cbs[i];
         if (!cb.data || !cb.num32BitEntries || cb.num32BitEntries > 256) {
@@ -321,10 +369,25 @@ FfxErrorCode compute(Backend& b, const FfxComputeJobDescription& job) {
 FfxErrorCode schedule(FfxInterface* api, const FfxGpuJobDescription* job) {
     auto& b = state(api);
     if (b.error) return b.error;
-    if (!b.commands || b.executed) return b.fail(FFX_ERROR_INVALID_ARGUMENT);
+    if (!b.commands) return b.fail(FFX_ERROR_INVALID_ARGUMENT);
     switch (job->jobType) {
     case FFX_GPU_JOB_CLEAR_FLOAT: return clear(b, job->clearJobDescriptor);
     case FFX_GPU_JOB_COMPUTE: return compute(b, job->computeJobDescriptor);
+    case FFX_GPU_JOB_COPY: {
+        // FI stores the current UI-free color as next frame's previous input.
+        auto* src = b.get(job->copyJobDescriptor.src);
+        auto* dst = b.get(job->copyJobDescriptor.dst);
+        if (!src || !dst || !src->texture || !dst->texture ||
+            src->texture.pixelFormat != dst->texture.pixelFormat ||
+            src->texture.width != dst->texture.width || src->texture.height != dst->texture.height)
+            return b.fail(FFX_ERROR_INVALID_ARGUMENT);
+        id<MTLBlitCommandEncoder> encoder = [b.commands blitCommandEncoder];
+        if (!encoder) return b.fail();
+        [encoder copyFromTexture:src->texture toTexture:dst->texture];
+        [encoder endEncoding];
+        return FFX_OK;
+    }
+    case FFX_GPU_JOB_BARRIER: // Separate encoders and tracked hazards order access.
     case FFX_GPU_JOB_DISCARD: return FFX_OK; // Dedicated allocations need no alias transition.
     default: return b.fail(FFX_ERROR_INVALID_ENUM);
     }
@@ -337,9 +400,9 @@ void configure(FfxInterface& api, Backend& b) {
     api.fpGetSDKVersion = [](FfxInterface*) -> FfxVersionNumber {
         return FFX_SDK_MAKE_VERSION(1, 1, 4);
     };
-    api.fpCreateBackendContext = [](FfxInterface*, FfxEffect effect, FfxEffectBindlessConfig* bindless,
+    api.fpCreateBackendContext = [](FfxInterface* api, FfxEffect effect, FfxEffectBindlessConfig* bindless,
                                     uint32_t* out) -> FfxErrorCode {
-        if (effect != FFX_EFFECT_FSR3UPSCALER || bindless) return FFX_ERROR_INVALID_ARGUMENT;
+        if (effect != state(api).effect || bindless) return FFX_ERROR_INVALID_ARGUMENT;
         *out = 0;
         return FFX_OK;
     };
@@ -362,8 +425,8 @@ void configure(FfxInterface& api, Backend& b) {
     api.fpScheduleGpuJob = schedule;
     api.fpExecuteGpuJobs = [](FfxInterface* api, FfxCommandList list, uint32_t) -> FfxErrorCode {
         auto& b = state(api);
-        if (!list || list != (__bridge void*)b.commands || b.executed) return b.fail();
-        b.executed = true;
+        if (!list || list != (__bridge void*)b.commands) return b.fail();
+        ++b.executed;
         return b.error;
     };
     // The host destroys some alias handles more than once and assumes extra
@@ -384,13 +447,38 @@ bool external(Backend& b, FfxResource& resource, Ffx31Image image, FfxDimensions
         texture.sampleCount != 1 || texture.framebufferOnly ||
         texture.pixelFormat != (depth ? MTLPixelFormatDepth32Float : format(surface)) ||
         texture.hazardTrackingMode == MTLHazardTrackingModeUntracked ||
-        !(texture.usage & (write ? MTLTextureUsageShaderWrite : MTLTextureUsageShaderRead)))
+        !(texture.usage & (write ? MTLTextureUsageShaderWrite : MTLTextureUsageShaderRead)) ||
+        (write && b.effect == FFX_EFFECT_FRAMEINTERPOLATION && !(texture.usage & MTLTextureUsageShaderRead)))
         return false;
     resource.resource = image.image;
     resource.description = {FFX_RESOURCE_TYPE_TEXTURE2D, surface, size.width, size.height,
                             1, 1, FFX_RESOURCE_FLAGS_NONE, usage};
     resource.state = write ? FFX_RESOURCE_STATE_UNORDERED_ACCESS : FFX_RESOURCE_STATE_COMPUTE_READ;
     return true;
+}
+
+int initialize(Backend& b, FfxInterface& api, FfxEffect effect, void* device) {
+    b.device = (__bridge id<MTLDevice>)device;
+    b.effect = effect;
+    if (b.device.readWriteTextureSupport < MTLReadWriteTextureTier2)
+        return FFX_ERROR_BACKEND_API_ERROR;
+    for (int i = 0; i < 2; ++i) {
+        MTLSamplerDescriptor* sampler = [MTLSamplerDescriptor new];
+        sampler.minFilter = sampler.magFilter = i ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+        sampler.mipFilter = i ? MTLSamplerMipFilterLinear : MTLSamplerMipFilterNearest;
+        sampler.sAddressMode = sampler.tAddressMode = sampler.rAddressMode = MTLSamplerAddressModeClampToEdge;
+        b.samplers[i] = [b.device newSamplerStateWithDescriptor:sampler];
+        if (!b.samplers[i]) return b.fail();
+    }
+    configure(api, b);
+    return FFX_OK;
+}
+
+bool validFrame(const Ffx31Frame& f) {
+    return f.near_z > 0 && f.far_z > f.near_z && std::isfinite(f.far_z) &&
+           f.vertical_radians > 0 && f.vertical_radians < 3.141593f &&
+           f.elapsed_ms >= 0 && std::isfinite(f.elapsed_ms) &&
+           std::isfinite(f.jitter_x) && std::isfinite(f.jitter_y);
 }
 } // namespace
 
@@ -417,24 +505,14 @@ int ffx31_create(Ffx31** out, void* device, uint32_t w, uint32_t h, uint32_t ow,
         std::unique_ptr<Ffx31> ctx(new (std::nothrow) Ffx31{});
         if (!ctx) return FFX_ERROR_OUT_OF_MEMORY;
         auto& b = ctx->backend;
-        b.device = (__bridge id<MTLDevice>)device;
-        if (b.device.readWriteTextureSupport < MTLReadWriteTextureTier2)
-            return FFX_ERROR_BACKEND_API_ERROR;
-        for (int i = 0; i < 2; ++i) {
-            MTLSamplerDescriptor* sampler = [MTLSamplerDescriptor new];
-            sampler.minFilter = sampler.magFilter = i ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
-            sampler.mipFilter = i ? MTLSamplerMipFilterLinear : MTLSamplerMipFilterNearest;
-            sampler.sAddressMode = sampler.tAddressMode = sampler.rAddressMode = MTLSamplerAddressModeClampToEdge;
-            b.samplers[i] = [b.device newSamplerStateWithDescriptor:sampler];
-            if (!b.samplers[i]) return b.fail();
-        }
         auto& desc = ctx->desc;
         desc.flags = FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED | FFX_FSR3UPSCALER_ENABLE_AUTO_EXPOSURE;
         desc.maxRenderSize = {w, h};
         desc.maxUpscaleSize = {ow, oh};
         auto& api = desc.backendInterface;
-        configure(api, b);
-        int status = ffxFsr3UpscalerContextCreate(&ctx->sdk, &desc);
+        int status = initialize(b, api, FFX_EFFECT_FSR3UPSCALER, device);
+        if (status) return status;
+        status = ffxFsr3UpscalerContextCreate(&ctx->sdk, &desc);
         if (status) return status;
         ctx->created = true;
         FfxFsr3UpscalerSharedResourceDescriptions shared{};
@@ -470,10 +548,7 @@ int ffx31_dispatch(Ffx31* ctx, void* commands, const Ffx31Frame* frame) {
             !external(b, d.motionVectors, f.velocity, d.renderSize, FFX_SURFACE_FORMAT_R16G16_FLOAT) ||
             (f.reactive.image && !external(b, d.reactive, f.reactive, d.renderSize, FFX_SURFACE_FORMAT_R8_UNORM)) ||
             !external(b, d.output, f.output, d.upscaleSize, FFX_SURFACE_FORMAT_R8G8B8A8_UNORM, FFX_RESOURCE_USAGE_UAV) ||
-            !(f.near_z > 0 && f.far_z > f.near_z && std::isfinite(f.far_z) &&
-              f.vertical_radians > 0 && f.vertical_radians < 3.141593f &&
-              f.elapsed_ms >= 0 && std::isfinite(f.elapsed_ms) && std::isfinite(f.jitter_x) &&
-              std::isfinite(f.jitter_y) && f.sharpness >= 0 && f.sharpness <= 1))
+            !validFrame(f) || !(f.sharpness >= 0 && f.sharpness <= 1))
             return FFX_ERROR_INVALID_ARGUMENT;
         auto& api = ctx->desc.backendInterface;
         d.commandList = commands;
@@ -493,16 +568,84 @@ int ffx31_dispatch(Ffx31* ctx, void* commands, const Ffx31Frame* frame) {
         d.viewSpaceToMetersFactor = 1;
         b.queue = cmd.commandQueue;
         b.commands = cmd;
-        b.executed = false;
+        b.executed = 0;
         b.staged = 0;
         int status = ffxFsr3UpscalerContextDispatch(&ctx->sdk, &d);
         b.commands = nil;
         if (status) return b.fail(status);
-        if (!b.executed || b.dynamic != dynamicStart) return b.fail();
+        if (b.executed != 1 || b.dynamic != dynamicStart) return b.fail();
         return b.error;
     }
 }
 
 void ffx31_destroy(Ffx31* ctx) {
+    delete ctx;
+}
+
+struct Ffx31Fg {
+    Backend flow{}, interpolation{};
+    FfxInterface flowApi{}, interpolationApi{};
+    FfxDimensions2D render{}, display{};
+    alignas(64) Ffx31FgHost host{};
+    ~Ffx31Fg() { host.destroy(); }
+};
+
+int ffx31_fg_create(Ffx31Fg** out, void* device, uint32_t w, uint32_t h, uint32_t ow, uint32_t oh) {
+    if (!out) return FFX_ERROR_INVALID_POINTER;
+    *out = nullptr;
+    if (!device) return FFX_ERROR_NULL_DEVICE;
+    if (w < 64 || h < 64 || w > ow || h > oh || ow > 3ull*w || oh > 3ull*h || ow > 16384 || oh > 16384)
+        return FFX_ERROR_INVALID_SIZE;
+    @autoreleasepool {
+        std::unique_ptr<Ffx31Fg> ctx(new (std::nothrow) Ffx31Fg{});
+        if (!ctx) return FFX_ERROR_OUT_OF_MEMORY;
+        ctx->render = {w, h};
+        ctx->display = {ow, oh};
+        int status = initialize(ctx->flow, ctx->flowApi, FFX_EFFECT_OPTICALFLOW, device);
+        if (status) return status;
+        status = initialize(ctx->interpolation, ctx->interpolationApi, FFX_EFFECT_FRAMEINTERPOLATION, device);
+        if (status) return status;
+        status = ctx->host.init(ctx->flowApi, ctx->interpolationApi, w, h, ow, oh);
+        if (status) return status;
+        if (ctx->flow.error) return ctx->flow.error;
+        if (ctx->interpolation.error) return ctx->interpolation.error;
+        *out = ctx.release();
+        return FFX_OK;
+    }
+}
+
+int ffx31_fg_dispatch(Ffx31Fg* ctx, void* commands, const Ffx31Frame* frame) {
+    if (!ctx || !commands || !frame) return FFX_ERROR_INVALID_POINTER;
+    @autoreleasepool {
+        auto& of = ctx->flow;
+        auto& fi = ctx->interpolation;
+        if (of.error) return of.error;
+        if (fi.error) return fi.error;
+        auto cmd = (__bridge id<MTLCommandBuffer>)commands;
+        const auto& f = *frame;
+        FfxResource color{}, depth{}, velocity{}, output{};
+        if (cmd.device != fi.device || cmd.status != MTLCommandBufferStatusNotEnqueued ||
+            (fi.queue && fi.queue != cmd.commandQueue) || !validFrame(f) || f.color.image == f.output.image ||
+            !external(fi, color, f.color, ctx->display, FFX_SURFACE_FORMAT_R8G8B8A8_UNORM) ||
+            !external(fi, depth, f.depth, ctx->render, FFX_SURFACE_FORMAT_R32_FLOAT, FFX_RESOURCE_USAGE_DEPTHTARGET) ||
+            !external(fi, velocity, f.velocity, ctx->render, FFX_SURFACE_FORMAT_R16G16_FLOAT) ||
+            !external(fi, output, f.output, ctx->display, FFX_SURFACE_FORMAT_R8G8B8A8_UNORM, FFX_RESOURCE_USAGE_UAV))
+            return FFX_ERROR_INVALID_ARGUMENT;
+        fi.queue = cmd.commandQueue;
+        of.commands = fi.commands = cmd;
+        of.executed = fi.executed = 0;
+        int status = ctx->host.dispatch(commands, color, depth, velocity, output, f);
+        of.commands = fi.commands = nil;
+        if (status) return fi.fail(status);
+        if (of.error) return of.error;
+        // FI prepares the render-resolution motion and depth and then generates
+        // one display-resolution image. OF executes once between those phases.
+        if (of.executed != 1 || fi.executed != 2 || of.dynamic != dynamicStart || fi.dynamic != dynamicStart)
+            return fi.fail();
+        return fi.error;
+    }
+}
+
+void ffx31_fg_destroy(Ffx31Fg* ctx) {
     delete ctx;
 }

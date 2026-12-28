@@ -32,6 +32,17 @@ int ffx31_dispatch(Ffx31* ctx, VkCommandBuffer commands, const Ffx31Frame* frame
 // Wait for submitted commands to finish before destroying their context.
 void ffx31_destroy(Ffx31* ctx);
 
+// Independent optical flow and frame interpolation. Color is HUD-less,
+// display-sized RGBA8 (sampled and transfer source). Depth and velocity
+// retain their render size. Output is a distinct display-sized RGBA8 UAV.
+// Same layouts and lifetime as above. Reset frames seed history only.
+typedef struct Ffx31Fg Ffx31Fg;
+int ffx31_fg_create(Ffx31Fg** out, VkDevice device, VkPhysicalDevice physical,
+                    PFN_vkGetDeviceProcAddr get_proc, uint32_t w, uint32_t h,
+                    uint32_t ow, uint32_t oh);
+int ffx31_fg_dispatch(Ffx31Fg* ctx, VkCommandBuffer commands, const Ffx31Frame* frame);
+void ffx31_fg_destroy(Ffx31Fg* ctx);
+
 #ifdef __cplusplus
 }
 #endif

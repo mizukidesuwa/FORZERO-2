@@ -6,7 +6,7 @@
 
 在 GitHub Actions 的「iOS Metal builds」里选择分支并手动运行。推送到 `codex/ios-fsr-*` 会自动运行，`main` 仅在改动 iOS 工作流或 `platform/ios/` 时自动运行。Linux 主机校验并打包 SDL 源码、转换 Metal 着色器、烘焙八图。三个 macOS 任务校验同一个源包，分别构建 arm64 设备包、模拟器包和用于后台验证的 Mac 客户端，检查平台、架构、地图、超分着色器和资源内容。源包保留一天，应用 ZIP 与测试报告保留五天。工作流无需开发者账户。
 
-两种试包最低支持 iOS 16.3，使用 Apple libc++ 的浮点 `std::to_chars`。带 FSR31 的源包同时提供 FSR 1 和 FSR 3.1.4 超分与原生抗锯齿，不含插帧。配置时自动识别随包的 SDK 和 Metal 内核，并在解压后的 SDL 源码上接入纹理和命令缓冲接口。不带 SDK 的基础包沿用 FSR 1。设备包须签名后安装。
+两种试包最低支持 iOS 16.3，使用 Apple libc++ 的浮点 `std::to_chars`。带 FSR31 的源包同时提供 FSR 1 和 FSR 3.1.4 超分与原生抗锯齿，另含可独立开启的单帧插值，默认关闭。配置时自动识别随包的 SDK 和 Metal 内核，并在解压后的 SDL 源码上接入纹理和命令缓冲接口。不带 SDK 的基础包沿用 FSR 1。设备包须签名后安装。
 
 在 Apple Silicon Mac 的源包根目录复现 GitHub 构建和专项检查。
 
@@ -18,7 +18,7 @@ sh platform/ios/build-unsigned.sh iphonesimulator
 sh platform/ios/check-fsr31.sh
 ```
 
-首项用 macOS Metal 独立执行内核并检查回读。第二项先回读非整行对齐的 R8 字形区域，检查 SDL Metal 纹理上传的行距，再用同一套 SDL、Metal 后端、游戏入口和 iOS 资源在 Mac 后台运行，在武理各骑行 30 秒。末项需要 iOS 17 或 18 模拟器运行时，在临时 iPhone 上先检测 GPU。低于 SDL 要求的 Apple3 或后端要求的读写纹理 Tier 2 时，记录 capabilities.log 并返回 77，GitHub 明示跳过模拟器骑行，Mac 骑行仍须通过。满足时安装临时签名副本并重复两档检查。质量档和原生抗锯齿均须满足 `fsrApplied=fsr31`、分辨率、位移与两次不同的非空采图要求。日志和画面在 `build-metal-client/fsr31-report/` 或 `build-ios-simulator/fsr31-report/`。Mac 与模拟器测试都不能替代真机的画质、功耗和兼容性验收。
+首项先用 iPhoneOS 编译器检查 29 个内核，再用 macOS Metal 独立执行超分、光流与中间帧回读。第二项先回读非整行对齐的 R8 字形区域，检查 SDL Metal 纹理上传的行距，再用同一套 SDL、Metal 后端、游戏入口和 iOS 资源在 Mac 后台运行，在武理各骑行 30 秒。末项需要 iOS 17 或 18 模拟器运行时，在临时 iPhone 上先检测 GPU。低于 SDL 要求的 Apple3 或后端要求的读写纹理 Tier 2 时，记录 capabilities.log 并返回 77，GitHub 明示跳过模拟器骑行，Mac 骑行仍须通过。满足时安装临时签名副本并重复两档检查。质量档和原生抗锯齿均须满足 `fsrApplied=fsr31`、`frameGeneration=1`、生成计数、分辨率、位移与两组非空且有差异的真实帧和中间帧采图要求。日志和画面在 `build-metal-client/fsr31-report/` 或 `build-ios-simulator/fsr31-report/`。Mac 与模拟器测试都不能替代真机的画质、功耗和兼容性验收。
 
 ## 先验模拟器
 

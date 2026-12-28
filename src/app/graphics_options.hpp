@@ -11,7 +11,7 @@ namespace forzero {
 
 // Apply only specified fields, leaving the other saved preferences intact.
 class GraphicsOptions {
-    int tier_=-1,scale_=-1,fps_=-1,fxaa_=-1,fsr_=-1,sharpness_=-1,algorithm_=-1;
+    int tier_=-1,scale_=-1,fps_=-1,fxaa_=-1,fsr_=-1,sharpness_=-1,algorithm_=-1,generation_=-1;
     bool sky_lighting_=false,surface_response_=false;
     bool temporal_=false,motion_filter_=false,place_dressing_=false;
     bool transfer_lighting_=false;
@@ -24,7 +24,9 @@ public:
             if(result.ec!=std::errc{} || result.ptr!=end) throw std::runtime_error("Invalid graphics value");
             return v;
         };
-        if(arg=="--sky-lighting") sky_lighting_=true;
+        if(arg=="--frame-generation") generation_=1;
+        else if(arg=="--no-frame-generation") generation_=0;
+        else if(arg=="--sky-lighting") sky_lighting_=true;
         else if(arg=="--temporal") temporal_=true;
         else if(arg=="--motion-filter") motion_filter_=true;
         else if(arg=="--place-dressing") place_dressing_=true;
@@ -65,6 +67,7 @@ public:
         if(fsr_>=0) s.fsr=FsrMode(fsr_);
         if(algorithm_>=0) s.fsr_algorithm=FsrAlgorithm(algorithm_);
         if(sharpness_>=0) s.sharpness=sharpness_;
+        if(generation_>=0) s.frame_generation=generation_!=0;
         if(fps_>=0) s.fps=fps_;
         if(sky_lighting_) s.sky_lighting=true;
         if(surface_response_) s.surface_response=true;
@@ -115,6 +118,7 @@ inline void adjust_graphics(GraphicsSettings& s,UiAction action,int direction,co
         s.fsr=FsrMode((int(s.fsr)+direction+count)%count);
         break;
     }
+    case UiAction::FrameGeneration: s.frame_generation=!s.frame_generation; break;
     case UiAction::FsrSharpness:
         s.sharpness=std::clamp(s.sharpness+direction*5,0,100);
         break;

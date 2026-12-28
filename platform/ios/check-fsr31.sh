@@ -81,8 +81,9 @@ def validate(folder, mode):
     ride = next(s for s in lines if s.startswith("[RIDE] second="))
     print(ride, summary, sep="\n")
     fields = dict(re.findall(r"\b(\w+)=([^ ]+)", summary))
-    expected = dict(map="whut", fsr=mode, fsrActive="1", fsrAlgorithm="fsr31", fsrApplied="fsr31")
-    if (fields["driver"].lower() != "metal" or any(fields.get(k) != v for k, v in expected.items())
+    expected = dict(map="whut", fsr=mode, fsrActive="1", fsrAlgorithm="fsr31", fsrApplied="fsr31",
+                    frameGenerationRequested="1", frameGeneration="1")
+    if (int(fields["generatedFrames"]) < 2 or fields["driver"].lower() != "metal" or any(fields.get(k) != v for k, v in expected.items())
             or (not host and "FORZERO client completed result=0" not in lines)):
         raise RuntimeError("Metal FSR 3.1 did not complete in the requested mode")
     if float(re.search(r"metres=([0-9.]+)", ride)[1]) < 1:
@@ -103,11 +104,15 @@ def validate(folder, mode):
         if (depth not in (3, 4) or len(pixels) < size[0]*size[1]*depth
                 or len(set(pixels[1::depth])) < 8 or pixels == previous):
             raise RuntimeError(f"Blank, truncated or repeated ride capture: {shot}")
+        middle = shot.with_name("fg-" + shot.name).read_bytes()
+        if (middle[:offset] != bmp[:offset] or len(middle) != len(bmp) or middle == bmp
+                or len(set(middle[offset+1::depth])) < 8):
+            raise RuntimeError(f"Missing or invalid intermediate frame for {shot}")
         previous = pixels
     # NSLog may be redacted. The client's final state and the dimensions are
     # mandatory even when no provider text is available from unified logging.
     native = "\n".join(p.read_text(errors="replace") for p in folder.glob("*.log") if host or p.name != "check.log")
-    for marker in ("FSR provider 3.1.4,", "FSR 3.1 active:"):
+    for marker in ("FSR provider 3.1.4,", "FSR 3.1 active:", "FSR frame generation active:"):
         if host and marker not in native:
             raise RuntimeError(f"Missing Metal provider log: {marker}")
         print(next((line for line in native.splitlines() if marker in line), f"No visible NSLog for {marker}"))
@@ -120,7 +125,7 @@ def ride(device, bundle, data, label, mode):
     work.mkdir(parents=True, exist_ok=host)
     trace = work / "check.log"
     args = ["--endurance-seconds=30", "--map=whut", "--no-audio", "--quality=standard",
-            "--fps-limit=30", "--render-scale=100", "--fsr-algorithm=fsr31", "--fsr=" + mode,
+            "--fps-limit=30", "--frame-generation", "--render-scale=100", "--fsr-algorithm=fsr31", "--fsr=" + mode,
             "--capture-ticks=72,240", f"--capture-dir={work}", f"--save-dir={work}/profiles"]
     if host:
         with trace.open("wb") as stream:

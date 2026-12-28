@@ -1,4 +1,4 @@
-"""Translate AMD's Vulkan FSR 3.1.4 upscaler to iOS MSL and emit native binding tables."""
+"""Translate AMD's FSR 3.1.4 Vulkan shaders to iOS MSL and emit native binding tables."""
 from collections import Counter
 import json
 from pathlib import Path
@@ -8,6 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from shader_options import OPTIONS, PASSES
+import fg_shaders as fg
 
 DEPTH_READ = "r_reconstructed_previous_nearest_depth"
 DEPTH_WRITE = "rw_reconstructed_previous_nearest_depth"
@@ -86,17 +87,21 @@ def compile_pass(sdk, work, cross, name):
     # The SDK reserves bindings 1000/1001 for its two clamp samplers.
     for slot in (0, 1):
         msl = msl.replace(f"[[sampler({1000 + slot})]]", f"[[sampler({slot})]]")
-    if name == "prepare_inputs":
+    return reflection, msl
+
+
+def adapt_depth(name, msl):
+    if name in ("prepare_inputs", "frameinterpolation_reconstruct_and_dilate_pass"):
         # SPIR-V samplerless fetch reflects a color texture. Depth32Float is
         # exposed by the host as a depth texture and read() returns a scalar.
         old = "texture2d<float> r_input_depth "
         if msl.count(old) != 1:
-            raise ValueError("Missing depth texture in prepare_inputs")
+            raise ValueError(f"Missing depth texture in {name}")
         msl = msl.replace(old, "depth2d<float, access::read> r_input_depth ")
         msl, reads = re.subn(r"(r_input_depth\.read\([^;\n]+\))\.x", r"\1", msl)
         if not reads or reads != msl.count("r_input_depth.read("):
             raise ValueError("Unexpected depth fetch")
-    return reflection, msl
+    return msl
 
 
 HEADER = """#pragma once
@@ -115,6 +120,8 @@ struct Ffx31Shader {
     uint32_t threadsX, threadsY, threadsZ;
     const Ffx31Binding *srv, *uav, *cb;
     uint32_t srvCount, uavCount, cbCount;
+    const Ffx31Binding *srvBuffer, *uavBuffer;
+    uint32_t srvBufferCount, uavBufferCount;
 };
 
 // Each source is compiled independently, with the entry point main0.
@@ -123,14 +130,16 @@ inline const Ffx31Shader* ffx31_shader(uint32_t pass) {
 """
 
 
-def metadata(name, reflection, msl, host):
+def metadata(name, reflection, msl, host, *, pass_enum=None, buffer_roles=None):
     entries = reflection["entryPoints"]
     if len(entries) != 1 or entries[0]["mode"] != "comp" or msl.count("kernel void main0(") != 1:
         raise ValueError(f"Invalid compute entry in {name}")
     threads = entries[0]["workgroup_size"]
-    if threads not in ([8, 8, 1], [256, 1, 1], [64, 1, 1]):
+    if threads not in ([8, 8, 1], [256, 1, 1], [64, 1, 1], [32, 8, 1],
+                       [16, 16, 1], [16, 4, 1], [4, 4, 4]):
         raise ValueError(f"Unexpected thread group in {name}")
-    groups = {"srv": [], "uav": [], "cb": []}
+    groups = {"srv": [], "uav": [], "cb": [], "srvBuffer": [], "uavBuffer": []}
+    roles = buffer_roles or {DEPTH_READ: "srv", DEPTH_WRITE: "uav", COUNTER: "uav"}
     slots = []
     for key in ("separate_images", "images", "ubos", "ssbos", "separate_samplers"):
         for item in reflection.get(key, []):
@@ -145,8 +154,12 @@ def metadata(name, reflection, msl, host):
                 slots.append(("sampler", slot - 1000))
                 continue
             if key == "ssbos":
-                group = {DEPTH_READ: "srv", DEPTH_WRITE: "uav", COUNTER: "uav"}[symbol]
-                if bool(item.get("readonly")) != (group == "srv"):
+                if symbol in fg.COUNTERS:
+                    symbol = fg.COUNTERS[symbol]
+                    group = "srvBuffer" if symbol == "r_counters" else "uavBuffer"
+                else:
+                    group = roles[symbol]
+                if bool(item.get("readonly")) != group.startswith("srv"):
                     raise ValueError(f"Unexpected buffer access in {name}: {item}")
                 member, = reflection["types"][item["type"]]["members"]
                 if (member["type"] != "uint" or member["offset"] != 0 or
@@ -163,7 +176,7 @@ def metadata(name, reflection, msl, host):
             kind = "buffer" if buffer else "texture"
             # SSBO variables are unnamed in the Vulkan shader. Check the
             # block type in Metal instead of SPIRV-Cross's temporary name.
-            variable = rf"{symbol}&\s+\w+" if key == "ssbos" else symbol
+            variable = rf"{symbol}&\s+\w+" if symbol in roles else symbol
             if not re.search(rf"\b{variable}\s+\[\[{kind}\({slot}\)\]\]", msl):
                 raise ValueError(f"MSL resource mismatch in {name}: {symbol}")
             slots.append((kind, slot))
@@ -172,37 +185,76 @@ def metadata(name, reflection, msl, host):
               re.findall(r"\[\[(buffer|texture|sampler)\((\d+)\)\]\]", msl)]
     if len(slots) != len(set(slots)) or Counter(actual) != Counter(slots):
         raise ValueError(f"MSL bindings changed in {name}: {actual} vs {slots}")
-    if "spvImage2DAtomicCoord" in msl or "texture2d<uint" in msl:
+    if "spvImage2DAtomicCoord" in msl or ("texture2d<uint" in msl and not name.startswith("opticalflow_")):
         raise ValueError(f"Texture and buffer aliasing in {name}")
     if name in ("prepare_inputs", "prepare_reactivity") and "threadgroup_barrier(" in msl:
         raise ValueError(f"Padded thread guard conflicts with a group barrier in {name}")
+    spd = ("atomic_fetch_add_explicit", "atomic_exchange_explicit")
+    scatter = ("atomic_fetch_max_explicit",)
     required = {
         "prepare_inputs": ("atomic_fetch_max_explicit", ".nextDepth["),
         "prepare_reactivity": (".previousDepth[",),
-        "luma_pyramid": ("atomic_fetch_add_explicit", "atomic_exchange_explicit"),
-        "shading_change_pyramid": ("atomic_fetch_add_explicit", "atomic_exchange_explicit"),
+        "luma_pyramid": spd,
+        "shading_change_pyramid": spd,
+        "frameinterpolation_reconstruct_and_dilate_pass": scatter,
+        "frameinterpolation_reconstruct_previous_depth_pass": scatter,
+        "frameinterpolation_game_motion_vector_field_pass": scatter,
+        "frameinterpolation_optical_flow_vector_field_pass": scatter,
+        "frameinterpolation_setup_pass": ("atomic_exchange_explicit", "uint data[2];"),
+        "frameinterpolation_compute_game_vector_field_inpainting_pyramid_pass": spd,
+        "frameinterpolation_compute_inpainting_pyramid_pass": spd,
+        "opticalflow_generate_scd_histogram_pass": ("atomic_fetch_add_explicit",),
+        "opticalflow_compute_scd_divergence_pass": ("atomic_fetch_add_explicit", "atomic_exchange_explicit"),
     }
     if any(token not in msl for token in required.get(name, ())):
         raise ValueError(f"Missing MSL buffer operation in {name}")
     case = "generate_reactive" if name == "autogen_reactive" else name
-    lines = ["    case FFX_FSR3UPSCALER_PASS_" + case.upper() + ": {"]
+    pass_enum = pass_enum or "FFX_FSR3UPSCALER_PASS_" + case.upper()
+    lines = [f"    case {pass_enum}: {{"]
     for group, items in groups.items():
         if not items:
-            raise ValueError(f"Missing {group} bindings in {name}")
+            if group in ("srv", "uav", "cb") and not name.startswith("opticalflow_"):
+                raise ValueError(f"Missing {group} bindings in {name}")
+            continue
         lines.append(f"        static constexpr Ffx31Binding {group}[] = {{")
         for slot, symbol, buffer in sorted(items):
             lines.append(f'            {{L"{symbol}", {slot}, {str(buffer).lower()}}},')
         lines.append("        };")
     shape = ", ".join(map(str, threads))
-    counts = ", ".join(str(len(items)) for items in groups.values())
+    fields = []
+    for names in (("srv", "uav", "cb"), ("srvBuffer", "uavBuffer")):
+        fields.extend(key if groups[key] else "nullptr" for key in names)
+        fields.extend(str(len(groups[key])) for key in names)
     if ')FZMSL"' in msl:
         raise ValueError("MSL raw string delimiter collision")
     lines += ['        static constexpr Ffx31Shader shader = {', 'R"FZMSL(' + msl + ')FZMSL",',
-              f"            {shape}, srv, uav, cb, {counts}", "        };", "        return &shader;", "    }"]
+              f"            {shape}, {', '.join(fields)}", "        };", "        return &shader;", "    }"]
     return "\n".join(lines)
 
 
-def generate(sdk: Path, out: Path, cross: Path):
+def frame_tables(sdk, out, work, cross):
+    from . import fg as metal_fg
+    lines = ["#include <FidelityFX/host/ffx_opticalflow.h>",
+             "#include <FidelityFX/host/ffx_frameinterpolation.h>",
+             "inline const Ffx31Shader* ffx31_shader(uint32_t effect, uint32_t pass) {",
+             "    if (effect == FFX_EFFECT_FSR3UPSCALER) return ffx31_shader(pass);"]
+    for effect, kernels in fg.KERNELS.items():
+        host = (sdk / "src/components" / effect / f"ffx_{effect}.cpp").read_text("utf8")
+        metal_fg.prepare(sdk, work, effect)
+        lines.append(f"    if (effect == FFX_EFFECT_{effect.upper()}) switch (pass) {{")
+        for stem, enum in kernels.items():
+            name = f"{effect}_{stem}"
+            reflection, msl = metal_fg.compile_pass(sdk, work, cross, effect, stem)
+            msl = adapt_depth(name, msl)
+            lines.append(metadata(name, reflection, msl, host, pass_enum=f"FFX_{effect.upper()}_PASS_{enum}",
+                                  buffer_roles=metal_fg.GROUPS))
+            (out / (name + ".metal")).write_text(msl, encoding="utf8", newline="\n")
+        lines.append("    default: return nullptr;\n    }")
+    lines.append("    return nullptr;\n}\n")
+    return lines
+
+
+def generate(sdk: Path, out: Path, cross: Path, *, frame_generation=False):
     """Write independent .metal units for the Apple compiler and an embedded C++ header."""
     out.mkdir(parents=True, exist_ok=True)
     host = (sdk / "src/components/fsr3upscaler/ffx_fsr3upscaler.cpp").read_text("utf8")
@@ -213,13 +265,17 @@ def generate(sdk: Path, out: Path, cross: Path):
             callbacks(sdk, work)
             for name in PASSES:
                 reflection, msl = compile_pass(sdk, work, cross, name)
+                msl = adapt_depth(name, msl)
                 result.append(metadata(name, reflection, msl, host))
                 (out / (name + ".metal")).write_text(msl, encoding="utf8", newline="\n")
+            result.append("    default: return nullptr;\n    }\n}\n")
+            if frame_generation:
+                result.extend(frame_tables(sdk, out, work, cross))
         except BaseException:
             shutil.copytree(work, out / ("failed-" + work.name))
             raise
-    result.append("    default: return nullptr;\n    }\n}\n")
     target = out / "ffx31_msl.h"
     target.write_text("\n".join(result), encoding="utf8", newline="\n")
-    print(f"Generated {len(PASSES)} MSL 2.4 kernels, {target.stat().st_size} bytes including bindings")
+    total = len(PASSES) + (len(fg.FG_PASSES) if frame_generation else 0)
+    print(f"Generated {total} MSL 2.4 kernels, {target.stat().st_size} bytes including bindings")
     return target

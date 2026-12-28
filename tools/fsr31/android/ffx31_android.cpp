@@ -1,4 +1,5 @@
 #include "ffx31_android.h"
+#include "ffx31_fg.hpp"
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
 #include <FidelityFX/host/backends/vk/ffx_vk.h>
 #include <algorithm>
@@ -8,7 +9,9 @@
 #include <new>
 
 namespace {
-bool supports(VkPhysicalDevice physical, uint32_t width, uint32_t height) {
+// ffxGetDeviceVK uses process-global storage during setup.
+std::mutex setup;
+bool supports(VkPhysicalDevice physical, uint32_t width, uint32_t height, bool fg = false) {
     VkPhysicalDeviceSubgroupProperties groups{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
     VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &groups};
     vkGetPhysicalDeviceProperties2(physical, &props);
@@ -24,6 +27,19 @@ bool supports(VkPhysicalDevice physical, uint32_t width, uint32_t height) {
         limit.maxImageDimension2D < std::max(width, height)) return false;
 
     constexpr auto storage = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    if (fg) {
+        // Optical flow combines one 64-lane wave or two 32-lane waves.
+        if ((groups.subgroupSize != 32 && groups.subgroupSize != 64) ||
+            !(groups.supportedOperations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT) ||
+            limit.maxPerStageDescriptorStorageImages < 12 || limit.maxDescriptorSetStorageImages < 12 ||
+            limit.maxComputeWorkGroupSize[1] < 16 || limit.maxComputeWorkGroupSize[2] < 4)
+            return false;
+        for (auto format : {VK_FORMAT_R8_UINT, VK_FORMAT_R16G16_SINT, VK_FORMAT_R8G8_UNORM}) {
+            VkFormatProperties fp;
+            vkGetPhysicalDeviceFormatProperties(physical, format, &fp);
+            if ((fp.optimalTilingFeatures & storage) != storage) return false;
+        }
+    }
     for (auto format : {VK_FORMAT_R8_UNORM, VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16G16_SFLOAT,
                         VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R32_SFLOAT,
                         VK_FORMAT_R32_UINT, VK_FORMAT_R32G32B32A32_SFLOAT}) {
@@ -88,8 +104,6 @@ int ffx31_create(Ffx31** out, VkDevice device, VkPhysicalDevice physical,
     desc.maxRenderSize = {w, h};
     desc.maxUpscaleSize = {ow, oh};
     auto& api = desc.backendInterface;
-    // The SDK's ffxGetDeviceVK uses process-global storage during setup.
-    static std::mutex setup;
     std::lock_guard lock(setup);
     VkDeviceContext vk{device, physical, get_proc};
     int status = ffxGetInterfaceVK(&api, ffxGetDeviceVK(&vk), ctx->scratch.get(), bytes, 1);
@@ -151,5 +165,54 @@ int ffx31_dispatch(Ffx31* ctx, VkCommandBuffer commands, const Ffx31Frame* frame
 }
 
 void ffx31_destroy(Ffx31* ctx) {
+    delete ctx;
+}
+
+struct Ffx31Fg {
+    std::unique_ptr<uint8_t[]> scratch[2];
+    Ffx31FgHost host{};
+    ~Ffx31Fg() { host.destroy(); }
+};
+
+int ffx31_fg_create(Ffx31Fg** out, VkDevice device, VkPhysicalDevice physical,
+                    PFN_vkGetDeviceProcAddr get_proc, uint32_t w, uint32_t h, uint32_t ow, uint32_t oh) {
+    if (!out) return FFX_ERROR_INVALID_POINTER;
+    *out = nullptr;
+    if (!device || !physical || !get_proc) return FFX_ERROR_NULL_DEVICE;
+    if (!get_proc(device, "vkGetBufferMemoryRequirements2") || !supports(physical, ow, oh, true))
+        return FFX_ERROR_BACKEND_API_ERROR;
+    std::unique_ptr<Ffx31Fg> ctx(new (std::nothrow) Ffx31Fg{});
+    if (!ctx) return FFX_ERROR_OUT_OF_MEMORY;
+    size_t bytes = ffxGetScratchMemorySizeVK(physical, 1);
+    FfxInterface api[2]{};
+    std::lock_guard lock(setup);
+    VkDeviceContext vk{device, physical, get_proc};
+    for (int i = 0; i < 2; ++i) {
+        ctx->scratch[i].reset(new (std::nothrow) uint8_t[bytes]{});
+        if (!ctx->scratch[i]) return FFX_ERROR_OUT_OF_MEMORY;
+        int status = ffxGetInterfaceVK(&api[i], ffxGetDeviceVK(&vk), ctx->scratch[i].get(), bytes, 1);
+        if (status) return status;
+    }
+    int status = ctx->host.init(api[0], api[1], w, h, ow, oh);
+    if (status) return status;
+    *out = ctx.release();
+    return 0;
+}
+
+int ffx31_fg_dispatch(Ffx31Fg* ctx, VkCommandBuffer commands, const Ffx31Frame* frame) {
+    if (!ctx || !commands || !frame) return FFX_ERROR_INVALID_POINTER;
+    auto& f = *frame;
+    auto& host = ctx->host;
+    if (!matches(f.color, host.display, VK_FORMAT_R8G8B8A8_UNORM) ||
+        !(f.color.info.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
+        !matches(f.depth, host.render, VK_FORMAT_D32_SFLOAT) ||
+        !matches(f.velocity, host.render, VK_FORMAT_R16G16_SFLOAT) ||
+        !matches(f.output, host.display, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_STORAGE_BIT))
+        return FFX_ERROR_INVALID_ARGUMENT;
+    return host.dispatch(ffxGetCommandListVK(commands), resource(f.color), resource(f.depth),
+                         resource(f.velocity), resource(f.output, true), f);
+}
+
+void ffx31_fg_destroy(Ffx31Fg* ctx) {
     delete ctx;
 }

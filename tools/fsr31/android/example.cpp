@@ -107,9 +107,9 @@ void fill(uint8_t* cpu, const Ffx31Frame& d, unsigned step) {
     memset(cpu + 3 * N, 0, M);
 }
 
-void check_frame(const uint8_t* dst, unsigned f) {
+void check_frame(const uint8_t* dst, unsigned f, bool interpolated = false) {
     char path[48];
-    snprintf(path, sizeof(path), "out%u.rgba", f);
+    snprintf(path, sizeof(path), "%s%u.rgba", interpolated ? "fg" : "out", f);
     FILE* file = fopen(path, "wb");
     if (!file || fwrite(dst, 1, M, file) != M || fclose(file))
         exit(6);
@@ -125,9 +125,14 @@ void check_frame(const uint8_t* dst, unsigned f) {
                 ++good;
         }
     double expected = U * .5 + 3 * (f % 4);
-    printf("frame=%u calls=%d valid=%d/%u red-width=%.2f expected=%.2f\n", f, calls, good, U * V, boundary,
+    if (interpolated && f % 4) expected -= 1.5;
+    printf("%s frame=%u calls=%d valid=%d/%u red-width=%.2f expected=%.2f\n",
+           interpolated ? "FG" : "SR", f, calls, good, U * V, boundary,
            expected);
-    if (calls != (7 + (f >= 4)) || good < U * V * .98 || fabs(boundary - expected) > 2)
+    // A 1px midpoint tolerance rejects either endpoint of a 3px movement.
+    const int expectedCalls = interpolated ? (f % 4 ? 34 : 29) : 7 + (f >= 4);
+    if (calls != expectedCalls || good < U * V * .98 ||
+        fabs(boundary - expected) > (interpolated ? 1 : 2))
         exit(7);
 }
 
@@ -192,12 +197,16 @@ int main() {
     puts("ContextCreate");
     OK(ffx31_create(&fsr, device, physical, getAddr, W, H, U, V));
     puts("context created");
+    Ffx31Fg* fg = nullptr;
+    OK(ffx31_fg_create(&fg, device, physical, getAddr, W, H, U, V));
+    puts("frame generation context created");
 
     Tex color(VK_FORMAT_R8G8B8A8_UNORM, W, H, false), depth(VK_FORMAT_D32_SFLOAT, W, H, false),
         mv(VK_FORMAT_R16G16_SFLOAT, W, H, false);
     Tex mask(VK_FORMAT_R8_UNORM, W, H, false), out(VK_FORMAT_R8G8B8A8_UNORM, U, V, true);
+    Tex middle(VK_FORMAT_R8G8B8A8_UNORM, U, V, true);
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bi.size = N * 3 + M;
+    bi.size = N * 3 + 2 * M;
     bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     VkBuffer buf;
     OK(vkCreateBuffer(device, &bi, nullptr, &buf));
@@ -247,6 +256,7 @@ int main() {
         }
         if (!f) {
             barrier(out.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+            barrier(middle.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
             barrier(mask.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             VkClearColorValue clear{};
             vkCmdClearColorImage(cb, mask.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &all);
@@ -261,10 +271,21 @@ int main() {
         }
 
         OK(ffx31_dispatch(fsr, cb, &d));
-        barrier(out.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        const int srCalls = calls;
+        calls = 0;
+        barrier(out.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        if (!f && !ffx31_fg_dispatch(fg, cb, &d)) return 10;
+        d.color = out.ffx;
+        d.output = middle.ffx;
+        OK(ffx31_fg_dispatch(fg, cb, &d));
+        barrier(out.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         region.imageExtent = {U, V, 1};
         vkCmdCopyImageToBuffer(cb, out.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &region);
         barrier(out.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+        region.bufferOffset += M;
+        barrier(middle.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        vkCmdCopyImageToBuffer(cb, middle.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &region);
+        barrier(middle.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
         VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
@@ -276,10 +297,13 @@ int main() {
         submit.pCommandBuffers = &cb;
         OK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
         OK(vkQueueWaitIdle(queue));
+        check_frame(cpu + 3 * N + M, f, true);
+        calls = srCalls;
         check_frame(cpu + 3 * N, f);
     }
+    ffx31_fg_destroy(fg);
     ffx31_destroy(fsr);
-    for (auto t : {&color, &depth, &mv, &mask, &out})
+    for (auto t : {&color, &depth, &mv, &mask, &out, &middle})
         t->release();
     vkUnmapMemory(device, mem);
     vkDestroyBuffer(device, buf, nullptr);

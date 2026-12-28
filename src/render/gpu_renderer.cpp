@@ -1816,6 +1816,9 @@ void GpuRenderer::configure(RenderChoice choice) {
     if (!choice.temporal) post_.enable_history(false);
     if (choice.fsr!=choice_.fsr || choice.scale!=choice_.scale ||
         choice.fsr_algorithm!=choice_.fsr_algorithm) fsr_failed_=false;
+    if (choice.frame_generation!=choice_.frame_generation) {
+        generation_failed_=generation_active_=false;
+    }
     choice_=choice;
     if (transfer_changed) refresh_transfer();
 }
@@ -1998,6 +2001,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
                                       fsr31_available() && !per_stage && arcade_time_<0);
 #ifdef FORZERO_FSR31
     bool use31=backend==gpu::Upscaler::Fsr31;
+    if (use31) fsr31_targets_=true;
     if (use31 && post_.fsr_active()) post_.disable_fsr();
     if (use31 && (!velocity_.resize(target_w_,target_h_) ||
                   !fsr31_.prepare(target_w_,target_h_,sw_w,sw_h))) {
@@ -2005,10 +2009,44 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         fsr31_available_=use31=false;
         backend=gpu::select_upscaler(request,scaled,fsr_available(),false);
     }
-    if (!use31 && velocity_.texture()) {
-        fsr31_.release();
+    bool generate=choice_.frame_generation && generation_available() && !input.pause_generation &&
+                  !per_stage && arcade_time_<0 && !input.garage_preview;
+    const auto disable_generation=[&](const char* reason) {
+        SDL_Log("Frame generation unavailable, keeping real frames: %s",reason);
+        generation_failed_=true;
+        generate=false;
+    };
+    if (generate && ((!use31 && !velocity_.resize(target_w_,target_h_)) ||
+                     !generation_.prepare(gpu_,target_w_,target_h_,sw_w,sw_h)))
+        disable_generation(SDL_GetError());
+    if (generate && (!generation_color_ || generation_w_!=sw_w || generation_h_!=sw_h)) {
+        if (generation_color_) SDL_ReleaseGPUTexture(device_,generation_color_);
+        SDL_GPUTextureCreateInfo t{};
+        t.type=SDL_GPU_TEXTURETYPE_2D;
+        t.format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        t.usage=SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        t.width=generation_w_=sw_w; t.height=generation_h_=sw_h;
+        t.layer_count_or_depth=t.num_levels=1;
+        generation_color_=SDL_CreateGPUTexture(device_,&t);
+        generation_seeded_=false;
+        if (!generation_color_) disable_generation(SDL_GetError());
+    }
+    if (!generate) {
+        generation_seeded_=generation_active_=false;
+        generation_last_=0;
+        if (!choice_.frame_generation || generation_failed_) {
+            generation_.reset();
+            if (generation_color_) SDL_ReleaseGPUTexture(device_,generation_color_);
+            generation_color_=nullptr;
+        }
+    }
+    if (!use31 && !generate && velocity_.texture()) {
         velocity_.release_target();
         object_velocity_.invalidate();
+    }
+    if (!use31 && fsr31_targets_) {
+        fsr31_targets_=false;
+        fsr31_.release();
         SDL_Log("FSR 3.1 targets released");
         fsr31_reported_=false;
     }
@@ -2017,13 +2055,15 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         gpu::Fsr31& fsr;
         gpu::ObjectVelocity& objects;
         bool& active;
+        gpu::FrameGeneration& fg;
+        bool& seeded;
         bool committed=false;
         ~UpscaleGuard() {
-            if (!committed) { fsr.finish(false); objects.invalidate(); active=false; }
+            if (!committed) { fsr.finish(false); fg.finish(false); objects.invalidate(); active=seeded=false; }
         }
-    } upscale_guard{fsr31_,object_velocity_,fsr31_active_};
+    } upscale_guard{fsr31_,object_velocity_,fsr31_active_,generation_,generation_seeded_};
 #else
-    constexpr bool use31=false;
+    constexpr bool use31=false,generate=false;
 #endif
     if (backend==gpu::Upscaler::Fsr1) {
         if (!post_.prepare_fsr(sw_w,sw_h,float(choice_.sharpness)/100.f)) {
@@ -2057,13 +2097,16 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     bool reuse31=false;
     bool rain_mask=false;
     Uint32 object_draws=0;
-    if (use31) {
-        post_.enable_history(false);
+    gpu::Fsr31Frame generation_frame{};
+    if (use31 || generate) {
+        if (use31) post_.enable_history(false);
         pending_frame={input.view_key,map_generation_,target_w_,target_h_,time_sec,
             {cam.eye.x,cam.eye.y,cam.eye.z},{cam.back.x,cam.back.y,cam.back.z},input.reset_history};
-        reuse31=fsr31_active_ && view_history::reusable(previous_frame_,pending_frame);
-        jitter=fsr31_.jitter(reuse31);
-        gpu::jitter_projection(cam.vp.m,target_w_,target_h_,jitter);
+        reuse31=(use31 ? fsr31_active_ : generation_seeded_) && view_history::reusable(previous_frame_,pending_frame);
+        if (use31) {
+            jitter=fsr31_.jitter(reuse31);
+            gpu::jitter_projection(cam.vp.m,target_w_,target_h_,jitter);
+        }
     }
 #endif
     bool history_reused=false;
@@ -2080,7 +2123,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         SDL_Log("Temporal history unavailable: %s",SDL_GetError());
     }
     if (!temporal && !use31) {
-        previous_frame_={};
+        if (!generate) previous_frame_={};
         post_.invalidate();
     }
 
@@ -3522,7 +3565,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         tubo.ao_params[1] = budget_.far_focus ? wp.daylight : 0.f;
         post_.record(c,gpu::PostStage::Tone,tone_target_,tbinds,gpu::PostUniform(tubo));
 #ifdef FORZERO_FSR31
-        if (use31) {
+        if (use31 || generate) {
             try {
                 auto axis=[](Vec3 v,double scale=1.) {
                     return std::array<float,3>{float(v.x*scale),float(v.y*scale),float(v.z*scale)};
@@ -3536,7 +3579,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
 #include "object_velocity.inl"
                 object_draws=object_velocity_.end();
                 SDL_GPUTexture* reactive=nullptr;
-                if (rain_vertices && rain_response_.get()) {
+                if (use31 && rain_vertices && rain_response_.get()) {
                     reactive=fsr31_.reactive_target();
                     if (!reactive) throw std::runtime_error(SDL_GetError());
                     SDL_GPUColorTargetInfo mask{};
@@ -3554,14 +3597,20 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
                     rain_mask=true;
                 }
                 const float elapsed=reuse31 ? float((time_sec-previous_frame_.seconds)*1000.) : 16.67f;
-                auto* result=fsr31_.record(c,{tone_target_,depth_target_,velocity_texture,jitter,
+                generation_frame={tone_target_,depth_target_,velocity_texture,jitter,
                     vf.near_z,vf.far_z,float(2*std::atan(cam.tan_half_fov_y)),elapsed,
-                    float(choice_.sharpness)/100.f,!reuse31,reactive});
-                if (!result) throw std::runtime_error(SDL_GetError());
-                display_source=result;
+                    float(choice_.sharpness)/100.f,!reuse31,reactive};
+                if (use31) {
+                    auto* result=fsr31_.record(c,generation_frame);
+                    if (!result) throw std::runtime_error(SDL_GetError());
+                    display_source=result;
+                }
             } catch (const std::exception& e) {
-                SDL_Log("FSR 3.1 dispatch failed, reverting to ordinary scaling: %s",e.what());
-                fsr31_available_=use31=false;
+                if (generate) disable_generation(e.what());
+                if (use31) {
+                    SDL_Log("FSR 3.1 dispatch failed, reverting to ordinary scaling: %s",e.what());
+                    fsr31_available_=use31=false;
+                }
                 pending_frame={};
             }
         }
@@ -3629,14 +3678,19 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     if(input.garage_preview || garage_color_) draw_garage(cmd,input.garage_preview);
     auto* hud_vb_ = hud_mesh_.vertices();
     const bool capture_pipeline=capture_requested && gpu_.output_format()!=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    SDL_GPUTexture* output=drawable;
-    gpu::Capture capture;
-    if (capture_requested) output=capture.prepare(device_,output,sw_w,sw_h,offscreen);
-    {
+    const auto scene_pass=[&](SDL_GPUTexture* target,bool rgba) {
         const SDL_GPUTextureSamplerBinding source{display_source,linear_sampler_};
-        auto* fpass=post_.fsr_active()
-            ? post_.fsr_output(cmd,output,source,gpu::PostUniform(fubo),motion,capture_requested)
-            : post_.output(cmd,output,source,gpu::PostUniform(fubo),motion,capture_requested);
+        return post_.fsr_active()
+            ? post_.fsr_output(cmd,target,source,gpu::PostUniform(fubo),motion,rgba)
+            : post_.output(cmd,target,source,gpu::PostUniform(fubo),motion,rgba);
+    };
+    // The two outputs share the current native-resolution UI. Neither the
+    // glyph layer nor the instruments enter the optical-flow history.
+    const auto compose=[&](SDL_GPUTexture* target,SDL_GPUTexture* completed) {
+        const FxaaUBO plain{{1.f/float(sw_w),1.f/float(sw_h),0,0},{0,0}};
+        auto* fpass=completed
+            ? post_.output(cmd,target,{completed,linear_sampler_},gpu::PostUniform(plain),false,capture_requested)
+            : scene_pass(target,capture_requested);
         if (hud_vert_count > 0 && hud_vb_) {
             auto* image=garage_color_ ? garage_color_ : views_tex_;
             SDL_GPUTextureSamplerBinding images[]{{font_tex_,linear_sampler_},{image?image:default_zero_tex_,linear_sampler_}};
@@ -3644,7 +3698,89 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
                 {hud_vert_count,1,hud_vb_,nullptr,0,nullptr,0,{{},images}});
         }
         SDL_EndGPURenderPass(fpass);
+    };
+    const auto save_capture=[&](gpu::Capture& image,const std::u8string& path) {
+        auto* pixels=const_cast<void*>(image.pixels());
+        SDL_Surface* surf=SDL_CreateSurfaceFrom(int(sw_w),int(sw_h),SDL_PIXELFORMAT_RGBA32,pixels,int(sw_w*4u));
+        const bool saved=surf && SDL_SaveBMP(surf,reinterpret_cast<const char*>(path.c_str()));
+        const std::string error=saved ? "" : SDL_GetError();
+        if (surf) SDL_DestroySurface(surf);
+        if (!saved) throw std::runtime_error("Saving "+capture_bmp_path+": "+error);
+    };
+    SDL_GPUTexture* completed=nullptr;
+#ifdef FORZERO_FSR31
+    bool generated=false;
+    Uint64 real_deadline=0;
+    if (generate) {
+        SDL_EndGPURenderPass(scene_pass(generation_color_,true));
+        completed=generation_color_;
+        generation_frame.color=completed;
+        generation_frame.reset=generation_frame.reset || !generation_seeded_;
+        auto* middle=generation_.record(cmd,generation_frame);
+        if (!middle) {
+            disable_generation(SDL_GetError());
+            generation_.finish(false);
+        } else if (!generation_frame.reset) {
+            gpu::Capture middle_capture;
+            auto* target=capture_requested ? middle_capture.prepare(device_,drawable,sw_w,sw_h,offscreen) : drawable;
+            compose(target,middle);
+            if (capture_requested) middle_capture.download(cmd);
+            // Present in chronological order on SDL's own queue. Only the
+            // real frame advances gameplay, histories and the frame limiter.
+            const auto start=SDL_GetTicksNS();
+            const bool wait=offscreen || capture_requested || profile_mode==GpuProfileMode::SingleFence;
+            if (wait) stats.total_gpu_ms=submit_and_wait_ms(output_commands.release(),&submissions_ok);
+            else submissions_ok=SDL_SubmitGPUCommandBuffer(output_commands.release());
+            if (!submissions_ok) {
+                previous_frame_={};
+                invalidate_dynamic_uploads();
+                light_field_.invalidate();
+                reflection_.invalidate();
+                shadows_.invalidate();
+                if (offscreen || capture_requested) throw std::runtime_error(std::string("Frame generation submit: ")+SDL_GetError());
+                return stats;
+            }
+            if (capture_requested) {
+                const auto name=u8"fg-"+capture_path.filename().u8string();
+                save_capture(middle_capture,(capture_path.parent_path()/name).u8string());
+            }
+            ++generated_frames_;
+            const auto width=sw_w,height=sw_h;
+            const double prior_wait=stats.swapchain_wait_ms;
+            if (!begin_output()) { previous_frame_={}; return stats; }
+            output_commands.reset(cmd);
+            stats.swapchain_wait_ms+=prior_wait;
+            if (sw_w!=width || sw_h!=height) {
+                // A resize between presents must not reuse old-size history.
+                SDL_GPUBlitInfo b{};
+                b.source.texture=completed; b.source.w=width; b.source.h=height;
+                b.destination.texture=drawable; b.destination.w=sw_w; b.destination.h=sw_h;
+                b.load_op=SDL_GPU_LOADOP_DONT_CARE; b.filter=SDL_GPU_FILTER_LINEAR;
+                SDL_BlitGPUTexture(cmd,&b);
+                SDL_SubmitGPUCommandBuffer(output_commands.release());
+                previous_frame_={};
+                return stats;
+            }
+            // FIFO already paces both presents. Extra sleeping here can
+            // miss a refresh and stall the next simulation frame.
+            if (!offscreen && !capture_requested && generation_last_ && std::strcmp(gpu_.present_name(),"vsync"))
+                real_deadline=start+std::clamp<Uint64>((start-generation_last_)/2,1000000,25000000);
+            generation_last_=start;
+            generated=true;
+        } else {
+            generation_last_=SDL_GetTicksNS();
+        }
     }
+#endif
+    gpu::Capture capture;
+    auto* output=capture_requested ? capture.prepare(device_,drawable,sw_w,sw_h,offscreen) : drawable;
+    compose(output,completed);
+#ifdef FORZERO_FSR31
+    if (real_deadline) {
+        const auto now=SDL_GetTicksNS();
+        if (now<real_deadline) SDL_DelayPrecise(real_deadline-now);
+    }
+#endif
     if (!capture_requested) {
         if (per_stage) {
             stats.fxaa_ms = submit_and_wait_ms(output_commands.release(),&submissions_ok);
@@ -3653,7 +3789,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
                                  stats.ssao_ms + stats.bloom_ms + stats.tone_ms + stats.fxaa_ms + stats.final_blit_ms;
         } else if (offscreen || profile_mode == GpuProfileMode::SingleFence) {
             // With no presentation queue, wait here to bound in-flight GPU work.
-            stats.total_gpu_ms = submit_and_wait_ms(output_commands.release(),&submissions_ok);
+            stats.total_gpu_ms += submit_and_wait_ms(output_commands.release(),&submissions_ok);
         } else {
             submissions_ok=SDL_SubmitGPUCommandBuffer(output_commands.release());
         }
@@ -3661,15 +3797,10 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         capture.download(cmd);
         const double wait_ms = submit_and_wait_ms(output_commands.release(),&submissions_ok);
         if (per_stage) stats.fxaa_ms = wait_ms;
-        else if (profile_mode == GpuProfileMode::SingleFence) stats.total_gpu_ms = wait_ms;
+        else if (profile_mode == GpuProfileMode::SingleFence) stats.total_gpu_ms += wait_ms;
 
         if (!submissions_ok) throw std::runtime_error(std::string("Capture submission: ")+SDL_GetError());
-        auto* pixels=const_cast<void*>(capture.pixels());
-        SDL_Surface* surf=SDL_CreateSurfaceFrom(int(sw_w),int(sw_h),SDL_PIXELFORMAT_RGBA32,pixels,int(sw_w*4u));
-        const bool saved=surf && SDL_SaveBMP(surf,reinterpret_cast<const char*>(capture_file.c_str()));
-        const std::string error=saved ? "" : SDL_GetError();
-        if (surf) SDL_DestroySurface(surf);
-        if (!saved) throw std::runtime_error("Saving "+capture_bmp_path+": "+error);
+        save_capture(capture,capture_file);
         const auto* reference=SDL_getenv("FZ_LIGHTING_REFERENCE");
         if (arcade_time_<0 && reference && std::strcmp(reference,"1")==0)
             write_lighting_capture(capture_path,reference_map_,reference_revision_,cam,sw_w,sw_h,
@@ -3689,12 +3820,20 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     }
     post_.finish(true);
 #ifdef FORZERO_FSR31
-    if (use31) {
-        fsr31_.finish(true);
+    if (generate) generation_.finish(true);
+    if (generated && !generation_active_)
+        SDL_Log("FSR frame generation active: %ux%u -> %ux%u, separate HUD, %s",
+                target_w_,target_h_,sw_w,sw_h,offscreen ? "offscreen" : "SDL present");
+    generation_active_=generated;
+    generation_seeded_=generate;
+    if (use31 || generate) {
         object_velocity_.commit();
         fsr31_previous_=unjitteredVP;
-        fsr31_active_=true;
+        fsr31_active_=use31;
         upscale_guard.committed=true;
+    }
+    if (use31) {
+        fsr31_.finish(true);
         if (reuse31 && !fsr31_reported_) {
             SDL_Log("FSR 3.1 active: %ux%u -> %ux%u, object draws=%u, rain mask=%d",
                     target_w_,target_h_,sw_w,sw_h,object_draws,int(rain_mask));
@@ -3786,11 +3925,16 @@ void GpuRenderer::shutdown() {
     invalidate_dynamic_uploads();
 
 #ifdef FORZERO_FSR31
+    generation_.reset();
+    if (generation_color_) SDL_ReleaseGPUTexture(device_,generation_color_);
+    generation_color_=nullptr;
+    generation_last_=0;
+    generation_active_=generation_failed_=generation_seeded_=false;
     fsr31_.reset();
     rain_response_.reset();
     object_velocity_.reset();
     velocity_.reset();
-    fsr31_active_=fsr31_available_=fsr31_reported_=false;
+    fsr31_targets_=fsr31_active_=fsr31_available_=fsr31_reported_=false;
 #endif
     post_.reset();
     reflection_.reset();

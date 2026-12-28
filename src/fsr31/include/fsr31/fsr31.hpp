@@ -16,6 +16,25 @@ struct Fsr31Frame {
     SDL_GPUTexture* reactive{}; // optional R8 at scene resolution
 };
 
+// Independent of the upscaler. Color is a full display-size RGBA8 image
+// without UI, while depth and velocity retain the scene extent. The result
+// is borrowed until reset/resize. A reset frame seeds history only. Retire
+// the recording before finish(false), resizing, or destroying this view.
+class FrameGeneration {
+public:
+    FrameGeneration();
+    ~FrameGeneration();
+    FrameGeneration(const FrameGeneration&)=delete;
+    FrameGeneration& operator=(const FrameGeneration&)=delete;
+    bool prepare(Device&,Uint32 width,Uint32 height,Uint32 out_width,Uint32 out_height);
+    SDL_GPUTexture* record(SDL_GPUCommandBuffer*,const Fsr31Frame&);
+    void finish(bool submitted) noexcept;
+    void reset() noexcept;
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
 // Optional GPU extension. One owner per view. The host owns Device,
 // input images and submission. Reset this object before closing the device.
 class Fsr31 {
