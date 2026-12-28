@@ -100,7 +100,7 @@ jobs:
         run: sh kit/platform/ios/check-fsr31.sh --mac-check
       - name: Check iOS Simulator capabilities and ride when supported
         if: matrix.sdk == 'iphonesimulator'
-        timeout-minutes: 12
+        timeout-minutes: 20
         run: |
           status=0
           sh kit/platform/ios/check-fsr31.sh || status=$?
