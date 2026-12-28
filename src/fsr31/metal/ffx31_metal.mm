@@ -101,7 +101,11 @@ FfxErrorCode createImage(FfxInterface* api, const FfxCreateResourceDescription* 
         } else return b.fail(FFX_ERROR_INVALID_ARGUMENT);
         if (!image.atomic) return b.fail(FFX_ERROR_OUT_OF_MEMORY);
     } else {
-        MTLPixelFormat pixel = format(d.format);
+        // The SPD chain uses a read_write level-5 UAV. Metal Tier 2 supports
+        // RGBA16Float for this access but not RG16Float. Keep the original
+        // two channels in xy; dilated motion and the external velocity stay RG.
+        const bool spd = d.mipCount > 1 && d.format == FFX_SURFACE_FORMAT_R16G16_FLOAT;
+        MTLPixelFormat pixel = spd ? MTLPixelFormatRGBA16Float : format(d.format);
         if (pixel == MTLPixelFormatInvalid) return b.fail(FFX_ERROR_INVALID_ENUM);
         auto spec = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:pixel
                           width:d.width height:d.height mipmapped:d.mipCount > 1];
