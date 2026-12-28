@@ -40,6 +40,7 @@ if test -f vendor/fsr31/metal/ffx31_msl.h; then
     done
     test -s "$app/content/licenses/fsr31.txt"
     LC_ALL=C grep -aF 'FSR 3.1 active:' "$binary" >/dev/null
+    LC_ALL=C grep -aF 'FSR frame generation active:' "$binary" >/dev/null
 fi
 while IFS= read -r path; do
     cmp "content/$path" "$app/content/$path"

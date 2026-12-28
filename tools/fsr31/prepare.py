@@ -11,6 +11,7 @@ SDK = WORK / "fsr31/sdk"
 DLL = "amd_fidelityfx_vk.dll"
 BASE = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/c6efa6bf7f2027b3ec94f28578bb5965eabb9e55/"
 FILES = {
+    "ffx_framegeneration.h": "344936dccf49267d4421d1d74dc6db617d0a83c5a9f5991841325e812a38f127",
     DLL: "a1624cc4238fef046f30c4d80ce3f47be63fc5f5373f49e3ee9edb9960f54c78",
     "ffx_api.h": "408b4203545e8299ed188fbb1d9ddfe0932b73ea6e8b14fe10edcf1f45771561",
     "ffx_api_types.h": "dee2782813d22047c068e0fb27d1347324f8ce79d280a4672848b3b294cb12fe",

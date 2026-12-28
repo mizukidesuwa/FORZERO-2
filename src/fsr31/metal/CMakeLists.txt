@@ -6,10 +6,14 @@ endif()
 
 set(sdk "${FORZERO_FSR31_DIR}/sdk")
 set(upscaler "${sdk}/src/components/fsr3upscaler")
+set(flow "${sdk}/src/components/opticalflow")
+set(interpolation "${sdk}/src/components/frameinterpolation")
 set(shared "${sdk}/src/shared")
 add_library(forzero_fsr31_metal STATIC
     ffx31_metal.mm
     "${upscaler}/ffx_fsr3upscaler.cpp"
+    "${flow}/ffx_opticalflow.cpp"
+    "${interpolation}/ffx_frameinterpolation.cpp"
     "${shared}/ffx_assert.cpp"
     "${shared}/ffx_object_management.cpp"
     "${shared}/ffx_breadcrumbs_list.cpp"
@@ -17,7 +21,7 @@ add_library(forzero_fsr31_metal STATIC
 target_compile_features(forzero_fsr31_metal PRIVATE cxx_std_20)
 set_target_properties(forzero_fsr31_metal PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
 target_include_directories(forzero_fsr31_metal PRIVATE "${FORZERO_FSR31_DIR}/metal"
-    "${sdk}/include" "${shared}" "${upscaler}" "${sdk}/src/backends/shared")
+    "${sdk}/include" "${shared}" "${upscaler}" "${flow}" "${interpolation}" "${sdk}/src/backends/shared")
 target_compile_options(forzero_fsr31_metal PRIVATE
     "SHELL:-include \"${FORZERO_FSR31_DIR}/compat.h\""
     "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")

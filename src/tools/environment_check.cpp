@@ -219,6 +219,7 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
     check(save_player_profile(saved,tmp.path.string()) && load_player_profile(tmp.path.string(),loaded) &&
           loaded.graphics==saved.graphics,"FSR preferences lost on reload");
     saved.graphics.fsr_algorithm=FsrAlgorithm::Fsr31;
+    saved.graphics.frame_generation=true;
     check(save_player_profile(saved,tmp.path.string()) && load_player_profile(tmp.path.string(),loaded) &&
           loaded.graphics==saved.graphics,"FSR 3.1 preferences lost on reload");
     auto read_aa=[&](const char* fields,Q expected) {
@@ -230,7 +231,7 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
     };
     read_aa("",Q::Medium);
     check(loaded.graphics.fsr==FsrMode::Off && loaded.graphics.sharpness==25 &&
-          loaded.graphics.fsr_algorithm==FsrAlgorithm::Fsr1,"Legacy FSR defaults");
+          loaded.graphics.fsr_algorithm==FsrAlgorithm::Fsr1 && !loaded.graphics.frame_generation,"Legacy FSR defaults");
     read_aa(R"(,"fsr1Mode":2,"fsr1Sharpness":45)",Q::Medium);
     check(loaded.graphics.fsr==FsrMode::Quality && loaded.graphics.sharpness==45 &&
           loaded.graphics.fsr_algorithm==FsrAlgorithm::Fsr1,"Legacy FSR 1 profile changed algorithm");

@@ -27,20 +27,22 @@ SDL_GPUTexture* texture(SDL_GPUDevice* gpu,SDL_GPUTextureFormat format,SDL_GPUTe
 // SDL lends its command buffer and active images for the duration of this call.
 // Keep the native references local even if dispatch fails partway through.
 struct Dispatch {
-    Ffx31* context;
     const Fsr31Frame& frame;
     bool reset;
+    Ffx31* upscaler{};
+    Ffx31Fg* generation{};
 };
 
 bool encode(void* cmd,void* const* images,Uint32 count,void* user) {
     auto& d=*static_cast<Dispatch*>(user);
     const auto& f=d.frame;
-    if (count!=(f.reactive ? 5u : 4u)) return SDL_SetError("Unexpected FSR Metal image count");
+    const bool mask=d.upscaler && f.reactive;
+    if (count!=(mask ? 5u : 4u)) return SDL_SetError("Unexpected FSR Metal image count");
     Ffx31Frame args{};
     args.color.image=images[0];
     args.depth.image=images[1];
     args.velocity.image=images[2];
-    if (f.reactive) args.reactive.image=images[3];
+    if (mask) args.reactive.image=images[3];
     args.output.image=images[count-1];
     args.jitter_x=f.jitter.x;
     args.jitter_y=f.jitter.y;
@@ -50,7 +52,11 @@ bool encode(void* cmd,void* const* images,Uint32 count,void* user) {
     args.elapsed_ms=std::clamp(f.elapsed_ms,1.f,200.f);
     args.sharpness=f.sharpness;
     args.reset=d.reset;
-    int code=ffx31_dispatch(d.context,cmd,&args);
+    if (d.generation) {
+        int code=ffx31_fg_dispatch(d.generation,cmd,&args);
+        return !code || SDL_SetError("FSR 3.1 Metal frame generation failed (%d)",code);
+    }
+    int code=ffx31_dispatch(d.upscaler,cmd,&args);
     return !code || SDL_SetError("FSR 3.1 Metal dispatch failed (%d)",code);
 }
 }
@@ -152,7 +158,7 @@ SDL_GPUTexture* Fsr31::record(SDL_GPUCommandBuffer* cmd,const Fsr31Frame& f) {
     const Uint32 inputs=f.reactive ? 4 : 3;
     images[inputs]={s.output,rgba,s.ow,s.oh};
     s.reset=f.reset || !s.valid;
-    Dispatch dispatch{s.context,f,s.reset};
+    Dispatch dispatch{f,s.reset,s.context};
     s.pending=true;
     if (!FZ_DispatchMetal(s.gpu,cmd,images,inputs+1,encode,&dispatch)) {
         finish(false);
@@ -170,5 +176,74 @@ void Fsr31::finish(bool submitted) noexcept {
     s.valid=submitted && s.pending;
     s.phase=s.valid ? ((s.reset ? 0u : s.phase)+1)%s.phases : 0;
     s.pending=false;
+}
+
+struct FrameGeneration::State {
+    SDL_GPUDevice* gpu{};
+    Ffx31Fg* context{};
+    SDL_GPUTexture* output{};
+    Uint32 w{},h{},ow{},oh{};
+    bool valid{},pending{},abandoned{};
+
+    ~State() {
+        if (context) {
+            SDL_WaitForGPUIdle(gpu);
+            ffx31_fg_destroy(context);
+        }
+        if (output) SDL_ReleaseGPUTexture(gpu,output);
+    }
+};
+
+FrameGeneration::FrameGeneration()=default;
+FrameGeneration::~FrameGeneration()=default;
+void FrameGeneration::reset() noexcept { state_.reset(); }
+
+bool FrameGeneration::prepare(Device& device,Uint32 w,Uint32 h,Uint32 ow,Uint32 oh) {
+    auto* gpu=device.get();
+    if (!gpu || !w || !h || w>ow || h>oh || ow>3ull*w || oh>3ull*h || (state_ && state_->pending))
+        return SDL_SetError("Invalid Metal frame generation dimensions or pending submission");
+    if (state_ && !state_->abandoned && state_->gpu==gpu && state_->w==w && state_->h==h &&
+        state_->ow==ow && state_->oh==oh) return true;
+    reset();
+    void* native=FZ_GetMetalDevice(gpu);
+    if (!native || !SDL_GPUTextureSupportsFormat(gpu,rgba,SDL_GPU_TEXTURETYPE_2D,output_usage))
+        return SDL_SetError("Cannot use Metal frame generation output");
+    auto s=std::make_unique<State>();
+    s->gpu=gpu;
+    s->w=w; s->h=h; s->ow=ow; s->oh=oh;
+    int status=ffx31_fg_create(&s->context,native,w,h,ow,oh);
+    if (status || !s->context) return SDL_SetError("Metal frame generation creation failed (%d)",status);
+    s->output=texture(gpu,rgba,output_usage,ow,oh);
+    if (!s->output) return false;
+    state_=std::move(s);
+    return true;
+}
+
+SDL_GPUTexture* FrameGeneration::record(SDL_GPUCommandBuffer* cmd,const Fsr31Frame& f) {
+    if (!state_ || state_->abandoned || state_->pending || !cmd || !f.color || !f.depth || !f.velocity) {
+        SDL_SetError("Invalid Metal frame generation input");
+        return nullptr;
+    }
+    auto& s=*state_;
+    FZ_MetalBinding images[]{
+        {f.color,rgba,s.ow,s.oh},
+        {f.depth,SDL_GPU_TEXTUREFORMAT_D32_FLOAT,s.w,s.h},
+        {f.velocity,SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT,s.w,s.h},
+        {s.output,rgba,s.ow,s.oh}
+    };
+    Dispatch dispatch{f,f.reset || !s.valid,nullptr,s.context};
+    s.pending=true;
+    if (!FZ_DispatchMetal(s.gpu,cmd,images,4,encode,&dispatch)) {
+        finish(false);
+        return nullptr;
+    }
+    return s.output;
+}
+
+void FrameGeneration::finish(bool submitted) noexcept {
+    if (!state_ || !state_->pending) return;
+    state_->valid=submitted;
+    state_->abandoned=!submitted;
+    state_->pending=false;
 }
 } // namespace forzero::gpu

@@ -69,11 +69,12 @@ def metal_backend(build: Path, cross: Path):
     from sdk_source import verified_sources, MANIFEST
     from metal.shaders import generate
     from shader_options import PASSES
+    from fg_shaders import FG_PASSES
 
     sdk = verified_sources()
     output = build/"fsr31/metal"
     output.mkdir(parents=True, exist_ok=True)
-    generate(sdk, output, cross)
+    generate(sdk, output, cross, frame_generation=True)
     entries = {
         "vendor/fsr31/compat.h": tools/"android/compat.h",
         "vendor/fsr31/LICENSE.txt": sdk.parent/"LICENSE.txt",
@@ -82,7 +83,7 @@ def metal_backend(build: Path, cross: Path):
         "src/fsr31/CMakeLists.txt": ROOT/"src/fsr31/CMakeLists.txt",
         "src/fsr31/metal/CMakeLists.txt": ROOT/"src/fsr31/metal/CMakeLists.txt",
     }
-    for name in PASSES:
+    for name in (*PASSES, *FG_PASSES):
         entries["vendor/fsr31/metal/"+name+".metal"] = checked(output/(name+".metal"))
     for line in MANIFEST.read_text("utf8").splitlines():
         _, relative = line.split()

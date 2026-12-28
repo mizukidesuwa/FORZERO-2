@@ -45,8 +45,7 @@ def main():
             result.check_returncode()
             if not result.stdout.rstrip().endswith(b"PASS"):
                 raise RuntimeError("Missing completed dispatch and readback checks")
-            for frame in range(8):
-                name = f"out{frame}.rgba"
+            for name in (f"{kind}{i}.rgba" for i in range(8) for kind in ("out", "fg")):
                 path = report / name
                 device.adb("pull", folder + "/" + name, str(path))
                 if path.stat().st_size != 480 * 288 * 4:
@@ -57,6 +56,9 @@ def main():
             (report / "logcat.log").write_bytes(device.shell("logcat -d -t 600", check=False))
     if any(hashes[f"out{i}.rgba"] == hashes[f"out{i+4}.rgba"] for i in range(4)):
         raise RuntimeError("Sharpening did not change corresponding output frames")
+    for i in (1, 2, 3, 5, 6, 7):
+        if hashes[f"fg{i}.rgba"] in (hashes[f"out{i}.rgba"], hashes[f"out{i-1}.rgba"]):
+            raise RuntimeError(f"Frame {i} repeated an endpoint")
     (report / "verified.json").write_text(json.dumps(hashes, indent=2), encoding="utf8")
 
 

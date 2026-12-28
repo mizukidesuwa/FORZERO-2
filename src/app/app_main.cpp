@@ -3663,8 +3663,13 @@ int main(int argc, char** argv) {
                 case A::SkyLighting: case A::SurfaceResponse:
                 case A::MotionFilter: case A::PlaceDressing: case A::Temporal:
                 case A::TransferLighting:
+                case A::FrameGeneration:
                 case A::Fsr: case A::FsrAlgorithm: case A::FsrSharpness:
                 case A::Quality: case A::RenderScale: case A::FrameLimit: case A::ResetGraphics:
+                    if(action==A::FrameGeneration && !profile.graphics.frame_generation && !renderer.generation_available()) {
+                        show_toast("当前版本或设备无法使用帧生成");
+                        break;
+                    }
                     if(action==A::Fsr && !renderer.fsr_available() && profile.graphics.fsr==FsrMode::Off &&
                        !(profile.graphics.fsr_algorithm==FsrAlgorithm::Fsr31 && renderer.fsr31_available())) {
                         show_toast("所选超分不可用，使用普通缩放");
@@ -5796,6 +5801,7 @@ int main(int argc, char** argv) {
                 hs.menu.actual_graphics=renderer.choice();
                 hs.menu.fsr_available=renderer.fsr_available();
                 hs.menu.fsr31_available=renderer.fsr31_available();
+                hs.menu.generation_available=renderer.generation_available();
                 hs.menu.fsr31_active=renderer.fsr31_active();
                 hs.menu.temporal_available=renderer.temporal_available();
                 hs.menu.transfer_active=renderer.transfer_ready();
@@ -6173,6 +6179,7 @@ int main(int argc, char** argv) {
                 .view_key = studio.editing()?9u:pb.active()?(0x80000000u | pb.view_generation()):
                             events.bus.onboard()?5u:unsigned(active_camera_view),
                 .reset_history = reset_history,
+                .pause_generation = frozen || modal() || studio.editing() || map_loader.state()==AsyncLoadState::Loading,
                 .rider_generation = pb.active()?pb.view_generation():time_trial.attempt_serial(),
                 .ghost_generation = pb.active()?pb.view_generation():
                     time_trial.attempt_serial()*4+(events.session.chase()?2u:in_practice?1u:0u),
@@ -6299,6 +6306,9 @@ int main(int argc, char** argv) {
                   << " fsrSharpness=" << renderer.choice().sharpness
                   << " fsrAlgorithm=" << fsr_algorithm_names[int(renderer.choice().fsr_algorithm)]
                   << " fsrApplied=" << (renderer.fsr31_active()?"fsr31":renderer.fsr_active()?"fsr1":"off")
+                  << " frameGenerationRequested=" << renderer.choice().frame_generation
+                  << " frameGeneration=" << renderer.generation_active()
+                  << " generatedFrames=" << renderer.generated_frames()
                   << " fxaaQuality=" << fxaa_names[int(renderer.choice().details().fxaa)]
                   << " weather=" << sky_names[int(ride_sky.mode)] << " time=" << ride_sky.time_label()
                   << " validFrames=" << valid_frames

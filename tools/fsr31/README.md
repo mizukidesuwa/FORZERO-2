@@ -1,6 +1,14 @@
-# Windows 与 Android Vulkan 超分
+# Windows、Android 与 iOS 的可选超分和帧生成
 
-渲染范围是 FSR 3.1.4 时域超分。客户端沿用现有 FSR 档位、输入尺寸和锐化设置，在画质设置中分别选择算法与档位。默认使用原有 FSR 1 偏好，档位关闭时两种算法都停用。普通构建不附带 AMD DLL 或定制 SDL。没有接入帧生成。
+可选构建包含 FSR 3.1.4 时域超分和独立的单帧插值。客户端沿用现有 FSR 档位、输入尺寸和锐化设置，在画质设置中分别选择算法与档位。默认使用原有 FSR 1 偏好，档位关闭时两种算法都停用。普通构建不附带 AMD DLL 或定制 SDL。
+
+## 独立帧生成
+
+在画质设置中开启「FSR 帧生成」，或传 `--frame-generation`。默认关闭，`--no-frame-generation` 可临时关闭。原生、FSR 1、FSR 3.1 和原生抗锯齿均可搭配。旧画质配置不含 `frameGeneration` 时按关闭读取。建议先确认基础帧率稳定、显示器有刷新余量。帧生成可能增加输入延迟、重影、内存和功耗。
+
+Windows 使用现有 AMD Vulkan DLL 的帧生成提供方 1.1.3，Android 和 Metal 适配同版 SDK 的光流与帧插值。SDL 依序提交中间帧、真实帧，界面分别绘制。每轮最多一张中间帧，不推进游戏。首帧和视图跳变只建立历史。暂停、编辑、分阶段 GPU 分析或设备不支持时输出真实帧。显示队列同步会影响基础帧率，未使用异步计算或代理交换链。
+
+在下述独立样例通过后运行 `python -B -X utf8 tools/fsr31/smoke.py`。正式入口可用 `--headless --map=whut --quality=standard --fsr=quality --fsr-algorithm=fsr31 --frame-generation --capture-ticks=72,240 --exit-after-ticks=300`，另指定着色器、采图及存档目录。检查 `frameGenerationRequested`、末帧 `frameGeneration` 和累计 `generatedFrames`，核对 `fg-frame-*.bmp` 与对应的真实帧。基础帧率只计正常渲染，提交数不能推导实际显示帧率。
 
 ## 从仓库根目录复建 Windows
 
@@ -49,7 +57,7 @@ python -B -X utf8 tools/fsr31/android/verify.py
 
 [独立验证](android/EXAMPLE.md)和客户端检查需要项目的 Android 模拟器工具链与 Pillow。先以隔离样例回读计算结果，再核对客户端日志中的实际提供方、质量档和原生分辨率。默认 APK 不带此扩展。
 
-输出在 `build/scratch/fsr31-mobile/<ABI>/`，只用 x86_64 包测试模拟器。默认 APK 仍通过原有脚本构建。可选包把 AMD 3.1.4 的超分源代码与 11 份计算着色器静态链接到游戏，私有 SDL 提供相同的设备和纹理交接接口。当前组合使用 FP32、反向深度、内部尺寸运动矢量和可选锐化。移植脚本修正亮度历史纹理格式、Vulkan 1.1 入口与内存对齐。切换尺寸或取消录制时旧上下文在下一次准备前释放。
+输出在 `build/scratch/fsr31-mobile/<ABI>/`，只用 x86_64 包测试模拟器。默认 APK 仍通过原有脚本构建。可选包把 AMD 3.1.4 的超分源代码与 11 份超分、18 份光流和插帧计算着色器静态链接到游戏，私有 SDL 提供相同的设备和纹理交接接口。当前组合使用 FP32、反向深度、内部尺寸运动矢量和可选锐化。移植脚本修正亮度历史纹理格式、Vulkan 1.1 入口与内存对齐。切换尺寸或取消录制时旧上下文在下一次准备前释放。
 
 运行时核对 Vulkan 存储图像、计算子组、工作组大小、原子操作和尺寸约束。硬件或驱动不满足要求时保留 FSR 1。模拟器使用宿主 GPU，不能推断手机的帧耗、功耗、热降频和稳定性。
 
@@ -65,6 +73,6 @@ python -B -X utf8 tools/fsr31/android/verify.py
 
 GitHub Actions 使用 `-DFORZERO_IOS_FSR31_SHADERS=ON` 配置主机工程，再运行 `python3 -B -X utf8 scripts/ios_kit.py --prepare --fsr31 --build build/ios-host`。具体主机依赖、SDL 选项见[工作流](../../.github/workflows/ios.yml)。不启用 3.1 的工程省略这两个选项，仍可制作基础包。
 
-[转换脚本](metal/shaders.py)与 Android 共用 SDK 1.1.4 源码摘要和 FSR 3.1.4 编译选项。脚本把 11 个计算着色器转换成 MSL 2.4，校验反射绑定，生成一次性编译检查用的独立源码与运行时内嵌头。重建深度和 SPD 计数使用原子缓冲。iOS 使用静态链接的 AMD 主机代码和项目自己的 [Metal 后端](../../src/fsr31/metal/ffx31_metal.mm)，要求设备支持读写纹理 Tier 2。SDL 3.4.18 的[私有接口补丁](metal/patch_sdl.py)只修改离线包中解压的副本。
+[转换脚本](metal/shaders.py)与 Android 共用 SDK 1.1.4 源码摘要和 FSR 3.1.4 编译选项。脚本把 29 个计算着色器转换成 MSL 2.4，校验反射绑定，生成一次性编译检查用的独立源码与运行时内嵌头。重建深度和 SPD 计数使用原子缓冲。iOS 使用静态链接的 AMD 主机代码和项目自己的 [Metal 后端](../../src/fsr31/metal/ffx31_metal.mm)，要求设备支持读写纹理 Tier 2。SDL 3.4.18 的[私有接口补丁](metal/patch_sdl.py)只修改离线包中解压的副本。
 
 按[平台说明](../../platform/ios/README.md)先执行独立回读，再在同一源包中验证客户端。回读覆盖奇数尺寸、历史重置、响应遮罩和锐化。Mac 后台与支持 Metal 要求的模拟器骑行须核对实际应用的算法、渲染尺寸和连续画面。设备包尚需签名和真机验收。

@@ -55,6 +55,7 @@ struct GraphicsSettings {
     FsrMode fsr=FsrMode::Off;
     int sharpness=25;
     FsrAlgorithm fsr_algorithm=FsrAlgorithm::Fsr1;
+    bool frame_generation=false;
     bool operator==(const GraphicsSettings&) const = default;
 
     void load(double tier,double percent,double limit) {

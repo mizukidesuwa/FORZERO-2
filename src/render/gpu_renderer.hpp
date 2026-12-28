@@ -191,6 +191,7 @@ struct RenderFrameInput {
     const GaragePreview* garage_preview = nullptr;
     unsigned view_key=0;
     bool reset_history=false;
+    bool pause_generation=false;
     std::uint64_t rider_generation=0, ghost_generation=0;
 };
 
@@ -296,6 +297,9 @@ public:
         return false;
 #endif
     }
+    bool generation_available() const { return fsr31_available() && !generation_failed_; }
+    bool generation_active() const { return generation_active_; }
+    std::uint64_t generated_frames() const { return generated_frames_; }
     bool fsr_active() const { return fsr31_active() || post_.fsr_active(); }
     bool temporal_available() const { return post_.supports_history() && !history_failed_; }
     bool temporal_supported() const { return post_.supports_history(); }
@@ -404,12 +408,19 @@ private:
     gpu::PostProcess post_;
 #ifdef FORZERO_FSR31
     gpu::Fsr31 fsr31_;
+    gpu::FrameGeneration generation_;
+    SDL_GPUTexture* generation_color_=nullptr;
+    Uint32 generation_w_=0,generation_h_=0;
+    Uint64 generation_last_=0;
+    bool generation_seeded_=false,fsr31_targets_=false;
     gpu::VelocityPass velocity_;
     gpu::ObjectVelocity object_velocity_;
     gpu::SurfacePipeline rain_response_;
     Mat4 fsr31_previous_{};
     bool fsr31_available_=false,fsr31_active_=false,fsr31_reported_=false;
 #endif
+    bool generation_active_=false,generation_failed_=false;
+    std::uint64_t generated_frames_=0;
     bool fsr_failed_=false;
     bool history_failed_=false, history_reported_=false;
     std::string history_pipeline_error_;

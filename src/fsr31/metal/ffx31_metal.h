@@ -29,6 +29,14 @@ int ffx31_dispatch(Ffx31* ctx, void* commands, const Ffx31Frame* frame);
 // Wait for all outstanding work before destroying the context.
 void ffx31_destroy(Ffx31* ctx);
 
+// Independent optical flow + frame interpolation view. Color and output are
+// full-resolution RGBA8; depth and motion retain the render resolution.
+// Submission, cancellation and lifetime rules are the same as for upscaling.
+typedef struct Ffx31Fg Ffx31Fg;
+int ffx31_fg_create(Ffx31Fg** out, void* device, uint32_t w, uint32_t h, uint32_t ow, uint32_t oh);
+int ffx31_fg_dispatch(Ffx31Fg* ctx, void* commands, const Ffx31Frame* frame);
+void ffx31_fg_destroy(Ffx31Fg* ctx);
+
 #ifdef __cplusplus
 }
 #endif

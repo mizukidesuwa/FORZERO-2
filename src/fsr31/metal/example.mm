@@ -16,15 +16,8 @@ static void require(bool ok, const char* reason) {
 static void check(int error, const char* action) {
     if (error) throw std::runtime_error(std::string(action)+" status="+std::to_string(error));
 }
-static void run(id<MTLDevice> device, unsigned w, unsigned h, unsigned ow, unsigned oh) {
-    auto queue=[device newCommandQueue];
-    require(queue!=nil,"command queue");
-    Ffx31* context=nullptr;
-    auto gpu=(__bridge void*)device;
-    require(ffx31_create(&context,gpu,0,h,ow,oh)!=0 && !context,"invalid extent accepted");
-    check(ffx31_create(&context,gpu,w,h,ow,oh),"create");
-    std::unique_ptr<Ffx31,decltype(&ffx31_destroy)> scope(context,ffx31_destroy);
-    auto texture=[&](MTLPixelFormat format,unsigned width,unsigned height,bool output=false) {
+static auto makeTextures(id<MTLDevice> device) {
+    return [device](MTLPixelFormat format,unsigned width,unsigned height,bool output=false) {
         auto spec=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
                     width:width height:height mipmapped:NO];
         const bool depth=format==MTLPixelFormatDepth32Float;
@@ -36,6 +29,34 @@ static void run(id<MTLDevice> device, unsigned w, unsigned h, unsigned ow, unsig
         require(result!=nil,"texture");
         return result;
     };
+}
+static void clearDepth(id<MTLCommandBuffer> cmd,id<MTLTexture> depth,double value) {
+    auto pass=[MTLRenderPassDescriptor renderPassDescriptor];
+    pass.depthAttachment.texture=depth;
+    pass.depthAttachment.loadAction=MTLLoadActionClear;
+    pass.depthAttachment.storeAction=MTLStoreActionStore;
+    pass.depthAttachment.clearDepth=value;
+    auto clear=[cmd renderCommandEncoderWithDescriptor:pass];
+    require(clear!=nil,"depth clear");
+    [clear endEncoding];
+}
+static void submit(id<MTLCommandBuffer> cmd) {
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    if (cmd.status!=MTLCommandBufferStatusCompleted) {
+        NSLog(@"Metal command failed %@",cmd.error);
+        throw std::runtime_error("submission");
+    }
+}
+static void run(id<MTLDevice> device, unsigned w, unsigned h, unsigned ow, unsigned oh) {
+    auto queue=[device newCommandQueue];
+    require(queue!=nil,"command queue");
+    Ffx31* context=nullptr;
+    auto gpu=(__bridge void*)device;
+    require(ffx31_create(&context,gpu,0,h,ow,oh)!=0 && !context,"invalid extent accepted");
+    check(ffx31_create(&context,gpu,w,h,ow,oh),"create");
+    std::unique_ptr<Ffx31,decltype(&ffx31_destroy)> scope(context,ffx31_destroy);
+    auto texture=makeTextures(device);
     auto color=texture(MTLPixelFormatRGBA8Unorm,w,h);
     auto velocity=texture(MTLPixelFormatRG16Float,w,h);
     auto mask=texture(MTLPixelFormatR8Unorm,w,h);
@@ -62,14 +83,7 @@ static void run(id<MTLDevice> device, unsigned w, unsigned h, unsigned ow, unsig
         [velocity replaceRegion:region mipmapLevel:0 withBytes:motion.data() bytesPerRow:4*w];
         [mask replaceRegion:region mipmapLevel:0 withBytes:reactive.data() bytesPerRow:w];
         auto cmd=[queue commandBuffer];
-        auto pass=[MTLRenderPassDescriptor renderPassDescriptor];
-        pass.depthAttachment.texture=depth;
-        pass.depthAttachment.loadAction=MTLLoadActionClear;
-        pass.depthAttachment.storeAction=MTLStoreActionStore;
-        pass.depthAttachment.clearDepth=.05;
-        auto clear=[cmd renderCommandEncoderWithDescriptor:pass];
-        require(clear!=nil,"depth clear");
-        [clear endEncoding];
+        clearDepth(cmd,depth,.05);
         Ffx31Frame f{};
         f.color.image=(__bridge void*)color;
         f.velocity.image=(__bridge void*)velocity;
@@ -81,12 +95,7 @@ static void run(id<MTLDevice> device, unsigned w, unsigned h, unsigned ow, unsig
         if (!i) require(ffx31_dispatch(context,(__bridge void*)cmd,&f)!=0,"missing depth accepted");
         f.depth.image=(__bridge void*)depth;
         check(ffx31_dispatch(context,(__bridge void*)cmd,&f),"dispatch");
-        [cmd commit];
-        [cmd waitUntilCompleted];
-        if (cmd.status!=MTLCommandBufferStatusCompleted) {
-            NSLog(@"Metal command failed %@",cmd.error);
-            throw std::runtime_error("submission");
-        }
+        submit(cmd);
         [output getBytes:result.data() bytesPerRow:4*ow fromRegion:MTLRegionMake2D(0,0,ow,oh) mipmapLevel:0];
         double expected=(w*.5+2*k)*ow/w;
         unsigned good=0, red=0;
@@ -103,6 +112,58 @@ static void run(id<MTLDevice> device, unsigned w, unsigned h, unsigned ow, unsig
     }
 }
 
+// The real color boundary advances eight display pixels per frame. A copied
+// endpoint or a cross-fade cannot satisfy the midpoint and color checks.
+static void generation(id<MTLDevice> device,unsigned scale) {
+    constexpr unsigned ow=512,oh=256;
+    unsigned w=ow/scale,h=oh/scale;
+    auto queue=[device newCommandQueue];
+    require(queue!=nil,"FG command queue");
+    Ffx31Fg* ctx=nullptr;
+    check(ffx31_fg_create(&ctx,(__bridge void*)device,w,h,ow,oh),"FG create");
+    std::unique_ptr<Ffx31Fg,decltype(&ffx31_fg_destroy)> scope(ctx,ffx31_fg_destroy);
+    auto texture=makeTextures(device);
+    auto color=texture(MTLPixelFormatRGBA8Unorm,ow,oh);
+    auto depth=texture(MTLPixelFormatDepth32Float,w,h);
+    auto velocity=texture(MTLPixelFormatRG16Float,w,h);
+    auto output=texture(MTLPixelFormatRGBA8Unorm,ow,oh,true);
+    std::vector<uint32_t> pixels(ow*oh), motion(w*h,scale==1 ? 0xc800u : 0xc400u); // half2(-8/scale,0)
+    std::vector<uint8_t> result(4*ow*oh);
+    [velocity replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:motion.data() bytesPerRow:w*4];
+    for (unsigned i=1;i<=18;++i) @autoreleasepool {
+        unsigned edge=i<10 ? 120+8*i : 270+8*(i-10);
+        for (unsigned p=0;p<ow*oh;++p) pixels[p]=p%ow<edge ? 0xff2030edu : 0xffed3020u;
+        auto region=MTLRegionMake2D(0,0,ow,oh);
+        [color replaceRegion:region mipmapLevel:0 withBytes:pixels.data() bytesPerRow:ow*4];
+        auto cmd=[queue commandBuffer];
+        clearDepth(cmd,depth,.5);
+        Ffx31Frame f{};
+        f.color.image=(__bridge void*)color;
+        f.depth.image=(__bridge void*)depth;
+        f.velocity.image=(__bridge void*)velocity;
+        f.near_z=.1f; f.far_z=2000; f.vertical_radians=1; f.elapsed_ms=16.67f;
+        f.reset=i==1 || i==10;
+        if (i==1) {
+            f.output=f.color;
+            require(ffx31_fg_dispatch(ctx,(__bridge void*)cmd,&f)!=0,"FG accepted aliased output");
+        }
+        f.output.image=(__bridge void*)output;
+        check(ffx31_fg_dispatch(ctx,(__bridge void*)cmd,&f),"FG dispatch");
+        submit(cmd);
+        [output getBytes:result.data() bytesPerRow:ow*4 fromRegion:region mipmapLevel:0];
+        unsigned red=0,good=0,expected=f.reset ? edge : edge-4;
+        for (unsigned n=0;n<ow*oh;++n) {
+            auto p=&result[4*n];
+            red+=p[0]>p[2];
+            good+=n%ow<expected ? p[0]>180 && p[2]<75 : p[2]>180 && p[0]<75;
+        }
+        double actual=double(red)/oh;
+        std::printf("FG %ux%u -> %ux%u frame %u current %u expected %u measured %.2f valid %u/%u\n",
+                    w,h,ow,oh,i,edge,expected,actual,good,ow*oh);
+        require(std::abs(actual-expected)<=1.5 && good>.98*ow*oh,"incorrect interpolated edge");
+    }
+}
+
 int main() {
     @autoreleasepool {
         setbuf(stdout,nullptr);
@@ -114,6 +175,9 @@ int main() {
             run(device,213,127,320,191);
             run(device,320,192,320,192);
             puts("PASS FSR 3.1.4 Metal, 24 readbacks, motion, history, mask and Native AA");
+            generation(device,1);
+            generation(device,2);
+            puts("PASS FSR 3.1 Metal frame generation, 36 readbacks, midpoint, reset and scaled depth");
         } catch (const std::exception& e) {
             std::fprintf(stderr,"FAIL %s\n",e.what());
             return 1;

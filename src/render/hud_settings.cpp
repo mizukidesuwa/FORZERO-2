@@ -17,6 +17,7 @@ EffectNote explain(Action action) {
     case Action::Quality: return {"自动档会根据骑行时的帧耗调整画质和比例。","切换档位会保留六项独立效果的选择。"};
     case Action::Fsr: return {"超高质量保留更多细节，性能档降低渲染负担。","自定义可调渲染比例，锐化在高级画质中设置。"};
     case Action::FsrAlgorithm: return {"FSR 1 放大单帧，FSR 3.1 结合前后帧细节。","选择算法后，在 FSR 档位中开启。"};
+    case Action::FrameGeneration: return {"骑行时在两帧之间生成一帧，可独立于超分开启。","建议稳定 60 帧后使用，可能增加延迟和拖影。"};
     case Action::FsrSharpness: return {"仅在 FSR 生效时使用，设为 0% 可关闭锐化。","高速骑行时若护栏或轮辐闪烁，可降低锐化。"};
     case Action::RenderScale: return {"只改变场景分辨率，文字保持清晰。","调整固定档的比例会切到 FSR 自定义。"};
     case Action::FrameLimit: return {"限制每秒绘制的画面数，最高跟随屏幕刷新率。","降低上限可以节约电量，减少发热。"};
@@ -107,7 +108,9 @@ void option_help(Canvas& c,const HudState& s,const MenuEntry& row,float x,float 
     const auto& m=s.menu;
     auto note=explain(row.action);
     const bool selected31=m.graphics.fsr_algorithm==FsrAlgorithm::Fsr31;
-    if((row.action==Action::FsrAlgorithm || (row.action==Action::Fsr && selected31)) && !m.fsr31_available) {
+    if(row.action==Action::FrameGeneration && !m.generation_available) {
+        note={"当前版本或设备无法使用帧生成。","继续显示原始帧，超分选项不受影响。"};
+    } else if((row.action==Action::FsrAlgorithm || (row.action==Action::Fsr && selected31)) && !m.fsr31_available) {
         note={"当前版本或设备无法使用 FSR 3.1。",m.fsr_available?
               "放大时改用 FSR 1，100% 比例保持原生。":"可手动调整渲染比例，使用普通缩放。"};
     } else if(row.action==Action::Fsr && !selected31 && !m.fsr_available) {
@@ -218,7 +221,8 @@ void graphics_page(Canvas& c,const HudState& s,const std::vector<MenuEntry>& row
             c.hit(row.action,i,rx-range,y,range,pitch);
         } else {
             const bool on=row.detail=="开启";
-            const bool blocked=m.graphics_tab==2 && on && !applied(m,row.action).active;
+            const bool blocked=on && ((m.graphics_tab==2 && !applied(m,row.action).active) ||
+                (row.action==Action::FrameGeneration && !m.generation_available));
             c.box(rx-58,mid-12,46,24,on?(blocked?warning:ice):Color{.24f,.30f,.34f,1},12);
             c.disc(rx-(on?24:46),mid,9,on?ink:white);
             c.hit(row.action,i,rx-range,y,range,pitch);
@@ -489,6 +493,7 @@ std::vector<MenuEntry> display_options(const HudState& s) {
                 std::to_string(fsr_percent(g.fsr,g.scale))+"%"},
             {Action::FsrAlgorithm,"超分算法",fallback?"3.1 不可用":selected31?"FSR 3.1":"FSR 1"},
             {Action::Fsr,fallback && s.menu.fsr_available && !native?"FSR 1 档位":"FSR 档位",preset},
+            {Action::FrameGeneration,"FSR 帧生成",on_off(g.frame_generation)},
             {Action::FrameLimit,"帧率上限",g.fps?std::to_string(g.fps)+" FPS":"跟随屏幕"},
             {Action::Fullscreen,"全屏显示",on_off(s.menu.fullscreen)},
             {Action::ShowFps,"显示帧率",on_off(g.show_fps)},

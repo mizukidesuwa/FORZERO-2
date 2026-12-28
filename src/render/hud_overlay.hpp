@@ -103,7 +103,7 @@ enum class UiAction {
     TouchStyle,
     TouchSide,
     Sizes, ButtonSize, StickSize, InstrumentSize, ResetSizes,
-    Graphics, Quality, RenderScale, Fsr, FsrAlgorithm, FsrSharpness, FrameLimit, ResetGraphics,
+    Graphics, Quality, RenderScale, Fsr, FsrAlgorithm, FsrSharpness, FrameLimit, FrameGeneration, ResetGraphics,
     Fxaa, Shadows, Reflections, Occlusion, VolumeLight, Bloom, Scenery, AirMotes, ShowFps, Developer,
     SkyLighting, SurfaceResponse, Temporal, MotionFilter, PlaceDressing, TransferLighting,
     Library, MapCycle, MapImport, MapExport, MapEdit, MapNew, MapDelete, MapRide, MapPage, MapFocus,
@@ -310,6 +310,7 @@ struct HudMenu {
     int graphics_tab=0, controls_tab=0;
     UiAction pending_confirmation=UiAction::None;
     bool confirm_selected=false,compare_after=true;
+    bool generation_available=false;
     bool temporal_available=false, fsr_available=true, fsr31_available=false, fsr31_active=false;
     bool transfer_active=false;
     std::string_view transfer_reason,place_reason,temporal_reason;
