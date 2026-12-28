@@ -25,6 +25,20 @@ def patch(tree):
         if patched.count(marker) != 1:
             raise ValueError(f"Unexpected SDL Metal backend near {marker!r}")
         patched = patched.replace(marker, marker + extra)
+    # SDL 3.4.18 uses the destination width as the transfer stride on Metal.
+    # A padded R8 update (e.g. 3 glyph pixels per 4-byte row) then shifts all
+    # but the first row. Keep the specified pitch, including the zero defaults.
+    for before, after in (
+        (b"sourceBytesPerRow:BytesPerRow(destination->w,",
+         b"sourceBytesPerRow:BytesPerRow(source->pixels_per_row ? source->pixels_per_row : destination->w,"),
+        (b"sourceBytesPerImage:SDL_CalculateGPUTextureFormatSize(textureContainer->header.info.format, destination->w, destination->h, 1)",
+         b"sourceBytesPerImage:SDL_CalculateGPUTextureFormatSize(textureContainer->header.info.format, "
+         b"source->pixels_per_row ? source->pixels_per_row : destination->w, "
+         b"source->rows_per_layer ? source->rows_per_layer : destination->h, 1)"),
+    ):
+        if patched.count(before) != 1:
+            raise ValueError("Unexpected SDL Metal transfer pitch")
+        patched = patched.replace(before, after)
     backend = tree / BACKEND
     if backend.resolve() != backend.absolute() or backend.read_bytes() not in (original, patched):
         raise ValueError(f"Refusing to replace modified SDL source: {backend}")

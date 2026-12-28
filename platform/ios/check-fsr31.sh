@@ -4,6 +4,8 @@ set -eu
 cd "$(dirname "$0")/../.."
 if [ "${1-}" = --mac-check ]; then
     sh platform/ios/configure.sh --mac-check
+    cmake --build build-metal-client --target forzero_metal_upload --parallel 3
+    build-metal-client/forzero_metal_upload
     cmake --build build-metal-client --target forzero_app --parallel 3
 fi
 exec python3 -u - "$@" <<'PY'
