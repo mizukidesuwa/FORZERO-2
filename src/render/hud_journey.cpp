@@ -1432,11 +1432,12 @@ void draw_journey_prompt(Canvas& c, const HudState& s, bool bus_stop) {
     const bool small = TouchDashboard::shown(s);
     const float x = small ? f.pad : c.w - pad - 48;
     const float y = s.input.touch_ui ? f.tools_y : pad + (c.w < 650 ? 184 : 222);
-    if (small) c.disc(x + 24, y + 22, 19, {.021f, .05f, .076f, .78f});
+    const float size=small?f.u:1.f, width=small?f.row:48.f;
+    if (small) c.disc(x + width/2, y + 22*size, 19*size, {.021f, .05f, .076f, .78f});
     else c.box(x, y, 48, 44, panel, 9);
-    icon(c, Action::Phone, x + 24, y + 22, white);
-    if (s.journey.unread) c.box(x + 32, y + 4, 10, 10, ice, 5);
-    c.hit(Action::Phone, 0, x, y, 48, 44);
+    icon(c, Action::Phone, x + width/2, y + 22*size, white, size);
+    if (s.journey.unread) c.box(x + 32*size, y + 4*size, 10*size, 10*size, ice, 5*size);
+    c.hit(Action::Phone, 0, x, y, width, 44*size);
     const bool venue = !s.journey.venue_prompt.empty();
     if (!bus_stop && (venue || !s.journey.story_hint.empty()) &&
         !(s.input.touch_ui && (!s.ride.toast_text.empty() || s.ride.loading_map))) {
