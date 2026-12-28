@@ -112,7 +112,7 @@ void option_help(Canvas& c,const HudState& s,const MenuEntry& row,float x,float 
     if(row.action==Action::FrameGeneration && !m.generation_available) {
         note={"当前版本或设备无法使用帧生成。","继续显示原始帧，超分选项不受影响。"};
     } else if(row.action==Action::FrameGeneration && m.generation_caution) {
-        note={"iOS 和 iPadOS 上可能明显掉帧，转弯时出现重影。","建议关闭帧生成，仍可单独使用 FSR 3.1 超分。"};
+        note={"骑行时在两帧之间生成一帧。","可独立于超分开启。"};
     } else if((row.action==Action::FsrAlgorithm || (row.action==Action::Fsr && selected31)) && !m.fsr31_available) {
         note={"当前版本或设备无法使用 FSR 3.1。",m.fsr_available?
               "放大时改用 FSR 1，100% 比例保持原生。":"可手动调整渲染比例，使用普通缩放。"};
@@ -220,7 +220,15 @@ void graphics_page(Canvas& c,const HudState& s,const std::vector<MenuEntry>& row
         const float rx=a+left;
         const float box=std::min(split?52.f:37.f,pitch-6);
         const float range=adjust?std::min(left*.55f,split?248.f:182.f):reset?90.f:split?97.f:73.f;
-        c.text(a+14,mid+(split?8:6),split?22:17,row.name,white,Face::Bold,0,left-range-18);
+        const bool caution=row.action==Action::FrameGeneration && m.generation_caution && m.generation_available;
+        const float label=left-range-18;
+        if(caution && pitch>=44) {
+            c.text(a+14,mid-2,split?21:16,row.name,white,Face::Bold,0,label);
+            c.text(a+14,mid+(split?19:16),split?17:14,"部分设备支持可能不佳",warning,Face::Body,0,label);
+        } else {
+            c.text(a+14,mid+(split?8:6),split?22:17,caution?"FSR 帧生成 · 部分设备支持可能不佳":row.name,
+                   white,Face::Bold,0,label);
+        }
         c.hit(Action::GraphicsFocus,i,a,y,left-range,pitch);
         if(adjust) {
             for(int k:{0,1}) {
@@ -435,12 +443,6 @@ void draw_confirmation(Canvas& c,const HudState& s) {
         a=pad?"按下新的手柄按键。":"按下新的键盘按键。";
         b=pad?"可用左面键或按下摇杆。改绑肩键会占用换挡键。":"可用数字键、F5 到 F10、G、X、N 或 T。";
         d=pad?"View 恢复单项，B 取消":"退格恢复单项，Esc 取消";
-    } else if(s.menu.pending_confirmation==Action::FrameGeneration) {
-        title="开启实验性帧生成？";
-        a="iPhone 和 iPad 上可能明显掉帧，";
-        b="转弯或快速移动时可能出现重影。";
-        d="建议保持关闭。FSR 3.1 超分仍可单独使用。";
-        accept="仍要开启";
     } else if(s.menu.pending_confirmation==Action::EditorCommand) {
         title="清空这条路线的所有路点？";
         a="清空后无法撤销，已保存的路线不会改变。";
@@ -518,8 +520,7 @@ std::vector<MenuEntry> display_options(const HudState& s) {
                 std::to_string(fsr_percent(g.fsr,g.scale))+"%"},
             {Action::FsrAlgorithm,"超分算法",fallback?"3.1 不可用":selected31?"FSR 3.1":"FSR 1"},
             {Action::Fsr,fallback && s.menu.fsr_available && !native?"FSR 1 档位":"FSR 档位",preset},
-            {Action::FrameGeneration,s.menu.generation_caution && s.menu.generation_available?
-                "FSR 帧生成（实验）":"FSR 帧生成",on_off(g.frame_generation)},
+            {Action::FrameGeneration,"FSR 帧生成",on_off(g.frame_generation)},
             {Action::FrameLimit,"帧率上限",g.fps?std::to_string(g.fps)+" FPS":"跟随屏幕"},
             {Action::Fullscreen,"全屏显示",on_off(s.menu.fullscreen)},
             {Action::ShowFps,"显示帧率",on_off(g.show_fps)},

@@ -2557,8 +2557,6 @@ int main(int argc, char** argv) {
                     action=pending;
                     if(action==A::EditorCommand) index=RouteEditor::Reset;
                 } else if(action==A::ResetGraphics || action==A::ResetBindings || action==A::ResetSizes ||
-                    (action==A::FrameGeneration && generation_caution && !profile.graphics.frame_generation &&
-                     renderer.generation_available()) ||
                     (action==A::EditorCommand && index==RouteEditor::Reset && prep.editing && prep.has_draft()) ||
                     (action==A::OpenEditor && index==1 && routes_open && route_cursor>=0 &&
                      route_cursor<int(route_entries.size()) && prep.would_replace(route_entries[route_cursor].route)) ||

@@ -426,7 +426,8 @@ public:
                         }
                         break;
                     }
-                    key(SDL_SCANCODE_ESCAPE);
+                    click(nav,UiAction::Menu,true,w,h);
+                    if(return_ms_<0) save("08-touch-menu");
                 } else if (frame_ - race_frame_ > 7 && nav.root && trial.phase() == TrialPhase::Racing) {
                     if(return_ms_<0) {
                         return_ms_=trial.elapsed_ms();
@@ -488,6 +489,7 @@ public:
                         press(SDL_EVENT_FINGER_UP, layout.brake, 33);
                         press(SDL_EVENT_FINGER_CANCELED, layout.right, 32);
                         click(nav, UiAction::Menu, true, w, h);
+                        save("10a-touch-home");
                         break;
                     case 6:
                         check(input.swapped(), "handedness option");

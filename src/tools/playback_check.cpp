@@ -106,6 +106,24 @@ void check_menu() {
     check_hud(s,UiAction::Explore);
     check_hud(s,UiAction::Honors);
     check_hud(s,UiAction::ReturnToTrack);
+    for(auto [w,h]:{std::pair{844,390},std::pair{1194,834},std::pair{390,844}}) {
+        auto menu=s;
+        menu.input.touch_ui=true;
+        std::vector<UiButton> buttons;
+        auto button=[&](UiAction action) {
+            auto match=std::find_if(buttons.begin(),buttons.end(),[&](auto& b){return b.action==action;});
+            check(match!=buttons.end(),"missing pause action");
+            return *match;
+        };
+        build_game_hud(menu,w,h,&buttons);
+        const auto home=button(UiAction::ReturnToTrack),explore=button(UiAction::Explore);
+        check(home.y==explore.y && home.h==explore.h && home.x+home.w<=explore.x,"home shortcut alignment");
+        menu.race.phase=TrialPhase::Racing;
+        build_game_hud(menu,w,h,&buttons);
+        const auto recover=button(UiAction::ReturnToTrack),retry=button(UiAction::Retry);
+        check(recover.x==retry.x && recover.w==retry.w && recover.h==retry.h &&
+              recover.y+recover.h<=retry.y+.00001f,"challenge return row alignment");
+    }
     {
         auto warning=s;
         warning.menu.options_open=true;
@@ -113,13 +131,8 @@ void check_menu() {
         warning.menu.generation_available=true;
         warning.menu.generation_caution=true;
         check_hud(warning,UiAction::FrameGeneration);
-        warning.menu.pending_confirmation=UiAction::FrameGeneration;
-        check_hud(warning,UiAction::ConfirmChoice);
-        std::vector<UiButton> buttons;
-        build_game_hud(warning,1194,834,&buttons);
-        check(buttons.size()==2 && buttons[0].action==UiAction::ConfirmChoice && buttons[0].index==0 &&
-              buttons[1].action==UiAction::ConfirmChoice && buttons[1].index==1 &&
-              !warning.menu.confirm_selected,"frame generation warning must offer cancel and enable");
+        warning.menu.graphics.frame_generation=true;
+        check_hud(warning,UiAction::FrameGeneration);
     }
     s.menu.section=SettingsPage::RideTools;
     check_hud(s,UiAction::Playback);
