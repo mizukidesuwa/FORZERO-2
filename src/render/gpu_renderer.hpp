@@ -350,6 +350,8 @@ private:
     float water_level_ = 0.017f;
     std::vector<WaterPatchBounds> water_chunks_;
     gpu::PlanarReflection reflection_;
+    Mat4 reflection_camera_vp_;
+    std::array<float,4> reflection_uv_bounds_{};
 
     // Ground cover
     float cover_origin_x_ = 0.0f;

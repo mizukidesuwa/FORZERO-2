@@ -63,7 +63,7 @@ layout(set = 2, binding = 9) uniform sampler2DArray uLabels;
 #endif
 
 layout(set = 3, binding = 0) uniform FragUBO {
-    mat4 uVp;
+    mat4 uVp;           // cached camera for reused water, current view otherwise
     vec4 uEye;          // xyz = eye pos, w = timeSec
     vec4 uSun;          // xyz = normalized sun dir, w = daylight weight
     vec4 uSunColor;     // rgb = direct sun light, w = cloudShadow
@@ -71,12 +71,12 @@ layout(set = 3, binding = 0) uniform FragUBO {
     vec4 uFillHigh;     // rgb = upper hemisphere fill, w = mirrorLevel
     vec4 uFogColor;     // rgb = fog base color, w = fogHeight
     vec4 uSunScatter;   // rgb = forward fog scatter, w = hasWetScene (1 or 0)
-    vec4 uParams;       // x = fogDensity, y = wetness, z = flags (bit0=isMirror, bit1=hasReflect, bit2=farOnly), w = materialId
+    vec4 uParams;       // x = fogDensity, y = wetness, z = flags (bit0=isMirror, bit1=hasReflect, bit2=farOnly, bit3=reproject), w = materialId
     vec4 uRiderPos;     // xyz = rider pos, w = contactShadowStrength
     vec4 uRiderFwd;     // xyz = rider forward / head dir, w = wind.x
     vec4 uHeadPos;      // xyz = headlight world pos, w = wind.z
     vec4 uScreenSize;   // xy = target size, zw = horizontal/vertical light reach in cells
-    vec4 uCoverDomain;  // x = originX, y = originZ, z = invSize (0 if disabled), w = 0
+    vec4 uSurfaceDomain; // ground cover (originXZ, invSize, 0) or cached water UV bounds
     vec4 uMatProps;     // x = roughness, y = metallic, z = wide PCF, w = shadowStrength
     vec4 uLightSite[6]; // xyz = local light world pos, [0].w = rear lamp slot + 1 or zero
     vec4 uLightRgb[6];  // rgb = local light HDR radiance
@@ -777,9 +777,18 @@ void main() {
         // The renderer captures one plane. Never borrow its texture for
         // a different elevation on a map with several reservoirs.
         bool samePlane = abs(vWorld.y-uFillHigh.w)<.01;
-        vec3 reflected = (hasReflect && samePlane)
-            ? texture(uReflection, clamp(screen + rippleShift, 0.002, 0.998)).rgb
-            : mix(uFillLow.rgb, uFillHigh.rgb, 0.78);
+        vec3 reflected = mix(uFillLow.rgb, uFillHigh.rgb, 0.78);
+        if (hasReflect && samePlane) {
+            vec2 uv = clamp(screen + rippleShift, 0.002, 0.998);
+            if ((flags & 8) != 0) {
+                // Undo camera rotation in the cached view. The mirror pass
+                // already flipped the scenery, so project the incoming ray.
+                vec4 clip = uVp * vec4(-viewVec, 0.0);
+                vec2 cached = 0.5 + vec2(0.5, -0.5) * clip.xy / max(clip.w, 1e-5);
+                uv = clamp(cached + rippleShift, uSurfaceDomain.xy, uSurfaceDomain.zw);
+            }
+            reflected = textureLod(uReflection, uv, 0.0).rgb;
+        }
         float NdotV = max(dot(surface, viewDir), 0.0);
         float fresnel = 0.08 + 0.36 * pow(1.0 - NdotV, 3.6);
         float shimmer = pow(max(dot(reflect(-sunDir, surface), viewDir), 0.0), 150.0);
@@ -864,8 +873,8 @@ void main() {
             turf *= (1.0 + turfVariation * turfDist) * mix(vec3(1.0), turfTint, 0.60 * turfDist);
             color = mix(color,turf,.77*(1.0-slope)*surfaceMix);
         }
-        if (uCoverDomain.z > 0.0 && n.y > 0.60) {
-            vec2 covUv = (vWorld.xz - uCoverDomain.xy) * uCoverDomain.z;
+        if (uSurfaceDomain.z > 0.0 && n.y > 0.60) {
+            vec2 covUv = (vWorld.xz - uSurfaceDomain.xy) * uSurfaceDomain.z;
             if (all(greaterThan(covUv, vec2(0.0))) && all(lessThan(covUv, vec2(1.0)))) {
                 float cover = (textureLod(uCover, covUv, 0.0).r * 255.0 - 128.0) / 127.0;
                 float canopy = max(0.0, -cover);

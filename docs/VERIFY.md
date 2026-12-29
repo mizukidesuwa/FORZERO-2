@@ -422,6 +422,14 @@ python -B -X utf8 scripts/measure_performance.py --name temporal-check --build b
 
 迁移对照使用同一版光照、反射平面和路面材质，启用 `scripts/compare_frames.py` 的 `--exact`。更换美术后单列 RGB 差异，仍要求运动一致。玩家缓存另见[验证方法](LIGHTING_REFERENCE.md#v2-玩家地图渐进计算)。
 
+转动视角时的水面倒影用以下命令复测，每次换一个输出目录。客户端和着色器须来自同一次构建。
+
+```powershell
+python -B -X utf8 scripts/verify_water_turn.py --build build --out build/scratch/water-turn
+```
+
+大潭笃港湾第一人称右转，清晰档 960 × 540，连续采集 26 帧。检查 `report.json` 的红帆和倒影横坐标，二者相邻帧横向位移的差值应不超过 4 像素。该容差仅用于此机位和画质，给波纹和岸边遮挡留出余量。样本须同时覆盖重画与复用，至少三分之一帧复用。另看粤海文山湖和广工龙舟附近转弯时的近岸、画面边缘与倒影，混合水位用上面的 `verify_dusk.py` 检查。
+
 ### Android 骑行报告与热状态
 
 在画质设置中导出骑行 CSV，使用 `python -B -X utf8 scripts/ride_report.py <报告路径> --split-thermal`。Android 按每个采样区间结束时的系统热状态填入已有的 `thermal` 列，读不到时留空。此选项在热状态变化或缺失时拆组，默认仍按连续骑行段与画质设置汇总。`worst_ms` 是组内最长帧间隔，`max_sample_p95_ms` 是各采样区间 P95 的最大值，不能据此推算整段 P95。iOS 与 Android 的热等级定义不同，按平台分别解读。

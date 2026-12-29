@@ -326,7 +326,7 @@ struct FragUBO {
     float rider_fwd[4];
     float head_pos[4];
     float screen_size[4];
-    float cover_domain[4];
+    std::array<float,4> surface_domain;
     float mat_props[4];
     float light_site[6][4];
     float light_rgb[6][4];
@@ -2925,7 +2925,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     frag.rider_fwd[0] = static_cast<float>(fwd_dir.x); frag.rider_fwd[1] = 0.0f; frag.rider_fwd[2] = static_cast<float>(fwd_dir.z);
     frag.head_pos[0] = static_cast<float>(front_lamp_world.x); frag.head_pos[1] = static_cast<float>(front_lamp_world.y); frag.head_pos[2] = static_cast<float>(front_lamp_world.z);
     frag.screen_size[0] = static_cast<float>(target_w_); frag.screen_size[1] = static_cast<float>(target_h_);
-    frag.cover_domain[0] = cover_origin_x_; frag.cover_domain[1] = cover_origin_z_; frag.cover_domain[2] = cover_inv_size_;
+    frag.surface_domain = {cover_origin_x_,cover_origin_z_,cover_inv_size_,0};
     std::memcpy(frag.light_site, glow.light_site, sizeof(frag.light_site));
     std::memcpy(frag.light_rgb, glow.light_rgb, sizeof(frag.light_rgb));
     frag.street_bounds[0] = bounds_min_x; frag.street_bounds[1] = bounds_min_z; frag.street_bounds[2] = bounds_max_x; frag.street_bounds[3] = bounds_max_z;
@@ -3164,6 +3164,12 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
 
         draw_signs(c, rpass, rvubo, rfrag, &mirror);
         reflection_.end();
+        // Cache the unmirrored camera (including jitter) with the texels it
+        // actually rendered. Keep bilinear taps inside the old scissor.
+        reflection_camera_vp_ = cam.vp;
+        const auto& r = refl_scissor;
+        reflection_uv_bounds_ = {(r.x+.5f)/reflect_w_, (r.y+.5f)/reflect_h_,
+                                 (r.x+r.w-.5f)/reflect_w_, (r.y+r.h-.5f)/reflect_h_};
         if (per_stage) stats.reflect_ms = submit_and_wait_ms(reflection_commands.release());
     }
 
@@ -3184,7 +3190,15 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         if (!surface_pass.bound(pipeline))
             surface_pass.bind(pipeline,depth_only ? depth_samplers : color_samplers);
         if (depth_only) surface_pass.uniforms(&vubo,sizeof(vubo));
-        else surface_pass.uniforms(&vubo,sizeof(vubo),&frag,sizeof(frag));
+        else if (frag.params[3]==4.f && water_visible && !refresh_reflection) {
+            // Keep the current projection for wet roads and the cover
+            // domain for terrain. Only this water draw uses the cached view.
+            FragUBO water = frag;
+            water.params[2] = float(2 | 8); // hasReflect | reproject
+            std::memcpy(water.vp,reflection_camera_vp_.m.data(),sizeof(water.vp));
+            water.surface_domain = reflection_uv_bounds_;
+            surface_pass.uniforms(&vubo,sizeof(vubo),&water,sizeof(water));
+        } else surface_pass.uniforms(&vubo,sizeof(vubo),&frag,sizeof(frag));
     };
     auto count_surface = [&](gpu::SurfaceDrawStats draws) {
         stats.draw_calls_main += draws.calls;
