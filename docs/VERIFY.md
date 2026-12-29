@@ -223,6 +223,8 @@ python -B -X utf8 scripts/measure_performance.py --name fsr-dam --fsr quality --
 - Metal 上同时使用 FSR 3.1 超分和帧生成时，`fg_direct_submits` 记录直接复用超分颜色纹理的插帧提交数，稳定运行时应等于 `generated_submits`。切换到 FSR 1、关闭帧生成或未实际提交插帧时该项应为零。复查切图、切镜头、横竖屏变化和暂停恢复，确保真实画面与插帧顺序正确，HUD 不进入光流。
 - 对照 `shadow_tier` 至 `place_dressing` 各列，区分自定义档位的细项。记录的是本帧档位和选项，部分效果会被其他算法取代，例如 FSR 3.1 接管抗锯齿。旧报告没有这些列时按未知处理，不能假设两段设置相同。
 - `gpu_sum_ms` 累加这组带呈现请求的命令缓冲区 GPU 时间，结合 `gpu_samples` 判断采样是否完整。这个值不能当作整机 GPU 占用率。`thermal` 从 0 到 3 代表正常、略热、严重、危急。报告只记状态和数值，不含录音、轨迹或设备标识。
+- 用静音拨片、游戏静音和车铃交叉检查。游戏未静音且媒体音量正常时，切换拨片应仍能听到车铃。开启游戏静音应无声。`audio_open`、`audio_running` 和 `audio_signal` 分别表示音频流打开、未暂停、该组曾成功送出有信号的音频，不能证明扬声器实际出声。
+- 自由骑行暂停后点「返回赛道」，应回到附近路面。正在计时则保留当前尝试与检查门，增加 2 秒并中断保速。另测「重新开始」能重新发车。后台用 `--verify-ride-ui` 查看 `08-race-menu.bmp` 与 `08a-return.bmp`，用 `--verify-environment --sky=showers --time=20:00` 检查导出文件和自由骑行返回。
 
 ### 远处建筑闪烁
 

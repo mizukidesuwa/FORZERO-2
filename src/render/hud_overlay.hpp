@@ -89,7 +89,7 @@ enum class UiAction {
     Explore, ExploreFilter, ExploreSelect, ExploreStep, ExploreGuide, ExploreFold,
     ShowRideLinks, PickRideLink,
     Honors, HonorSelect, HonorStep, HonorVisit, HonorNotice, SpeedChallenge, RideLog, LogPage,
-    Retry, PerformanceExport,
+    Retry, ReturnToTrack, PerformanceExport,
     Leave,
     Quit,
     Camera,

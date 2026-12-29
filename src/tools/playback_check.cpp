@@ -105,6 +105,35 @@ void check_menu() {
     check_hud(s,UiAction::Phone);
     check_hud(s,UiAction::Explore);
     check_hud(s,UiAction::Honors);
+    check_hud(s,UiAction::ReturnToTrack);
+    for(auto [w,h]:{std::pair{844,390},std::pair{1194,834},std::pair{390,844}}) {
+        auto menu=s;
+        menu.input.touch_ui=true;
+        std::vector<UiButton> buttons;
+        auto button=[&](UiAction action) {
+            auto match=std::find_if(buttons.begin(),buttons.end(),[&](auto& b){return b.action==action;});
+            check(match!=buttons.end(),"missing pause action");
+            return *match;
+        };
+        build_game_hud(menu,w,h,&buttons);
+        const auto home=button(UiAction::ReturnToTrack),explore=button(UiAction::Explore);
+        check(home.y==explore.y && home.h==explore.h && home.x+home.w<=explore.x,"home shortcut alignment");
+        menu.race.phase=TrialPhase::Racing;
+        build_game_hud(menu,w,h,&buttons);
+        const auto recover=button(UiAction::ReturnToTrack),retry=button(UiAction::Retry);
+        check(recover.x==retry.x && recover.w==retry.w && recover.h==retry.h &&
+              recover.y+recover.h<=retry.y+.00001f,"challenge return row alignment");
+    }
+    {
+        auto warning=s;
+        warning.menu.options_open=true;
+        warning.menu.section=SettingsPage::Graphics;
+        warning.menu.generation_available=true;
+        warning.menu.generation_caution=true;
+        check_hud(warning,UiAction::FrameGeneration);
+        warning.menu.graphics.frame_generation=true;
+        check_hud(warning,UiAction::FrameGeneration);
+    }
     s.menu.section=SettingsPage::RideTools;
     check_hud(s,UiAction::Playback);
     check_hud(s,UiAction::Section);

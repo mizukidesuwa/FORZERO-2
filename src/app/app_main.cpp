@@ -3515,6 +3515,25 @@ int main(int argc, char** argv) {
                         for(int i=0;i<int(catalog.size());++i) if(catalog[i].id==visit_map) map_cursor=i;
                     nav.invalidate();
                     break;
+                case A::ReturnToTrack: {
+                    const bool racing=time_trial.phase()==TrialPhase::Racing;
+                    if(journey.online_race || events.busy() || practice.phase()!=PracticePhase::Off ||
+                       (!free_ride() && !racing)) break;
+                    if(!(racing?time_trial.return_to_track(rider,*world,params):
+                                time_trial.return_to_road(rider,*world,params))) {
+                        show_toast("没有找到附近的安全路面");
+                        break;
+                    }
+                    close_for_action();
+                    prep.exploration.reset();
+                    if(racing) practice.clear_history();
+                    camera.reset(); tire_effects.reset(); ride_pose.reset();
+                    rider_feedback={};
+                    audio.play(SoundSlot::Rejoin);
+                    show_toast(!racing?"已回到附近路面":time_trial.speed_result()?
+                        "已返回赛道，保速中断  +2 秒":"已返回赛道  +2 秒");
+                    break;
+                }
                 case A::Retry:
                     if (events.bus.active()) break;
                     if (story.task()=="courier") {

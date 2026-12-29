@@ -22,7 +22,9 @@ class RideUiCheck {
     int hold_until_tick_ = 0;
     double touch_speed_ = 0;
     int paused_tick_ = 0;
-    double race_ms_ = 0;
+    double race_ms_ = 0, return_ms_ = -1;
+    int return_gate_ = -1;
+    std::uint64_t return_attempt_=0;
     int race_frame_ = 0;
     bool captured_approach_ = false, crossed_start_ = false;
 protected:
@@ -424,10 +426,21 @@ public:
                         }
                         break;
                     }
-                    key(SDL_SCANCODE_ESCAPE);
-                } else if (frame_ - race_frame_ > 7 && nav.root && trial.phase() == TrialPhase::Racing)
-                    click(nav, UiAction::Leave, false, w, h);
-                else if (trial.phase() == TrialPhase::FreeRide && !nav.root) {
+                    click(nav,UiAction::Menu,true,w,h);
+                    if(return_ms_<0) save("08-touch-menu");
+                } else if (frame_ - race_frame_ > 7 && nav.root && trial.phase() == TrialPhase::Racing) {
+                    if(return_ms_<0) {
+                        return_ms_=trial.elapsed_ms();
+                        return_gate_=trial.next_gate();
+                        return_attempt_=trial.attempt_serial();
+                        click(nav,UiAction::ReturnToTrack,true,w,h);
+                        save("08a-return");
+                    } else {
+                        check(trial.attempt_serial()==return_attempt_ && trial.next_gate()==return_gate_ &&
+                              trial.elapsed_ms()>=return_ms_+2000,"manual track return penalty and progress");
+                        click(nav, UiAction::Leave, false, w, h);
+                    }
+                } else if (trial.phase() == TrialPhase::FreeRide && !nav.root) {
                     if (ticks < hold_until_tick_) break;
                     // Leaving by mouse or Escape can put the desktop dial and
                     // minimap where the next touch controls will be. Switch
@@ -476,6 +489,7 @@ public:
                         press(SDL_EVENT_FINGER_UP, layout.brake, 33);
                         press(SDL_EVENT_FINGER_CANCELED, layout.right, 32);
                         click(nav, UiAction::Menu, true, w, h);
+                        save("10a-touch-home");
                         break;
                     case 6:
                         check(input.swapped(), "handedness option");

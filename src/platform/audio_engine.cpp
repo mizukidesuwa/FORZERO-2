@@ -393,7 +393,14 @@ void AudioEngine::mix_stereo(std::span<audio::Stereo> output, const Rider& rider
                 priority|=voice.priority && gain>0 && voice.cursor<kSampleRate/3;
                 front+=(voice.bus==AudioBus::Vehicle?scene.self:audio::centre)*(gain*samples[voice.cursor++]);
             }
-            output[i]=output_stage_.render(front,backing,master_gain_.next(master_volume_),priority);
+            const float master=master_gain_.next(master_volume_);
+#ifdef SDL_PLATFORM_IOS
+            if(stream_) {
+                output[i]=ios_playback(output_stage_,front,backing,master,priority);
+                continue;
+            }
+#endif
+            output[i]=output_stage_.render(front,backing,master,priority);
         }
         std::erase_if(voices_,[active](const ActiveVoice& v) {
             return (v.riding && !active) || v.cursor==v.clip->samples.size();

@@ -16,6 +16,13 @@
 
 namespace forzero {
 
+// Preserve the offline mix. Only live iOS playback uses the extra headroom:
+// 2x before the stereo limiter and 2x after its 0.42 ceiling.
+inline audio::Stereo ios_playback(audio::OutputStage& stage, audio::Stereo front, audio::Stereo backing,
+                                  float master, bool priority) {
+    return stage.render(front,backing,master*2.f,priority)*2.f;
+}
+
 struct Rider;
 class AudioEngine {
 public:

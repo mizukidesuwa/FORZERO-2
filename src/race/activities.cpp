@@ -480,9 +480,17 @@ bool TimeTrialSession::recover_hazard(Rider& rider, MapWorldQuery& world, const 
     const bool falling=*rider.hazard=="cliff" && rider.drop_origin;
     rider.hazard.reset();
     if (falling) return false;
+    return recover_pose(rider,world,params,timed && phase_==TrialPhase::Racing);
+}
+
+bool TimeTrialSession::return_to_track(Rider& rider,MapWorldQuery& world,const SimParams& params) {
+    if (phase_!=TrialPhase::Racing) return false;
+    return recover_pose(rider,world,params,true);
+}
+
+bool TimeTrialSession::recover_pose(Rider& rider,MapWorldQuery& world,const SimParams& params,bool racing) {
     const auto origin=rider.recovery_origin.value_or(rider.position);
     std::optional<SafePose> pose;
-    const bool racing=timed && phase_==TrialPhase::Racing;
     if (racing) {
         record_sample(elapsed_ms_,rider,world);
         // Reuse actual road positions since the last split. Never jump onto

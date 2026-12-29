@@ -201,6 +201,10 @@ bool TouchDashboard::shown(const HudState& s) {
 TouchDashboard::TouchDashboard(const Canvas& c, const HudState& s) {
     wide = c.w >= 865 && c.w > c.h;
     u = s.input.sizes.hud ? 1.f : wide ? std::clamp(c.w / 1080.f, 1.f, 1.28f) : std::clamp(c.w / 425.f, 1.f, 1.32f);
+    // The short side of the phone canvas is normally 720 units, or
+    // 620 at the manual size cap. Keep the top tools usable in both.
+    if (wide && s.input.touch_ui && c.h<=721)
+        u=std::max(u,std::min(c.w/750.f,c.h/369.f));
     pad = 12 * u;
     gap = 6 * u;
     row = 44 * u;
@@ -405,6 +409,14 @@ void icon(Canvas& c, Action a, float x, float y, Color col, float scale) {
         l(-8, 8, 0, 8);
         l(-3, 0, 9, 0);
         c.chevron(x + 6, y, 1, col);
+        break;
+    case Action::ReturnToTrack:
+    case Action::EventRecover:
+        // Road edges converge towards the horizon. The arrow merges from the right.
+        l(-10,9,-6,-9); l(9,9,8,5); l(6,-9,7,-5);
+        l(10,1,4,1); l(4,1,0,-3); l(0,-3,0,-9);
+        l(-3.5f,-5.5f,0,-9); l(0,-9,3.5f,-5.5f);
+        l(0,2,0,3); l(0,7,0,9);
         break;
     case Action::Retry:
     case Action::Rewind:

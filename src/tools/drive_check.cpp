@@ -485,6 +485,11 @@ int main(int argc, char** argv) try {
                 recovered.hazard="cliff";
                 require(session.recover_hazard(recovered,world,params) && session.elapsed_ms()==2000 &&
                         session.next_gate()==1 && !recovered.speed,"race rejoin penalty or gate");
+                const auto attempt=session.attempt_serial();
+                require(session.return_to_track(recovered,world,params) && session.elapsed_ms()==4000 &&
+                        session.next_gate()==1 && session.attempt_serial()==attempt,"manual return restarted or skipped");
+                session.enter_free_ride();
+                require(!session.return_to_track(recovered,world,params),"manual race return outside race");
             }
             ++tick;
         }

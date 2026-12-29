@@ -377,7 +377,11 @@ public:
                 throw std::runtime_error("Missing ride performance data");
             key(SDL_SCANCODE_ESCAPE); break;
         }
-        case 34:
+        case 34: key(SDL_SCANCODE_ESCAPE); break;
+        case 35: if(nav.reveal<1) return; save("pause.bmp"); break;
+        case 36: tap(UiAction::ReturnToTrack); save("return.bmp"); break;
+        case 37:
+            if(nav.root) throw std::runtime_error("Return to track left the pause menu open");
             passed=true;
             break;
         }
