@@ -1,4 +1,5 @@
 #include "core/json.hpp"
+#include "app/exploration_map.hpp"
 #include "render/hud_overlay.hpp"
 #include "world/city_map.hpp"
 #if __has_include(<SDL3/SDL.h>)
@@ -174,7 +175,7 @@ void test_pin(MapWorldQuery& world,int w,int h) {
     check(map.destination && map.destination_index==-1 && map.destination->x==point.x && map.destination->z==point.y &&
           std::abs(map.destination->y-world.ride_elevation(point.x,point.y)-kRoadY)<1e-6,"unprojection and height");
     auto goal=*map.destination;
-    check(map.arrived(goal,1.15) && !map.arrived(goal,1.16),"coordinate arrival");
+    check(map.arrived(goal,1.15,world) && !map.arrived(goal,1.16,world),"coordinate arrival");
     map.open(world,{});
     check(map.cancel_selected() && map.destination->x==point.x,"resume map pin");
     map.tap(view,pixel,22,100);
@@ -256,16 +257,16 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
             auto p = *map.destination;
             check(std::abs(p.y-world.ride_elevation(p.x,p.z)-kRoadY)<1e-6 || l.kind==CityLabel::Landmark,
                   "entrance elevation");
-            check(map.arrived(p,1.15) && !map.arrived(p,1.16),"stop speed");
+            check(map.arrived(p,1.15,world) && !map.arrived(p,1.16,world),"stop speed");
             if (l.kind==CityLabel::Viewpoint) {
                 ++viewpoints;
                 check(!l.category.empty() && !l.id.empty() && !map.visible(l),"scenic overview");
                 check(world.safe_to_ride(l.x,l.z,true,true) && !world.is_tree_blocked(l.x,l.z,.4) &&
                       world.surface_kind_at(l.x,l.z,true,false)=="paved","scenic approach "+std::string(l.name));
-                check(!map.arrived({p.x,p.y+1.1,p.z},0),"scenery on another deck");
+                check(!map.arrived({p.x,p.y+1.1,p.z},0,world),"scenery on another deck");
             }
             p.x += l.radius+.001;
-            check(!map.arrived(p,0),"outside radius");
+            check(!map.arrived(p,0,world),"outside radius");
             map.command(CityMap::Navigate);
             check(!map.destination && map.destination_name.empty(),"cancel destination");
         }
@@ -364,20 +365,183 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
         }
     }
 }
+
+void check_wall(CityMap& map, MapWorldQuery& world) {
+    const Vec3 stop=*map.destination, road=*map.building_approach;
+    const double t=5/std::hypot(stop.x-road.x,stop.z-road.z);
+    Vec3 before{stop.x+(road.x-stop.x)*t,0,stop.z+(road.z-stop.z)*t};
+    before.y=world.ride_elevation(before.x,before.z)+kRoadY;
+    check(map.arrived(before,0,world),"unobstructed arrival rejected");
+    // Both positions stay safe. A thin wall between them must still block arrival.
+    world.add_obstacle_footprint((before.x+stop.x)/2,(before.z+stop.z)/2,.08,4,
+                                 std::atan2(before.z-stop.z,before.x-stop.x),stop.y+4);
+    check(world.safe_to_ride(before.x,before.z,true,false) && world.safe_to_ride(stop.x,stop.z,true,false) &&
+          !map.arrived(before,0,world),"arrival across a wall");
+    world.clear_dynamic_obstacles();
+    check(map.arrived(before,0,world),"removed obstacle still blocked arrival");
+}
+
+void test_switches(const CityMap& source, MapWorldQuery& world, const WorkshopNetwork& network,
+                   const Rider& rider, ActivitySession& navigation) {
+    CityMap map=source;
+    // Switching to a normal pin at the *same* goal must also invalidate the cached approach.
+    ActivitySession plain;
+    plain.guide_to(rider,world,&network,*map.destination);
+    navigation.guide_to(rider,world,&network,*map.destination);
+    check(plain.guide().distance==navigation.guide().distance &&
+          plain.guide().line.size()==navigation.guide().line.size(),"stale building route to plain pin");
+    for (int i=0;i<int(map.labels.size());++i) {
+        const auto& l=map.labels[i];
+        if (!l.has_pin()) continue;
+        map=source;
+        map.selected=i;
+        map.command(CityMap::Navigate,&world);
+        check(map.destination && !map.building_approach && map.unavailable_building<0 &&
+              map.destination->x==l.x && map.destination->z==l.z && map.destination_name==l.name,
+              "building route leaked into a fixed location");
+    }
+    map=source;
+    Exploration roads;
+    roads.prepare(world,&network,{});
+    check(!roads.sections().empty(),"missing sections");
+    SectionGuide guide;
+    guide.start(map,0,roads.sections().front(),world);
+    check(map.entry_target && !map.building_approach && map.unavailable_building<0 &&
+          map.destination_index<0 && map.destination_radius==5,"old approach on exploration route");
+}
+
+int test_buildings(MapWorldQuery& world, bool report, CityMap& previous) {
+    previous.open(world,{});
+    check(!previous.destination && !previous.building_approach && previous.unavailable_building<0,
+          "building navigation survived a map change");
+    CityMap map;
+    map.open(world,{});
+    int total=0,resolved=0;
+    bool tested_wall=false;
+    std::optional<WorkshopNetwork> network;
+    Rider rider;
+    rider.position=world.default_start().spawn;
+    ActivitySession nav;
+    for (int i=0;i<int(map.labels.size());++i) {
+        const auto& l=map.labels[i];
+        if (!l.building()) continue;
+        ++total;
+        context=world.campus()+" "+std::string(l.name);
+        map.clear_destination();
+        map.selected=i;
+        map.command(CityMap::Focus);
+        const auto caption=map.center;
+        map.command(CityMap::Navigate,&world);
+        check(map.center.x==caption.x && map.center.y==caption.y &&
+              caption.x==float(l.x) && caption.y==float(l.z),"caption moved");
+        if (report) std::cout<<world.campus()<<'\t'<<i<<'\t'<<l.name<<'\t'<<l.x<<'\t'<<l.z<<'\t';
+        if (!map.destination) {
+            check(map.unavailable_building==i && !map.building_approach,"missing fallback");
+            if (report) std::cout<<"manual\t\t\t\t\t\n";
+            // Retry with an active manual destination. Failure cannot clear or replace it.
+            map.selected=-1;
+            map.pin=CityMap::Point{float(rider.position.x),float(rider.position.z)};
+            map.command(CityMap::Navigate,&world);
+            check(map.destination && map.destination_index==-1 && map.unavailable_building<0,"manual pin blocked");
+            const auto manual=*map.destination;
+            map.selected=i;
+            map.command(CityMap::Navigate,&world);
+            check(map.unavailable_building==i && map.destination_index==-1 && map.destination &&
+                  map.destination->x==manual.x && map.destination->z==manual.z,"failed route overwrote pin");
+            continue;
+        }
+        ++resolved;
+        check(map.destination_index==i && map.building_approach && map.unavailable_building<0 &&
+              map.destination_radius==7.8 && !map.entry_target,"invalid building route");
+        const auto p=*map.destination,a=*map.building_approach;
+        const double distance=std::hypot(a.x-p.x,a.z-p.z);
+        if (report) std::cout<<"stop\t"<<p.x<<'\t'<<p.y<<'\t'<<p.z<<'\t'<<a.x<<'\t'<<a.z<<'\n';
+        check(map.arrived(p,1.15,world) && !map.arrived(p,1.16,world) &&
+              !map.arrived({p.x,p.y+1.1,p.z},0,world) && !map.arrived({p.x,p.y-1.1,p.z},0,world) &&
+              !map.arrived({p.x+7.81,p.y,p.z},0,world),"speed, height or radius");
+        if (!network) network.emplace(parse_json_file("assets/maps/"+world.campus()+"/workshop.json"));
+        nav.guide_to(rider,world,&*network,p,a);
+        const auto& line=nav.guide().line;
+        check(line.size()>=2 && std::hypot(line.back().x-p.x,line.back().z-p.z)<.01,"missing route");
+        const auto q=line[line.size()-2];
+        check(std::hypot(q.x-a.x,q.z-a.z)<1,"last leg used a different road");
+        const int steps=std::max(1,int(std::ceil(distance/.25)));
+        for (int j=0;j<=steps;++j) {
+            const double t=double(j)/steps;
+            const auto x=p.x+(q.x-p.x)*t,z=p.z+(q.z-p.z)*t;
+            check(world.safe_to_ride(x,z,true,false) && !world.is_tree_blocked(x,z,.4),"blocked final leg");
+        }
+        if (distance>10) {
+            Rider on_leg;
+            on_leg.position=a;
+            nav.guide_to(on_leg,world,&*network,p,a);
+            on_leg.position={(p.x+a.x)/2,0,(p.z+a.z)/2};
+            on_leg.position.y=world.ride_elevation(on_leg.position.x,on_leg.position.z)+kRoadY;
+            nav.guide_to(on_leg,world,&*network,p,a);
+            check(std::abs(nav.guide().distance-distance/2)<.1,"replan sent rider back to road");
+        }
+        if (!tested_wall && distance>10) {
+            map.open(world,rider.position);
+            check(map.cancel_selected() && map.building_approach,"route lost on reopening map");
+            check_wall(map,world);
+            test_switches(map,world,*network,rider,nav);
+            previous=map;
+            tested_wall=true;
+        }
+        map.command(CityMap::Navigate,&world);
+        check(!map.destination && !map.building_approach,"stale approach after cancel");
+    }
+    check(!total || (tested_wall && resolved>0),"no accessible building");
+    if (!report) std::cout<<"[BUILDINGS] "<<world.campus()<<" stops="<<resolved<<" manual="<<total-resolved<<" total="<<total<<'\n';
+    return total;
+}
+
+void test_player_deck(const std::string& path) {
+    MapWorldQuery world(path);
+    CityMap map;
+    map.open(world,{});
+    check(world.preview() && map.labels.empty(),"official labels leaked onto player preview");
+    const auto deck=world.flyover_at(0,0);
+    const double ground=world.ride_elevation(0,0)+kRoadY;
+    check(deck && *deck>ground+2 && world.safe_to_ride(0,0,true,false),"need a rideable underpass");
+    // Probe an ambiguous caption without changing the authored map or its metadata.
+    const CityLabel crossing[]{ {CityLabel::Place,"","Crossing",0,0,0,0,"建筑"} };
+    map.labels=crossing;
+    map.selected=0;
+    map.command(CityMap::Navigate,&world);
+    check(!map.destination && map.unavailable_building==0,"deck crossing assumed a ground entrance");
+    map.destination={0,*deck,0};
+    map.building_approach=map.destination;
+    map.destination_radius=7.8;
+    map.destination_index=0;
+    check(!map.arrived({0,ground,0},0,world),"underpass rider reached upper storey");
+    std::cout<<"[PASS] Player map, ambiguous crossing and underpass\n";
+}
 } // namespace
 
-int main() try {
-    int landmarks=0,venues=0,stations=0,roads=0;
+int main(int argc,char** argv) try {
+    if (argc==3 && std::string_view(argv[1])=="--deck-world") {
+        test_player_deck(argv[2]);
+        return 0;
+    }
+    const bool report=argc==2 && std::string_view(argv[1])=="--buildings";
+    check(report || argc==1,"Use --buildings or --deck-world <world.fzwq>");
+    if (report) std::cout<<"map\tindex\tname\tlabel_x\tlabel_z\tstatus\tstop_x\tstop_y\tstop_z\troad_x\troad_z\n";
+    int landmarks=0,venues=0,stations=0,roads=0,buildings=0;
     BusRide bus;
+    CityMap previous;
     for (std::string id : {"whut","yuehai","bloomsbury","shunde","shunde2","gdut","zzu","tai-tam-tuk"}) {
         context=id;
         MapWorldQuery world("assets/maps/"+id+"/world.fzwq");
         test_map(world,landmarks,venues,stations,roads);
         test_bus(world,bus);
+        buildings+=test_buildings(world,report,previous);
     }
+    check(buildings==414,"building coverage");
     check(landmarks==101 && venues==50 && stations==24+3 && roads==766,"label coverage");
     check(trips==54+6,"trip coverage");
     check(viewpoints>=8,"viewpoint coverage");
+    if (report) return 0;
     std::cout<<"8 maps, 3 viewport sizes, "<<viewpoints<<" viewpoints, "<<landmarks<<" landmarks, "<<venues<<" venues, "<<stations
              <<" stations, "<<roads<<" road names, "<<trips<<" trips, "<<samples<<" pose checks, max error "<<peak<<'\n';
     return 0;

@@ -303,6 +303,7 @@ node --test tools/roadside/reservoir.test.mjs tools/roadside/shore.test.mjs tool
 - 大潭笃的 `sunrise` 看白鹭掠过坝顶时的振翅与滑翔，`harbour` 和 `harbour-night` 对照帆、灯塔和水中反光，`bridge` 检查树冠是否挡住坡顶。飞行只读取地图修订、天空、机位与场景时钟，跳转和暂停没有额外的历史状态。旧资源缺少飞行配置时不绘制。
 - `lilies` 和 `boat-night` 核对荷叶、船舷和宫灯。小片花丛和弯心视线见 `--atlas` 的 `shunde2-day` 与 `shunde2-late`。武汉的 `stop` 看导览图与站牌是否重叠，`field` 看从行道树后露出的跑道护栏画。伦敦的 `gough-portrait` 和 `gough-night` 看穿过彩旗时的转角视线。
 - `dragon` 和 `oar` 从两个方向看广工龙舟，核对船头、船舷和弯道。文山湖的 `swan` 和 `cygnet` 核对亲鸟与雏鸟的水线、轮廓和倒影。浮动网格的 UV 横坐标为 −25，纵坐标整数部分区分运动相位，小数部分给出权重，水纹的高度固定。
+- 楼旁导航用 `build/forzero_city_map_check.exe --buildings` 核对接入路径和停车判定。客户端 `--verify-building --map=whut` 从路上打开地图、选择建筑、骑到标记、刹停并验证未确认提示。也跑 `gdut` 和 `zzu`，均用独立存档与采图目录。
 - 大地图用 `--verify-pin --map=bloomsbury` 检查先导航去一个地名，再预览书店，确认后才改道，最后取消。按本节的后台运行要求配置独立存档和采图目录。CTest 的 `city_map` 核对位置和高度、横竖屏筛选、点选与取消，`exploration` 核对到达后能打开附近玩法及缺少路网时不显示失效入口。
 - 夜间灯罩、舱窗和灯塔使用实体网格上相同三角面的固定 UV 标记。`nightGlass` 只写入新增表面的两个分量，横坐标为 −24，纵坐标是灯光强度，5 表示缓慢扫动的航标灯。复核日间原色、夜间亮度、雾和水中倒影。
 

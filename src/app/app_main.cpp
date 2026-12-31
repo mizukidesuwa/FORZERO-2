@@ -162,6 +162,7 @@ int main(int argc, char** argv) {
         BikeLabCheck lab_check;
         PhoneCheck phone_check;
         PinCheck pin_check;
+        BuildingCheck building_check;
         StoryCheck story_check;
 #ifdef SDL_PLATFORM_IOS
         constexpr bool generation_caution=true;
@@ -646,6 +647,10 @@ int main(int argc, char** argv) {
             const auto& g=s->gates.front();
             const Vec3 start{g.pos.x-3*g.forward.x,g.pos.y,g.pos.z-3*g.forward.z};
             relocate_rider(rider,start,std::atan2(g.forward.z,g.forward.x),params);
+            camera.reset();
+        }
+        if (task==Check::Building) {
+            building_check.prepare(*world,rider,params);
             camera.reset();
         }
         if (task==Check::Story || task==Check::StoryEconomy) {
@@ -2969,12 +2974,13 @@ int main(int argc, char** argv) {
                 case A::CityMapCommand:
                     if (index==CityMap::Navigate) {
                         if (!free_ride() || (!events.city.can_route() && !events.city.destination)) break;
-                        journey.returning=false;
                         events.city.command(index,world.get());
+                        if (events.city.unavailable_building>=0) break;
+                        journey.returning=false;
                         events.navigation.stop();
                         if (events.city.destination) {
                             if (prep.available) prep.load_editor(*world,rider.position);
-                            events.navigation.guide_to(rider,*world,events.network(prep),*events.city.destination);
+                            events.navigation.guide_to(rider,*world,events.network(prep),*events.city.destination,events.city.building_approach);
                             audio.play(SoundSlot::Ping);
                         }
                         close_for_action();
@@ -3794,6 +3800,9 @@ int main(int argc, char** argv) {
                     break;
                 case Check::Story: case Check::StoryEconomy:
                     advance(story_check,nav,journey,time_trial,win_w,win_h,capture_dir,elapsed_ms,rider,active_parts_ref(),events);
+                    break;
+                case Check::Building:
+                    advance(building_check,nav,events,rider,win_w,win_h,capture_dir,elapsed_ms);
                     break;
                 case Check::Pin:
                     advance(pin_check,nav,events,win_w,win_h,capture_dir,elapsed_ms);
@@ -5178,12 +5187,13 @@ int main(int argc, char** argv) {
                         }
                         if (free_ride() && events.city.destination &&
                             !(events.road.target(events.city,prep.exploration) && local_discovery())) {
-                            if (events.city.arrived(rider.position,rider.speed)) {
+                            if (events.city.arrived(rider.position,rider.speed,*world)) {
                                 show_toast("已到达"+events.city.destination_name,2,true);
                                 audio.play(SoundSlot::Ping);
                                 events.city.clear_destination();
                                 events.navigation.stop();
-                            } else events.navigation.guide_to(rider,*world,events.network(prep),*events.city.destination);
+                            } else events.navigation.guide_to(rider,*world,events.network(prep),*events.city.destination,
+                                                              events.city.building_approach);
                         }
                         if (story.playing() && (story.running() || free_ride()) &&
                             story.step(params.clock.physics_step,rider.position,rider.speed,rider.heading)) show_story();

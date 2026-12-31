@@ -710,7 +710,8 @@ void ActivitySession::navigate(const Rider& rider, MapWorldQuery& world, const W
     update_guide(rider,world,g,position(target_));
 }
 
-void ActivitySession::guide_to(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* g, Vec3 goal) {
+void ActivitySession::guide_to(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* g, Vec3 goal,
+                               std::optional<Vec3> approach) {
     if (active()) return;
     if (g && !g->matches(world)) g = nullptr;
     if (campus_ != world.campus() || revision_ != world.map_revision() || network_ != (g != nullptr)) {
@@ -718,6 +719,11 @@ void ActivitySession::guide_to(const Rider& rider, MapWorldQuery& world, const W
         campus_ = world.campus();
         revision_ = world.map_revision();
         bind_network(g,world.features());
+    }
+    if (approach.has_value()!=approach_.has_value() ||
+        (approach && (distance_sq(*approach,*approach_)>0 || approach->y!=approach_->y))) {
+        approach_=approach;
+        goal_.reset();
     }
     update_guide(rider,world,g,goal);
 }
@@ -733,6 +739,18 @@ void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, con
     }
     const double direct = distance_xz(pos, goal);
     auto& line = guide_.line;
+    // On a long final leg, projecting onto the street graph again would
+    // send a rider who already left the road back to the same junction.
+    if (approach_ && (line.size()!=2 || !last_plan_ || distance_xz(pos,*last_plan_)>28)) {
+        const auto a=*approach_;
+        const double dx=goal.x-a.x, dz=goal.z-a.z, length2=dx*dx+dz*dz;
+        const double t=length2>0 ? ((pos.x-a.x)*dx+(pos.z-a.z)*dz)/length2 : 0;
+        if (t>=0 && t<=1 && std::hypot(pos.x-a.x-t*dx,pos.z-a.z-t*dz)<advance_m &&
+            std::abs(pos.y-world.ride_elevation(pos.x,pos.z)-kRoadY)<1.05) {
+            line.assign({pos,goal});
+            last_plan_=pos;
+        }
+    }
     if (network_ && (!last_plan_ || distance_xz(pos, *last_plan_) > 28)) {
         last_plan_ = pos;
         auto snap = [&](Vec3 at) -> std::optional<Snap> {
@@ -762,7 +780,9 @@ void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, con
             }
             return result;
         };
-        if (!destination_) destination_ = snap(goal);
+        // Project the road exit, not the building. The nearest road to a
+        // facade may be on the other side of a wall.
+        if (!destination_) destination_ = snap(approach_.value_or(goal));
         const auto end = destination_, start = snap(pos);
         struct Leg { Index edge; double a,b; };
         std::vector<Leg> legs;
@@ -798,6 +818,10 @@ void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, con
                     const auto p = g->edge_point(leg.edge,leg.a+(leg.b-leg.a)*i/count);
                     if (distance_xz(p,line.back()) > advance_m) line.push_back(p);
                 }
+            }
+            if (approach_ && distance_xz(*approach_,goal)>.01) {
+                if (line.size()>1 && distance_xz(line.back(),*approach_)<advance_m) line.pop_back();
+                line.push_back(*approach_);
             }
             line.push_back(goal);
         }
