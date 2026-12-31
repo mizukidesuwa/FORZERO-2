@@ -144,12 +144,25 @@ void exercise(const fs::path& root) {
         bike.parts.frame="aero";
         host.select("limit",bike);
         host.select("issue",bike);
+        check(host.garage_limit()==700 && !host.allows_entertainment(),"garage did not use ticket cap");
         check(!host.select("begin",bike),"860 yuan admitted to 700");
         host.select("limit",bike);
         for (auto group:{BudgetClass::Open,BudgetClass::Party}) {
-            host.select("issue",bike);
-            host.select("limit",bike); // Editing the next ticket must not change this one.
+            if (group==BudgetClass::Open) {
+                host.select("issue",bike);
+                host.select("limit",bike); // Editing the next ticket must not change this one.
+            } else {
+                // A previously issued unlimited ticket can still carry entertainment permission.
+                auto ticket=issued;
+                ticket.set("challengeId",J::make_string("11112222333344445555666677778888"));
+                ticket.set("budgetLimit",J::make_string("party"));
+                const auto file=local/"legacy.json";
+                put(file,ticket);
+                host.select("import",bike,file);
+            }
             bike.parts.tyres="glue";
+            check(host.garage_limit()<0 && host.allows_entertainment()==(group==BudgetClass::Party),
+                  "garage confused unlimited price with equipment permission");
             if (group==BudgetClass::Open) {
                 check(!host.select("begin",bike),"party tyres admitted to open");
                 bike.parts.tyres="race";
@@ -176,7 +189,7 @@ void exercise(const fs::path& root) {
             auto rival=guest.comparison(bike);
             check(rival && rival->parts==bike.parts,"unlimited equipment lost on exchange");
             const auto page=guest.page(bike);
-            check(page.subtitle.find(group==BudgetClass::Party?"派对":"不限制")!=std::string::npos &&
+            check(page.subtitle.find(group==BudgetClass::Party?"允许娱乐配件":"不限预算")!=std::string::npos &&
                   page.body.find("超预算")==std::string::npos,"wrong unlimited summary");
             auto snapshot=row.at("snapshot");
             snapshot.set("attemptId",J::make_string("mismatch"));
@@ -189,7 +202,7 @@ void exercise(const fs::path& root) {
         bike.parts={};
         host.select("issue",bike);
         auto race=host.select("begin",bike);
-        check(race && race->budget==BudgetClass::Cap400,"party did not wrap to 400");
+        check(race && race->budget==BudgetClass::Cap400,"open did not wrap to 400");
     }
     auto friend_root=root/"friend";
     auto inbox=friend_root/"challenges/inbox";

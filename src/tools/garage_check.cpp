@@ -22,16 +22,16 @@ void check_swaps(VehicleId v, BikeParts &parts, int depth, int &count) {
         }
         return;
     }
-    const auto all = summarize_budget(v, parts, BudgetClass::Party);
-    check(all.valid, "Party must allow every part");
-    check(summarize_budget(v, parts, BudgetClass::Open).valid == !all.illegal, "Open eligibility");
+    const auto all = summarize_budget(v, parts, BudgetClass::Open);
+    check(all.valid, "Open must allow every part");
     for (auto budget : {BudgetClass::Cap400, BudgetClass::Cap700}) {
         const int cap = budget_class_limit(budget);
-        check(summarize_budget(v, parts, budget).valid == (!all.illegal && all.total_price <= cap), "cap boundary");
+        const auto cost = summarize_budget(v, parts, budget);
+        check(cost.valid == (all.total_price <= cap) && cost.illegal == all.illegal, "cap boundary");
         for (int keep = 0; keep < 5; ++keep) {
             ++count;
             const auto result = budget_swap(v, parts, keep, budget);
-            if (all.illegal || all.total_price <= cap) {
+            if (all.total_price <= cap) {
                 check(!result, "unexpected swap");
                 continue;
             }
@@ -68,37 +68,45 @@ void exercise(VehicleId v, PlayerProfile &p) {
     GarageState state;
     int row = 0;
     auto &installed = v == VehicleId::Bike ? p.parts : p.trail_parts;
+    auto& tuning = v==VehicleId::Bike?p.tuning:p.trail_tuning;
     auto run = [&](int command, BudgetClass budget = BudgetClass::Open) {
-        return state.command(command, v, row, installed, budget, p.paint_id, p);
+        auto result=state.command(command, v, row, installed, budget, p.paint_id, p);
+        if (result.install) {
+            installed=*result.install;
+            tuning=*result.tuning;
+            p.draft_for(v).reset();
+        } else state.save_draft(p,v,installed,tuning);
+        return result;
     };
-    for (int slot = 0; slot < 5; ++slot) {
-        const auto keys = slot_option_keys(v, slot);
-        run(GarageState::part + slot);
-        int i = 0;
-        for (const auto &key : keys) {
-            const auto old = installed;
-            check(!run(GarageState::option + i++).install && installed == old, "preview mutated build");
-            check(state.preview(v, old, slot).slot(slot) == key, "preview key");
-            const auto result = run(GarageState::confirm);
-            check(bool(result.install) == !part_is_illegal(key), "ban check");
-            if (result.install)
-                installed = *result.install;
-        }
+    using G=GarageState;
+    const bool motor=v==VehicleId::Trail;
+    run((motor?G::asm_trail_focus:G::asm_bike_focus)+1);
+    check(state.parts_open && !tuning.assembly && !state.draft,"focus should not modify");
+    const auto change=(motor?G::asm_trail_next:G::asm_cycle_next)+1;
+    auto keys=slot_option_keys(v,0);
+    for (int i=1;i<=int(keys.size());++i) {
+        check(run(change).install && installed.tyres==keys[i%keys.size()] && !state.draft,"direct front tyre");
+        check(resolve_assembly(*tuning.assembly).rear_tyre=="stock","untouched rear tyre");
     }
-    run(GarageState::stock);
-    installed = run(GarageState::confirm).install.value();
-    check(installed == BikeParts{}, "restore stock");
+    run((motor?G::asm_trail_detach:G::asm_detach)+1);
+    check(state.draft && p.draft_for(v) && is_rideable(tuning) && !is_rideable(*state.draft),"last roadworthy build");
+    state.change_vehicle();
+    check(!state.can_undo({}),"undo must be per vehicle");
+    state.change_vehicle();
+    state.resume_draft(p,v);
+    check(state.can_undo({}) && state.draft,"keep incomplete vehicle when switching");
+    run(G::stock);
+    check(installed==BikeParts{} && tuning.is_neutral() && !state.draft && !p.draft_for(v),"one click stock");
+    run(G::undo_setup);
+    check(state.draft && !is_rideable(*state.draft),"undo stock restores incomplete work");
+    run(G::redo_setup);
+    check(!state.draft && tuning.is_neutral(),"redo stock");
     state.best = default_loadouts().slots(v)[0].parts;
-    run(GarageState::personal_best);
-    check(!run(GarageState::confirm, BudgetClass::Cap400).install, "over-budget PB");
-    installed = run(GarageState::confirm).install.value();
-    check(summarize_budget(v, installed, BudgetClass::Open).total_price == (v == VehicleId::Bike ? 1120 : 1010),
+    check(run(G::personal_best).install.has_value(),"direct best");
+    check(summarize_budget(v, installed, BudgetClass::Open).total_price == (motor ? 1010 : 1120),
           "wrong vehicle used for PB price");
-    run(GarageState::part);
-    run(GarageState::option + 2);
-    check(!run(GarageState::confirm, BudgetClass::Cap400).install, "over-budget installation");
-    installed = run(GarageState::rebalance, BudgetClass::Cap400).install.value();
-    check(installed.tyres == (v == VehicleId::Bike ? "traction" : "mud"), "rebalance preview");
+    run(G::stock);
+    run(change);
     const auto captured = installed;
     for (int i = 0; i < 4; ++i) {
         auto &slot = p.loadouts.slots(v)[i];
@@ -114,7 +122,7 @@ void exercise(VehicleId v, PlayerProfile &p) {
         installed = {};
         if (v == VehicleId::Bike)
             p.paint_id = "classic";
-        installed = run(GarageState::confirm, BudgetClass::Cap400).install.value();
+        run(GarageState::confirm, BudgetClass::Cap400);
         check(installed == captured && p.paint_id == "red", "restore parts and paint");
         if (i != 3)
             continue;
@@ -140,7 +148,7 @@ void check_advice() {
     for (const auto& feedback:{gravel,hill}) {
         const auto tip=feedback.advice(bike,p.parts,10000,p.tuning);
         check(tip && tip->tuning.assembly && tip->percent==35,"assembly advice");
-        g.stage_advice(*tip,row,p.parts,p.tuning);
+        g.focus_advice(*tip,bike);
         const auto q=summarize_build(bike,tip->parts,BudgetClass::Open,tip->tuning);
         const auto kit=resolve_assembly(*tip->tuning.assembly);
         if (tip->slot==0) {
@@ -151,13 +159,10 @@ void check_advice() {
             check(kit.ring==expected.ring && kit.cogs==expected.cogs && g.editor_page()==2 &&
                   q.total_price==expected.price && q.total_price>0,"quote fitted climbing ring");
         }
-        check(g.preview(bike,p.parts,row-1)==tip->parts && g.candidate_tuning(bike,p.tuning)==tip->tuning &&
-              p.tuning==original && p.parts==BikeParts{},"non-destructive advice preview");
-        check(g.can_undo(p.tuning) && !g.can_redo(p.tuning),"unified staged history before undo");
-        edit(G::undo_setup);
-        check(g.draft==original && !g.can_undo(p.tuning) && g.can_redo(p.tuning),"undo suggestion in one step");
-        edit(G::redo_setup);
-        auto installed=edit(G::asm_install);
+        check(g.parts_open && !g.draft && p.tuning==original && p.parts==BikeParts{},"focus leaves fitted car alone");
+        g.best=tip->parts;
+        g.best_tuning=tip->tuning;
+        auto installed=edit(G::personal_best);
         check(installed.install==tip->parts && installed.tuning==tip->tuning &&
               installed.tuning->front_brake_share==original.front_brake_share,"install quoted assembly");
         const auto ride=build_tuned_vehicle(bike,*installed.install,*installed.tuning);
@@ -182,17 +187,8 @@ void check_advice() {
     const GarageLoadout unfinished{"预选",{},p.paint_id,p.look,original};
     p.bike_draft=unfinished;
     g.resume_draft(p,bike);
-    g.stage_advice(*mixed,row,p.parts,p.tuning);
-    const auto price=summarize_build(bike,mixed->parts,BudgetClass::Cap400,mixed->tuning);
-    check(summarize_build(bike,p.parts,BudgetClass::Cap400,p.tuning).valid && price.over>0 &&
-          !edit(G::asm_install,BudgetClass::Cap400).install && g.draft==mixed->tuning,
-          "over-budget suggestion remains a preview");
-    check(!g.save_draft(p,bike,p.parts,p.tuning) && p.bike_draft==unfinished,"preserve earlier draft");
-    edit(G::asm_discard);
-    check(!g.draft && g.candidate_tuning(bike,p.tuning)==p.tuning,"discard suggested build");
-    check(!g.save_draft(p,bike,p.parts,p.tuning),"discard doesn't erase earlier work");
-    g.resume_draft(p,bike);
-    check(g.draft==original && !g.keep_saved_draft,"reopen saved draft for editing");
+    g.focus_advice(*mixed,bike);
+    check(g.draft==original && p.bike_draft==unfinished,"suggestion must preserve unfinished work");
 }
 } // namespace
 
@@ -222,7 +218,7 @@ int main() try {
     style.edit_style(GarageState::open_style,copy,paint);
     style.pending_paint="obsidian";
     style.edit_style(1,copy,paint);
-    check(copy.look==BikeStyle{} && style.edit_style(GarageState::apply_style,copy,paint) &&
+    check(!style.edit_style(GarageState::apply_style,copy,paint) &&
           paint=="classic" && copy.look[0]==1,"locked paint preview");
     style.awards.gold=6;
     check(style.awards.allowed("amethyst") && !style.awards.allowed("obsidian"),"six golds");
@@ -230,10 +226,8 @@ int main() try {
     check(style.awards.allowed("obsidian"),"author medal");
     int row=1;
     style.rival=installed;
-    style.command(GarageState::opponent,VehicleId::Trail,row,{},BudgetClass::Open,paint,copy);
-    check(style.preview(VehicleId::Trail,{},0)==installed && copy.trail_parts==BikeParts{},"preview opponent");
-    check(style.command(GarageState::confirm,VehicleId::Trail,row,{},BudgetClass::Open,paint,copy).install==installed,
-          "confirm opponent build");
+    check(style.command(GarageState::opponent,VehicleId::Trail,row,{},BudgetClass::Open,paint,copy).install==installed,
+          "direct opponent build");
     PlayerProfile p;
     p.paint_id = "red";
     p.reverse=true;
@@ -301,17 +295,15 @@ int main() try {
     command(G::remove);
     check(command(G::confirm).save && p.loadouts.bike.size()==9,"confirmed collection removal");
     command(G::cancel);
-    command(G::part);
-    command(G::option+2);
-    command(G::part+1);
-    command(G::option+1);
+    command(G::asm_detach+1);
+    command(G::asm_cycle_next+2);
     const auto staged=lab.preview(VehicleId::Bike,p.parts,1);
-    check(staged.tyres=="traction" && staged.gears=="short" && p.parts!=staged,"preview multiple parts");
-    check(!command(G::undo_setup).install && lab.preview(VehicleId::Bike,p.parts,1).gears==p.parts.gears,"undo preview");
-    check(!command(G::redo_setup).install && lab.preview(VehicleId::Bike,p.parts,1)==staged,"redo preview");
-    check(lab.save_draft(p,VehicleId::Bike,p.parts,p.tuning),"save draft");
-    command(G::cancel);
-    check(lab.preview(VehicleId::Bike,p.parts,1)==p.parts,"cancel staged build");
+    check(lab.draft && !is_rideable(*lab.draft) && lab.can_undo(p.tuning),"keep incomplete work");
+    const auto unfinished=*lab.draft;
+    check(!command(G::undo_setup).install && lab.draft!=unfinished,"undo incomplete edit");
+    check(!command(G::redo_setup).install && lab.draft==unfinished,"redo incomplete edit");
+    check(lab.save_draft(p,VehicleId::Bike,p.parts,p.tuning),"save incomplete work");
+    lab.reset();
     check(save_player_profile(p, path.string()), "save profile");
     PlayerProfile loaded;
     check(load_player_profile(path.string(), loaded) && loaded.parts == p.parts && loaded.look==p.look &&
@@ -321,8 +313,23 @@ int main() try {
           "reload profile");
     lab.resume_draft(loaded,VehicleId::Bike);
     check(lab.preview(VehicleId::Bike,p.parts,1)==staged && !loaded.trail_draft && loaded.parts==p.parts,"restore draft");
+    auto old = loaded;
+    old.budget_class = BudgetClass::Party;
+    old.trail_draft = old.loadouts.trail.front();
+    old.trail_draft->name = "预选";
+    old.bike_draft->name = "预选";
+    check(save_player_profile(old,path.string()),"write old preview");
+    PlayerProfile migrated;
+    check(load_player_profile(path.string(), migrated) && migrated.budget_class==BudgetClass::Open &&
+          migrated.trail_parts==old.trail_parts && migrated.trail_tuning==old.trail_tuning &&
+          !migrated.trail_draft && migrated.bike_draft==old.bike_draft &&
+          migrated.loadouts.trail.size()==old.loadouts.trail.size()+1,"preview migration");
+    old.trail_draft->name = "旧版改装";
+    check(migrated.loadouts.trail.back()==*old.trail_draft && save_player_profile(migrated,path.string()) &&
+          load_player_profile(path.string(),loaded) && loaded.loadouts==migrated.loadouts,
+          "migrate exactly once without changing the vehicle");
     RunRecord rec;
-    rec.parts=staged;
+    rec.parts=p.parts;
     rec.tuning=p.tuning;
     rec.campus="test";
     rec.route_id="test";

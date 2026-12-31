@@ -311,7 +311,7 @@ JourneyIntent Journey::open_workshop(const BudgetContext& ctx, const Rider& ride
 }
 
 void Journey::start_story_into(const BudgetContext& ctx, const Rider& rider,
-                               BudgetClass applied_budget, const Setup& current_setup,
+                               const Setup& current_setup,
                                JourneyIntent& intent) {
     const auto& args = story.parameters();
     const bool here = story.map() == ctx.world.campus() &&
@@ -328,7 +328,7 @@ void Journey::start_story_into(const BudgetContext& ctx, const Rider& rider,
     } else if (story.task() == "time-trial") {
         const auto budget_cap = args.number_or("budget", 0);
         auto limit = budget_cap == 400 ? BudgetClass::Cap400
-                   : budget_cap == 700 ? BudgetClass::Cap700 : applied_budget;
+                   : budget_cap == 700 ? BudgetClass::Cap700 : BudgetClass::Open;
         auto route = resolve_career_route(args.at("routeCode").as_string(), ctx.world, ctx.courses);
         const auto parts = build_cost(ctx.vehicle, ctx.parts, limit, ctx.tuning);
         if (!route || !parts.valid || (budget_cap && parts.illegal)) {
@@ -525,7 +525,7 @@ JourneyIntent Journey::pick(int index, const PickInput& in) {
             return intent;
         }
         const auto reply = story.choose(id);
-        if (reply == "start") start_story_into(in.budget, in.rider, in.applied_budget, in.current_setup, intent);
+        if (reply == "start") start_story_into(in.budget, in.rider, in.current_setup, intent);
         else if (reply == "close") transition(Closed, in.budget, in.rider, intent);
         else {
             transition(Workshop, in.budget, in.rider, intent);

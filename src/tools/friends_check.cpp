@@ -436,11 +436,23 @@ void test_four_player_bo3_and_rematch(MapWorldQuery& world,
         for (int i = 0; i < 4; ++i) {
             const auto p = g[i].room.page(ctx);
             if (p.subtitle.find("三局两胜") == std::string::npos || p.body.find("雨天") == std::string::npos ||
-                p.body.find("CAP 400") == std::string::npos || p.body.find("已准备") != std::string::npos)
+                p.body.find("预算 400 元") == std::string::npos || p.body.find("已准备") != std::string::npos)
                 return false;
         }
         return true;
     }, "rules");
+    auto fun=ctx;
+    fun.parts=BikeParts{.tyres="glue"};
+    check(!g[0].enabled(fun,"ready"),"entertainment tyres admitted despite host ban");
+    host.select("illegal",ctx);
+    g.pump_until(ctx_for,[&] {
+        return g[2].room.cap()==400 && g[2].room.allows_entertainment() && g[2].enabled(fun,"ready");
+    },"entertainment permission must not change the cap");
+    fun.parts.gears="long";
+    check(!g[2].enabled(fun,"ready"),"entertainment tyres bypassed room budget");
+    fun.parts.gears="stock";
+    host.select("illegal",ctx);
+    g.pump_until(ctx_for,[&] { return !g[2].enabled(fun,"ready"); },"entertainment ban restored");
     check(!host.rival_parts() && !g[1].room.rival_parts(), "old builds invalidated");
     auto wrong_type = ctx;
     wrong_type.vehicle = VehicleId::Trail;

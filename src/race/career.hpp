@@ -69,6 +69,9 @@ public:
     const std::optional<BudgetDocument>& exchange() const { return exchange_; }
     bool back() { if(!exchange_) return false; exchange_.reset(); return true; }
     std::optional<BudgetComparison> comparison(const BudgetContext& ctx) const;
+    // Use the selected ticket's frozen rules, or the next ticket's limit if none exists.
+    double garage_limit() const; // -1 = unlimited. Imported caps can exceed INT_MAX.
+    bool allows_entertainment() const;
     bool active() const { return !attempt_id_.empty(); }
     std::string finish(const RunRecord& run);
     // Restart the same frozen launch after a finish or during a run.

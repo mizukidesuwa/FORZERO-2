@@ -632,7 +632,7 @@ void draw_section_result(Canvas& c, const HudState& s) {
     const float w = std::min(488.f, c.w - 28), x = (c.w - w) * .5f, y = (c.h - 526) * .5f, mid = c.w * .5f;
     dial_panel(c, x, y, w, 526, 16);
     icon(c, Action::Routes, x + 32, y + 30, accent, .9f);
-    c.text(x + 54, y + 38, 20, s.practice.testing_kit ? "临时试骑完成" : "区间练习完成", white, Face::Bold, 0, w - 172);
+    c.text(x + 54, y + 38, 20, s.practice.testing_kit ? "重跑路段完成" : "区间练习完成", white, Face::Bold, 0, w - 172);
     c.text(x + w - 22, y + 37, 14, fmt("第 %d 次", r.attempt_count), dim, Face::Body, 1);
     c.text(mid - 4, y + 110, 60, format_race_time(r.section_ms), white, Face::Sport, .5f, w - 52);
     const auto gain = std::round(r.orig_section_ms) - std::round(r.section_ms);
@@ -658,7 +658,7 @@ void draw_section_result(Canvas& c, const HudState& s) {
     c.box(x + 15, y + 262, w - 30, 32, blend_tint(dial_base, ice, .1f), 7);
     row(y + 284, "本次", r.min_apex_kmh, r.exit_speed_kmh, s.practice.practice_cost, white);
     c.text(mid, y + 318, 14,
-           fmt("入弯 %.1f km/h    ", r.entry_speed_kmh) + (s.practice.testing_kit ? "试骑配装未装上" : "仅作练习，不计入正式成绩"),
+           fmt("入弯 %.1f km/h    ", r.entry_speed_kmh) + (s.practice.testing_kit ? "使用当前车辆，改装已保留" : "仅作练习，不计入正式成绩"),
            ice, Face::Body, .5f, w - 32);
     float half = (w - 52) * .5f;
     section_button(c, Action::Retry, 0, x + 20, y + 342, w - 40, "再练一次", s.practice.result_focus == 0,
@@ -732,7 +732,7 @@ void draw_race_info(Canvas& c, const HudState& s) {
     const auto pb = practice ? stats.best_ms : s.race.pb_ms;
     string title, corner;
     if (finish) title = (practice ? stats.new_best : s.race.last_new_pb) ? "刷新个人最佳" : practice ? "练习完成" : "完赛";
-    else if (practice) title = !s.practice.is_section ? "倒回" : s.practice.testing_kit ? "临时试骑" : "区间练习";
+    else if (practice) title = !s.practice.is_section ? "倒回" : s.practice.testing_kit ? "重跑路段" : "区间练习";
     else if (s.journey.online_race && !s.race.gate_total) title = s.journey.district_chase ? "街区捉人" : "多人捉人";
     else {
         if (s.race.reverse) title = "反向   ";

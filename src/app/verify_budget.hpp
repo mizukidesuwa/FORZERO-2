@@ -9,7 +9,7 @@ namespace forzero {
 // The fixture selects the straight Bedford Place course. All menu actions
 // and rider inputs below use the regular SDL dispatch path.
 struct BudgetCheck : RideUiCheck {
-    int step=0, entry=0, opponents=0, difficulty=0;
+    int step=0, entry=0, opponents=0, difficulty=0, budget_step=0;
     BudgetClass original=BudgetClass::Open;
     std::string route_code, challenge_id;
     void advance(const RideNavigation& nav, const Journey& j, const TimeTrialSession& trial,
@@ -55,7 +55,25 @@ struct BudgetCheck : RideUiCheck {
                        profile.team_difficulty==(difficulty+1)%4);
                 pad(SDL_GAMEPAD_BUTTON_EAST); break;
             case 3:
-                expect(routes && !events.panel && nav.pad_ui);
+                expect(routes && !events.panel);
+                if (budget_step==0) {
+                    expect(nav.pad_ui && budget==original);
+                    key(SDL_SCANCODE_B);
+                    ++budget_step;
+                    return;
+                }
+                if (budget_step<3) {
+                    expect(budget==cycle_budget_class(original,budget_step==1 ? 1:-1));
+                    shot(budget_step==1?"00-race-cap-1":"00-race-cap-2");
+                    if (budget_step==1) pad(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+                    else {
+                        expect(nav.pad_ui);
+                        click(nav,A::Budget,true,w,h);
+                    }
+                    ++budget_step;
+                    return;
+                }
+                expect(nav.touch_ui && budget==original && profile.budget_class==original);
                 key(SDL_SCANCODE_Q); key(SDL_SCANCODE_TAB); shot("00-garage"); break;
             case 4:
                 expect(garage && !j.open() && !nav.pad_ui && !nav.touch_ui);
@@ -101,30 +119,30 @@ struct BudgetCheck : RideUiCheck {
             expect(routes);
             click(nav,A::Select,true,w,h);
             break;
-        case 13: case 14: case 15:
+        case 13: case 14:
             if(!pick("limit")) return;
-            shot(step==13?"01-700":step==14?"01-open":"01-party");
+            shot(step==13?"01-700":"01-open");
             break;
-        case 16:
+        case 15:
             if(!pick("issue")) return;
             shot("02-created");
             break;
-        case 17:
+        case 16:
             if(!pick("review:export")) return;
             shot("02-review");
             break;
-        case 18:
+        case 17:
             if(!pick("save-document")) return;
             break;
-        case 19:
+        case 18:
             expect(parse_json_file(trial.save_root()+"/exchange/FORZERO-BudgetChallenge.json").at("challengeId").as_string()
                    ==saved().at("selectedId").as_string());
             key(SDL_SCANCODE_ESCAPE);
             break;
-        case 20:
+        case 19:
             if(!pick("open-document")) return;
             break;
-        case 21:
+        case 20:
             expect(j.view.page.body.find("已核对")!=std::string::npos &&
                    saved().at("entries").as_array().size()==1);
             step=2;
@@ -136,7 +154,7 @@ struct BudgetCheck : RideUiCheck {
             break;
         case 3:
             expect(j.budget.active() && trial.isolated() && !trial.team() && trial.phase()==TrialPhase::Countdown);
-            expect(trial.active_budget()==BudgetClass::Party && profile.budget_class==original);
+            expect(trial.active_budget()==BudgetClass::Open && profile.budget_class==original);
             route_code=trial.active_route().route_code;
             expect(route_code.starts_with("R1.bloomsbury.n."));
             key(SDL_SCANCODE_W,true);
@@ -156,7 +174,7 @@ struct BudgetCheck : RideUiCheck {
                    row.at("snapshot").at("rulesRevision").as_string()=="forzero-2-competition-v1" &&
                    row.at("snapshot").at("gameVersion").as_string()=="FORZERO 2");
             expect(row.at("snapshot").at("challengeId").as_string()==challenge_id);
-            expect(row.at("snapshot").at("budgetLimit").as_string()=="party");
+            expect(row.at("snapshot").at("budgetLimit").as_string()=="open");
             expect(row.at("timeMs").as_number()==trial.last_record()->time_ms &&
                    row.at("splitsMs").as_array().size()==trial.active_route().gates.size());
             shot("05-result");
@@ -164,7 +182,7 @@ struct BudgetCheck : RideUiCheck {
         }
         case 6: click(nav,A::Retry,true,w,h); break;
         case 7:
-            expect(j.budget.active() && trial.isolated() && trial.active_budget()==BudgetClass::Party && trial.phase()==TrialPhase::Countdown &&
+            expect(j.budget.active() && trial.isolated() && trial.active_budget()==BudgetClass::Open && trial.phase()==TrialPhase::Countdown &&
                    trial.active_route().route_code==route_code && saved().at("selectedId").as_string()==challenge_id);
             passed=true;
             std::cout<<"[PASS] SDL budget challenge created, raced, ranked separately and retried\n";

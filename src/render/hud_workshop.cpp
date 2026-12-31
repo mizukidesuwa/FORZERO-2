@@ -265,20 +265,26 @@ void draw_route_library(Canvas& c, const HudState& s) {
     const auto conditions = (w > 560 ? s.ride.map_label + "    " : string{}) + weather_text(s) + "    " + road_conditions[s.race.traffic];
     c.text(x, info + 16, 15, conditions, dim, Face::Body, 0, w * .55f);
     c.text(x + w, info + 16, 15, entry.pb_ms ? "最佳 " + format_race_time(*entry.pb_ms) : "暂无成绩", ice, Face::Bold, 1);
-    const string limit = budget.limit > 0 ? fmt("预算 %d 元", budget.limit)
-                       : s.garage.budget_class == BudgetClass::Party ? "派对组" : "不限预算";
-    c.box(x, info + 27, w, 45, {.088f, .132f, .158f, 1}, 8);
-    icon(c,Action::Garage,x+20,info+49,ice);
-    c.text(x+39,info+56,16,"进入车库",ice,Face::Bold);
     const bool keys=!s.input.touch_ui && !s.input.controller;
-    const bool hint=w>=472 && !s.input.touch_ui;
-    if(hint) keycap(c,x+156,info+49,keys?"Tab":"LB");
-    const float parts=x+(hint?170:118);
-    c.text(parts, info+56,15,string(s.ride.vehicle==VehicleId::Bike?"自行车":"摩托车")+"   "+limit,white,
-           Face::Body,0,x+w-parts-105);
-    c.text(x+w-31,info+56,15,fmt("¥%d",budget.total_price),budget.valid?ice:warning,Face::Bold,1,69);
-    c.chevron(x + w - 16, info + 49, 1, ice);
-    c.hit(Action::Garage, 0, x, info + 27, w, 45);
+    const float limit_w=std::min(w*.44f,keys?196.f:171.f);
+    const float garage_w=w-limit_w-8;
+    const float rule_x=x+garage_w+8;
+    const string limit = budget.limit > 0 ? fmt("预算 ¥%d",budget.limit) : "不限预算";
+    race_button(c,Action::Budget,1,rule_x,info+27,limit_w,45,limit+"  ›",false,ice);
+    if(keys && limit_w>=184) keycap(c,x+w-9,info+49,"B");
+    c.box(x, info + 27, garage_w, 45, {.088f, .132f, .158f, 1}, 8);
+    icon(c,Action::Garage,x+20,info+49,ice);
+    c.text(x+39,info+56,16,"车库",ice,Face::Bold);
+    const bool hint=garage_w>=254 && !s.input.touch_ui;
+    if(hint) keycap(c,x+124,info+49,keys?"Tab":"LB");
+    const float parts=x+(hint?135:79);
+    const auto detail=budget.over ? fmt("超预算 ¥%d",budget.over)
+                      : budget.illegal ? string("娱乐改装不计榜")
+                      : budget.limit>=0 ? fmt("整车 ¥%d",budget.total_price)
+                      : string(s.ride.vehicle==VehicleId::Bike?"自行车":"摩托车");
+    c.text(parts,info+56,15,detail,budget.over||budget.illegal?warning:white,Face::Body,0,x+garage_w-parts-26);
+    c.chevron(x + garage_w - 16, info + 49, 1, ice);
+    c.hit(Action::Garage, 0, x, info + 27, garage_w, 45);
     const bool edit = s.race.workshop_available && !route.waypoints.empty();
     if (!entry.builtin) {
         const float bw = (w - (edit ? 16 : 8)) / (edit ? 3 : 2);
@@ -321,8 +327,8 @@ void draw_route_library(Canvas& c, const HudState& s) {
     }
     if (wide)
         c.text(pad, c.h - 22, 14,
-               s.input.touch_ui ? "轻触配装栏进入车库" : s.input.controller ? "上下选线    LB 车库    RB 活动    按右摇杆保速" :
-               "↑ ↓ 选线    J 活动    S 保速    Ctrl+C 复制    Ctrl+V 收藏",
+               s.input.touch_ui ? "轻触预算切换上限" : s.input.controller ? "上下选线    LB 车库    RB 活动    按左摇杆切预算    按右摇杆保速" :
+               "↑ ↓ 选线    B 预算    J 活动    S 保速    Ctrl+C 复制    Ctrl+V 收藏",
                dim, Face::Body, 0, inner);
     if (!s.race.confirm_delete && !s.race.renaming_route) return;
     if (c.buttons) c.buttons->clear();
@@ -357,8 +363,8 @@ void draw_trial_result(Canvas& c, const HudState& s) {
     c.rect(0, 0, c.w, c.h, {.016f, .03f, .05f, .58f});
     c.box(x, y, w, height + save_row, {.046f, .073f, .097f, .985f}, 15);
     c.gradient(x, y, w, header, {.155f, .218f, .24f, 1}, {.058f, .094f, .119f, 1}, 15);
-    const bool ranked = s.race.medals && !s.journey.isolated && !s.events.team &&
-                        !summarize_build(run.vehicle,run.parts,parse_budget_class(run.budget_class),run.tuning).illegal;
+    const auto cost = summarize_build(run.vehicle,run.parts,parse_budget_class(run.budget_class),run.tuning);
+    const bool ranked = s.race.medals && !s.journey.isolated && !s.events.team && cost.valid && !cost.illegal;
     const auto medal = ranked ? s.race.medals->medal(run.time_ms) : string{};
     const auto heading = s.journey.isolated ? string("挑战完成")
                        : s.events.team ? fmt("车队赛第 %d 名", s.events.team_rank)
@@ -388,7 +394,7 @@ void draw_trial_result(Canvas& c, const HudState& s) {
                *s.race.last_finish_delta_ms <= 0 ? ice : warning, Face::Bold, 1, wide ? 124.f : 85.f);
     auto summary = !s.race.speed_result.empty() ? s.race.speed_result
                        : s.journey.isolated ? s.journey.challenge_result
-                       : s.events.team_unranked ? "娱乐改装不计榜"
+                       : cost.illegal ? "娱乐改装不计榜"
                        : s.events.team ? fmt("本赛道同档胜场 %d", s.events.team_wins)
                        : s.race.pb_ms ? "个人最佳  " + format_race_time(*s.race.pb_ms) : "首次完赛";
     const bool found = s.race.discoveries>0;
@@ -452,14 +458,15 @@ void draw_trial_result(Canvas& c, const HudState& s) {
     }
     if (s.race.advice) {
         const auto& tip = *s.race.advice;
-        const auto cost = summarize_build(run.vehicle, tip.parts, s.garage.budget_class, tip.tuning);
+        const auto tip_cost = summarize_build(run.vehicle, tip.parts, parse_budget_class(run.budget_class), tip.tuning);
         auto name = part_labels::part_name(run.vehicle, tip.slot, tip.part);
         if (tip.tuning.assembly && tip.slot == 1 && run.vehicle == VehicleId::Bike) {
             const auto drive = resolve_assembly(*tip.tuning.assembly);
             name = fmt("前 %d 齿、后 %d 齿", drive.ring, drive.cog);
         }
         const auto label = fmt("%s占时 %d%%，试试", tip.slot ? "爬坡" : "碎石路", tip.percent) + name +
-                           (cost.over ? fmt("，超出预算 ¥%d", cost.over) : fmt("，整车 ¥%d", cost.total_price));
+                           (tip_cost.limit < 0 ? string{} : tip_cost.over ? fmt("，超出预算 ¥%d", tip_cost.over)
+                                                                        : fmt("，整车 ¥%d", tip_cost.total_price));
         race_button(c, Action::Garage, 1, x + 20, y + height - 170, w - 40, 40, label + "  ›");
     }
     const float row_y=y+height-124;

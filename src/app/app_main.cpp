@@ -416,12 +416,8 @@ int main(int argc, char** argv) {
             std::cout << "[SCRIPT] budget=" << budget_class_name(budget_class) << " price=" << cost.total_price
                       << " loadout=" << share_loadout(active_vehicle, kit) << '\n';
         }
-        auto compatible_budget = [&] {
-            if (!active_cost(budget_class).valid)
-                budget_class = active_cost(BudgetClass::Open).valid
-                    ? BudgetClass::Open : BudgetClass::Party;
-        };
-        compatible_budget();
+        // Budget is an event rule. Never replace a free-ride build just to meet it.
+        budget_class = solo_budget_class(budget_class);
         BudgetClass applied_budget = budget_class;
         struct PersonalBuild {
             VehicleId vehicle;
@@ -457,7 +453,6 @@ int main(int argc, char** argv) {
         int garage_tab = 0;
         int garage_slot = 0;
         int tuning_row = 0;
-        int tuning_preset_idx = 0;
         int audio_row = 0;
         int audio_preview_slot = 0, audio_scope = 0;
         int sound_return_tab = -1;
@@ -726,7 +721,7 @@ int main(int argc, char** argv) {
         std::optional<Rider> before_practice;
         std::optional<TrafficSystem> before_section_traffic;
         std::optional<GarageLoadout> before_kit;
-        std::optional<GarageLoadout> section_preview;
+        bool repeat_with_current_car = false;
         // Gear changes in a result drill are local to that attempt. An
         // explicit installation in the garage still changes the real build.
         std::optional<DrivingTuning> drill_tuning;
@@ -875,18 +870,18 @@ int main(int argc, char** argv) {
             return false;
         };
 
-        const auto tun_presets = tuning_presets();
+
         // Garage changes take effect at takeover. The replay must retain
         // the original grip, transmission and brakes until the very last tick.
         auto keep_lead_vehicle=[&] {
             return practice.is_section_drill() && practice.phase()==PracticePhase::LeadInReplay;
         };
         auto apply_parts_if_valid = [&](const BikeParts& next_parts) {
-            const auto bud = build_cost(active_vehicle,next_parts,budget_class,driving_tuning);
+            const auto bud = build_cost(active_vehicle,next_parts,BudgetClass::Open,driving_tuning);
             if (bud.valid) {
-                section_preview.reset();
+                repeat_with_current_car=false;
                 drill_tuning.reset();
-                if (!journey.prior && !garage_state.keep_saved_draft) profile.draft_for(active_vehicle).reset();
+                if (!journey.prior) profile.draft_for(active_vehicle).reset();
                 active_parts_ref() = next_parts;
                 applied_budget = budget_class;
                 if(!keep_lead_vehicle())
@@ -896,24 +891,11 @@ int main(int argc, char** argv) {
                     rider.shift=0;
                 }
             } else {
-                show_toast(bud.illegal ? "当前组别不能用这款零件" : "已超出预算 " + std::to_string(bud.over) + " 元");
+                show_toast("已超出预算 " + std::to_string(bud.over) + " 元");
                 return false;
             }
             persist_profile();
             return true;
-        };
-        auto apply_tuning = [&](const DrivingTuning& next_tun) {
-            garage_state.record_installed({"",active_parts_ref(),paint_id,profile.look_for(active_vehicle),driving_tuning});
-            const auto mounted=driving_tuning.assembly;
-            section_preview.reset();
-            drill_tuning.reset();
-            driving_tuning = next_tun;
-            driving_tuning.assembly=mounted;
-            if(mounted) canonicalize_build(active_vehicle,active_parts_ref(),driving_tuning);
-            else driving_tuning.rear_tyre=active_vehicle==VehicleId::Bike?profile.tuning.rear_tyre:std::string{};
-            if(!keep_lead_vehicle())
-                rider.bike = build_tuned_vehicle(active_vehicle, active_parts_ref(), driving_tuning, params.cornering.landing_stability_cap);
-            persist_profile();
         };
         auto switch_vehicle = [&](VehicleId next_v) {
             if (personal) { show_toast("请在作品车库里换车"); return; }
@@ -932,17 +914,14 @@ int main(int argc, char** argv) {
             audio.select_vehicle(active_vehicle==VehicleId::Trail);
             paint_id=profile.paint_for(active_vehicle);
             driving_tuning=active_vehicle==VehicleId::Bike?profile.tuning:profile.trail_tuning;
-            garage_state.selected=0;
-            garage_state.clear_history();
-            compatible_budget();
+            garage_state.change_vehicle();
             applied_budget = budget_class;
-            garage_state.reset();
             if (garage_open && !journey.prior) garage_state.resume_draft(profile,active_vehicle);
             time_trial.enter_free_ride();
             time_trial.set_vehicle(active_vehicle);
             practice.exit_practice();
             before_practice.reset(); before_kit.reset(); before_section_traffic.reset();
-            section_preview.reset();
+            repeat_with_current_car=false;
             practice.clear_history();
             const Vec3 pos = rider.position;
             const double hdg = rider.heading;
@@ -982,7 +961,6 @@ int main(int argc, char** argv) {
                 active_parts_ref()=kit->parts;
                 driving_tuning={};
                 budget_class=BudgetClass::Open;
-                compatible_budget();
                 applied_budget=budget_class;
                 paint_id=profile.paint_for(active_vehicle);
             } else {
@@ -1240,7 +1218,7 @@ int main(int argc, char** argv) {
                         time_trial.enter_free_ride();
                         practice.exit_practice();
                         trim.open = false; before_practice.reset(); before_kit.reset(); before_section_traffic.reset();
-                        section_preview.reset();
+                        repeat_with_current_car=false;
                         practice.clear_history();
                         spawn_rider_on_map(rider, camera, params, *world, "", active_parts_ref(), driving_tuning, active_vehicle);
                         if (interactive_profile && !visiting) {
@@ -1316,10 +1294,7 @@ int main(int argc, char** argv) {
                     toast_text.clear();
                     return;
                 }
-                if (applied_budget != budget_class) {
-                    budget_class = applied_budget;
-                    show_toast("当前配装不符合新预算，已保留原组别");
-                } else toast_text.clear();
+                toast_text.clear();
                 if (!journey.prior && garage_state.save_draft(profile,active_vehicle,active_parts_ref(),driving_tuning)) persist_profile();
                 garage_state.reset();
                 garage_state.rival.reset();
@@ -1333,7 +1308,16 @@ int main(int argc, char** argv) {
                 toast_text.clear();
                 if (routes_open && !route_entries.empty()) prep.select(route_entries[route_cursor].route);
                 prep.from_routes = routes_open;
-                if (routes_open || time_trial.phase() == TrialPhase::Finished) garage_tab = 0;
+                garage_tab = 0;
+                garage_slot = 0;
+                garage_state.prices_required = journey.friends.active() || journey.garage_origin.has_value() ||
+                    ((routes_open || time_trial.phase() == TrialPhase::Finished) && budget_class_limit(budget_class) >= 0);
+                garage_state.show_prices = garage_state.prices_required;
+                const bool ticket = journey.garage_origin && journey.garage_origin->screen == Journey::Challenge;
+                garage_state.event_limit = ticket ? journey.budget.garage_limit() : journey.friends.active()
+                    ? journey.friends.cap() : budget_class_limit(budget_class);
+                garage_state.allow_entertainment = ticket ? journey.budget.allows_entertainment()
+                    : !journey.friends.active() || journey.friends.allows_entertainment();
                 garage_open = true;
                 if (!journey.prior) garage_state.resume_draft(profile,active_vehicle);
                 if(award_scan.valid()) garage_state.awards=award_scan.get();
@@ -1353,6 +1337,12 @@ int main(int argc, char** argv) {
                 return result;
             };
             auto garage_command = [&](int code) {
+                if (code == GarageState::toggle_parts) garage_slot=0;
+                if (code == GarageState::switch_vehicle) {
+                    switch_vehicle(active_vehicle == VehicleId::Bike ? VehicleId::Trail : VehicleId::Bike);
+                    nav.invalidate();
+                    return;
+                }
                 if(code==GarageState::copy_setup || code==GarageState::paste_setup) {
                     if(!garage_state.in_library || garage_state.naming) return;
                     if(code==GarageState::copy_setup) {
@@ -1370,7 +1360,7 @@ int main(int argc, char** argv) {
                 }
                 const auto result = garage_state.command(code, active_vehicle, garage_slot, active_parts_ref(),
                                                          budget_class, paint_id, profile,
-                                                         journey.friends.active()?journey.friends.cap():-1);
+                                                         journey.friends.active()?journey.friends.cap():-1, &driving_tuning);
                 if (!result.toast.empty()) show_toast(result.toast);
                 if (result.install) {
                     const auto previous=driving_tuning;
@@ -1466,7 +1456,7 @@ int main(int argc, char** argv) {
             auto ui_start_selected_route = [&](bool team=false) {
                 if (route_entries.empty()) return;
                 const auto bud = active_cost(budget_class);
-                if (!bud.valid) { show_toast(bud.illegal ? "请更换违规零件后再发车" : "已超出预算 " + std::to_string(bud.over) + " 元"); return; }
+                if (!bud.valid) { show_toast("已超出预算 " + std::to_string(bud.over) + " 元"); return; }
                 const auto sel = route_entries[static_cast<std::size_t>(route_cursor)].route;
                 time_trial.set_vehicle(active_vehicle);
                 if (team && !start_pack(sel)) return;
@@ -1495,7 +1485,7 @@ int main(int argc, char** argv) {
             auto ui_garage_nav = [&](int dy) {
                 if (garage_tab == 0) {
                     if (garage_state.in_library) { garage_command(dy < 0 ? GarageState::prev : GarageState::next); return; }
-                    if(garage_state.pending>=0) garage_state.reset();
+
                     const int nrows = 7;
                     garage_slot = (garage_slot + dy + nrows) % nrows;
                     if (garage_slot>=1 && garage_slot<=5)
@@ -1510,34 +1500,18 @@ int main(int argc, char** argv) {
             };
             auto ui_garage_adjust = [&](int dir) {
                 if (garage_tab == 0) {
-                    if (garage_state.in_library || (garage_slot >= 1 && garage_slot <= 5)) {
+                    if (garage_state.in_library) {
                         garage_command(dir < 0 ? GarageState::prev : GarageState::next);
-                    } else if (garage_slot == 0) {
+                    } else if (garage_slot != 6) {
                         switch_vehicle(active_vehicle == VehicleId::Bike ? VehicleId::Trail : VehicleId::Bike);
                     } else if (garage_slot == 6) {
-                        garage_state.reset();
+                        garage_state.history.remember(garage_state.working(active_vehicle,active_parts_ref(),driving_tuning,paint_id,profile));
                         do { paint_id = cycle_bike_paint(paint_id, dir); } while (!garage_state.awards.allowed(paint_id));
                         show_toast("涂装  " + vehicle_paint(active_vehicle,paint_id).name);
                         persist_profile();
                     }
                 } else if (garage_tab == 1) {
-                    if (tuning_row == 0) {
-                        const int np = static_cast<int>(tun_presets.size());
-                        const auto current=detect_tuning_preset_label(driving_tuning);
-                        for(int i=0;i<np;++i)
-                            if(tun_presets[i].name==current) tuning_preset_idx=i;
-                        tuning_preset_idx = (tuning_preset_idx + dir + np) % np;
-                        auto preset=tun_presets[static_cast<std::size_t>(tuning_preset_idx)].tuning;
-                        preset.drive_ratio=driving_tuning.drive_ratio;
-                        preset.front_brake_share=driving_tuning.front_brake_share;
-                        apply_tuning(preset);
-                        show_toast("调校  " + tun_presets[static_cast<std::size_t>(tuning_preset_idx)].name);
-                    } else {
-                        DrivingTuning next = driving_tuning;
-                        const int idx = tuning_row - 1;
-                        next.param(idx) = std::round(clamp(next.param(idx) + dir * 0.25, -1.0, 1.0) * 100.0) / 100.0;
-                        apply_tuning(next);
-                    }
+                    garage_command((dir < 0 ? GarageState::tune_less : GarageState::tune_more) + tuning_row);
                 } else {
                     if (audio_row == 0) {
                         audio.set_volume(audio.volume() + dir * 0.1f);
@@ -1617,8 +1591,7 @@ int main(int argc, char** argv) {
                     },std::string("音效包已应用到")+scope_names[scope]+(single?"  "+std::string(sound_slots[slot].name):""));
             };
             auto ui_garage_action = [&]() {
-                if (garage_tab == 0 && (garage_state.in_library || garage_state.preview_slot >= 0 || garage_state.assembly ||
-                                        garage_state.pending >= 0 || garage_state.draft)) garage_command(GarageState::confirm);
+                if (garage_tab == 0 && garage_state.in_library) garage_command(GarageState::confirm);
                 if (garage_tab != 2) return;
                 if(audio_row==PackAll || audio_row==PackOne || audio_row==PackExport) {
                     const auto folder=AudioEngine::scope_path(player_audio,audio_scope);
@@ -1652,8 +1625,7 @@ int main(int argc, char** argv) {
             };
             auto ui_garage_reset_defaults = [&]() {
                 if (garage_tab == 1) {
-                    tuning_preset_idx = 0;
-                    apply_tuning(DrivingTuning{});
+                    garage_command(GarageState::tune_reset);
                     show_toast("调校已重置");
                 } else if (garage_tab == 2) {
                     ask_sound(SoundPrompt::Reset);
@@ -1661,7 +1633,7 @@ int main(int argc, char** argv) {
             };
             auto ui_enter_race_or_finish_ws = [&]() {
                 const auto bud = active_cost(budget_class);
-                if (!bud.valid) { show_toast(bud.illegal ? "请更换违规零件后再发车" : "已超出预算 " + std::to_string(bud.over) + " 元"); return; }
+                if (!bud.valid) { show_toast("已超出预算 " + std::to_string(bud.over) + " 元"); return; }
                 time_trial.set_vehicle(active_vehicle);
                 if (time_trial.phase() == TrialPhase::Workshop) {
                     if (time_trial.workshop_gates().size()<2) {
@@ -1722,7 +1694,7 @@ int main(int argc, char** argv) {
                     time_trial.phase() == TrialPhase::Racing ||
                     time_trial.phase() == TrialPhase::Finished) {
                     const auto bud = active_cost(budget_class);
-                    if (!bud.valid) show_toast(bud.illegal ? "请更换违规零件后再发车" : "已超出预算 " + std::to_string(bud.over) + " 元");
+                    if (!bud.valid) show_toast("已超出预算 " + std::to_string(bud.over) + " 元");
                     else {
                         time_trial.set_vehicle(active_vehicle);
                         if (time_trial.team() && !start_pack(time_trial.active_route())) return;
@@ -1746,7 +1718,7 @@ int main(int argc, char** argv) {
                 const WeatherParams& wp = ride_sky.sample().road(params);
                 time_trial.enter_free_ride();
                 if (practice.start_quick_rewind(3.0, 0.8, rider, *world, wp, ride_mode, params)) {
-                    section_preview.reset();
+                    repeat_with_current_car=false;
                     actions.release_all();
                     camera.reset();
                     show_toast("倒回 3 秒");
@@ -1757,14 +1729,14 @@ int main(int argc, char** argv) {
             using A = UiAction;
             auto riding_tuning=[&]() -> const DrivingTuning& {
                 return time_trial.phase()==TrialPhase::ResultPractice && drill_tuning && !garage_open &&
-                       !section_preview && practice.phase()!=PracticePhase::LeadInReplay ? *drill_tuning : driving_tuning;
+                       !repeat_with_current_car && practice.phase()!=PracticePhase::LeadInReplay ? *drill_tuning : driving_tuning;
             };
             auto drawer = [&] { return trim.open || studio.editing() || pb.active() || journey.open() || garage_open || routes_open || maps_open || events.overlay(); };
             auto modal = [&] { return nav.root || drawer() || nav.pending_confirmation!=A::None; };
             auto can_shift = [&] {
                 if(modal() || practice.phase()==PracticePhase::LeadInReplay) return false;
                 if(active_vehicle==VehicleId::Trail) return rider.bike.trail.manual_start!=0;
-                return !section_preview && riding_tuning().assembly.has_value();
+                return riding_tuning().assembly.has_value();
             };
             auto free_ride = [&] {
                 return !events.busy() && time_trial.phase() == TrialPhase::FreeRide && practice.phase() == PracticePhase::Off;
@@ -2158,7 +2130,7 @@ int main(int argc, char** argv) {
                 if (journey.screen==Journey::Room) for (const auto& map:catalog)
                     maps.emplace_back(map.id,map.preview?map.title:short_map_label(map.id));
                 apply_journey(journey.pick(index,{
-                    budget_context(),rider,current_setup(),applied_budget,kRoadY,time_trial.save_root(),
+                    budget_context(),rider,current_setup(),kRoadY,time_trial.save_root(),
                     [&]{ return verify_friends?friends_check.clipboard:read_clipboard(); },
                     [&](const std::string& text){ if (verify_friends) { friends_check.clipboard=text; return true; } return SDL_SetClipboardText(text.c_str()); },
                     std::move(maps)
@@ -2645,6 +2617,7 @@ int main(int argc, char** argv) {
                         if(drawing_from_workshop) routes_open=false;
                         drawing_from_workshop=false;
                     } else if (garage_open && garage_state.styling) garage_state.styling=false;
+                    else if (garage_open && garage_tab == 1) garage_tab = 0;
                     else if (garage_open && (garage_state.naming || garage_state.in_library))
                         garage_command(GarageState::cancel);
                     else if (garage_open) {
@@ -2869,8 +2842,7 @@ int main(int argc, char** argv) {
                     if (!garage_open) journey.return_from_garage(budget_context(),rider);
                     if (index==1 && garage_open) {
                         if (auto tip=build_advice()) {
-                            garage_state.stage_advice(*tip,garage_slot,active_parts_ref(),driving_tuning);
-                            if (garage_state.keep_saved_draft) show_toast("原预选已保留，这次修改请确认装车");
+                            garage_state.focus_advice(*tip,active_vehicle);
                         }
                     }
                     nav.invalidate();
@@ -3209,7 +3181,7 @@ int main(int argc, char** argv) {
                     }
                     prep.exploration.reset();
                     practice.exit_practice();
-                    section_preview.reset();
+                    repeat_with_current_car=false;
                     drill_tuning.reset();
                     if(before_practice) {
                         free_traffic_offset=before_practice_traffic-sim_ticks*params.clock.physics_step;
@@ -3479,11 +3451,16 @@ int main(int argc, char** argv) {
                     nav.invalidate();
                     break;
                 case A::Budget:
+                    if (garage_open && (journey.garage_origin || journey.friends.active())) break;
                     budget_class = cycle_budget_class(budget_class, index < 0 ? -1 : 1);
-                    if (active_cost(budget_class).valid) {
-                        applied_budget = budget_class;
-                        persist_profile();
-                    } else show_toast("请调整配装后再使用这档预算");
+                    applied_budget = budget_class;
+                    if (garage_open) {
+                        garage_state.show_prices = true;
+                        garage_state.event_limit = budget_class_limit(budget_class);
+                    }
+                    persist_profile();
+                    if (const auto cost = active_cost(budget_class); !cost.valid)
+                        show_toast("超出比赛预算 " + std::to_string(cost.over) + " 元，仍可自由骑行");
                     refresh_route_list();
                     break;
                 case A::Style:
@@ -3495,7 +3472,7 @@ int main(int argc, char** argv) {
                             garage_state.save_draft(profile,active_vehicle,active_parts_ref(),driving_tuning);
                         }
                         persist_profile();
-                        show_toast(active_vehicle==VehicleId::Trail?"已保存摩托车外观":"已保存自行车外观");
+
                     }
                     nav.invalidate();
                     break;
@@ -3543,15 +3520,10 @@ int main(int argc, char** argv) {
                     if (index==GarageState::test_section && garage_open && garage_state.can_test) {
                         auto& g=garage_state;
                         if (g.naming || g.pending==GarageState::save || g.pending==GarageState::restore || g.pending==GarageState::remove) break;
-                        const auto parts=g.preview(active_vehicle,active_parts_ref(),std::clamp(garage_slot-1,0,4));
-                        const auto tuning=g.candidate_tuning(active_vehicle,driving_tuning);
-                        if (!is_rideable(tuning)) {
-                            show_toast(active_vehicle==VehicleId::Trail?"请补齐车架、双轮、前叉和后减震":"请先补齐车架和车轮");
+                        if (g.draft || g.in_library) {
+                            show_toast(g.in_library ? "请先选择要骑的车" : "请先补齐上路所需部件");
                             break;
                         }
-                        const auto* style=g.preview_style(active_vehicle);
-                        const GarageLoadout preview{"",parts,style?style->paint_id:paint_id,
-                                                    style?style->look:profile.look_for(active_vehicle),tuning};
                         const auto& wp=ride_sky.sample().road(params);
                         const auto original=rider;
                         reset_section_traffic();
@@ -3559,10 +3531,10 @@ int main(int argc, char** argv) {
                                         :practice.anchor_section_from_history(6.,.8,rider,*world,wp,ride_mode,params);
                         if (ok) {
                             remember_ride(original);
-                            section_preview=preview;
+                            repeat_with_current_car=true;
                             close_for_action();
                             camera.reset();
-                            show_toast("临时试骑，不改变已装配件   Tab 继续改车");
+                            show_toast("重跑刚才的路段   Tab 返回车库");
                         } else show_toast("先骑一段路再来试车");
                         break;
                     }
@@ -3724,7 +3696,7 @@ int main(int argc, char** argv) {
             };
             if (startup.try_lab) {
                 ui_toggle_garage();
-                if(startup.try_assembly && !garage_state.editing(driving_tuning)) garage_command(GarageState::asm_open);
+                if(startup.try_assembly && !garage_state.parts_open) garage_command(GarageState::toggle_parts);
                 startup.try_lab=false;
             }
             const auto transfer=files.poll();
@@ -4109,7 +4081,7 @@ int main(int argc, char** argv) {
                         if (routes_open) sc = SDL_SCANCODE_N;
                         else if (garage_open && garage_tab==0 && !garage_state.styling && !garage_state.naming) {
                             const int pages=active_vehicle==VehicleId::Trail?GarageState::trail_pages:3;
-                            sc=garage_state.editing(driving_tuning)?
+                            sc=garage_state.editing()?
                                 SDL_Scancode(SDL_SCANCODE_1+(garage_state.editor_page()+1)%pages):SDL_SCANCODE_X;
                         }
                         break;
@@ -4125,7 +4097,8 @@ int main(int argc, char** argv) {
                         break;
                     case SDL_GAMEPAD_BUTTON_LEFT_STICK:
                         // Only translated ride actions use this ID for rewind. Garage uses Z for undo.
-                        if (ride_button || garage_open) sc = SDL_SCANCODE_Z;
+                        if (routes_open && !route_origin) sc = SDL_SCANCODE_B;
+                        else if (ride_button || garage_open) sc = SDL_SCANCODE_Z;
                         break;
                     case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
                         if (ride_button) sc = SDL_SCANCODE_F3;
@@ -4553,6 +4526,10 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 if (routes_open || maps_open) {
+                    if (routes_open && !route_origin && !shift && sc == SDL_SCANCODE_B) {
+                        activate(A::Budget, 1);
+                        continue;
+                    }
                     if(routes_open && key && (ev.key.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI)) &&
                         (sc==SDL_SCANCODE_C || sc==SDL_SCANCODE_V)) {
                         activate(sc==SDL_SCANCODE_C?A::RouteCopy:A::RoutePaste);
@@ -4594,8 +4571,7 @@ int main(int argc, char** argv) {
                 if(garage_open && garage_tab==0 && !garage_state.styling && !garage_state.in_library && key &&
                    (ev.key.mod & (SDL_KMOD_CTRL|SDL_KMOD_GUI)) && (sc==SDL_SCANCODE_Z || sc==SDL_SCANCODE_Y)) {
                     const bool undo=sc==SDL_SCANCODE_Z && !shift;
-                    if(garage_state.editing(driving_tuning)) garage_command(undo?GarageState::asm_undo:GarageState::asm_redo);
-                    else garage_command(undo?GarageState::undo_setup:GarageState::redo_setup);
+                    garage_command(undo?GarageState::undo_setup:GarageState::redo_setup);
                     continue;
                 }
                 if (garage_open && garage_state.styling) {
@@ -4604,7 +4580,14 @@ int main(int argc, char** argv) {
                         row=(row+(sc==SDL_SCANCODE_UP?5:1))%6;
                     if (sc==SDL_SCANCODE_LEFT || sc==SDL_SCANCODE_RIGHT) {
                         int step=sc==SDL_SCANCODE_LEFT?-1:1;
-                        if (row==5) garage_state.pending_paint=cycle_bike_paint(garage_state.pending_paint,step);
+                        if (row==5) {
+                            const auto next=cycle_bike_paint(garage_state.pending_paint,step);
+                            int i=0;
+                            for (const auto& paint : bike_paints()) {
+                                if (paint.id == next) { activate(A::Style,GarageState::color_start+i); break; }
+                                ++i;
+                            }
+                        }
                         else activate(A::Style,(row+1)*step);
                     }
                     if (sc==SDL_SCANCODE_Q) activate(A::Style,GarageState::rotate_left);
@@ -4625,12 +4608,21 @@ int main(int argc, char** argv) {
                     }
                     if(garage_tab==0) {
                         using G=GarageState;
-                        if(sc==SDL_SCANCODE_X && !garage_state.editing(driving_tuning)) {garage_command(G::asm_open);continue;}
-                        if(garage_state.editing(driving_tuning)) {
-                            const bool motor=active_vehicle==VehicleId::Trail;
+                        if (!garage_state.in_library) {
+                            if (sc == SDL_SCANCODE_X) {garage_command(G::toggle_parts);continue;}
+                            if (sc == SDL_SCANCODE_F2) {activate(A::Style);continue;}
+                            if (sc == SDL_SCANCODE_Q || sc == SDL_SCANCODE_E) {activate(A::Budget,sc==SDL_SCANCODE_Q?-1:1);continue;}
+                            if (sc == SDL_SCANCODE_BACKSPACE) {garage_command(G::library_page);continue;}
+                            if (sc == SDL_SCANCODE_B) {garage_command(G::personal_best);continue;}
+                            if (sc == SDL_SCANCODE_S) {garage_command(G::asm_save_copy);continue;}
+                            if (sc == SDL_SCANCODE_Z || sc == SDL_SCANCODE_Y) {garage_command(sc==SDL_SCANCODE_Z?G::asm_undo:G::asm_redo);continue;}
+                            const bool motor = active_vehicle==VehicleId::Trail;
                             if(sc>=SDL_SCANCODE_1 && sc<=(motor?SDL_SCANCODE_1+G::trail_pages-1:SDL_SCANCODE_3)){
                                 garage_command((motor?G::asm_trail_page:G::asm_road)+(sc-SDL_SCANCODE_1));continue;
                             }
+                        }
+                        if(garage_state.editing()) {
+                            const bool motor=active_vehicle==VehicleId::Trail;
                             if(sc==SDL_SCANCODE_UP || sc==SDL_SCANCODE_DOWN) {
                                 garage_state.step_editor_focus(motor,sc==SDL_SCANCODE_UP?-1:1);continue;
                             }
@@ -4641,9 +4633,7 @@ int main(int argc, char** argv) {
                                 if(const int cmd=garage_state.editor_delete_command(motor); cmd>=0) garage_command(cmd);
                                 continue;
                             }
-                            if(sc==SDL_SCANCODE_S){garage_command(G::asm_save_copy);continue;}
-                            if(sc==SDL_SCANCODE_Z || sc==SDL_SCANCODE_Y){garage_command(sc==SDL_SCANCODE_Z?G::asm_undo:G::asm_redo);continue;}
-                            if(sc==SDL_SCANCODE_RETURN){garage_command(G::asm_install);continue;}
+                            if(sc==SDL_SCANCODE_RETURN){garage_slot=0;garage_command(G::toggle_parts);continue;}
                             if(sc==SDL_SCANCODE_LEFTBRACKET || sc==SDL_SCANCODE_RIGHTBRACKET) {
                                 const int page=(garage_tab+(sc==SDL_SCANCODE_LEFTBRACKET?3:1))%4;
                                 activate(page==3?A::Skins:A::Tab,page==3?0:page);
@@ -4651,8 +4641,7 @@ int main(int argc, char** argv) {
                             continue;
                         }
                     }
-                    if (garage_tab==0 && !garage_state.in_library && (sc==SDL_SCANCODE_F2 ||
-                        (sc==SDL_SCANCODE_RETURN && garage_slot==6))) { activate(A::Style); continue; }
+                    if (garage_tab==0 && !garage_state.in_library && sc==SDL_SCANCODE_RETURN && garage_slot==6) { activate(A::Style); continue; }
                     if (sc == SDL_SCANCODE_LEFTBRACKET || sc == SDL_SCANCODE_RIGHTBRACKET) {
                         const int page=(garage_tab+(sc==SDL_SCANCODE_LEFTBRACKET?3:1))%4;
                         activate(page==3?A::Skins:A::Tab,page==3?0:page);
@@ -4670,8 +4659,6 @@ int main(int argc, char** argv) {
                         if (sc == SDL_SCANCODE_BACKSPACE) garage_command(GarageState::library_page);
                         if (sc == SDL_SCANCODE_F2 && garage_state.in_library) garage_command(GarageState::rename);
                         if (sc == SDL_SCANCODE_S && garage_state.in_library) garage_command(GarageState::save);
-                        if (sc == SDL_SCANCODE_B && !garage_state.in_library) garage_command(GarageState::personal_best);
-                        if (sc == SDL_SCANCODE_A) garage_command(GarageState::rebalance);
                     }
                     continue;
                 }
@@ -4850,7 +4837,7 @@ int main(int argc, char** argv) {
                     prep.split_page = 0;
                     actions.release_all();
                     toast_text.clear();
-                    if (const auto* result=time_trial.speed_result(); result && !time_trial.isolated() &&
+                    if (const auto* result=time_trial.speed_result(); result && !time_trial.isolated() && !active_cost(budget_class).illegal &&
                         collect_speed(events.progress,*result,false)) save_activity();
                     if (tev.pb_save_failed)
                         std::cerr << "[RACE] Personal best not saved\n";
@@ -5095,8 +5082,8 @@ int main(int argc, char** argv) {
                                         }
                                     }
                                 }
-                                if (practice.is_section_drill() && section_preview)
-                                    rider.bike=build_tuned_vehicle(active_vehicle,section_preview->parts,section_preview->tuning,
+                                if (practice.is_section_drill() && repeat_with_current_car)
+                                    rider.bike=build_tuned_vehicle(active_vehicle,active_parts_ref(),driving_tuning,
                                                                   params.cornering.landing_stability_cap);
                                 else if(time_trial.phase()==TrialPhase::ResultPractice) {
                                     const auto& run=*time_trial.last_record();
@@ -5294,9 +5281,9 @@ int main(int argc, char** argv) {
                 auto candidate=g.preview(active_vehicle,active_parts_ref(),std::clamp(garage_slot-1,0,4));
                 auto tune=g.candidate_tuning(active_vehicle,driving_tuning);
                 if (g.show_bench) {
-                    g.baseline=bench.get(params,active_vehicle,active_parts_ref(),driving_tuning);
+                    g.baseline=bench.get(params,active_vehicle,{},{});
                     g.tested=bench.get(params,active_vehicle,candidate,tune);
-                    g.original=bench.get(params,active_vehicle,{},{});
+                    g.original=g.baseline;
                 } else {
                     g.baseline.reset();
                     g.tested.reset();
@@ -5309,18 +5296,16 @@ int main(int argc, char** argv) {
                     : events.busy() ? "结束当前活动后再试车"
                     : time_trial.phase()!=TrialPhase::FreeRide && !g.repeat ? "返回自由骑行后再试车"
                     : !g.repeat && !practice.has_ride_segment() ? "先在自由骑行中骑过一段路" : "";
-                g.can_test=g.test_reason.empty();
+                g.can_test=g.test_reason.empty() && !g.in_library && !g.draft;
             }
             const bool library=garage_open && garage_state.in_library;
             renderer.set_rider_skin(frame.playback?frame.playback->skin():
                 journey.screen==Journey::Skins?journey.skins.preview():journey.skins.active());
             renderer.set_arcade(journey.screen==Journey::Shop && journey.venues.id()=="dila-dx" ? &journey.venues : nullptr);
-            const bool previewing=section_preview && practice.phase()!=PracticePhase::LeadInReplay &&
-                                  !garage_open && !frame.playback;
             const bool first_person=active_camera_view==CameraView::First && !events.bus.onboard() && !studio.editing();
             const auto appearance=ride_models.display(renderer,frame,
                 {active_vehicle,active_parts_ref(),driving_tuning,paint_id,profile.look_for(active_vehicle)},
-                garage_state,garage_open?std::optional{garage_slot}:std::nullopt,previewing?&*section_preview:nullptr,
+                garage_state,garage_open?std::optional{garage_slot}:std::nullopt,
                 first_person,interactive_profile);
             if (appearance.failed) show_toast("外观资源缺失，请重新导出车库模型");
             const auto& cur_paint=appearance.paint;
@@ -5482,7 +5467,7 @@ int main(int argc, char** argv) {
                 hs.ride.skill_active = !rider.skill.empty();
                 hs.ride.skill_label = (rider.skill == "rocket") ? "火箭" : "增压";
                 hs.ride.boost_locked = rider.boost_locked;
-                hs.garage.parts = previewing?section_preview->parts:active_parts_ref();
+                hs.garage.parts = active_parts_ref();
                 hs.garage.budget_class = budget_class;
                 hs.garage.paint_name = library?vehicle_paint(active_vehicle,paint_id).name:cur_paint.name;
                 garage_state.equipped_style=profile.look_for(active_vehicle);
@@ -5493,9 +5478,19 @@ int main(int argc, char** argv) {
                 hs.garage.tab = garage_tab;
                 hs.garage.slot = garage_slot;
                 hs.ride.can_shift=can_shift();
-                hs.garage.tuning = previewing?section_preview->tuning:riding_tuning();
+                hs.garage.tuning = riding_tuning();
                 hs.garage.tuning_row = tuning_row;
-                hs.garage.tuning_preset_label = detect_tuning_preset_label(driving_tuning);
+                if (garage_open && garage_tab == 1) {
+                    if (garage_state.draft) {
+                        hs.garage.parts=garage_state.assembly.value_or(active_parts_ref());
+                        hs.garage.tuning=*garage_state.draft;
+                    }
+                    auto controls=DrivingTuning{};
+                    for(int i=0;i<4;++i) controls.param(i)=hs.garage.tuning.param(i);
+                    const auto label=detect_tuning_preset_label(controls);
+                    hs.garage.tuning_preset_label = label=="BALANCED"?"均衡":label=="RAIN SAFE"?"雨天":
+                        label=="TECHNICAL"?"操控":label=="SPEED"?"速度":"自定义";
+                }
                 hs.garage.audio_volume = audio.volume();
                 hs.garage.audio_use_custom = audio.use_custom_wavs();
                 hs.garage.custom_wav_count = audio.custom_wav_count(audio_scope);
@@ -5569,13 +5564,13 @@ int main(int argc, char** argv) {
                 hs.practice.history=&practice;
                 hs.practice.from_result=can_practice_result() || time_trial.phase()==TrialPhase::ResultPractice;
                 if(hs.practice.from_result && hs.race.result) hs.practice.result_sections=&trim;
-                hs.practice.testing_kit=section_preview.has_value();
+
+                hs.practice.testing_kit=repeat_with_current_car;
                 if(practice.phase()==PracticePhase::SectionFinished && before_kit) {
                     const auto* run=time_trial.phase()==TrialPhase::ResultPractice?&*time_trial.last_record():nullptr;
                     hs.practice.original_cost=summarize_build(active_vehicle,run?run->parts:before_kit->parts,
                         budget_class,run?run->tuning:before_kit->tuning).total_price;
-                    hs.practice.practice_cost=section_preview ? summarize_build(active_vehicle,section_preview->parts,budget_class,
-                        section_preview->tuning).total_price : active_cost(budget_class).total_price;
+                    hs.practice.practice_cost=active_cost(budget_class).total_price;
                 }
                 hs.practice.result_focus=result_focus;
                 if(practice.is_section_drill() && !practice.practice_gates().empty()) {

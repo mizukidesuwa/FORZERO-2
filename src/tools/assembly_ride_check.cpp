@@ -240,8 +240,8 @@ void price_and_bench(const SimParams& params) {
     auto bike = build_tuned_vehicle(VehicleId::Bike, projected, tuning);
     require(bike.tyres == "race" && bike.rear_tyre && bike.frame == "agile", "tyres or frame lost");
     find(kit, "rearTyre").key = "glue";
-    require(!summarize_build(VehicleId::Bike, {}, BudgetClass::Open, setup(kit)).valid &&
-            summarize_build(VehicleId::Bike, {}, BudgetClass::Party, setup(kit)).valid &&
+    require(summarize_build(VehicleId::Bike, {}, BudgetClass::Open, setup(kit)).valid &&
+            summarize_build(VehicleId::Bike, {}, BudgetClass::Open, setup(kit)).illegal &&
             build_tuned_vehicle(VehicleId::Bike, {}, setup(kit)).illegal,
             "illegal rear tyre");
     auto front = split_vehicle_assembly(VehicleId::Bike, {}, {}), rear = front;

@@ -371,7 +371,7 @@ void editor_history() {
         } else garage.save_draft(profile,moto,profile.trail_parts,profile.trail_tuning);
         return res;
     };
-    cmd(G::asm_open);
+    cmd(G::toggle_parts);
     cmd(G::asm_trail_next+5);
     cmd(G::asm_trail_next+4);
     cmd(G::asm_spring_more+1);
@@ -381,44 +381,36 @@ void editor_history() {
           garage.draft->assembly->suspension[1].stiffness==-5,"wrong trim cleared on detach");
     check(garage.can_undo(profile.trail_tuning),"staged undo available");
     cmd(G::undo_setup);
-    check(garage.draft->assembly->suspension[0].damping==5,"front damper not restored");
+    check(profile.trail_tuning.assembly->suspension[0].damping==5,"front damper not restored");
     cmd(G::asm_mode_more);
     cmd(G::asm_select_gear+2);
     cmd(G::asm_tooth_more);
-    auto custom=garage.draft;
-    check(profile.trail_draft && custom==profile.trail_draft->tuning && !profile.trail_tuning.assembly,"preview installed");
-    auto rejected=garage.command(G::asm_install,moto,row,profile.trail_parts,B::Open,profile.trail_paint_id,profile,10);
-    check(!rejected.install && !rejected.toast.empty() && garage.draft==custom,"room budget bypass");
-    cmd(G::stock);
-    cmd(G::cancel);
-    check(garage.draft==custom,"factory preview discarded edits");
-    cmd(G::library_page);
-    garage.edit_style(G::open_style,profile,profile.trail_paint_id,moto);
-    garage.edit_style(G::cancel_style,profile,profile.trail_paint_id,moto);
-    check(garage.in_library && garage.draft==custom,"library preview discarded edits");
-    cmd(G::library_page);
+    const auto custom=profile.trail_tuning;
+    check(!profile.trail_draft && custom.assembly,"not applied immediately");
+    auto rejected=garage.command(G::asm_trail_next+2,moto,row,profile.trail_parts,B::Open,profile.trail_paint_id,profile,10);
+    check(!rejected.install && !rejected.toast.empty() && garage.draft && profile.trail_tuning==custom,"room budget bypass");
+    cmd(G::asm_undo);
+    check(!garage.draft && profile.trail_tuning==custom,"undo budget edit");
     cmd(G::asm_trail_detach+7);
-    check(!garage.draft->assembly->engaged && !find_component(*garage.draft->assembly,"gear3"),"orphaned gearbox");
+    check(!profile.trail_tuning.assembly->engaged && !find_component(*profile.trail_tuning.assembly,"gear3"),"orphaned gearbox");
     cmd(G::undo_setup);
-    check(custom==garage.draft && cmd(G::asm_install).install && profile.trail_tuning==custom,"install after undo");
-    cmd(G::asm_trail_page+3);
-    check(!garage.draft && garage.can_undo(profile.trail_tuning) &&
-          cmd(G::asm_undo).install && profile.trail_tuning.is_neutral(),"undo installed");
-    check(garage.can_redo(profile.trail_tuning) &&
-          cmd(G::redo_setup).install && profile.trail_tuning==custom,"redo installed");
+    check(custom==profile.trail_tuning,"undo gearbox");
+    cmd(G::stock);
+    check(profile.trail_tuning.is_neutral() && garage.can_undo({}),"single action reset");
+    check(cmd(G::asm_undo).install && profile.trail_tuning==custom,"undo reset");
+    check(cmd(G::redo_setup).install && profile.trail_tuning.is_neutral(),"redo reset");
+    cmd(G::asm_undo);
     cmd(G::asm_save_copy);
     auto& saved=profile.loadouts.trail.back();
     saved.look={1,2,1,1,2};
     saved.paint_id="red";
     cmd(G::library_page);
-    cmd(G::asm_open);
-    cmd(G::asm_trail_next+5);
+    cmd(G::confirm);
+    cmd(G::asm_trail_detach+1);
     garage.reset();
     garage.resume_draft(profile,moto);
-    check(garage.donor && garage.donor->look==saved.look && garage.donor->paint_id==saved.paint_id,
-          "resumed draft lost paint");
-    check(cmd(G::asm_install).install && profile.trail_look==saved.look && profile.trail_paint_id=="red" &&
-          profile.paint_id=="classic" && profile.look==BikeStyle{},"vehicle style bleed");
+    check(garage.draft && !is_rideable(*garage.draft) && profile.trail_look==saved.look && profile.trail_paint_id=="red" &&
+          profile.paint_id=="classic" && profile.look==BikeStyle{},"resumed motorcycle style");
     std::cout<<"[PASS] editor gearbox detach, part undo, install, build undo/redo and draft appearance\n";
 }
 
@@ -444,7 +436,8 @@ void contracts() {
     auto illegal=kit;
     part(illegal,"rearTyre").key="glue";
     const auto magic=setup(illegal);
-    check(!summarize_build(moto,p,B::Open,magic).valid && summarize_build(moto,p,B::Party,magic).valid,"rear glue bypass");
+    const auto glue=summarize_build(moto,p,B::Open,magic);
+    check(glue.valid && glue.illegal,"rear glue must be usable without ranking");
     for(auto malformed:std::vector<BikeComponent>{{"ring","stock",45},{"fork","stock"},{"gear1","stock",54},
         {"gear5","stock",14},{"gear2","stock",25},{"extra","stock"}}) {
         auto copy=kit;

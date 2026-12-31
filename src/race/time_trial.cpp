@@ -518,7 +518,9 @@ TrialStepEvent TimeTrialSession::step(
                 if (pb_record_.has_value()) {
                     last_finish_delta_ms_ = hit_ms - pb_record_->time_ms;
                 }
-                if (!team_ && !isolated_ && (!pb_record_.has_value() || hit_ms < pb_record_->time_ms)) {
+                const auto cost = summarize_build(active_vehicle_, active_parts_, active_budget_, active_tuning_);
+                if (!team_ && !isolated_ && cost.valid && !cost.illegal &&
+                    (!pb_record_.has_value() || hit_ms < pb_record_->time_ms)) {
                     last_new_pb_ = true;
                     try {
                         last_pb_save_failed_ = !RouteStore(save_root_).save_best(

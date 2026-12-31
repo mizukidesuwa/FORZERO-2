@@ -76,7 +76,8 @@ bool ClientLaunch::parse(int argc,char** argv,EnduranceRide& endurance,
             const auto name = arg.substr(16);
             script_budget = parse_budget_class(name);
             if (budget_class_name(*script_budget) != name)
-                throw std::runtime_error("--script-budget expects 400, 700, open or party");
+                throw std::runtime_error("--script-budget expects 400, 700 or open");
+            script_budget = solo_budget_class(*script_budget);
         }
         else if (arg.starts_with("--script-mode=")) {
             const auto name = arg.substr(14);

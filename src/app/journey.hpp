@@ -99,7 +99,6 @@ struct Journey {
         const BudgetContext& budget;
         const Rider& rider;
         Setup current_setup;
-        BudgetClass applied_budget = BudgetClass::Open;
         double spawn_y = 0;
         std::string save_root;
         std::function<std::string()> read_clipboard;
@@ -209,7 +208,7 @@ private:
     void settle_story_into(const std::string& status, double ms,
                            const BudgetContext& ctx, const Rider& rider, JourneyIntent& intent);
     void start_story_into(const BudgetContext& ctx, const Rider& rider,
-                          BudgetClass applied_budget, const Setup& current_setup,
+                          const Setup& current_setup,
                           JourneyIntent& intent);
     void pick_studio_into(const std::string& id, const PickInput& in, JourneyIntent& intent);
 };

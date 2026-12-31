@@ -83,8 +83,7 @@ std::string environment(const ResolvedRoute& course, bool rain, int traffic) {
         str(modes.at(traffic)),traffic ? str(seed) : J{},J::make_bool(true),J{}}));
 }
 
-// Keep numeric limits for existing tickets, including custom positive caps.
-// Unlimited tickets use the class name so older clients reject both new modes.
+// Existing tickets carry numeric caps or an unlimited class identifier.
 J encode_budget(BudgetClass group) {
     const int limit=budget_class_limit(group);
     return limit<0 ? str(budget_class_name(group)) : num(limit);
@@ -94,9 +93,13 @@ struct ChallengeBudget {
     BudgetClass group;
     double limit;
 
+    // The original ticket format coupled permission to the "party" identifier.
+    // Keep this rule local to tickets so ordinary price caps never imply a ban.
+    bool allows_entertainment() const { return group == BudgetClass::Party; }
+
     std::string label() const {
         if (limit>=0) return to_json_string(num(limit))+" 元";
-        return group==BudgetClass::Party ? "派对" : "不限制";
+        return allows_entertainment() ? "不限预算（允许娱乐配件）" : "不限预算";
     }
 };
 
@@ -151,7 +154,7 @@ int cost(VehicleId vehicle, const BikeParts& parts, ChallengeBudget rule,const D
                 "请检查装车清单");
     }
     const auto budget = build_cost(vehicle,parts,rule.group,tuning);
-    require(!budget.illegal || budget_allows_illegal(rule.group), "请在车库换下派对限定配件");
+    require(!budget.illegal || rule.allows_entertainment(), "请在车库换下娱乐配件");
     require(rule.limit<0 || budget.total_price<=rule.limit, "已超预算，请在车库调整配装");
     return budget.total_price;
 }
@@ -327,6 +330,20 @@ std::optional<BudgetComparison> BudgetChallenges::comparison(const BudgetContext
     return leaderboard(page,*entry,ctx,compare_id_);
 }
 
+double BudgetChallenges::garage_limit() const {
+    if (archive_.is_null() || read_only_) return -1;
+    if (const auto* entry=find_entry(archive_,selected_id_))
+        return decode_budget(entry->at("challenge").at("budgetLimit")).limit;
+    return budget_class_limit(draft_budget_);
+}
+
+bool BudgetChallenges::allows_entertainment() const {
+    if (archive_.is_null() || read_only_) return false;
+    if (const auto* entry=find_entry(archive_,selected_id_))
+        return decode_budget(entry->at("challenge").at("budgetLimit")).allows_entertainment();
+    return false;
+}
+
 void BudgetChallenges::load(const std::string& save_root) {
     *this = {};
     directory_=fs::path(save_root)/"challenges";
@@ -445,24 +462,22 @@ JourneyPage BudgetChallenges::page(const BudgetContext& ctx) const {
             catch (const Rejected& e) { reason=e.what(); }
         }
         p.subtitle=text(*entry,"name")+"    "+summary(*entry);
-        const int total = build_cost(ctx.vehicle,ctx.parts,BudgetClass::Open,ctx.tuning).total_price;
-        p.body+=course_conditions(*entry)+"\n当前配装 "+price(total);
+        p.body+=course_conditions(*entry);
         if (v==ctx.vehicle && rule.limit>=0) {
+            const int total = build_cost(ctx.vehicle,ctx.parts,BudgetClass::Open,ctx.tuning).total_price;
+            p.body+="\n当前配装 "+price(total);
             double left=rule.limit-total;
             p.body+=(left>=0 ? "    还可用 " : "    超预算 ")+to_json_string(num(std::abs(left)))+" 元";
         }
         if (!reason.empty()) p.body+="    "+reason;
         p.rows.push_back({"开始挑战",reason.empty()?"单独排名，完整完赛后可导出成绩":reason,"begin",reason.empty()});
-        p.body+=budget_allows_illegal(rule.group) ? "\n本单不限价格，可用派对限定配件。"
-                                                : "\n本单可换配件，禁用派对限定配件。";
+        if (!rule.allows_entertainment()) p.body+="\n本单禁用娱乐配件。";
     } else p.body+="先选好赛道和车型，在车库调整配件，再创建挑战单。";
     p.rows.push_back({"进入车库",entry?"调整实车配装，返回后继续这张挑战单":"选择车型与配装，返回后创建新单","garage"});
     p.rows.push_back({"选择路线",ctx.selected ? ctx.selected->name : "在赛事中心选好方向与圈数","route"});
     const ChallengeBudget draft{draft_budget_,double(budget_class_limit(draft_budget_))};
     const auto label=draft.label();
-    p.rows.push_back({"切换档案",label+(draft_budget_==BudgetClass::Party ? "    新单不限价格，可用派对限定配件"
-                                     : draft_budget_==BudgetClass::Open ? "    新单不限价格，禁用派对限定配件"
-                                     : "    创建新单时生效"),"limit"});
+    p.rows.push_back({"新挑战预算",label+"    新建挑战单禁用娱乐配件","limit"});
     const bool can_issue=ctx.selected && !ctx.selected->route_code.empty();
     p.rows.push_back({"创建挑战单",can_issue?vehicle_name(ctx.vehicle)+"    "+label+
         (ctx.selected->reversed?"    反向":"    正向")+"    "+std::to_string(ctx.selected->laps)+" 圈"+

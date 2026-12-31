@@ -31,11 +31,11 @@ RideModels::Preview RideModels::skin_preview(bool trail,VehicleId ridden) const 
 }
 
 RideModels::Appearance RideModels::display(GpuRenderer& renderer,const RideFrame& frame,const Equipped& equipped,
-        const GarageState& garage,std::optional<int> slot,const GarageLoadout* section,
+        const GarageState& garage,std::optional<int> slot,
         bool first_person,bool interactive) {
     const auto* playback=frame.playback;
     const auto vehicle=frame.shown.vehicle;
-    const auto* preview=slot?garage.preview_style(equipped.vehicle):section;
+    const auto* preview=slot?garage.preview_style(equipped.vehicle):nullptr;
     const auto& paint=playback?playback->paint_id():garage.styling?garage.pending_paint:
                       preview?preview->paint_id:equipped.paint;
     const auto look=playback?playback->look():garage.styling?garage.pending_style:
@@ -75,7 +75,6 @@ RideModels::Appearance RideModels::display(GpuRenderer& renderer,const RideFrame
     if (playback) apply(playback->parts(),playback->tuning());
     else if (slot) apply(garage.preview(equipped.vehicle,equipped.parts,std::clamp(*slot-1,0,4)),
                          garage.candidate_tuning(equipped.vehicle,equipped.tuning));
-    else if (section) apply(section->parts,section->tuning);
     else apply(equipped.parts,equipped.tuning);
     return result;
 }

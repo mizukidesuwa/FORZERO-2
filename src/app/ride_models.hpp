@@ -9,7 +9,6 @@ namespace forzero {
 class GpuRenderer;
 struct GarageState;
 struct RideFrame;
-struct GarageLoadout;
 
 // The ride, garage and skin-sheet export share the current player model.
 // The original packs remain available for stock riders and ghosts.
@@ -31,7 +30,7 @@ public:
     bool styles_ready() const { return styles_ready_; }
     Preview skin_preview(bool trail,VehicleId ridden) const;
     Appearance display(GpuRenderer&,const RideFrame&,const Equipped&,const GarageState&,
-                       std::optional<int> garage_slot,const GarageLoadout* section,
+                       std::optional<int> garage_slot,
                        bool first_person,bool interactive);
 
 private:
