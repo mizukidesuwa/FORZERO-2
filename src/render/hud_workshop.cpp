@@ -1253,9 +1253,18 @@ void draw_activity_panel(Canvas& c, const HudState& s) {
            !s.events.unavailable.empty()?s.events.unavailable:tab == 0 ? "车队赛只记胜场，个人计时成绩不变。"
                     : tab == 1 ? "目标离开视线后，地图会短暂保留线索。" : "连续接单时优先指引最近的一单。",
            s.events.unavailable.empty()?dim:warning, Face::Body, 0, inner);
-    race_button(c, Action::EventStart, 0, l, y + 396, inner, 56, tab == 0 ? "参加车队赛" : tab == 1 ? "开始追捕" : "原地接单", s.events.unavailable.empty());
+    if (tab == 2 && !s.events.unavailable.empty()) {
+        c.box(l, y + 396, inner, 56, {.12f, .165f, .196f, 1}, 9);
+        c.text(c.w / 2, y + 430, 16, "暂无可接订单", dim, Face::Bold, .5f, inner);
+    } else {
+        race_button(c, Action::EventStart, 0, l, y + 396, inner, 56,
+                    tab == 0 ? "参加车队赛" : tab == 1 ? "开始追捕" :
+                    s.events.choose_next_stop ? "选择下一站" : "原地接单", s.events.unavailable.empty());
+    }
     c.text(c.w / 2, y + 485, 14,
            s.input.touch_ui ? (tab==2 ? "轻触两侧箭头切换送达地点" : "轻触选项切换设置")
+           : tab==2 && !s.events.unavailable.empty() ? "左右换活动    上下换地点"
+           : tab==2 && s.events.choose_next_stop ? (s.input.controller ? "上下换地点    A 选择下一站" : "上下换地点    Enter 选择下一站")
            : tab==2 ? (s.input.controller ? "左右换活动    上下换地点    A 接单" : "左右换活动    上下换地点    Enter 接单")
            : s.input.controller ? "左右换活动    上下换路线    肩键调整    A 开始"
            : "左右换活动    上下换路线    Q 和 E 调整    Enter 开始",
@@ -1293,6 +1302,10 @@ void draw_event_status(Canvas& c, const HudState& s) {
         else if (g.turn_now) detail += g.turn > 0 ? "    现在右转" : "    现在左转";
         else if (g.turn_distance > 0)
             detail += fmt("    %.0f 米后", std::ceil(g.turn_distance / 5) * 5) + string(g.turn > 0 ? "右转" : "左转");
+    }
+    if (activity && activity->must_leave_stop()) {
+        detail = "请先离开本站，再返回送达";
+        arrow = false;
     }
     const auto status = !s.events.guide_status.empty() ? string(s.events.guide_status) :
                         s.events.navigation ? (s.events.navigation->line.empty() ? "直线指引" : "导航中") :
@@ -1340,7 +1353,8 @@ void draw_event_result(Canvas& c, const HudState& s) {
     const float span = (w - 32) / 3;
     race_button(c, Action::Leave, 0, x + 20, y + 189, span - 8, 54, "自由骑行");
     race_button(c, Action::Playback, 0, x + 20 + span, y + 189, span - 8, 54, "查看回放");
-    race_button(c, Action::Retry, 0, x + 20 + 2 * span, y + 189, span - 8, 54, "再来一次", true);
+    race_button(c, Action::Retry, 0, x + 20 + 2 * span, y + 189, span - 8, 54,
+                e.fixed_target() && won ? "选择下一站" : "再来一次", true);
     if (!s.ride.save_notice.empty())
         c.text(c.w / 2, y + 275, 16, s.ride.save_notice, warning, Face::Bold, .5f, w - 40);
 }

@@ -2462,7 +2462,7 @@ int main(int argc, char** argv) {
                     if (!found) show_toast("当前地图找不到这个地点");
                 }
                 if (!intent.start_story_courier.empty()) {
-                    if (!events.session.start_courier(*world,rider,journey.story_progress,events.network(prep),intent.start_story_courier))
+                    if (!events.session.start_story_courier(*world,rider,journey.story_progress,events.network(prep),intent.start_story_courier))
                         apply_journey(journey.settle_story("failed",0.,budget_context(),rider));
                     else journey_screen(Journey::Closed);
                 }
@@ -3433,6 +3433,11 @@ int main(int argc, char** argv) {
                     nav.invalidate();
                     break;
                 case A::EventStart:
+                    if (events.panel && events.tab==2 && events.at_selected_stop(*world,rider.position)) {
+                        events.choose_next_stop(*world,rider.position);
+                        nav.invalidate();
+                        break;
+                    }
                     if (events.panel && start_event()) close_for_action();
                     break;
                 case A::EventRecover:
@@ -3539,12 +3544,18 @@ int main(int argc, char** argv) {
                     if (story.task()=="courier") {
                         auto id=story.parameters().at("landmarkId").as_string();
                         events.session.stop();
-                        if (!events.session.start_courier(*world,rider,journey.story_progress,events.network(prep),id))
+                        if (!events.session.start_story_courier(*world,rider,journey.story_progress,events.network(prep),id))
                             story_result("failed");
                         else close_for_action();
                         break;
                     }
                     if (events.session.active()) {
+                        if (events.session.phase()==ActivityPhase::Delivered && events.session.fixed_target()) {
+                            close_for_action();
+                            events.choose_next_stop(*world,rider.position);
+                            nav.invalidate();
+                            break;
+                        }
                         if (start_event()) close_for_action();
                         break;
                     }

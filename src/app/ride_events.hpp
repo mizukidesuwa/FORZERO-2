@@ -49,6 +49,24 @@ struct RideEvents {
     static const WorkshopNetwork* network(const RacePrep& prep) {
         return prep.editor ? &prep.editor->network : nullptr;
     }
+    bool at_selected_stop(const MapWorldQuery& world, Vec3 pos) const {
+        const auto stops=roadside_landmarks(world.campus(),world.map_revision());
+        return site>0 && site<=int(stops.size()) && at_courier_stop(pos,stops[site-1]);
+    }
+    int next_stop(std::span<const RoadsideLandmark> stops, Vec3 pos) const {
+        const int n=int(stops.size());
+        for(int offset=0;offset<n;++offset) {
+            const int i=(site+offset)%n;
+            if(!at_courier_stop(pos,stops[i])) return i+1;
+        }
+        return 0;
+    }
+    void choose_next_stop(const MapWorldQuery& world, Vec3 pos) {
+        session.stop();
+        panel=true;
+        tab=2;
+        if(const int next=next_stop(roadside_landmarks(world.campus(),world.map_revision()),pos)) site=next;
+    }
     void cycle(const std::vector<RouteLibraryEntry>& entries, int& cursor, int step, const MapWorldQuery& world) {
         if (tab==2) {
             const int n=int(roadside_landmarks(world.campus(),world.map_revision()).size())+1;
@@ -93,10 +111,16 @@ struct RideEvents {
                 s.events.note="同时接三单，沿途补单";
                 const auto stops=roadside_landmarks(world.campus(),world.map_revision());
                 if(stops.empty()) s.events.unavailable="本图暂无可送达的地点";
+                else if(!next_stop(stops,player.position)) s.events.unavailable="请先骑出送达范围再接单";
                 if (site>0 && site<=int(stops.size())) {
                     const auto& p=stops[site-1];
                     s.events.title=p.name;
-                    s.events.note="指定地点，直线距离 "+std::to_string(int(std::hypot(p.x-player.position.x,p.z-player.position.z)))+" 米";
+                    if(at_courier_stop(player.position,p)) {
+                        s.events.note="你已在本站";
+                        s.events.choose_next_stop=s.events.unavailable.empty();
+                    } else {
+                        s.events.note="指定地点，直线距离 "+std::to_string(int(std::hypot(p.x-player.position.x,p.z-player.position.z)))+" 米";
+                    }
                 }
             } else if (cursor>=0 && cursor<int(entries.size())) {
                 const auto& route=entries[cursor].route;

@@ -261,6 +261,61 @@ void check_guidance(MapWorldQuery& world, const WorkshopNetwork* network, const 
     }
 }
 
+void courier_reentry(MapWorldQuery& world, const WorkshopNetwork* network) {
+    const auto id = world.campus();
+    const auto& site = roadside_landmarks(id,world.map_revision()).front();
+    Rider rider;
+    rider.position = at(&site);
+    ActivityProgress progress;
+    ActivitySession session;
+    auto step = [&] { return session.step(dt,rider,world,progress,network); };
+    auto fixed = [&] { return session.start_courier(world,rider,progress,network,site.id); };
+    check(!fixed() && !step().save && !session.active() && progress==ActivityProgress{},id+" reject initial self-order");
+    rider.position.x += 8;
+    check(fixed(),id+" outside order");
+    rider.position = at(&site);
+    check(step().delivered && progress.total_deliveries==1,id+" first arrival");
+    const auto saved = progress;
+    for (int retry=0; retry<3; ++retry)
+        check(!fixed() && session.phase()==Phase::Delivered && !step().save && progress==saved,id+" retry in place");
+    session.stop();
+    check(!fixed() && !step().save && progress==saved,id+" stop and restart");
+    const auto path = "build/activities-check/"+id+"-courier.json";
+    check(progress.save(path),id+" save first order");
+    progress = {};
+    check(progress.load(path) && progress==saved && !fixed() && !step().save && progress==saved,id+" reload in place");
+    rider.position.x += 8;
+    check(fixed(),id+" legitimate return order");
+    rider.position = at(&site);
+    check(step().delivered && !step().save && progress.total_deliveries==2 && progress.best_streak==1,
+          id+" count return once");
+    check(session.start_courier(world,rider,progress,network) && !session.orders().empty(),id+" continuous order");
+    for (const auto* stop : session.orders())
+        check(!at_courier_stop(rider.position,*stop),id+" exclude current stop");
+    check(!step().delivered && progress.total_deliveries==2,id+" no stationary continuous delivery");
+    rider.position = at(session.target());
+    check(step().delivered && !step().delivered && progress.total_deliveries==3,id+" replenish outside arrival");
+    session.stop();
+
+    ActivityProgress story;
+    rider.position = at(&site);
+    check(!session.start_story_courier(world,rider,story,network,{}),id+" no random story fallback");
+    check(session.start_story_courier(world,rider,story,network,site.id) && session.target()==&site &&
+          session.must_leave_stop(),id+" story retains assigned stop");
+    auto story_step = [&] { return session.step(dt,rider,world,story,network); };
+    check(!story_step().save && session.must_leave_stop() && story==ActivityProgress{},id+" stationary story order");
+    rider.position.x += 8;
+    check(!story_step().save && !session.must_leave_stop(),id+" arm story after departure");
+    rider.position = at(&site);
+    check(story_step().delivered && !story_step().save && story.total_deliveries==1 && progress.total_deliveries==3,
+          id+" story return and isolation");
+    rider.position.y += 3;
+    check(session.start_story_courier(world,rider,story,network,site.id) && !session.must_leave_stop() &&
+          !story_step().delivered,id+" story starts on other deck");
+    rider.position = at(&site);
+    check(story_step().delivered && story.total_deliveries==2,id+" story from other deck");
+}
+
 void compare(MapWorldQuery& world, const OfficialCourse& course, const WorkshopNetwork* network, const JsonValue& row) {
     const auto id = world.campus();
     Rider rider;
@@ -370,6 +425,7 @@ int main() try {
         if (std::filesystem::exists(path+"workshop.json")) network.emplace(parse_json_file(path+"workshop.json"));
         compare(world,*course,network ? &*network : nullptr,row);
         settlement(world,*course,network ? &*network : nullptr);
+        courier_reentry(world,network ? &*network : nullptr);
         for (const auto& data : rejoin.as_array())
             if (data.at("id").as_string()==world.campus()) recover(world,*course,network ? &*network : nullptr,data);
         if (world.campus()=="shunde") contact_and_save(world,*course);
@@ -378,7 +434,7 @@ int main() try {
         check_guidance(world,network ? &*network : nullptr,guides);
     }
     check(recoveries == 104 && samples == 80 && legs == 32 && instructions == 404, "fixture coverage");
-    std::cout << "8 maps, " << samples << " chase poses, " << legs << " courier legs, " << recoveries
+    std::cout << "8 maps with courier retry, reload, return and story checks, " << samples << " chase poses, " << legs << " courier legs, " << recoveries
               << " rejoin poses, " << instructions << " navigation updates. Max errors in metres: " << max_position_error << " position, "
               << max_guide_error << " navigation, " << max_rejoin_error << " rejoin\n";
     return 0;

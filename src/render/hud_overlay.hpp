@@ -445,6 +445,7 @@ struct HudEvents {
     bool can_navigate = false;
     bool record_roads = false;
     bool panel_open = false;
+    bool choose_next_stop = false;
     bool team = false;
     bool team_unranked = false;
     bool strong = false;

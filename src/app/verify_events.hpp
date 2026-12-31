@@ -324,8 +324,33 @@ struct EventCheck : RideUiCheck {
                 break;
             }
             case 5: tap(A::Retry); break;
-            case 6: if (e.session.running()) return; expect(e.progress.total_deliveries==2); leave(); break;
-            case 7: expect(!e.busy()); passed=true; break;
+            case 6:
+                expect(e.panel && e.tab==2 && e.site==2 && !e.busy() && e.progress.total_deliveries==1);
+                shot("next-stop");
+                key(SDL_SCANCODE_R);
+                break;
+            case 7:
+                expect(e.panel && !e.busy() && e.progress.total_deliveries==1);
+                key(SDL_SCANCODE_UP);
+                break;
+            case 8: expect(e.panel && e.site==1); shot("current-stop"); break;
+            case 9: tap(A::EventStart); break;
+            case 10:
+                expect(e.panel && e.site==2 && !e.busy() && e.progress.total_deliveries==1);
+                tap(A::EventStart);
+                break;
+            case 11:
+                expect(!e.panel && e.session.running() && e.session.fixed_target() && e.session.target() &&
+                       !at_courier_stop(rider.position,*e.session.target()));
+                key(SDL_SCANCODE_ESCAPE);
+                break;
+            case 12: if(nav.reveal<1) return; leave(); break;
+            case 13: {
+                ActivityProgress saved;
+                expect(!e.busy() && saved.load(e.progress_file.path()) && saved.total_deliveries==1 && saved==e.progress);
+                passed=true;
+                break;
+            }
             }
         } else switch(step) {
         case 0: key(SDL_SCANCODE_Y); shot("01-map"); break;
@@ -380,7 +405,7 @@ struct EventCheck : RideUiCheck {
         case 29: leave(); break;
         case 30: expect(!e.busy() && !e.overlay()); passed=true; break;
         }
-        if (passed) std::cout<<"[PASS] SDL "<<(explore?"free discovery, collection, speed challenge and retry":pursuit?"chase result":team?"team finish":bus?"bus trip":delivery?"delivery save and retry":delivery_road?"map to courier":"navigation, team race, chase and courier")<<"\n";
+        if (passed) std::cout<<"[PASS] SDL "<<(explore?"free discovery, collection, speed challenge and retry":pursuit?"chase result":team?"team finish":bus?"bus trip":delivery?"delivery saved once, retry and choose next stop":delivery_road?"map to courier":"navigation, team race, chase and courier")<<"\n";
         ++step;
     }
 };

@@ -555,15 +555,19 @@ bool ActivitySession::rejoin(Rider& rider, MapWorldQuery& world) {
     return true;
 }
 
+bool at_courier_stop(Vec3 pos, const RoadsideLandmark& site) {
+    return std::abs(pos.y-site.y) < 3 && distance_xz(pos, position(&site)) <= 7.8;
+}
+
 // race/courier.js. Pick a fresh order from the remaining sites after each
 // delivery. Avoid short hops when possible and bias toward unvisited stops.
-void ActivitySession::replenish(Vec3 pos, const ActivityProgress& progress, Site exclude) {
+void ActivitySession::replenish(Vec3 pos, const ActivityProgress& progress) {
     const auto sites = roadside_landmarks(campus_, revision_);
     const auto discovered = progress.discovered.find(destination(campus_,revision_));
     while (orders_.size() < 3) {
         std::vector<Site> pool, distant, unseen;
         for (const auto& site : sites) {
-            if (&site == exclude || std::find(orders_.begin(), orders_.end(), &site) != orders_.end()) continue;
+            if (at_courier_stop(pos, site) || std::find(orders_.begin(), orders_.end(), &site) != orders_.end()) continue;
             pool.push_back(&site);
             if (distance_xz(pos, position(&site)) >= 90) distant.push_back(&site);
         }
@@ -588,14 +592,27 @@ double ActivitySession::allowance(const Rider& rider) const {
 
 bool ActivitySession::start_courier(MapWorldQuery& world, const Rider& rider, const ActivityProgress& progress,
                                     const WorkshopNetwork* network, std::string_view target_id, std::string_view event_seed) {
+    return begin_courier(world, rider, progress, network, target_id, event_seed, false);
+}
+
+bool ActivitySession::start_story_courier(MapWorldQuery& world, const Rider& rider, const ActivityProgress& progress,
+                                          const WorkshopNetwork* network, std::string_view target_id) {
+    return !target_id.empty() && begin_courier(world, rider, progress, network, target_id, {}, true);
+}
+
+bool ActivitySession::begin_courier(MapWorldQuery& world, const Rider& rider, const ActivityProgress& progress,
+                                    const WorkshopNetwork* network, std::string_view target_id,
+                                    std::string_view event_seed, bool story) {
     if (running() || (network && !network->matches(world))) return false;
     const auto sites = roadside_landmarks(world.campus(), world.map_revision());
     if (sites.empty()) return false;
     Site requested = nullptr;
     if (!target_id.empty()) {
         for (const auto& site : sites) if (target_id == site.id) requested = &site;
-        if (!requested) return false;
-    }
+        if (!requested || (!story && at_courier_stop(rider.position, *requested))) return false;
+    } else if (std::all_of(sites.begin(), sites.end(), [&](const auto& site) {
+        return at_courier_stop(rider.position, site);
+    })) return false;
     stop();
     campus_ = world.campus();
     revision_ = world.map_revision();
@@ -608,7 +625,8 @@ bool ActivitySession::start_courier(MapWorldQuery& world, const Rider& rider, co
     for (unsigned char c : seed) rng_ = (rng_ ^ c) * 16777619u;
     fixed_ = requested != nullptr;
     if (fixed_) orders_.push_back(requested);
-    else replenish(pos, progress, nullptr);
+    else replenish(pos, progress);
+    must_leave_stop_ = story && at_courier_stop(pos, *requested);
     phase_ = Phase::Delivering;
     collisions_ = rider.traffic.impacts + rider.rival_impacts;
     navigate(rider, world, network);
@@ -632,9 +650,9 @@ ActivityEvent ActivitySession::step_courier(double dt, const Rider& rider, MapWo
         }
     }
     const auto pos = rider.position;
-    const auto arrived = std::find_if(orders_.begin(), orders_.end(), [&](Site site) {
-        return distance_xz(pos, position(site)) <= 7.8 && std::abs(pos.y-site->y) < 3;
-    });
+    const auto here = [&](Site site) { return at_courier_stop(pos, *site); };
+    if (must_leave_stop_ && !here(target_)) must_leave_stop_ = false;
+    const auto arrived = must_leave_stop_ ? orders_.end() : std::find_if(orders_.begin(), orders_.end(), here);
     // The source awards an arrival even on the last step of the timer.
     if (arrived != orders_.end()) {
         const auto delivered = *arrived;
@@ -644,8 +662,9 @@ ActivityEvent ActivitySession::step_courier(double dt, const Rider& rider, MapWo
         increment(progress.total_deliveries);
         progress.best_streak = std::max(progress.best_streak, deliveries_);
         if (!features_.ephemeral_stops()) progress.discovered[destination(campus_,revision_)].insert(std::string(delivered->id));
-        orders_.erase(arrived);
-        if (!fixed_) replenish(pos, progress, delivered);
+        // Overlapping delivery areas on player maps still count as one arrival.
+        std::erase_if(orders_, here);
+        if (!fixed_) replenish(pos, progress);
         if (!orders_.empty()) {
             navigate(rider, world, network);
             remaining_ = std::max(remaining_ + 6., allowance(rider));
@@ -659,6 +678,7 @@ ActivityEvent ActivitySession::step_courier(double dt, const Rider& rider, MapWo
         return event;
     }
     event.finished = true;
+    must_leave_stop_ = false;
     orders_.clear();
     target_ = nullptr;
     guide_ = {};

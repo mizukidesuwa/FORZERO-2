@@ -53,6 +53,9 @@ struct CourierGuide {
     bool turn_now = false;
 };
 
+// Eligibility and arrival use the same horizontal and vertical limits.
+bool at_courier_stop(Vec3 position, const RoadsideLandmark& site);
+
 class ActivitySession {
 public:
     // Start after placing the rider at route.start_pos for chase, or in place for courier.
@@ -68,6 +71,11 @@ public:
     bool start_courier(MapWorldQuery& world, const Rider& rider, const ActivityProgress& progress,
                        const WorkshopNetwork* network, std::string_view target_id = {},
                        std::string_view event_seed = {});
+    // A story cannot substitute a different destination. Starting inside the
+    // requested stop requires leaving it before the first valid arrival.
+    bool start_story_courier(MapWorldQuery& world, const Rider& rider, const ActivityProgress& progress,
+                             const WorkshopNetwork* network, std::string_view target_id);
+    bool must_leave_stop() const { return must_leave_stop_; }
     ActivityEvent step(double dt_sec, const Rider& rider, MapWorldQuery& world,
                        ActivityProgress& progress, const WorkshopNetwork* network);
     bool rejoin(Rider& rider, MapWorldQuery& world);
@@ -124,14 +132,16 @@ private:
 
     std::vector<const RoadsideLandmark*> orders_;
     const RoadsideLandmark* target_ = nullptr;
-    bool fixed_ = false;
+    bool fixed_ = false, must_leave_stop_ = false;
     int deliveries_ = 0, collisions_ = 0;
     double remaining_ = 0, cooldown_ = 0;
     CourierGuide guide_;
     std::optional<Vec3> last_plan_, goal_;
     struct Snap { std::size_t edge; double at; };
     std::optional<Snap> destination_;
-    void replenish(Vec3 pos, const ActivityProgress&, const RoadsideLandmark* exclude);
+    bool begin_courier(MapWorldQuery&, const Rider&, const ActivityProgress&, const WorkshopNetwork*,
+                       std::string_view target_id, std::string_view event_seed, bool story);
+    void replenish(Vec3 pos, const ActivityProgress&);
     double allowance(const Rider&) const;
     void navigate(const Rider&, MapWorldQuery&, const WorkshopNetwork*);
     void update_guide(const Rider&, MapWorldQuery&, const WorkshopNetwork*, Vec3 goal);
