@@ -63,8 +63,9 @@ python -X utf8 scripts/verify.py --full --visible
 
 - `--verify-nearby --map=gdut` 对比「附近」与「全部」的首项，标记、查看、取消后实际骑向选定入口。`--verify-nearby --map=tai-tam-tuk` 检查没有路网时仅显示直线距离。独立 `build/forzero_exploration_check.exe --nearby` 在每段中间采样，用独立导航会话核对最多六个候选和前三名。输出为道路估算，非实骑里程。
 - `--verify-gate-recovery --map=bloomsbury` 使用自建折返门，直行反穿，刹停再倒车补过，随后正向完赛。核对正向误穿时未记成绩、补过后提示消失。独立 `exploration` 检查桥层、擦边、折返、提示过期和复位。
+- 地图库验收 `draft-maps` 在六张玩家样例和一个编辑后的新修订上复用回放设门检查。该项使用测试轨迹，不要求任意玩家图都有 40 米直道。
 - 单人计时回访切换分段回看，从丢时最多的上一门暂停，退出后切回练习，核对原成绩和物理历史仍可接管。
-- `--verify-replay-route --map=bloomsbury` 录制自由骑行，暂停设门，取消后在录制中间选起点和两道计时门，预览、撤回、另存，核对原文件和退出位置，再从赛事中心实骑过门取得首个成绩，分别回看起步段和末段。独立 `playback` 查断点、间距、拒绝未确认保存、写入受阻与重试，`workshop_routes` 查删除路线后仍按地图修订保留成绩编号。
+- `--verify-replay-route --map=bloomsbury` 录制自由骑行，按 R 在附近复位，检查不能跨断点设门，取消后在录制中间选起点和两道计时门，预览、撤回、另存，核对原文件和退出位置，再从赛事中心实骑过门取得首个成绩，分别回看起步段和末段。独立 `playback` 在八张官方图查断点、间距、拒绝未确认保存、写入受阻与重试，`workshop_routes` 查删除路线后仍按地图修订保留成绩编号。
 - `--verify-team --map=bloomsbury` 从无成绩档选择个人最佳难度，检查精英基准与开赛、重试一致。核对最后两门名次，点最后一段并检查回放暂停在上一门。重试后检查旧名次清空。独立 `rivals` 另查已有快慢成绩、圈数和车型。
 - `--verify-chase=tools/activities/pursuit-pass.json` 在玩家折返图依次点最后目击、锁定中断，核对逃跑者视角、回放暂停时刻和重试清空。另用 `--verify-chase --map=bloomsbury` 查官方路线。时间点只供本局结算使用。
 

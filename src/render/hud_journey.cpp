@@ -1541,7 +1541,9 @@ void draw_playback(Canvas& c, const HudState& s) {
                                                              : fmt("  第 %d 段", int(reached) + 1 - int(marks.front() == 0));
     else
         message = p.playing() ? "播放中" : p.time_ms() >= p.duration_ms() ? "播放结束" : "已暂停";
-    c.text(c.w / 2, y + 28, 15, message, ice, Face::Bold, .5f, inner - 168);
+    const auto cuts=p.manual_cuts();
+    if (!cuts.empty()) message=fmt("%d 处断点",int(cuts.size()));
+    c.text(c.w / 2, y + 28, 15, message, cuts.empty()?ice:warning, Face::Bold, .5f, inner - 168);
     const float bar = y + 53, pos = l + float(inner * p.time_ms() / p.duration_ms());
     c.rect(l, bar - 2, inner, 4, hair);
     c.rect(l, bar - 2, pos - l, 4, ice);
@@ -1549,6 +1551,14 @@ void draw_playback(Canvas& c, const HudState& s) {
     for (auto i:draft.marks) {
         const float at=l+float(inner*rec.main.frames[i].ms/p.duration_ms());
         c.rect(at-2,bar-8,4,16,accent);
+    }
+    float previous_cut=l-8;
+    for (double t:cuts) {
+        const float at=l+float(inner*t/p.duration_ms());
+        if (at-previous_cut<7) continue;
+        c.rect(at-3,bar-3,6,6,ink);
+        c.stroke(at-3,bar+9,at+3,bar-9,3,warning);
+        previous_cut=at;
     }
     c.box(pos - 7, bar - 7, 14, 14, white, 7);
     c.hit(Action::PlaybackSeek, 0, l, bar - 20, inner, 40);

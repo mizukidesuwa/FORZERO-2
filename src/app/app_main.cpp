@@ -1742,6 +1742,7 @@ int main(int argc, char** argv) {
                     }
                 } else {
                     if(time_trial.return_to_road(rider,*world,params)) {
+                        pb.cut_manual();
                         prep.exploration.reset();
                         camera.reset(); tire_effects.reset(); ride_pose.reset();
                         audio.play(SoundSlot::Rejoin);
@@ -2049,6 +2050,7 @@ int main(int argc, char** argv) {
                 if (intent.clear_navigation) { events.city.clear_destination(); events.navigation.stop(); }
                 if (intent.load_editor && prep.available) prep.load_editor(*world,rider.position);
                 if (intent.relocate) {
+                    pb.cut_manual();
                     auto p=intent.relocate->pos;
                     if (intent.relocate->snap_elevation) p.y=world->ride_elevation(p.x,p.z)+kRoadY;
                     prep.exploration.reset();
@@ -3227,6 +3229,7 @@ int main(int argc, char** argv) {
                     close_for_action();
                     prep.exploration.reset();
                     if(racing) practice.clear_history();
+                    else pb.cut_manual();
                     camera.reset(); tire_effects.reset(); ride_pose.reset();
                     rider_feedback={};
                     audio.play(SoundSlot::Rejoin);
@@ -5087,6 +5090,7 @@ int main(int argc, char** argv) {
                 const bool water=*rider.hazard=="water";
                 if (!time_trial.recover_hazard(rider,*world,params,timed)) return false;
                 if (time_trial.phase()==TrialPhase::Racing) practice.clear_history();
+                else pb.cut_manual();
                 if (task==Check::Hazard) {
                     if (recovered_tick>=0 || water!=(world->campus()=="tai-tam-tuk") || rider.speed!=0)
                         throw std::runtime_error("Unexpected or repeated hazard recovery");

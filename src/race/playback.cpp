@@ -193,6 +193,7 @@ void Playback::bind(const std::string& root,const MapWorldQuery& world) {
 bool Playback::begin_manual() {
     if (active() || manual_ || root_.empty()) return false;
     manual_=true;
+    manual_cut_=false;
     recording_=Kind::None;
     result_.clear();
     return true;
@@ -201,12 +202,14 @@ bool Playback::begin_manual() {
 bool Playback::end_manual() {
     if (!manual_) return false;
     manual_=false;
+    manual_cut_=false;
     if (recording_!=Kind::Manual) return false;
     recording_=Kind::None;
     auto& frames=attempt_.main.frames;
     if (tail_.ms>frames.back().ms) {
+        const bool cut=frames.size()>=max_frames && frames.back().disconnected;
         if (frames.size()>=max_frames) frames.pop_back();
-        tail_.disconnected=jump(frames.back(),tail_);
+        tail_.disconnected=cut || jump(frames.back(),tail_);
         frames.push_back(tail_);
     }
     if (frames.size()<2) return false;
@@ -373,7 +376,9 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
     const bool stop=kind==Kind::Courier && event.deliveries()>int(attempt_.main.splits.size());
     if (stop && !finished && attempt_.main.splits.size()<8192) attempt_.main.splits.push_back(ms);
     const bool impact=(frames.back().crash>0)!=(r.crash_time>0) || r.contact_impulse>frames.back().impact+.25;
-    if (ms>frames.back().ms && (finished || stop || impact || ms-frames.back().ms>=interval_)) {
+    // A reset can return to the same road only centimetres away. Record
+    // the first real post-reset sample even between regular sample times.
+    if (ms>frames.back().ms && (finished || stop || impact || manual_cut_ || ms-frames.back().ms>=interval_)) {
         if (frames.size()>=max_frames) {
             size_t keep=1;
             for (size_t i=2;i<frames.size();i+=2) {
@@ -386,7 +391,8 @@ void Playback::record(double dt,const Rider& r,double scene,double traffic_sec,
             interval_*=2;
         }
         auto f=sample(ms);
-        f.disconnected=jump(frames.back(),f);
+        f.disconnected=manual_cut_ || jump(frames.back(),f);
+        manual_cut_=false;
         record_street(attempt_,f,traffic,world);
         frames.push_back(f);
     }
@@ -511,6 +517,10 @@ bool Playback::open(const std::string& id) {
         if(id=="friend:"+std::to_string(i)) { rec=&imported_[i]; break; }
     if (!rec || rec->main.frames.empty() || rec->revision!=revision_) return false;
     current_=rec;
+    manual_cuts_.clear();
+    if (rec==&manual_ride_) {
+        for (const auto& f:rec->main.frames) if (f.disconnected) manual_cuts_.push_back(f.ms);
+    }
     ms_=0;
     rate_=0;
     playing_=true;
@@ -580,7 +590,8 @@ void Playback::edit_route(PlaybackRouteAction action,MapWorldQuery& world) {
         if (std::hypot(p.x-prev->position.x,p.z-prev->position.z)<10.) {
             note="请离上一道门至少 10 米";return;
         }
-        if (std::any_of(prev+1,it+1,[](const auto& f){return f.disconnected;})) {
+        const auto cut=std::upper_bound(manual_cuts_.begin(),manual_cuts_.end(),prev->ms);
+        if (cut!=manual_cuts_.end() && *cut<=it->ms) {
             note="中间有轨迹断点，请分开设门";return;
         }
     }

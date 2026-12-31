@@ -304,8 +304,8 @@ struct PlaybackCheck : RideUiCheck {
 
 struct ReplayRouteCheck : RideUiCheck {
     int step=0;
-    double start=0;
-    Vec3 parked;
+    double start=0,rejoin_ms=0;
+    Vec3 parked,before;
     std::filesystem::path file;
     std::filesystem::file_time_type recorded;
     void advance(const RideNavigation& nav,const Journey& j,const TimeTrialSession& trial,
@@ -362,8 +362,18 @@ struct ReplayRouteCheck : RideUiCheck {
             start=rider.travel;
             key(SDL_SCANCODE_W,true);break;
         case 3:
-            if (rider.travel-start<65) return;
-            key(SDL_SCANCODE_W);
+            if (!rejoin_ms) {
+                if (rider.travel-start<160) return;
+                before=rider.position;
+                rejoin_ms=ms;
+                key(SDL_SCANCODE_W);
+                key(SDL_SCANCODE_R);
+                return;
+            }
+            if (ms-rejoin_ms<200) return;
+            std::cout<<"[Recording] manual="<<p.manual()<<" speed="<<rider.speed<<" rejoin displacement "
+                     <<std::hypot(before.x-rider.position.x,before.z-rider.position.z)<<" m"<<std::endl;
+            expect(p.manual() && std::hypot(before.x-rider.position.x,before.z-rider.position.z)<18.);
             key(SDL_SCANCODE_F2);break;
         case 4: if (!pick(true)) return;break;
         case 5: if (!pick(false)) return;break;
@@ -372,10 +382,17 @@ struct ReplayRouteCheck : RideUiCheck {
             parked=rider.position;
             tap(P::Previous);shot("01-paused");break;
         case 7: expect(!p.playing());edit(R::Mark);break;
-        case 8: expect(draft.marks.size()==1);edit(R::Cancel);break;
-        case 9:
+        case 8:
+            expect(draft.marks.size()==1);
+            tap(P::Next);step=80;return;
+        case 80: edit(R::Mark);shot("01a-cut");step=81;return;
+        case 81:
+            expect(draft.marks.size()==1 && draft.note.find("断点")!=std::string::npos);
+            edit(R::Cancel);step=82;return;
+        case 82:
             expect(draft.marks.empty());
-            if (p.time_ms()==0) {scrub(.2f);return;}
+            scrub(.2f);step=9;return;
+        case 9:
             expect(std::abs(p.time_ms()/p.duration_ms()-.2)<.01);
             edit(R::Mark);break;
         case 10: click(nav,A::PlaybackSeek,false,w,h);break;

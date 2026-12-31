@@ -99,6 +99,7 @@ public:
     void finish_chase(int round,int hunter,int me,const std::array<int,4>& results,const std::string& caption={});
     bool begin_manual();
     bool end_manual();
+    void cut_manual() { if (manual_ && recording_==Kind::Manual) manual_cut_=true; }
     bool manual() const { return manual_; }
     bool open_result();
     bool has_timed_result() const { return result_=="timed"; }
@@ -106,7 +107,7 @@ public:
     const auto& target() const { return target_; }
     JourneyPage menu(bool allow_manual=false) const;
     bool open(const std::string& id);
-    void stop() { current_=nullptr; playing_=false; draft_={}; }
+    void stop() { current_=nullptr; playing_=false; draft_={}; manual_cuts_.clear(); }
     // Only saved local free rides qualify. Never create a replay, result or
     // vehicle state from these visual samples. Each marker is a user's pick.
     bool can_mark_route() const;
@@ -117,6 +118,7 @@ public:
         std::string note;
     };
     const Draft& draft() const { return draft_; }
+    std::span<const double> manual_cuts() const { return manual_cuts_; }
     bool active() const { return current_!=nullptr; }
     void update(double dt);
     void seek(double fraction);
@@ -159,7 +161,7 @@ private:
     std::set<std::string> protected_,unsaved_,versioned_;
     std::string result_,manual_file_;
     std::vector<std::string> rides_;
-    bool manual_=false;
+    bool manual_=false,manual_cut_=false;
     std::optional<Vec3> target_;
     std::optional<SkySample> shown_sky_;
     PlaybackRecord timed_, delivery_, courier_, pursuit_, manual_ride_, attempt_;
@@ -167,6 +169,7 @@ private:
     PlaybackFrame tail_{};
     std::vector<PlaybackRecord> imported_;
     Draft draft_;
+    std::vector<double> manual_cuts_;
     Kind recording_=Kind::None;
     double last_ms_=0, interval_=112;
     bool terminal_=false;
