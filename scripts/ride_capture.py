@@ -1,8 +1,30 @@
 """Read scripted Windows client captures against the requested simulation ticks."""
 import json
+import math
 from pathlib import Path
 
 from runtime_content import checked
+
+
+def _finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite motion value {token}")
+    return value
+
+
+# Python accepts both non-standard NaN/Infinity and overflowing exponents.
+_MOTION = json.JSONDecoder(parse_constant=_finite_float, parse_float=_finite_float)
+
+
+def motion_row(line: str, path: Path, line_number: int) -> dict:
+    try:
+        row = _MOTION.decode(line)
+    except ValueError as exc:
+        raise ValueError(f"{path}:{line_number}: {exc}") from exc
+    if not isinstance(row, dict):
+        raise ValueError(f"{path}:{line_number}: expected a motion record")
+    return row
 
 
 def read_motion(folder: Path, last_tick: int) -> list[dict]:
@@ -16,11 +38,8 @@ def read_motion(folder: Path, last_tick: int) -> list[dict]:
             expected = 2 * line_number
             if expected > last_tick:
                 raise ValueError(f"{path}:{line_number}: extra frame after tick {last_tick}")
-            try:
-                row = json.loads(line)
-            except ValueError as exc:
-                raise ValueError(f"{path}:{line_number}: {exc}") from exc
-            tick = row.get("tick") if isinstance(row, dict) else None
+            row = motion_row(line, path, line_number)
+            tick = row.get("tick")
             if type(tick) is not int or tick != expected:
                 raise ValueError(f"{path}:{line_number}: expected tick {expected}, got {tick!r}")
             rows.append(row)

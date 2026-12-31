@@ -62,3 +62,26 @@ class RideCaptureTest(unittest.TestCase):
                 self.trace(ticks)
                 with self.assertRaisesRegex(ValueError, "motion.jsonl"):
                     read_motion(self.folder, 6)
+
+    def check_nan(self, preview, index, field):
+        last, validate = self.case(preview)
+        path = self.trace(range(2, last + 1, 2))
+        lines = path.read_text(encoding="utf8").splitlines()
+        lines[index] = json.dumps(json.loads(lines[index]) | {field: float("nan")})
+        path.write_text("\n".join(lines), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "non-finite motion value NaN"):
+            validate()
+
+    def test_nan_cannot_bypass_downhill_speed(self):
+        self.check_nan(False, -1, "speed")
+
+    def test_nan_cannot_bypass_preview_travel(self):
+        self.check_nan(True, 0, "travel")
+
+    def test_nested_non_finite_values(self):
+        for token in ("Infinity", "-Infinity", "1e999"):
+            with self.subTest(token=token):
+                (self.folder / "motion.jsonl").write_text(
+                    '{"tick":2,"terrainContact":{"pitch":' + token + '}}', encoding="utf8")
+                with self.assertRaisesRegex(ValueError, "motion.jsonl:1: non-finite"):
+                    read_motion(self.folder, 2)

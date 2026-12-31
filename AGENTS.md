@@ -31,4 +31,5 @@
 | 驾驶按二代物理验收，世界查询独立运行 | CTest 的 `drive` 和 `official_ride` 验证二代车辆与完赛，`world_queries` 只读地图、参数和查询记录 |
 | 交通对照缺组或采样不完整须失败 | `traffic_check.cpp` 核对密度、时段、逐车采样和两车型撞击 |
 | 脚本实骑的运动轨迹从第 2 步起每两步一帧，完整到请求的终点 | `ride_capture.read_motion` 按行核对步号，CI 的 `test_ride_capture.py` 用缺帧、重帧与截尾样本复验 |
+| 运动轨迹中的非有限数不能参与阈值验收和前后对照 | `ride_capture.motion_row` 在 JSON 解码时拒绝非有限数与浮点溢出，`test_ride_capture.py` 覆盖速度、里程和嵌套字段 |
 | Python 验证失败时显式抛错，优化模式也须执行读取和比较 | `quick_check.py` 的 `check_python_syntax` 检查 `scripts/` 内 verify、audit_ 和 check_ 开头脚本的语法树 |

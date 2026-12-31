@@ -6,6 +6,8 @@ import json
 from itertools import zip_longest
 from PIL import Image, ImageChops, ImageStat
 
+from ride_capture import motion_row
+
 
 def compare(before,after):
     with Image.open(before) as left, Image.open(after) as right:
@@ -40,8 +42,8 @@ def motion(before,after):
         first=None
         with (before/name).open(encoding='utf8') as a,(after/name).open(encoding='utf8') as b:
             for line,(left,right) in enumerate(zip_longest(a,b),1):
-                x=json.loads(left) if left else {}
-                y=json.loads(right) if right else {}
+                x=motion_row(left, before/name, line) if left else {}
+                y=motion_row(right, after/name, line) if right else {}
                 frames+=1
                 if x==y: continue
                 changed+=1
