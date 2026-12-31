@@ -13,7 +13,7 @@ namespace forzero {
 class ControllerCheck : public RideUiCheck {
     SDL_JoystickID id=0;
     SDL_Joystick* pad_device=nullptr;
-    int step=0,started=0;
+    int step=0,started=0,held_shot=-1;
     int controls_page=0;
     bool check_neutral=false;
     DriveInput last;
@@ -141,10 +141,14 @@ public:
             started=ticks;
             break;
         case 8:
-            if(nav.root || ticks==started) return;
+            if(nav.root || ticks-started<75) return;
+            if (!actions.waiting_for_release().rt || actions.waiting_for_release().stick)
+                throw std::runtime_error("Held RT not reported after menu");
+            if (held_shot!=step) {held_shot=step;save("03a-release-rt.bmp");return;}
             release();
             break;
         case 9:
+            if(actions.waiting_for_release().any()) return;
             check_neutral=false;
             axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER,SDL_JOYSTICK_AXIS_MAX);
             break;
@@ -155,14 +159,20 @@ public:
             break;
         case 11:
             if(!paused) return;
+            axis(SDL_GAMEPAD_AXIS_LEFTX,23000);
             tap(SDL_GAMEPAD_BUTTON_SOUTH);
+            started=ticks;
             check_neutral=true;
             break;
         case 12:
-            if(paused) return;
+            if(paused || ticks-started<75) return;
+            if (!actions.waiting_for_release().lt || !actions.waiting_for_release().stick)
+                throw std::runtime_error("Brake and stick not reported together");
+            if (held_shot!=step) {held_shot=step;save("04a-release-lt-stick.bmp");return;}
             release();
             break;
         case 13:
+            if(actions.waiting_for_release().any()) return;
             check_neutral=false;
             axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,SDL_JOYSTICK_AXIS_MAX);
             break;
@@ -172,6 +182,7 @@ public:
             break;
         case 15:
             if(actions.has_gamepad() || last.gas) return;
+            if(actions.waiting_for_release().any()) throw std::runtime_error("Stale prompt after unplug");
             check_neutral=true;
             // Reconnect while a paused menu owns the input.
             key(SDL_SCANCODE_ESCAPE);
@@ -198,7 +209,14 @@ public:
         case 20:
             if(!practice.has_ride_segment()) return;
             axis(SDL_GAMEPAD_AXIS_LEFTX,SDL_JOYSTICK_AXIS_MAX);
-            if(!last.right || !last.gas) return;
+            // The previous partial turn and its release can still be queued.
+            // Only click once the simulation actually sees the new full turn.
+            if (last.steering<.99 || !last.gas) {
+                if (last.right && last.gas)
+                    std::cout<<"[Pad] waiting for full turn, previous steering="<<last.steering<<" tick="<<ticks<<'\n';
+                return;
+            }
+            std::cout<<"[Pad] stick click at steering="<<last.steering<<" tick="<<ticks<<'\n';
             button(SDL_GAMEPAD_BUTTON_LEFT_STICK,true);
             tap(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
             started=ticks;
@@ -207,7 +225,7 @@ public:
             if(trim.open || practice.phase()!=PracticePhase::Off)
                 throw std::runtime_error("Stick click interrupted steering");
             if(ticks==started) return;
-            if(!last.right || !last.gas) throw std::runtime_error("Stick click released steering or throttle");
+            if(last.steering<.99 || !last.gas) throw std::runtime_error("Stick click released steering or throttle");
             if(ticks<started+10) return;
             if(started>=0) {
                 save("05-stick-turn.bmp");

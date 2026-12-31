@@ -15,6 +15,13 @@ class InputActions {
 public:
     explicit InputActions(SDL_JoystickID preferred=0);
     bool has_gamepad() const { return gamepad_!=nullptr; }
+    // Physical controls suppressed by the existing resume latch. The UI
+    // observes this snapshot without polling SDL or feeding input back.
+    struct HeldPad {
+        bool stick=false,rt=false,lt=false,south=false;
+        bool any() const { return stick || rt || lt || south; }
+    };
+    HeldPad waiting_for_release() const { return held_; }
     void disconnect();
     ~InputActions();
 
@@ -43,6 +50,7 @@ private:
     RideSizes sizes_;
     bool joystick_ = false, swapped_ = false;
     bool wait_for_pad_neutral_ = false;
+    HeldPad held_;
     float touch_origin_x_ = 0.0f;
     float touch_origin_y_ = 0.0f;
     double touch_steer_ = 0.0;

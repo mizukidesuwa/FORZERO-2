@@ -25,6 +25,7 @@ InputActions::InputActions(SDL_JoystickID preferred) {
 InputActions::~InputActions() { disconnect(); }
 
 void InputActions::disconnect() {
+    held_={};
     if (gamepad_) {
         SDL_CloseGamepad(gamepad_);
         gamepad_ = nullptr;
@@ -43,6 +44,7 @@ void InputActions::release_all() {
     applied_ = {};
     changes_.clear();
     wait_for_pad_neutral_ = true;
+    held_={};
     pad_steer_ = 0.0;
     pad_gas_ = 0.0;
     pad_brake_ = 0.0;
@@ -103,7 +105,8 @@ void InputActions::poll_gamepad(const SimParams& params) {
     pad_brake_ = raw_lt > thresh ? clamp(raw_lt, 0.0, 1.0) : 0.0;
     pad_sprint_ = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_SOUTH);
     if(wait_for_pad_neutral_) {
-        wait_for_pad_neutral_ = pad_steer_ || pad_gas_ || pad_brake_ || pad_sprint_;
+        held_={pad_steer_!=0,pad_gas_!=0,pad_brake_!=0,pad_sprint_};
+        wait_for_pad_neutral_=held_.any();
         pad_steer_=pad_gas_=pad_brake_=0;
         pad_sprint_=false;
     }

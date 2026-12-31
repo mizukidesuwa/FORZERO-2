@@ -486,6 +486,7 @@ int main(int argc, char** argv) {
         SDL_free(SDL_GetTouchDevices(&touch_count));
         nav.touch_ui=touch_count>0 || (verify_ride_ui && startup.simulate_cutout);
         bool hud_visible = true;
+        double pad_wait_sec=0;
         bool first_ride=!had_profile && !protected_profile && !endurance.enabled() && (interactive_profile || verify_ride_ui);
         bool show_version_link=false,history_reused=false;
         std::string toast_text;
@@ -5088,7 +5089,7 @@ int main(int argc, char** argv) {
                                 practice.clear_history();
                                 tire_effects.reset();
                             }) : actions.sample(sample_ms, sim_ticks, params);
-                        if(first_ride && (in.gas || in.sprint)) first_ride=false;
+                        if(first_ride && rider.travel>=.35 && (in.gas || in.sprint)) first_ride=false;
                         if(verify_controller) controller.observe(in);
                         const Vec3 prev_pos = rider.position;
                         const double previous_travel=rider.travel;
@@ -5294,6 +5295,8 @@ int main(int argc, char** argv) {
             int pix_w = win_w, pix_h = win_h;
             SDL_GetWindowSizeInPixels(window, &pix_w, &pix_h);
             const double aspect = (pix_h > 0) ? (static_cast<double>(pix_w) / static_cast<double>(pix_h)) : (16.0 / 9.0);
+            const auto held=actions.waiting_for_release();
+            pad_wait_sec=nav.pad_ui && held.any() && !frozen && !modal() ? pad_wait_sec+frame_dt : 0.;
             const double cam_dt = frozen ? 0.0 : !scripted_inputs.empty() ? (1.0 / 60.0) : frame_dt;
             pb.update(frame_dt);
             if (frozen || !camera.current().initialized || pb.active() || events.bus.active() ||
@@ -5710,6 +5713,18 @@ int main(int argc, char** argv) {
                 if((!modal() || !ride_only_toast) && (!optional_notice || may_notify))
                     hs.ride.toast_text=toast_text;
                 hs.ride.activity_toast=activity_toast && !hs.ride.toast_text.empty();
+                if (pad_wait_sec>=.45 && hs.ride.toast_text.empty() && !pb.active() &&
+                    !events.bus.active() && practice.phase()!=PracticePhase::LeadInReplay) {
+                    auto& hint=hs.ride.toast_text;
+                    auto release=[&](const char* key) {
+                        hint+=hint.empty()?"先松开 ":"、";
+                        hint+=key;
+                    };
+                    if (held.rt) release("RT");
+                    if (held.lt) release("LT");
+                    if (held.south) release("A");
+                    if (held.stick) hint+=hint.empty()?"左摇杆回中后继续":"，左摇杆回中";
+                }
                 if(clear_road && hs.journey.story_hint.empty() && journal.notices && !journal.latest.empty() && hs.ride.toast_text.empty()) {
                     if(badge_remaining<=0) badge_remaining=2.6;
                     hs.menu.show_badge=true;

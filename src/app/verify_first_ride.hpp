@@ -67,6 +67,7 @@ struct FirstRideCheck : RideUiCheck {
             break;
         case 1: key(SDL_SCANCODE_W,true); break;
         case 2:
+            if(rider.travel<.35) check(hint,"startup hint vanished before moving");
             if(rider.travel<4) return;
             check(!hint,"startup hint still active");
             controls.release_gas();
