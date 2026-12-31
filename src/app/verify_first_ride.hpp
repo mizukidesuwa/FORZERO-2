@@ -559,9 +559,10 @@ struct ReturnRideCheck : RideUiCheck {
                 check(practice.phase()==PracticePhase::Active,"garage rerun did not start");
                 gear(stock_cog); click(nav,A::ShiftCog,true,w,h,1); break;
             case 7: gear(stock_cog+3); click(nav,A::ShiftCog,true,w,h,1); break;
-            case 8: gear(stock_cog+6); shot("08-shift"); key(SDL_SCANCODE_PERIOD); break;
-            case 9: gear(stock_cog+3); key(SDL_SCANCODE_PERIOD); break;
-            case 10: gear(stock_cog); break;
+            case 8: gear(stock_cog+6); shot("08-shift"); break;
+            case 9: gear(stock_cog+6); key(SDL_SCANCODE_PERIOD); break;
+            case 10: gear(stock_cog+3); key(SDL_SCANCODE_PERIOD); break;
+            case 11: gear(stock_cog); break;
             default:
                 if(practice.phase()==PracticePhase::Active) {
                     controls.follow(rider,trial.active_route(),false);
