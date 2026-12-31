@@ -150,6 +150,7 @@ src/world/maps/campuses/campus-approaches.js
 src/world/maps/campuses/campus-crossings.js
 src/world/maps/campuses/checkpoints.js
 src/world/maps/campuses/entrances.js
+src/world/maps/campuses/gdut-courtyards.js
 src/world/maps/campuses/gdut-regatta.js
 src/world/maps/campuses/grounds.js
 src/world/maps/campuses/landmarks.js
