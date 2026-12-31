@@ -48,6 +48,17 @@ void minimap(Canvas& c, const HudState& s, float x, float y, float size) {
             const auto& p = (*s.race.gates)[i].pos;
             if (std::abs(px(p.x,p.z) - cx) < r && std::abs(py(p.x,p.z) - cy) < r) {
                 const bool current = int(i) == s.race.gate_index;
+                if (current && s.race.gate_miss!=GateMiss::None) {
+                    // Offset the chevrons from the gate dot and rider marker.
+                    const auto& f=(*s.race.gates)[i].forward;
+                    const float dx=float(ca*f.x+sa*f.z),dy=float(ca*f.z-sa*f.x);
+                    for (float offset:{-20.f,20.f}) {
+                        const float a=px(p.x,p.z)+offset*dx,b=py(p.x,p.z)+offset*dy;
+                        if (std::abs(a-cx)>r-7 || std::abs(b-cy)>r-7) continue;
+                        for (float line:{6.f,3.f}) for (float side:{-5.f,5.f})
+                            c.stroke(a-3*dx+side*dy,b-3*dy-side*dx,a+3*dx,b+3*dy,line,line>3?ink:accent);
+                    }
+                }
                 c.disc(px(p.x,p.z), py(p.x,p.z), current ? 6.f : 4.f, ink);
                 c.disc(px(p.x,p.z), py(p.x,p.z), current ? 4.5f : 3.f, current ? accent : ice);
             }

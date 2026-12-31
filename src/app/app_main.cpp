@@ -146,6 +146,7 @@ int main(int argc, char** argv) {
         ReturnRideCheck return_check;
         EventCheck event_check;
         RoadLinksCheck road_links_check;
+        GateRecoveryCheck gate_recovery;
         BudgetCheck budget_check;
         FriendsCheck friends_check;
         PlaybackCheck playback_check;
@@ -639,13 +640,16 @@ int main(int argc, char** argv) {
             save_journal();
         };
         if (startup.try_bedford || event_check.team || event_check.pursuit || event_check.explore ||
-            task==Check::Budget || task==Check::Host || task==Check::Playback) {
+            task==Check::Budget || task==Check::Host || task==Check::Playback || task==Check::GateRecovery) {
             if (world->campus()!="bloomsbury") throw std::runtime_error("Use --map=bloomsbury for --verify-team");
             prep.load_editor(*world,rider.position);
             auto route=prep.editor->network.build({WorkshopCheck::from,WorkshopCheck::to})
                 .make_trial(*world,"team-bedford",WorkshopCheck::name);
-            prep.select(route);
-            if (!route_store.save_route(route, false)) throw std::runtime_error("Cannot stage Bedford route");
+            if (task==Check::GateRecovery) prep.select(gate_recovery.prepare(route_store,route));
+            else {
+                prep.select(route);
+                if (!route_store.save_route(route, false)) throw std::runtime_error("Cannot stage Bedford route");
+            }
         }
         if (event_check.explore || event_check.delivery_road) {
             const auto& sections=prep.exploration.sections();
@@ -3877,6 +3881,9 @@ int main(int argc, char** argv) {
                 case Check::Delivery: case Check::DeliveryRoad:
                     advance(event_check,nav,events,time_trial,journey.view.page,rider,sim_ticks,win_w,win_h,capture_dir,elapsed_ms);
                     break;
+                case Check::GateRecovery:
+                    advance(gate_recovery,time_trial,rider,routes_open,capture_dir,elapsed_ms);
+                    break;
                 case Check::RoadLinks:
                     advance(road_links_check,nav,events,prep,time_trial,rider,routes_open,route_entries,
                             route_cursor,win_w,win_h,capture_dir,elapsed_ms);
@@ -5632,6 +5639,7 @@ int main(int argc, char** argv) {
                 hs.race.phase = time_trial.phase();
                 hs.race.route_name = time_trial.active_route().name;
                 hs.race.gate_index = time_trial.next_gate();
+                hs.race.gate_miss = time_trial.gate_miss();
                 hs.race.first_timed_gate = time_trial.active_route().first_timed_gate();
                 hs.race.gate_total = time_trial.active_route().timed_gate_count();
                 if(journal.notices && !story.running()) hs.race.discoveries=events.discoveries;
@@ -5741,6 +5749,23 @@ int main(int argc, char** argv) {
                     if (held.lt) release("LT");
                     if (held.south) release("A");
                     if (held.stick) hint+=hint.empty()?"左摇杆回中后继续":"，左摇杆回中";
+                }
+                if (hs.race.gate_miss!=GateMiss::None && hs.ride.toast_text.empty() && !modal() &&
+                    !frozen && !pb.active() && hs.race.gates && size_t(hs.race.gate_index)<hs.race.gates->size()) {
+                    const auto& direction=(*hs.race.gates)[hs.race.gate_index].forward;
+                    const auto angle=std::atan2(direction.z,direction.x)-world->preview_rotation();
+                    static constexpr const char* bearings[]{"东","东南","南","西南","西","西北","北","东北"};
+                    const auto bearing=bearings[(std::lround(angle*4/std::acos(-1.))%8+8)%8];
+                    auto& note=hs.ride.toast_text;
+                    note="第 "+std::to_string(hs.race.gate_index-hs.race.first_timed_gate+1)+" 门";
+                    switch(hs.race.gate_miss) {
+                    case GateMiss::Reversed: note+="反穿，";break;
+                    case GateMiss::Outside: note+="擦边漏过，绕回后";break;
+                    case GateMiss::NeedUpper: note+="在上层，上桥后";break;
+                    case GateMiss::NeedLower: note+="在下层，下桥后";break;
+                    default: break;
+                    }
+                    note+="向";note+=bearing;note+="穿门";
                 }
                 if(clear_road && hs.journey.story_hint.empty() && journal.notices && !journal.latest.empty() && hs.ride.toast_text.empty()) {
                     if(badge_remaining<=0) badge_remaining=2.6;

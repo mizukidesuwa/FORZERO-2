@@ -13,6 +13,9 @@
 
 namespace forzero {
 
+// Transient guidance only. The timing rules and saved splits are unchanged.
+enum class GateMiss { None, Reversed, Outside, NeedUpper, NeedLower };
+
 struct RouteGate {
     Vec3 pos;
     Vec3 forward;
@@ -212,6 +215,9 @@ public:
     int countdown_ticks() const { return countdown_ticks_; }
     double elapsed_ms() const { return elapsed_ms_; }
     double last_finish_ms() const { return last_finish_ms_; }
+    GateMiss gate_miss() const {
+        return phase_==TrialPhase::Racing && elapsed_ms_<miss_until_ms_ ? missed_ : GateMiss::None;
+    }
     std::optional<BuildAdvice> advice(VehicleId vehicle,const BikeParts& parts,const DrivingTuning& tuning) const {
         // The player can revisit the result after changing the bike or shifting.
         return phase_==TrialPhase::Finished && last_record_ && !isolated_ && vehicle==last_record_->vehicle
@@ -306,6 +312,8 @@ private:
     RideFeedback feedback_;
     bool last_new_pb_ = false;
     bool last_pb_save_failed_ = false;
+    GateMiss missed_=GateMiss::None;
+    double miss_until_ms_=0;
     std::optional<double> last_split_delta_ms_;
     std::optional<double> last_finish_delta_ms_;
 

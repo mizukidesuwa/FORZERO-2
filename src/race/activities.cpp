@@ -533,6 +533,7 @@ bool TimeTrialSession::recover_pose(Rider& rider,MapWorldQuery& world,const SimP
     rider.last_road_surface=rider.surface_kind=world.surface_kind_at(p.x,p.z,true,p.y-world.ride_elevation(p.x,p.z)>.4);
     rider.paved=rider.surface_kind=="paved";
     if (racing) {
+        missed_=GateMiss::None;
         if (speed_) speed_->interrupt();
         elapsed_ms_+=2000;
         record_sample(elapsed_ms_,rider,world);

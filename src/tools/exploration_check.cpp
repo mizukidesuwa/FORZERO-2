@@ -319,6 +319,55 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
     std::cout<<"place links: delivery="<<deliveries<<" trial="<<nearby<<" entrances="<<entries<<" matches="<<along<<" shared="<<shared<<" paged="<<paged<<'\n';
 }
 
+bool missed_gate(MapWorldQuery& world,const CustomRoute& route,const SimParams& params) {
+    check(route.starts_before_gate && route.gates.size()>1,"expected a run-up");
+    TimeTrialSession trial;
+    trial.start_route(route,BudgetClass::Open,"day",{},0,false,true);
+    Rider r;
+    auto move=[&](const RouteGate& gate,double from,double to,double side,double rise) {
+        auto point=[&](double distance) {
+            Vec3 p=gate.pos;
+            p.x+=gate.forward.x*distance+gate.side.x*side;
+            p.z+=gate.forward.z*distance+gate.side.z*side;
+            p.y=world.ride_elevation(p.x,p.z)+kRoadY+rise;
+            return p;
+        };
+        r.position=point(to);
+        return trial.step(point(from),r,world,params.clock.step_ms).gate_crossed;
+    };
+    const auto& g=route.gates.front();
+    check(!move(g,1,.5,0,g.rise) && !move(g,.5,1,0,g.rise) &&
+          !move(g,-.1,.1,g.half_width+6,g.rise) && trial.gate_miss()==GateMiss::None,"nearby turn or bypass");
+    check(!move(g,.1,-.1,0,g.rise) && trial.gate_miss()==GateMiss::Reversed && trial.next_gate()==0,"reverse miss");
+    for (int tick=0;tick<510;++tick) trial.step(r.position,r,world,params.clock.step_ms);
+    check(trial.gate_miss()==GateMiss::None,"stale warning");
+    check(!move(g,-.1,.1,g.half_width+1.9,g.rise) && trial.gate_miss()==GateMiss::Outside,"wide miss");
+    const auto before=trial.elapsed_ms();
+    check(move(g,-.1,.1,0,g.rise) && trial.next_gate()==1 && trial.gate_miss()==GateMiss::None &&
+          std::abs(trial.elapsed_ms()-before-params.clock.step_ms)<1.e-6,"legal pass changed time or retained hint");
+    trial.retry(BudgetClass::Open,"day",{},0);
+    check(!move(g,.1,-.1,0,g.rise) && trial.gate_miss()==GateMiss::Reversed,"retry reverse");
+    trial.retry(BudgetClass::Open,"day",{},0);
+    check(trial.gate_miss()==GateMiss::None,"retry did not clear hint");
+    for (const auto& gate:route.gates) {
+        const auto deck=world.flyover_at(gate.pos.x,gate.pos.z);
+        if (gate.rise<2 || !deck) continue;
+        auto pair=route;
+        pair.gates={gate,gate};
+        pair.gates.back().rise=0;
+        trial.start_route(pair,BudgetClass::Open,"day",{},0,false,true);
+        check(!move(gate,-.1,.1,0,0) && trial.gate_miss()==GateMiss::NeedUpper,"rode beneath bridge");
+        check(move(gate,-.1,.1,0,gate.rise) && trial.gate_miss()==GateMiss::None,"bridge pass");
+        check(!move(gate,-.1,.1,0,gate.rise) && trial.gate_miss()==GateMiss::NeedLower,"rode over ground gate");
+        const auto at=trial.elapsed_ms();
+        check(trial.return_to_track(r,world,params) && trial.gate_miss()==GateMiss::None &&
+              trial.next_gate()==1 && trial.elapsed_ms()==at+2000,"rejoin retained hint or changed penalty");
+        std::cout<<"[PASS] wrong levels, manual recovery and 2 s penalty "<<route.id<<'\n';
+        return true;
+    }
+    return false;
+}
+
 void challenge(MapWorldQuery& world,const CustomRoute& route,ActivityProgress& p,
                const fs::path& blocked_pb = {}) {
     TimeTrialSession trial;
@@ -481,6 +530,7 @@ int main() try {
             for(bool reversed:{false,true}) {
                 const auto* bridge=find_official_course(prep.courses,"pumping-station-flyover",reversed,1);
                 check(bridge,"missing bridge fixture");
+                check(missed_gate(world,bridge->route,params),"missing multi-level gate");
                 int covered=0;
                 const auto& roads=prep.exploration.sections();
                 for(std::size_t i=0;i<roads.size();++i) {
@@ -494,6 +544,7 @@ int main() try {
         }
         if (id=="whut") {
             off_road(prep.exploration,world);
+            missed_gate(world,prep.courses.front().route,params);
             awards=p;
             challenge(world,prep.courses.front().route,awards,root/"blocked-pb");
             for (const auto& course:prep.courses) if (course.laps>1) {
@@ -522,6 +573,7 @@ int main() try {
         ride(prep.exploration,p);
         place_links(world,prep,p);
         const auto& route=prep.courses.front().route;
+        missed_gate(world,route,params);
         check(speed_section(route,VehicleId::Bike).find(local->hash)!=std::string::npos &&
               p.discovered.begin()->first.find(local->hash)!=std::string::npos,"local revision content identity");
         challenge(world,prep.courses.front().route,awards);

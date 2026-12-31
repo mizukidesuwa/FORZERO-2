@@ -175,6 +175,9 @@ int attempt(TimeTrialSession& session, const WorkshopRoute& layout,
         if (rider.hazard || !(std::hypot(next.x - prev.x, next.z - prev.z) < 1))
             throw std::runtime_error("Interrupted ride at tick " + std::to_string(tick));
         const auto event = session.step(prev, rider, world, step_ms);
+        if (session.gate_miss()!=GateMiss::None)
+            throw std::runtime_error("Unexpected gate warning at "+std::to_string(session.next_gate())+
+                                     ", tick "+std::to_string(tick));
         if (!event.gate_crossed) continue;
         if (drill) drill->edit.crossing(event.gate_index,tick);
         const auto index = static_cast<int>(times.size());

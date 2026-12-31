@@ -4,6 +4,80 @@
 #include "race/route_store.hpp"
 
 namespace forzero {
+// A manual course with a return gate on a straight. The rider misses it
+// going out, brakes to a stop, backs across, then pedals to the finish.
+struct GateRecoveryCheck : RideUiCheck {
+    int step=0;
+    std::string id;
+    double missed_at=0;
+    CustomRoute prepare(const RouteStore& store,const CustomRoute& road) {
+        const auto& start=road.gates.front();
+        const double angle=std::atan2(start.forward.z,start.forward.x);
+        auto gate=[&](double along,bool reversed=false) {
+            auto p=start.pos;
+            p.x+=along*start.forward.x;
+            p.z+=along*start.forward.z;
+            return make_gate_from_pose(p,angle+(reversed?std::acos(-1.):0));
+        };
+        auto route=store.create_manual_route(road.campus,road.map_revision,start.pos,angle,
+                                             {gate(0),gate(15,true),gate(35)});
+        if (!route) throw std::runtime_error("Cannot stage a return gate");
+        id=route->id;
+        return *route;
+    }
+    void advance(const TimeTrialSession& trial,const Rider& rider,bool routes,const std::string& dir,double ms) {
+        capture.clear();
+        auto expect=[&](bool ok) {
+            if (!ok) throw std::runtime_error("Gate recovery step "+std::to_string(step)+
+                " gate="+std::to_string(trial.next_gate())+" speed="+std::to_string(rider.speed)+
+                " travel="+std::to_string(rider.travel));
+        };
+        auto shot=[&](const char* name) {
+            if (!dir.empty()) capture=(std::filesystem::path(dir)/(std::string(name)+".bmp")).string();
+        };
+        auto release=[&](SDL_Scancode code) {
+            auto e=input_event();
+            e.type=SDL_EVENT_KEY_UP;e.key.scancode=code;
+            push(e);
+        };
+        expect(ms<28000);
+        switch(step) {
+        case 0: key(SDL_SCANCODE_L);break;
+        case 1: expect(routes);key(SDL_SCANCODE_RETURN);break;
+        case 2:
+            expect(!routes && trial.active_route().id==id && trial.phase()==TrialPhase::Countdown);
+            key(SDL_SCANCODE_W,true);break;
+        case 3:
+            expect(trial.next_gate()==1);
+            if (trial.gate_miss()==GateMiss::None) return;
+            expect(trial.gate_miss()==GateMiss::Reversed && rider.speed>0);
+            missed_at=trial.elapsed_ms();
+            release(SDL_SCANCODE_W);
+            key(SDL_SCANCODE_S,true);shot("01-reversed");break;
+        case 4:
+            expect(trial.next_gate()==1);
+            if (std::abs(rider.speed)>.02) return;
+            release(SDL_SCANCODE_S);shot("02-stopped");break;
+        case 5: key(SDL_SCANCODE_S,true);break;
+        case 6:
+            if (trial.next_gate()==1) return;
+            expect(trial.next_gate()==2 && rider.speed<0 && trial.gate_miss()==GateMiss::None);
+            std::cout<<"[Gate] reverse crossing "<<missed_at<<" ms, corrected "<<trial.elapsed_ms()<<" ms\n";
+            release(SDL_SCANCODE_S);
+            key(SDL_SCANCODE_W,true);shot("03-corrected");break;
+        case 7:
+            if (trial.phase()!=TrialPhase::Finished) return;
+            expect(trial.last_record() && trial.last_record()->splits_ms.size()==3 &&
+                   trial.last_record()->splits_ms[1]>missed_at && trial.gate_miss()==GateMiss::None);
+            shot("04-finished");break;
+        case 8:
+            std::cout<<"[PASS] reversed gate, stopped, backed through, finished "<<trial.elapsed_ms()<<" ms\n";
+            passed=true;break;
+        }
+        ++step;
+    }
+};
+
 // Find a shared road through the real map controls. Previewing another
 // route must not start a race, award discovery or replace the saved pick.
 struct RoadLinksCheck : RideUiCheck {

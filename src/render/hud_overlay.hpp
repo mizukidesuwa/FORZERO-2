@@ -390,6 +390,7 @@ struct HudRace {
     TrialPhase phase = TrialPhase::FreeRide;
     std::string route_name;
     int gate_index = 1;
+    GateMiss gate_miss=GateMiss::None;
     int first_timed_gate = 1;
     int gate_total = 0;
     int discoveries = 0;

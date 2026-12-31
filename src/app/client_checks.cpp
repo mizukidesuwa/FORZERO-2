@@ -45,7 +45,7 @@ bool CheckRequest::parse(std::string_view arg) {
         {"p5-trail",C::Trail,Standalone}, {"framing",C::Framing,Standalone}, {"ride-ui",C::Ride,Ui},
         {"first-ride",C::FirstRide,ProfileUi}, {"return-ride",C::ReturnRide,ProfileUi},
         {"route",C::Route,Ui}, {"traffic-stop",C::TrafficStop,Ui}, {"traffic-race",C::TrafficRace,Ui},
-        {"hazard",C::Hazard,Ui}, {"light",C::Light,Ui},
+        {"hazard",C::Hazard,Ui}, {"gate-recovery",C::GateRecovery,Ui}, {"light",C::Light,Ui},
         {"controller",C::Controller,Ui}, {"pin",C::Pin,Ui}, {"building",C::Building,Ui}, {"building-scene",C::BuildingScene,ProfileUi}, {"courses",C::Courses,Ui},
         {"designed",C::Designed,Ui}, {"story",C::Story,ProfileUi}, {"phone",C::Phone,ProfileUi},
         {"story-economy",C::StoryEconomy,ProfileUi},
