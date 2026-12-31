@@ -327,7 +327,17 @@ void challenge(MapWorldQuery& world,const CustomRoute& route,ActivityProgress& p
     };
     trial.step({},rider,world,1000./120);
     check(!cross(route.gates[1],10),"skipped gates accepted");
-    for (const auto& g:route.gates) check(cross(g,1),"slow gate");
+    rider.lateral_speed=2./3.6;
+    check(std::hypot(9.9/3.6,rider.lateral_speed)*3.6>10,"side-slip fixture");
+    for (const auto& g:route.gates) check(cross(g,9.9/3.6),"slow gate");
+    rider.lateral_speed=0;
+    check(trial.speed_result()->first_slow_from==1 &&
+          speed_caption(*trial.speed_result(),VehicleId::Bike).find("1→2")!=std::string::npos &&
+          speed_caption(*trial.speed_result(),VehicleId::Bike).find("9.9")!=std::string::npos,
+          "forward speed or first slow interval lost");
+    check(speed_progress({},VehicleId::Trail,19.99/3.6,true).find("19.9  目标 20")!=std::string::npos &&
+          speed_progress({},VehicleId::Bike,31.48/3.6,true).find("31.5")!=std::string::npos,
+          "speed precision or motorcycle threshold");
     check(trial.speed_result()->verdict==SpeedVerdict::Slow && trial.phase()==TrialPhase::Finished,
           "slow ride lost its time");
     if (!blocked_pb.empty())
@@ -336,7 +346,10 @@ void challenge(MapWorldQuery& world,const CustomRoute& route,ActivityProgress& p
               "failed PB save lost the real result or its ghost");
     const auto first=trial.speed_result()->attempt;
     trial.retry(BudgetClass::Open,"day",{},1);
-    check(trial.speed_result()->attempt!=first && trial.speed_result()->metrics.gates==0,"stale attempt");
+    check(trial.speed_result()->attempt!=first && trial.speed_result()->metrics.gates==0 &&
+          !trial.speed_result()->first_slow_from &&
+          speed_progress(*trial.speed_result(),VehicleId::Bike,9.99/3.6,true).find("9.9  目标 10")!=std::string::npos,
+          "stale attempt or speed rounded up to threshold");
     trial.step({},rider,world,1000./120);
     for (const auto& g:route.gates) check(cross(g,10),"fast gate");
     auto result=*trial.speed_result();

@@ -434,7 +434,7 @@ void draw_trial_result(Canvas& c, const HudState& s) {
     c.text(seg, top + 23, 14, selectable?(wide?"本段用时  点选练习":"分段练习"):"本段用时", dim, Face::Bold, 1,
            seg-left-name_w-2);
     c.text(sum, top + 23, 14, "累计用时", dim, Face::Bold, 1);
-    if (reference) c.text(right, top + 23, 14, "累计差", dim, Face::Bold, 1);
+    if (reference) c.text(right, top + 23, 14, "累计较参考", dim, Face::Bold, 1, right-sum-5);
     c.rect(left, top + 33, span, 1, hair);
     for (int i = first + page * 5; i < std::min(n, first + page * 5 + 5); ++i) {
         const float yy = top + 35 + pitch * ((i - first) % 5);
@@ -1250,7 +1250,7 @@ void draw_activity_panel(Canvas& c, const HudState& s) {
         c.text(l+14,y+298,17,"首门至终点",white,Face::Bold);
         c.text(r-14,y+299,21,fmt("至少 %d km/h",speed_target(s.ride.vehicle)),ice,Face::Bold,1,inner-142);
         c.text(l,y+346,15,"自行车 10 km/h，摩托车 20 km/h，多圈全程保持。",dim,Face::Body,0,inner);
-        c.text(l,y+374,15,s.events.unavailable.empty()?"低于目标或复位会中断保速，计时继续。":s.events.unavailable,
+        c.text(l,y+374,15,s.events.unavailable.empty()?"前进速度低于目标或复位会中断保速，计时继续。":s.events.unavailable,
                s.events.unavailable.empty()?white:warning,Face::Body,0,inner);
         race_button(c,Action::EventStart,0,l,y+396,inner,56,"开始保速挑战",s.events.unavailable.empty());
         c.text(c.w/2,y+485,14,s.input.touch_ui?"轻触两侧箭头切换路线":s.input.controller?"左右换活动    上下换路线    A 开始":"左右换活动    上下换路线    Enter 开始",

@@ -1,5 +1,6 @@
 #include "race/exploration.hpp"
 #include "world/map_library.hpp"
+#include <cstdio>
 
 namespace forzero {
 namespace {
@@ -134,14 +135,38 @@ SpeedVerdict judge_speed(const SpeedResult& result,const CustomRoute& route,Vehi
     return m.min_speed*3.6>=speed_target(vehicle)?SpeedVerdict::Passed:SpeedVerdict::Slow;
 }
 
-std::string speed_caption(const SpeedResult& result) {
+namespace {
+// Match the instrument precision except immediately below the threshold.
+// Never round a failed 9.99 up to a passing 10.0.
+std::string forward_kmh(double mps,int target) {
+    const double kmh=mps*3.6;
+    char text[32];
+    std::snprintf(text,sizeof text,"%.1f",kmh<target ? std::min(kmh,target-.1) : kmh);
+    return text;
+}
+std::string first_slow(const SpeedResult& result) {
+    if (!result.first_slow_from) return "保速失败";
+    const auto g=result.first_slow_from;
+    return "第 "+std::to_string(g)+"→"+std::to_string(g+1)+" 门失速";
+}
+}
+
+std::string speed_progress(const SpeedResult& result,VehicleId vehicle,double forward_mps,bool started) {
+    if (result.verdict==SpeedVerdict::Slow) return first_slow(result);
+    if (result.verdict!=SpeedVerdict::Pending) return "保速中断，计时继续";
+    const auto target=std::to_string(speed_target(vehicle));
+    if (!started) return "首门后前进 ≥ "+target+" km/h";
+    return "前进 "+forward_kmh(forward_mps,speed_target(vehicle))+"  目标 "+target+" km/h";
+}
+
+std::string speed_caption(const SpeedResult& result,VehicleId vehicle) {
     switch (result.verdict) {
     case SpeedVerdict::Interrupted: return "保速中断  本局计时有效";
     case SpeedVerdict::Incomplete: return "保速未完成  门序或区间无效";
     case SpeedVerdict::Pending: return "保速挑战  按顺序通过所有门";
     default:
-        return std::string(result.verdict==SpeedVerdict::Passed?"保速达成":"保速失败")+"  最低 "+
-            std::to_string(int(std::floor(result.metrics.min_speed*3.6)))+" km/h";
+        return (result.verdict==SpeedVerdict::Passed?"保速达成":first_slow(result))+
+            "  前进最低 "+forward_kmh(result.metrics.min_speed,speed_target(vehicle))+" km/h";
     }
 }
 bool collect_speed(ActivityProgress& progress,const SpeedResult& result,bool shared) {
@@ -163,9 +188,13 @@ void SpeedChallenge::begin(const CustomRoute& route,VehicleId vehicle,std::uint6
 void SpeedChallenge::step(const CustomRoute& route,VehicleId vehicle,Vec3 before,Vec3 after,double speed,
                           double step_ms,std::optional<segments::Hit> hit) {
     if (interval.phase==Phase::Interrupted || interval.phase==Phase::Complete) return;
+    const int previous=interval.metrics.gates;
     interval.sample(tick++,step_ms,before,after,speed,hit);
     if (interval.phase==Phase::Interrupted) { interrupt(); return; }
     result.metrics=interval.metrics;
+    // A step touching the finish still belongs to the interval just ridden.
+    if (!result.first_slow_from && result.metrics.min_speed*3.6<speed_target(vehicle))
+        result.first_slow_from=std::max(1,previous);
     if (interval.phase==Phase::Complete) result.verdict=judge_speed(result,route,vehicle,result.attempt);
     else if (interval.metrics.min_speed*3.6<speed_target(vehicle)) result.verdict=SpeedVerdict::Slow;
 }

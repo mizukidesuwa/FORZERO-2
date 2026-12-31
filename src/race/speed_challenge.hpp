@@ -20,11 +20,14 @@ struct SpeedResult {
     std::string section;
     segments::Metrics metrics;
     SpeedVerdict verdict = SpeedVerdict::Pending;
+    // Local feedback only. The network verdict still uses the interval metrics.
+    int first_slow_from = 0; // one-based gate, zero if no loss observed
 };
 inline int speed_target(VehicleId vehicle) { return vehicle == VehicleId::Bike ? 10 : 20; }
 std::string speed_section(const CustomRoute&, VehicleId);
 SpeedVerdict judge_speed(const SpeedResult&, const CustomRoute&, VehicleId, std::uint64_t expected);
-std::string speed_caption(const SpeedResult&);
+std::string speed_caption(const SpeedResult&, VehicleId);
+std::string speed_progress(const SpeedResult&, VehicleId, double forward_mps, bool started);
 bool collect_speed(ActivityProgress&, const SpeedResult&, bool shared);
 
 struct SpeedChallenge {

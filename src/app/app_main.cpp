@@ -2189,7 +2189,7 @@ int main(int argc, char** argv) {
                     ui_start_selected_route();
                     if (time_trial.phase()!=TrialPhase::Countdown) return false;
                     time_trial.start_speed_challenge();
-                    show_toast("首门后保持至少 "+std::to_string(speed_target(active_vehicle))+" km/h");
+                    show_toast("首门后前进速度至少 "+std::to_string(speed_target(active_vehicle))+" km/h");
                     return true;
                 }
                 if (events.tab==0) {
@@ -6078,11 +6078,10 @@ int main(int argc, char** argv) {
                 }
                 if(const auto* challenge=time_trial.speed_result(); challenge && time_trial.phase()==TrialPhase::Racing) {
                     hs.race.speed_failed=challenge->verdict!=SpeedVerdict::Pending;
-                    hs.race.speed_status=hs.race.speed_failed ? "保速中断，计时继续" :
-                        (time_trial.next_gate()?"保速中  ≥ ":"首门后  ≥ ")+std::to_string(speed_target(active_vehicle))+" km/h";
+                    hs.race.speed_status=speed_progress(*challenge,active_vehicle,rider.speed,time_trial.next_gate()>0);
                 }
                 if (time_trial.phase()==TrialPhase::Finished && !time_trial.isolated())
-                    if (auto result=time_trial.speed_result()) hs.race.speed_result=speed_caption(*result);
+                    if (auto result=time_trial.speed_result()) hs.race.speed_result=speed_caption(*result,active_vehicle);
                 hs.journey.isolated=time_trial.isolated();
                 journey.decorate(hs,*world,rider,events);
                 hs.journey.playback=pb.active()?&pb:nullptr;
