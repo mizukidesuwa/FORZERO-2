@@ -94,7 +94,13 @@ void test_workshop(MapWorldQuery& world, const std::vector<OfficialCourse>& cour
         RivalRace live, authored;
         check(compiled && live.start(custom,world,vehicle,1,0) &&
               authored.start(compiled->route,world,vehicle,1,0),"workshop start");
-        check(workshop_gold_ms(custom,world,vehicle)==compiled->targets(vehicle).gold_ms,"workshop gold");
+        const auto gold=workshop_gold_ms(custom,world,vehicle);
+        check(gold==compiled->targets(vehicle).gold_ms,"workshop gold");
+        for (double best:{0.,*gold*1.2,*gold*.8}) {
+            RivalRace previewed;
+            check(previewed.start(custom,world,vehicle,1,3,best) &&
+                  previewed.pace_basis()==rival_pace(*gold,3,best),"workshop personal pace");
+        }
         Rider observer;
         observer.position=custom.start_pos;
         observer.heading=custom.start_heading;
@@ -172,6 +178,11 @@ int main(int argc, char** argv) try {
             check((z<0)==(lean>0),"banked peer contact");
         }
     }
+    check(rival_pace(10000,3,0)==RivalPace{9000,false} &&
+          rival_pace(10000,3,9200)==RivalPace{9000,false} &&
+          rival_pace(10000,3,9000)==RivalPace{9000,false} &&
+          rival_pace(10000,3,8950)==RivalPace{8950,true} &&
+          rival_pace(10000,2,8950)==RivalPace{9000,false},"personal pace source");
     int runs=0;
     for (std::string campus:{"bloomsbury","tai-tam-tuk","shunde","shunde2","gdut","whut","zzu","yuehai"}) {
         const auto root="assets/maps/"+campus+"/";
@@ -196,6 +207,8 @@ int main(int argc, char** argv) try {
             rider.vehicle=vehicle;
             const int count=runs%3+1;
             check(race.start(c.route,world,vehicle,count,runs%4,run->time_ms,runs%2),"race "+c.route.route_code);
+            check(race.pace_basis()==rival_pace(c.targets(vehicle).gold_ms,runs%4,run->time_ms),
+                  "menu and actual pace differ "+c.route.route_code);
             check(int(race.poses().size())==count,"grid");
             const auto start=race.poses()[0].progress;
             for (int i=0;i<120;i++) race.step(rider,world,dt,0);

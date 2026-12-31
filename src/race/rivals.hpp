@@ -44,6 +44,14 @@ std::optional<double> workshop_gold_ms(const CustomRoute&, MapWorldQuery&, Vehic
 
 std::optional<RunRecord> package_benchmark(const CustomRoute&, MapWorldQuery&, VehicleId);
 
+// Base time before each rival's launch, driving style and traffic effects.
+struct RivalPace {
+    double ms=0;
+    bool from_personal=false;
+    bool operator==(const RivalPace&) const = default;
+};
+RivalPace rival_pace(double gold_ms,int difficulty,double best_ms);
+
 class RivalRace {
 public:
     // Difficulty 0 standard, 1 strong, 2 elite, 3 personal. Zero opponents clears the race.
@@ -55,6 +63,7 @@ public:
     const std::vector<RivalPose>& poses() const { return poses_; }
     int rank(const Rider& rider, int next_gate, bool finished, double elapsed_ms) const;
     const RivalDraft& draft() const { return draft_; }
+    RivalPace pace_basis() const { return basis_; }
 
     DraftEffect player_draft(Rider& rider, double dt, bool eligible);
     void resolve(Rider& rider, double& x, double& z, double time_ms,
@@ -93,6 +102,7 @@ private:
     std::vector<Actor> actors_;
     RivalDraft draft_;
     double elapsed_ms_ = 0, seconds_ = 0, width_ = 0, max_lane_ = 0;
+    RivalPace basis_;
     int difficulty_ = 0;
     bool deck_ = false, rain_ = false;
 };

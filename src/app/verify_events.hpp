@@ -89,6 +89,7 @@ struct EventCheck : RideUiCheck {
     int entrance=-1, guide_step=0;
     int priority_index=-1;
     double order_timer=0;
+    RivalPace previewed_pace;
     bool bus=false, delivery=false, single_stop=false, delivery_road=false, team=false, pursuit=false, explore=false;
     static std::pair<Vec3,double> approach(MapWorldQuery& world, const RoadsideLandmark& goal) {
         // Find an unobstructed approach to this entrance, outside the arrival radius.
@@ -335,9 +336,15 @@ struct EventCheck : RideUiCheck {
             case 0: key(SDL_SCANCODE_L); break;
             case 1: tap(A::Activities); break;
             case 2: tap(A::EventOption,0); break;
-            case 3: tap(A::EventStart); shot("01-start"); break;
+            case 3:
+                if (browse<3) { tap(A::EventOption,1);++browse;return; }
+                expect(e.pack_preview && e.pack_preview->pace.ms>0 && !e.pack_preview->pace.from_personal);
+                previewed_pace=e.pack_preview->pace;
+                if (browse++==3) { shot("00-elite");return; }
+                tap(A::EventStart);shot("01-start");break;
             case 4:
-                expect(trial.team() && e.pack.poses().size()==1 && trial.active_route().id=="team-bedford");
+                expect(trial.team() && e.pack.poses().size()==1 && trial.active_route().id=="team-bedford" &&
+                       e.pack_difficulty==3 && e.pack.pace_basis()==previewed_pace);
                 key(SDL_SCANCODE_W,true);
                 key(SDL_SCANCODE_LSHIFT,true);
                 break;
@@ -360,7 +367,11 @@ struct EventCheck : RideUiCheck {
                 break;
             }
             case 7: tap(A::Retry); break;
-            case 8: expect(!e.discoveries && trial.team() && trial.phase()==TrialPhase::Countdown); passed=true; break;
+            case 8:
+                expect(!e.discoveries && trial.team() && trial.phase()==TrialPhase::Countdown &&
+                       e.pack.pace_basis()==previewed_pace);
+                std::cout<<"[PASS] elite pace basis "<<previewed_pace.ms<<" ms matches launch and retry\n";
+                passed=true;break;
             }
         } else if (bus) {
             switch(step) {

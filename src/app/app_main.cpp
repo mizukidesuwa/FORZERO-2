@@ -5678,6 +5678,7 @@ int main(int argc, char** argv) {
                 if (const auto* atk = practice.anchored_takeover_tick()) {
                     hs.practice.entry_lean_deg = atk->lean * (180.0 / kPi);
                 }
+                events.preview_team(prep,*world,active_vehicle,profile.team_difficulty,route_entries,route_cursor);
                 events.decorate(hs,*world,rider,profile,time_trial,route_entries,route_cursor);
                 update_ride_links();
                 if(events.map_open && events.links.size()) hs.events.links=&events.links;

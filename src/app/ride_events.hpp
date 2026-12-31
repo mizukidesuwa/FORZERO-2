@@ -28,6 +28,38 @@ struct RideEvents {
     bool explore_from_map=false;
     bool panel = false, map_open = false, strong = false;
     int pack_difficulty = 0;
+    // Workshop references require a route solve. Reuse it until this choice
+    // changes. Re-evaluate the personal time independently of the geometry.
+    struct TeamPreview {
+        std::string campus,revision,id,code;
+        int laps=1;
+        bool reverse=false;
+        VehicleId vehicle=VehicleId::Bike;
+        std::optional<double> gold;
+        RivalPace pace;
+        bool matches(const CustomRoute& r,VehicleId v) const {
+            return r.id==id && r.campus==campus && r.map_revision==revision && r.route_code==code &&
+                r.laps==laps && r.reversed==reverse && v==vehicle;
+        }
+    };
+    std::optional<TeamPreview> pack_preview;
+    void preview_team(const RacePrep& prep,MapWorldQuery& world,VehicleId vehicle,int level,
+                      const std::vector<RouteLibraryEntry>& entries,int cursor) {
+        if (!panel || tab!=0 || level!=3 || cursor<0 || cursor>=int(entries.size())) {
+            pack_preview.reset();
+            return;
+        }
+        const auto& entry=entries[cursor];
+        const auto& r=entry.route;
+        if (!pack_preview || !pack_preview->matches(r,vehicle)) {
+            pack_preview=TeamPreview{r.campus,r.map_revision,r.id,r.route_code,r.laps,r.reversed,vehicle,{},{}};
+            if (const auto* c=prep.official(r);c && r.package_distances.empty())
+                pack_preview->gold=c->targets(vehicle).gold_ms;
+            else if (!r.package_distances.empty() || r.waypoints.size()>=2)
+                pack_preview->gold=workshop_gold_ms(r,world,vehicle);
+        }
+        if (pack_preview->gold) pack_preview->pace=rival_pace(*pack_preview->gold,level,entry.pb_ms.value_or(0));
+    }
     int tab = 0, site = 0;
     ActivitySaveSession progress_file;
     int discoveries = 0;
@@ -147,6 +179,11 @@ struct RideEvents {
                 s.events.note=std::string(player.vehicle==VehicleId::Bike?"自行车":"摩托车")+
                     (route.reversed?"    反向":"    正向")+"    "+std::to_string(route.laps)+" 圈";
                 wins(route,profile.team_difficulty);
+                if (!tab && pack_preview && pack_preview->gold) {
+                    s.events.pace_ms=pack_preview->pace.ms;
+                    s.events.pace_personal=pack_preview->pace.from_personal;
+                    s.events.pace_has_record=entries[cursor].pb_ms.value_or(0)>0;
+                }
                 if(tab==3 && !route.starts_before_gate) s.events.unavailable="此路线没有起跑门，请另选固定或工坊路线";
                 else if(tab<2 && !route.official && route.waypoints.size()<2)
                     s.events.unavailable="此路线缺少配速轨迹，请另选固定或工坊路线";

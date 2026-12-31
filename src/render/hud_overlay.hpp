@@ -455,6 +455,8 @@ struct HudEvents {
     int difficulty = 0;
     int team_rank = 0;
     int team_wins = 0;
+    double pace_ms=0;
+    bool pace_personal=false,pace_has_record=false;
     std::string title;
     std::string note;
     double wake = 0.0;

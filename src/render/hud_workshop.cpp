@@ -1299,11 +1299,18 @@ void draw_activity_panel(Canvas& c, const HudState& s) {
     } else {
         c.text(l, y + 298, 16, fmt("最长连续送达 %d 单", p.best_streak), white, Face::Bold);
     }
-    c.text(l, y + 348, 16,
+    const bool personal=!tab && s.events.difficulty==3 && s.events.unavailable.empty();
+    if (personal) {
+        const auto basis=s.events.pace_personal?"按个人最佳配速  ":
+                         s.events.pace_has_record?"个人最佳未超过精英，沿用精英配速  ":"暂无个人最佳，按精英配速  ";
+        const auto info=s.events.pace_ms>0?basis+format_race_time(s.events.pace_ms):string("配速基准暂不可用");
+        c.text(l,y+341,16,info,ice,Face::Bold,0,inner);
+    }
+    c.text(l, y + (personal?362:348), personal?15:16,
            tab == 0 ? "紧跟前车积累尾流，蓄满后向侧面切出。"
                     : tab == 1 ? "目标先出发三秒，贴近并跟住它。" : "沿导航送到地标，连续接单时碰撞会扣时。",
            white, Face::Body, 0, inner);
-    c.text(l, y + 375, 15,
+    c.text(l, y + (personal?383:375), 15,
            !s.events.unavailable.empty()?s.events.unavailable:tab == 0 ? "车队赛只记胜场，个人计时成绩不变。"
                     : tab == 1 ? "目标离开视线后，地图会短暂保留线索。" : "默认按直线距离指引，可在大地图选择优先订单。",
            s.events.unavailable.empty()?dim:warning, Face::Body, 0, inner);

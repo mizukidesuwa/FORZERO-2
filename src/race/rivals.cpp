@@ -177,11 +177,8 @@ std::optional<Course> load(const CustomRoute& route, VehicleId vehicle) {
     return {};
 }
 
-void pace(const Course& c, int index, int difficulty, double best_ms, std::vector<GhostSample>& samples,
+void pace(const Course& c, int index, int difficulty, double goal, std::vector<GhostSample>& samples,
           std::vector<std::pair<double,double>>& bursts) {
-    constexpr double rates[]={1.04,.965,.9,.9};
-    double goal=c.gold*rates[difficulty];
-    if (difficulty==3 && best_ms>0) goal=std::min(goal,best_ms);
     const double target=goal*drivers[index].target-(.16+.08*index)*1000;
     const bool strong=difficulty!=0;
     samples=c.run.samples;
@@ -222,6 +219,13 @@ GhostSample replay(const std::vector<GhostSample>& samples, double ms) {
         mix(a.travel,b.travel,t),mix(a.steering,b.steering,t)};
 }
 } // namespace
+
+RivalPace rival_pace(double gold_ms,int difficulty,double best_ms) {
+    constexpr double rates[]={1.04,.965,.9,.9};
+    const double goal=gold_ms*rates[std::clamp(difficulty,0,3)];
+    if (difficulty==3 && best_ms>0 && best_ms<goal) return {best_ms,true};
+    return {goal,false};
+}
 
 std::optional<RunRecord> rival_benchmark(const CustomRoute& route, VehicleId vehicle) {
     auto c=load(route,vehicle);
@@ -491,6 +495,7 @@ bool RivalRace::start(const CustomRoute& route, MapWorldQuery& world, VehicleId 
     }
     if (int(slots.size())<=count) { clear(); return false; }
     std::stable_sort(slots.begin()+1,slots.end(),[](Slot a,Slot b){return a.lead>b.lead;});
+    basis_=rival_pace(c->gold,difficulty_,best_ms);
     actors_.resize(count);
     poses_.resize(count);
     for (int i=0;i<count;i++) {
@@ -498,7 +503,7 @@ bool RivalRace::start(const CustomRoute& route, MapWorldQuery& world, VehicleId 
         a.lead=slots[i+1].lead;
         a.grid_lane=slots[i+1].lane;
         a.lane=clamp(drivers[i].lane,-max_lane_,max_lane_);
-        pace(*c,i,difficulty_,best_ms,a.samples,a.bursts);
+        pace(*c,i,difficulty_,basis_.ms,a.samples,a.bursts);
         auto& p=poses_[i];
         p.name=drivers[i].name;
         p.paint=drivers[i].paint;
