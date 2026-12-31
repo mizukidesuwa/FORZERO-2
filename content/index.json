@@ -188,8 +188,8 @@
         "051756cc5d3b78eeff1bccc99d6653909104619799731144689eb7f8195e2420"
       ],
       "assets/maps/gdut/scene.fzmesh": [
-        31956816,
-        "d99f2e57adb1a21917008329b4d4f6c34a24c4023414e069a6ce27a03f4f0de9"
+        32124068,
+        "6a829b7c5058900cc5649e2c0de1721a0019a4605721c249d3a20db8260f93e3"
       ],
       "assets/maps/gdut/signs.fzsg": [
         7332556,
@@ -204,7 +204,7 @@
         "bccd38ce63bcc87ee57e8cee7e98c879c9b2c71a255f6a04ed1b438a2549880d"
       ]
     },
-    "sha256": "4251fac97667e1b565cbeda8285ce5465c2a915a79698ac03b143a0beda820b3"
+    "sha256": "0f4dc203bb8c470ed775bbb83d470895518c96c4abe343947879305786388208"
   },
   "references": {
     "files": {

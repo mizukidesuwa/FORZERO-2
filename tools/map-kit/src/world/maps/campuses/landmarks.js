@@ -1,11 +1,12 @@
 import { emitEastTeachingFour, emitBoxueHall, emitNanhuLibrary, emitJianhuHall, emitPegasusSquare, emitBaigangMall, emitCampusStation, emitMafangshanGate, emitWhutCanteenFrontage, emitWhutServiceFrontage, emitWhutDormFrontage } from '../../assets/index.js';
 import { entrance } from './entrances.js';
 import { frontDetails } from './campus-approaches.js';
+import { engineeringWell } from './gdut-courtyards.js';
 import { sports } from './sports.js';
 import { frontageMaterial } from '../../../data/map-assets.js';
 import { TAU } from '../../../core/math.js';
 import { campusGeometry as c } from '../../../data/campus-survey.js';
-import { emitFrontageCourse, emitAcademicWing, emitCampusArcade, emitCoastalPalm, emitCourtyardDeck, emitLowHedgeBorder, emitReflectingPool, localModel } from '../../assets/index.js';
+import { emitFrontageCourse, emitAcademicWing, emitCampusArcade, emitCoastalPalm, emitLowHedgeBorder, emitReflectingPool, localModel } from '../../assets/index.js';
 import { addLampSite, foliage, masonry, namedSign, plate, scenery } from '../../geometry.js';
 
 const ivory=c.limestone, sand=c.concrete, glass=c.glazing, brick=c.brick;
@@ -112,7 +113,7 @@ function engineering(site,a) {
   for(let i=0;i<4;i++) {
     const v=6-i*22;
     const [x,,z]=p(-95,0,v);
-    emitCourtyardDeck({x,z,span:22,level,phase:.4+i*1.27},{scenery:masonry});
+    engineeringWell(x,z,22,level,.4+i*1.27);
     if(i!==2)a.palm(-95,v,11.72+i*.52,i*1.47);
   }
   box([-76,level-.22,-27],[16,.44,88],ivory);
