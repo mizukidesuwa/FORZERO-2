@@ -26,7 +26,7 @@ std::string describe_changes(const SectionAttempt& first, const SectionAttempt& 
     };
     std::string changes;
     int count=0;
-    auto add=[&](bool different,const char* label) {
+    auto add=[&](bool different,std::string_view label) {
         if (!different) return;
         if (++count<=3) {
             if (!changes.empty()) changes+="、";
@@ -37,6 +37,12 @@ std::string describe_changes(const SectionAttempt& first, const SectionAttempt& 
     add(differs("cog"),"飞轮");
     add(differs("chain"),"链条");
     add(differs("gearbox"),"变速箱");
+    if (first.vehicle==VehicleId::Trail) {
+        for (std::size_t i=0;i<trail::gear_mount.size();++i) {
+            if (differs(trail::gear_mount[i])) add(true,std::to_string(i+1)+" 挡齿数");
+        }
+        add(left.engaged!=right.engaged,"起步挡");
+    }
     add(differs("final"),"终传");
     add(differs("engine"),"发动机");
     add(differs("frontTyre"),"前胎");

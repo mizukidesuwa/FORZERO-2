@@ -322,6 +322,15 @@ void compare_attempts() {
     require(pair.reference()->gear=="手动 4 挡" && pair.current().gear=="手动 3 挡","live gear comparison");
     pair.clear();
     require(!pair.reference() && !pair.current().stats.attempt_count,"different section leaked a reference");
+    manual.assembly->items.push_back({trail::gear_mount[1],"stock",27});
+    pair.begin(VehicleId::Trail,{},manual,2);
+    finish(1,5300);
+    pair.toggle_reference();
+    manual.assembly->items.back().teeth=28;
+    pair.begin(VehicleId::Trail,{},manual,2);
+    finish(2,5250);
+    require(pair.reference()->cost==pair.current().cost && pair.changes().find("2 挡")!=std::string::npos,
+            "same price, second gear changed from 27 to 28 teeth");
 }
 } // namespace
 
