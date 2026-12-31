@@ -32,4 +32,5 @@
 | 交通对照缺组或采样不完整须失败 | `traffic_check.cpp` 核对密度、时段、逐车采样和两车型撞击 |
 | 脚本实骑的运动轨迹从第 2 步起每两步一帧，完整到请求的终点 | `ride_capture.read_motion` 按行核对步号，CI 的 `test_ride_capture.py` 用缺帧、重帧与截尾样本复验 |
 | 运动轨迹中的非有限数不能参与阈值验收和前后对照 | `ride_capture.motion_row` 在 JSON 解码时拒绝非有限数与浮点溢出，`test_ride_capture.py` 覆盖速度、里程和嵌套字段 |
+| 脚本实骑截图须与请求的序号、步号、尺寸一致且像素数据完整 | `ride_capture.RideCapture` 生成启动参数并核对文件集，`bmp_pixels` 校验 BMP 头和像素长度，CI 覆盖错帧、错尺寸和截断 |
 | Python 验证失败时显式抛错，优化模式也须执行读取和比较 | `quick_check.py` 的 `check_python_syntax` 检查 `scripts/` 内 verify、audit_ 和 check_ 开头脚本的语法树 |

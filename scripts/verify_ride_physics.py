@@ -3,7 +3,7 @@ import json
 import math
 
 from capture_retention import rotate
-from ride_capture import read_motion
+from ride_capture import RideCapture
 from verify import BUILD, Report
 
 SKIES = ("clear", "showers", "rain")
@@ -34,10 +34,8 @@ def controls(case, tick):
                 sprint=sprint, brakePress=int(brake))
 
 
-def check(folder, case, ticks):
-    rows = read_motion(folder, ticks[-1])
-    if len(list(folder.glob("*.bmp"))) != len(ticks):
-        raise ValueError("Incomplete ride capture")
+def check(folder, case, request):
+    rows = request.read(folder)
     if case in SKIES:
         turn = [r for r in rows if 330 <= r["tick"] <= 390]
         if ([r["tick"] for r in turn] != list(range(330, 391, 2)) or not 19 < turn[0]["speed"] < 20
@@ -78,11 +76,11 @@ def main():
         dest.mkdir()
         inputs = dest / "controls.jsonl"
         inputs.write_text("".join(json.dumps(controls(case, t)) + "\n" for t in range(ticks[-1])), encoding="utf8")
-        report.run(case, BUILD / "FORZERO 2.exe", "--no-audio", "--width=960", "--height=540",
+        request = RideCapture(ticks)
+        report.run(case, BUILD / "FORZERO 2.exe", "--no-audio", *request.arguments(),
                    "--map=tai-tam-tuk", "--script-mode=pro", "--capture-hud", "--trace-camera",
                    f"--save-dir={dest / 'profiles'}", f"--script-inputs={inputs}", f"--capture-dir={dest}",
-                   "--capture-ticks=" + ",".join(map(str, ticks)), f"--exit-after-ticks={ticks[-1]}",
-                   *options, validate=lambda _: check(dest, case, ticks))
+                   *options, validate=lambda _: check(dest, case, request))
     status = report.result()
     if not status:
         rotate(report.folder, series="ride-physics")

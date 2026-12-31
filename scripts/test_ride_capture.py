@@ -5,7 +5,7 @@ import struct
 from tempfile import TemporaryDirectory
 import unittest
 
-from ride_capture import read_motion
+from ride_capture import RideCapture, read_motion
 from runtime_content import ROOT
 from verify_map_preview import check_motion
 from verify_ride_physics import check
@@ -33,12 +33,12 @@ class RideCaptureTest(unittest.TestCase):
         for i, tick in enumerate(ticks, 1):
             size = 54 + 960 * 540 * 4
             with (self.folder / f"frame-{i:02d}-tick{tick}.bmp").open("wb") as bmp:
-                bmp.write(struct.pack("<2sIII IiiHH", b"BM", size, 0, 54, 40, 960, 540, 1, 32))
+                bmp.write(struct.pack("<2sIIIIiiHH", b"BM", size, 0, 54, 40, 960, 540, 1, 32))
                 bmp.truncate(size)
         if preview:
             data = dict(id="straight", spawn=dict(point=[0, 0]))
-            return 380, lambda: check_motion(self.folder, data, self.log, 380)
-        return 144, lambda: check(self.folder, "downhill", ticks)
+            return 380, lambda: check_motion(self.folder, data, self.log, RideCapture(ticks, last_tick=380))
+        return 144, lambda: check(self.folder, "downhill", RideCapture(ticks))
 
     def test_downhill_gap_before_valid_finish(self):
         last, validate = self.case(False)
@@ -85,3 +85,34 @@ class RideCaptureTest(unittest.TestCase):
                     '{"tick":2,"terrainContact":{"pitch":' + token + '}}', encoding="utf8")
                 with self.assertRaisesRegex(ValueError, "motion.jsonl:1: non-finite"):
                     read_motion(self.folder, 2)
+
+    def test_wrong_tick_cannot_replace_downhill_frame(self):
+        last, validate = self.case(False)
+        self.trace(range(2, last + 1, 2))
+        (self.folder / "frame-01-tick10.bmp").rename(self.folder / "frame-01-tick12.bmp")
+        with self.assertRaisesRegex(ValueError, "frame-01-tick10.bmp"):
+            validate()
+
+    def test_request_keeps_frame_ticks_separate_from_exit(self):
+        ticks = [16, 190, 370]
+        request = RideCapture(ticks, last_tick=380)
+        ticks.clear()
+        self.assertIn("--capture-ticks=16,190,370", request.arguments())
+        self.assertIn("--exit-after-ticks=380", request.arguments())
+        self.assertEqual(request.frames(self.folder)[-1].name, "frame-03-tick370.bmp")
+
+    def test_preview_rejects_truncated_pixels_and_wrong_dimensions(self):
+        last, validate = self.case(True)
+        self.trace(range(2, last + 1, 2))
+        frame = self.folder / "frame-03-tick370.bmp"
+        with frame.open("r+b") as bmp:
+            bmp.seek(18)
+            bmp.write(struct.pack("<ii", 540, 960))
+        with self.assertRaisesRegex(ValueError, "wrong-sized BMP"):
+            validate()
+        with frame.open("r+b") as bmp:
+            bmp.seek(18)
+            bmp.write(struct.pack("<ii", 960, 540))
+            bmp.truncate(54)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            validate()

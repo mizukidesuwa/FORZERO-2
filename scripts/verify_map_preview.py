@@ -9,16 +9,14 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from ride_capture import read_motion
+from ride_capture import RideCapture
 from verify import ROOT, BUILD, Report, rotate, FLAGS
 
 
-def check_motion(folder, data, log, last_tick):
+def check_motion(folder, data, log, request):
     if "[OK] FORZERO 2 app exited cleanly" not in log.read_text(encoding="utf8",errors="replace"):
         raise ValueError("Client did not finish")
-    rows = read_motion(folder, last_tick)
-    if len(list(folder.glob("*.bmp")))!=3:
-        raise ValueError("Incomplete frames")
+    rows = request.read(folder)
     x,z = data["spawn"]["point"]
     if math.dist((x,z),rows[0]["position"][::2])>.05:
         raise ValueError("Did not use authored spawn")
@@ -51,12 +49,12 @@ def main():
         folder=report.folder/name
         folder.mkdir()
         ticks=760 if name=="deck" else 380
+        request=RideCapture((16,190,ticks-10), last_tick=ticks)
         if not report.run(name,*ride,file,"--visible" if report.visible else "--headless",
-                          "--no-audio","--width=960","--height=540",
+                          "--no-audio",*request.arguments(),
                           "--script-inputs="+str(controls),"--capture-dir="+str(folder),
-                          "--trace-camera","--capture-hud","--capture-ticks=16,190,"+str(ticks-10),
-                          "--exit-after-ticks="+str(ticks),
-                          validate=lambda log:check_motion(folder,data,log,ticks)):
+                          "--trace-camera","--capture-hud",
+                          validate=lambda log:check_motion(folder,data,log,request)):
             continue
         ident="preview-tai-tam-tuk" if name=="tai-tam-tuk" else data["id"]
         out=BUILD/"map-preview"/("map-"+ident)

@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from ride_capture import read_motion
+from ride_capture import RideCapture
 
 ROOT = Path(__file__).resolve().parents[1]
 FRAMES = [400, 800, 1000, 1500, 2000, 2400, 2500, 2600, 2820, 3000, 3140, 3500,
@@ -22,20 +22,17 @@ def ride(exe, client, via):
     start, *nav = trace.read_text().splitlines()
     x, z, heading, gx, gz = start.split()
     ticks = int(nav[-1].split()[0])
-    frames = [tick for tick in FRAMES if tick < ticks] + [ticks]
+    request = RideCapture([tick for tick in FRAMES if tick < ticks] + [ticks], (768, 432))
     with (folder / "client.log").open("w") as out:
         subprocess.run([client, "--headless", "--map=whut", "--vehicle=bike",
-                        "--width=768", "--height=432", "--capture-hud", "--capture-ride", "--capture-traffic",
+                        *request.arguments(), "--capture-hud", "--capture-ride", "--capture-traffic",
                         "--sky=clear", "--time=12:00", "--script-mode=standard", f"--script-start={x},{z},{heading}",
                         f"--save-dir={folder / 'profiles'}", f"--script-inputs={folder / 'inputs.jsonl'}",
-                        f"--capture-dir={folder}", "--capture-ticks=" + ",".join(map(str, frames)),
-                        f"--exit-after-ticks={ticks}"], cwd=ROOT, check=True, timeout=180,
+                        f"--capture-dir={folder}"], cwd=ROOT, check=True, timeout=180,
                        stdout=out, stderr=subprocess.STDOUT)
-    motion = read_motion(folder, ticks)
+    motion = request.read(folder)
     with (folder / "sound.csv").open() as stream:
         sound = list(csv.DictReader(stream))
-    if len(list(folder.glob("*.bmp"))) != len(frames):
-        raise ValueError(f"{via} incomplete capture")
     for frame, audio, line in zip(motion, sound, nav, strict=True):
         t, px, py, pz, distance, turn, ahead, points = map(float, line.split())
         if t != frame["tick"] or math.dist(frame["position"], (px, py, pz)) > 1e-6:

@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-from ride_capture import read_motion
+from ride_capture import RideCapture
 from runtime_content import ROOT, checked
 
 
@@ -18,12 +18,12 @@ def capture(build, dest, scene, switches, time='12:00', sky='clear', ticks=(360,
         inputs = (ROOT / inputs).resolve()
         dest = dest.resolve()
     map_arg = '--preview-map='+scene if scene.endswith('.json') else '--map='+scene
+    request=RideCapture(ticks, size)
     cmd=[str(checked(ROOT/build/'FORZERO 2.exe')),map_arg,'--no-audio',
-         '--present-mode=immediate','--quality='+quality,'--width='+str(size[0]),'--height='+str(size[1]),
+         '--present-mode=immediate','--quality='+quality,*request.arguments(),
          '--camera='+camera,'--script-inputs='+str(inputs),
          '--trace-camera','--sky='+sky,'--time='+time,'--save-dir='+(dest/'profile').as_posix(),
-         '--capture-dir='+dest.as_posix(),'--capture-ticks='+','.join(map(str,ticks)),
-         '--exit-after-ticks='+str(ticks[-1]),*switches]
+         '--capture-dir='+dest.as_posix(),*switches]
     if low_power: cmd.append('--low-power')
     print(dest,flush=True)
     (dest/'command.json').write_text(json.dumps(cmd,indent=2),encoding='utf-8')
@@ -31,8 +31,8 @@ def capture(build, dest, scene, switches, time='12:00', sky='clear', ticks=(360,
         subprocess.run(cmd,check=True,cwd=runtime_root or ROOT,timeout=180,stdout=log,stderr=subprocess.STDOUT,
                        env=dict(os.environ,FZ_LIGHTING_REFERENCE='1',FZ_HISTORY_PROBE='1' if probe else '0'),
                        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-    for i,tick in enumerate(ticks,1):
-        bmp=checked(dest/f'frame-{i:02d}-tick{tick}.bmp')
+    rows=request.read(dest)
+    for bmp in request.frames(dest):
         record=json.loads(bmp.with_suffix('.lighting.json').read_text(encoding='utf-8'))
         if (record['version']!=1 or (record['camera']['width'],record['camera']['height'])!=size
                 or (scene in ('whut','tai-tam-tuk') and record['transferLighting']!=('--transfer-lighting' in switches))
@@ -40,7 +40,7 @@ def capture(build, dest, scene, switches, time='12:00', sky='clear', ticks=(360,
                 or record['surfaceResponse']!=('--surface-response' in switches)
                 or (not scene.endswith('.json') and record['map']!=scene)):
             raise ValueError(f'Unexpected capture parameters for {bmp}')
-    return read_motion(dest, ticks[-1])
+    return rows
 
 
 if __name__=='__main__':

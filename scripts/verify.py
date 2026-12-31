@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 from capture_retention import rotate, storage_report
+from ride_capture import bmp_pixels
 from runtime_content import ROOT, WORKSHOP, checked
 from storage_policy import acquire_lock_handle
 
@@ -160,15 +161,7 @@ def framing_captures(log: Path):
         raise ValueError(f"Expected eight local framing captures in {root}, got {reported}")
     seen=set()
     for path in expected:
-        data=checked(path).read_bytes()
-        def field(start, size=4):
-            return int.from_bytes(data[start:start+size],"little")
-        offset=field(10)
-        width, height, bits=field(18),field(22),field(28,2)
-        if (len(data)<54 or data[:2]!=b"BM" or field(2)!=len(data) or offset<54
-                or (width,height,bits)!=(1600,900,32) or len(data)!=offset+width*height*4):
-            raise ValueError(f"Incomplete or wrong-sized BMP: {path}")
-        pixels=memoryview(data)[offset:]
+        pixels=bmp_pixels(path, (1600,900))
         rgb={bytes(pixels[i:i+3]) for i in range(0,len(pixels),4*173)}
         key=hashlib.sha256(pixels).digest()
         if len(rgb)<64 or key in seen:
