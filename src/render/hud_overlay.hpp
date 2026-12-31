@@ -83,7 +83,7 @@ enum class UiAction {
     Controls, ControlsTab, Interface, About, GraphicsTab, GraphicsFocus, GraphicsDecrease, CompareEffect,
     ConfirmChoice, RestoreBinding, SelectMode,
     GuideTopic, GuideVisit, Shortcuts, VersionLink, RideNotices,
-    Skins, Style, Friends, Playback, ChaseMoment, PlaybackCommand, PlaybackSeek,
+    Skins, Style, Friends, Playback, ChaseMoment, TeamSegment, PlaybackCommand, PlaybackSeek,
     Phone, Story, Challenges, Venue, JourneyPick, JourneyTurn, JourneyClose, PhoneDesktop, PhoneNotice, HideOffer,
     Activities, EventTab, EventChoice, EventOption, EventStart, EventRecover,
     CityMapOpen, CityMapCommand, CityFilters, CityFilterPick, BusCommand,
@@ -456,6 +456,8 @@ struct HudEvents {
     int team_size = 3;
     int difficulty = 0;
     int team_rank = 0;
+    std::span<const int> gate_ranks{};
+    bool team_replay=false;
     int team_wins = 0;
     double pace_ms=0;
     bool pace_personal=false,pace_has_record=false;

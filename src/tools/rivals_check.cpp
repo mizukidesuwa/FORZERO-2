@@ -214,8 +214,16 @@ int main(int argc, char** argv) try {
             for (int i=0;i<120;i++) race.step(rider,world,dt,0);
             check(race.poses()[0].progress>start,"launch");
             check(race.rank(rider,0,true,1000)==1,"finish rank");
+            check(race.gate_ranks().size()==c.route.gates.size(),"missing standings");
+            for (int i=c.route.first_timed_gate();i<int(c.route.gates.size());++i) {
+                const bool last=i+1==int(c.route.gates.size());
+                const int rank=race.rank(rider,i+1,last,1000);
+                check(race.gate_ranks()[i]==0 && rank>=1 && rank<=count+1,"premature rank");
+                race.record_gate(i,rider,last,1000);
+                check(race.gate_ranks()[i]==rank,"gate standings differ from race");
+            }
             race.clear();
-            check(race.poses().empty(),"clear");
+            check(race.poses().empty() && race.gate_ranks().empty(),"clear");
             runs++;
         }
     }

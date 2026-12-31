@@ -495,6 +495,7 @@ bool RivalRace::start(const CustomRoute& route, MapWorldQuery& world, VehicleId 
     }
     if (int(slots.size())<=count) { clear(); return false; }
     std::stable_sort(slots.begin()+1,slots.end(),[](Slot a,Slot b){return a.lead>b.lead;});
+    gate_ranks_.resize(route.gates.size());
     basis_=rival_pace(c->gold,difficulty_,best_ms);
     actors_.resize(count);
     poses_.resize(count);
@@ -894,6 +895,11 @@ double RivalRace::progress(const Rider& rider, int next_gate, double rise) const
         if (score<best) {best=score;result=at;}
     }
     return result;
+}
+
+void RivalRace::record_gate(int gate,const Rider& rider,bool finished,double elapsed_ms) {
+    if (gate<0 || gate>=int(gate_ranks_.size()) || gate_ranks_[gate]) return;
+    gate_ranks_[gate]=rank(rider,gate+1,finished,elapsed_ms);
 }
 
 int RivalRace::rank(const Rider& rider, int next_gate, bool finished, double elapsed_ms) const {

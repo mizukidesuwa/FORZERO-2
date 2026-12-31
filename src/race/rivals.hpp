@@ -64,6 +64,9 @@ public:
     int rank(const Rider& rider, int next_gate, bool finished, double elapsed_ms) const;
     const RivalDraft& draft() const { return draft_; }
     RivalPace pace_basis() const { return basis_; }
+    // Local result only. A change between samples is not an exact overtake time.
+    void record_gate(int gate,const Rider& rider,bool finished,double elapsed_ms);
+    const auto& gate_ranks() const { return gate_ranks_; }
 
     DraftEffect player_draft(Rider& rider, double dt, bool eligible);
     void resolve(Rider& rider, double& x, double& z, double time_ms,
@@ -102,6 +105,7 @@ private:
     std::vector<Actor> actors_;
     RivalDraft draft_;
     double elapsed_ms_ = 0, seconds_ = 0, width_ = 0, max_lane_ = 0;
+    std::vector<int> gate_ranks_;
     RivalPace basis_;
     int difficulty_ = 0;
     bool deck_ = false, rain_ = false;

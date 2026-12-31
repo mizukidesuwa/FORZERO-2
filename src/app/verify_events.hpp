@@ -465,16 +465,33 @@ struct EventCheck : RideUiCheck {
                 int rank=e.pack.rank(rider,trial.next_gate(),true,trial.elapsed_ms());
                 auto id=e.win_id(trial.active_route(),trial.active_vehicle(),local.team_difficulty);
                 expect(local.team_size==1 && local.team_wins[id]==(rank==1?1:0));
+                const auto& places=e.pack.gate_ranks();
+                expect(places.size()==trial.last_record()->splits_ms.size() && places.size()>=2 &&
+                       places.back()==rank && places[places.size()-2]>0 && player.has_timed_result());
+                std::cout<<"[Team] last two gate ranks "<<places[places.size()-2]<<" -> "<<places.back()<<"\n";
                 expect(!RouteStore(trial.save_root()).load_best(trial.active_route(),trial.active_budget(),trial.active_weather(),trial.active_vehicle(),trial.traffic_density()).has_value());
                 std::cout<<"[PASS] Workshop team race "<<trial.elapsed_ms()<<" ms, rank "<<rank
                          <<", wins "<<local.team_wins[id]<<", solo record untouched\n";
                 shot("03-finish");
                 break;
             }
-            case 7: tap(A::Retry); break;
-            case 8:
+            case 7:
+                tap(A::TeamSegment,int(e.pack.gate_ranks().size())-1);break;
+            case 8: {
+                const auto& splits=trial.last_record()->splits_ms;
+                expect(player.active() && !player.playing() && !player.switched() &&
+                       std::abs(player.time_ms()-splits[splits.size()-2])<.001);
+                std::cout<<"[Team] segment replay starts at "<<player.time_ms()<<" ms\n";
+                shot("04-team-replay");break;
+            }
+            case 9: key(SDL_SCANCODE_ESCAPE);break;
+            case 10:
+                expect(!player.active() && trial.phase()==TrialPhase::Finished);
+                tap(A::Retry);break;
+            case 11:
                 expect(!e.discoveries && trial.team() && trial.phase()==TrialPhase::Countdown &&
-                       e.pack.pace_basis()==previewed_pace);
+                       e.pack.pace_basis()==previewed_pace &&
+                       std::all_of(e.pack.gate_ranks().begin(),e.pack.gate_ranks().end(),[](int n){return !n;}));
                 std::cout<<"[PASS] elite pace basis "<<previewed_pace.ms<<" ms matches launch and retry\n";
                 passed=true;break;
             }

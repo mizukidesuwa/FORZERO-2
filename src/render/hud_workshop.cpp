@@ -439,8 +439,12 @@ void draw_trial_result(Canvas& c, const HudState& s) {
     }
     bool selectable=false;
     for(int i=first+page*5;i<std::min(n,first+(page+1)*5);++i) selectable|=ready(i);
-    c.text(left, top + 23, 14, found?fmt("%d 道门",n-first):"检查门", dim, Face::Bold, 0, name_w);
-    c.text(seg, top + 23, 14, selectable?(wide?"本段用时  点选练习":"分段练习"):"本段用时", dim, Face::Bold, 1,
+    const auto ranks=s.events.gate_ranks;
+    const bool team=s.events.team && n>first && int(ranks.size())==n;
+    const bool replay=team && s.events.team_replay;
+    c.text(left, top + 23, 14, team?"过门名次":found?fmt("%d 道门",n-first):"检查门", dim, Face::Bold, 0, name_w);
+    c.text(seg, top + 23, 14, replay?(wide?"本段用时  点选回看":"分段回看"):
+           selectable?(wide?"本段用时  点选练习":"分段练习"):"本段用时", dim, Face::Bold, 1,
            seg-left-name_w-2);
     c.text(sum, top + 23, 14, "累计用时", dim, Face::Bold, 1);
     if (reference) {
@@ -465,18 +469,22 @@ void draw_trial_result(Canvas& c, const HudState& s) {
         if (finish) c.box(left - 7, yy + 1, span + 14, pitch - 2, {.093f, .196f, .195f, 1}, 6);
         else if ((i - first) % 5 != 4) c.rect(left, yy + pitch - .5f, span, .7f, hair);
         const float baseline = yy + pitch * .5f + 5;
-        const float index_w = named && !lap_end && !finish && name_w >= 104 ? 29.f : 0.f;
-        if (index_w > 0) c.text(left, baseline, 13, fmt("%02d", i - first + 1), dim, Face::Bold, 0, index_w - 4);
+        const float index_w = team ? 35.f : named && !lap_end && !finish && name_w >= 104 ? 29.f : 0.f;
+        if (team) {
+            const int prev=i>first?ranks[i-1]:0;
+            const auto tone=!prev || !ranks[i] || prev==ranks[i]?dim:ranks[i]<prev?ice:warning;
+            c.text(left,baseline,14,ranks[i]?fmt("%d名",ranks[i]):"—",tone,Face::Bold,0,index_w-4);
+        } else if (index_w > 0) c.text(left, baseline, 13, fmt("%02d", i - first + 1), dim, Face::Bold, 0, index_w - 4);
         c.text(left + index_w, baseline, 16, label, finish ? ice : white, Face::Bold, 0, name_w - index_w);
-        const bool train=ready(i);
-        if(train) {
+        const bool link=ready(i) || replay;
+        if(link) {
             c.box(seg-std::min(106.f,seg-left-name_w-1),yy+4,std::min(110.f,seg-left-name_w+3),pitch-8,
                   {.10f,.25f,.26f,1},6);
             c.chevron(seg-3,baseline-5,1,ice);
-            c.hit(Action::SectionSplit,i,left-7,yy,span+14,pitch);
+            c.hit(replay?Action::TeamSegment:Action::SectionSplit,i,left-7,yy,span+14,pitch);
         }
-        c.text(seg-(train?13:0), baseline, 16, format_race_time(run.splits_ms[i] - (i ? run.splits_ms[i - 1] : 0.)),
-               train?ice:dim, Face::Body, 1, seg - left - name_w - (train?17:6));
+        c.text(seg-(link?13:0), baseline, 16, format_race_time(run.splits_ms[i] - (i ? run.splits_ms[i - 1] : 0.)),
+               link?ice:dim, Face::Body, 1, seg - left - name_w - (link?17:6));
         c.text(sum, baseline, 16, format_race_time(run.splits_ms[i]), white, Face::Bold, 1, sum - seg - 6);
         if (reference) {
             const auto& comparison_ms=use_best?review->reference_ms:s.race.medals->splits_ms;

@@ -192,6 +192,7 @@ struct RideEvents {
         if (!panel && trial.team() && !pack.poses().empty()) {
             s.events.team=true;
             s.events.team_size=int(pack.poses().size());
+            if (trial.phase()==TrialPhase::Finished) s.events.gate_ranks=pack.gate_ranks();
             s.events.team_rank=pack.rank(player,trial.next_gate(),trial.phase()==TrialPhase::Finished,trial.elapsed_ms());
             s.events.wake=player.draft_charge;
             s.events.burst=player.draft_burst;

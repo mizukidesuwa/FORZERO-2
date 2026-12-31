@@ -100,6 +100,7 @@ public:
     bool end_manual();
     bool manual() const { return manual_; }
     bool open_result();
+    bool has_timed_result() const { return result_=="timed"; }
     bool has_pursuit_result() const { return result_=="pursuit"; }
     const auto& target() const { return target_; }
     JourneyPage menu(bool allow_manual=false) const;

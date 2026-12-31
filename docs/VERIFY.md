@@ -63,7 +63,7 @@ python -X utf8 scripts/verify.py --full --visible
 
 - `--verify-nearby --map=gdut` 对比「附近」与「全部」的首项，标记、查看、取消后实际骑向选定入口。`--verify-nearby --map=tai-tam-tuk` 检查没有路网时仅显示直线距离。独立 `build/forzero_exploration_check.exe --nearby` 在每段中间采样，用独立导航会话核对最多六个候选和前三名。输出为道路估算，非实骑里程。
 - `--verify-gate-recovery --map=bloomsbury` 使用自建折返门，直行反穿，刹停再倒车补过，随后正向完赛。核对正向误穿时未记成绩、补过后提示消失。独立 `exploration` 检查桥层、擦边、折返、提示过期和复位。
-- `--verify-team --map=bloomsbury` 从无成绩档选择个人最佳难度，检查精英基准与开赛、重试一致。独立 `rivals` 另查已有快慢成绩、圈数和车型。
+- `--verify-team --map=bloomsbury` 从无成绩档选择个人最佳难度，检查精英基准与开赛、重试一致。核对最后两门名次，点最后一段并检查回放暂停在上一门。重试后检查旧名次清空。独立 `rivals` 另查已有快慢成绩、圈数和车型。
 - `--verify-chase=tools/activities/pursuit-pass.json` 在玩家折返图依次点最后目击、锁定中断，核对逃跑者视角、回放暂停时刻和重试清空。另用 `--verify-chase --map=bloomsbury` 查官方路线。时间点只供本局结算使用。
 
 `build/forzero_activities_check.exe --order-routes` 逐图列出默认目标的直线距离、沿路估算、各单中最短的沿路距离和原时限。无路网或有订单缺少道路路径时，沿路距离记为 -1，不纳入对比。此命令只做测量。常规 `activities` 测试检查优先单、顺路交单、清除选择和自动派单计时一致。`--verify-events` 在大地图点选另一订单，用键盘恢复自动指引，再次指定后实际骑行并退出。`scripts/verify_map_library.py` 用单站玩家图和 `--verify-delivery=<单站 JSON 路径>` 实骑，检查连续接单送达一次后，原地不能重复接单。

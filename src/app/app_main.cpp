@@ -2501,12 +2501,19 @@ int main(int argc, char** argv) {
                     nav.invalidate();
                     break;
                 case A::ChaseMoment:
+                case A::TeamSegment:
                 case A::Playback:
                     if (map_loader.state()==AsyncLoadState::Loading) break;
                     if (free_ride() || events.ended() || time_trial.phase()==TrialPhase::Finished) {
-                        if (action==A::ChaseMoment || (index==0 && !free_ride())) {
+                        if (action!=A::Playback || (index==0 && !free_ride())) {
                             std::optional<double> at;
-                            if (action==A::ChaseMoment) {
+                            if (action==A::TeamSegment) {
+                                const auto& run=time_trial.last_record();
+                                if (!time_trial.team() || time_trial.phase()!=TrialPhase::Finished ||
+                                    !pb.has_timed_result() || !run || index<time_trial.active_route().first_timed_gate() ||
+                                    index>=int(run->splits_ms.size())) break;
+                                at=index?run->splits_ms[index-1]:0.;
+                            } else if (action==A::ChaseMoment) {
                                 const auto* review=events.session.chase_review();
                                 if (!review || !pb.has_pursuit_result()) break;
                                 if (index==0) at=review->sight_ms;
@@ -2517,7 +2524,7 @@ int main(int argc, char** argv) {
                             if (at && pb.duration_ms()>0) {
                                 pb.seek(*at/pb.duration_ms());
                                 // The target may already be behind the rider at the moment of separation.
-                                if (pb.comparing()) pb.command(PlaybackCommand::Switch);
+                                if (action==A::ChaseMoment && pb.comparing()) pb.command(PlaybackCommand::Switch);
                             }
                             actions.release_all();
                             nav.invalidate();
@@ -4939,6 +4946,8 @@ int main(int argc, char** argv) {
             auto handle_trial_event = [&](const TrialStepEvent& tev) {
                 if (tev.countdown_tick) audio.play_countdown(false);
                 if (tev.go_signal) audio.play_countdown(true);
+                if (tev.gate_crossed && time_trial.team())
+                    events.pack.record_gate(tev.gate_index,rider,tev.finished,time_trial.elapsed_ms());
                 if (tev.gate_crossed && local_timed_ride()) trim.crossing(tev.gate_index,sim_ticks);
                 if (tev.gate_crossed && !tev.finished) audio.play_gate();
                 if (tev.finished) {
@@ -5730,6 +5739,7 @@ int main(int argc, char** argv) {
                 events.preview_team(prep,*world,active_vehicle,profile.team_difficulty,route_entries,route_cursor);
                 events.decorate(hs,*world,rider,profile,time_trial,route_entries,route_cursor);
                 hs.events.pursuit_replay=pb.has_pursuit_result();
+                hs.events.team_replay=pb.has_timed_result();
                 update_ride_links();
                 if(events.map_open && events.links.size()) hs.events.links=&events.links;
                 if(events.map_open && events.city.exploring) {
