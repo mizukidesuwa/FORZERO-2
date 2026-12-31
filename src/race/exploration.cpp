@@ -159,7 +159,8 @@ std::string speed_progress(const SpeedResult& result,VehicleId vehicle,double fo
     return "前进 "+forward_kmh(forward_mps,speed_target(vehicle))+"  目标 "+target+" km/h";
 }
 
-std::string speed_caption(const SpeedResult& result,VehicleId vehicle) {
+std::string speed_caption(const SpeedResult& result,VehicleId vehicle,bool unranked) {
+    if (unranked && result.verdict==SpeedVerdict::Passed) return "已达标，娱乐改装不计成就";
     switch (result.verdict) {
     case SpeedVerdict::Interrupted: return "保速中断  本局计时有效";
     case SpeedVerdict::Incomplete: return "保速未完成  门序或区间无效";

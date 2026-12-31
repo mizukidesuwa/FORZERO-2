@@ -357,7 +357,7 @@ struct HudGarage {
 };
 
 struct HudRace {
-    std::string speed_result;
+    const SpeedResult* speed_result = nullptr;
     std::string speed_status;
     bool speed_failed=false;
     bool routes_open = false;

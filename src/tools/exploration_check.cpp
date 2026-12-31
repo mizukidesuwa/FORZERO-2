@@ -379,6 +379,9 @@ void challenge(MapWorldQuery& world,const CustomRoute& route,ActivityProgress& p
     auto result=*trial.speed_result();
     check(result.verdict==SpeedVerdict::Passed && collect_speed(p,result,false) &&
           !collect_speed(p,result,false),"duplicate credit");
+    check(speed_caption(result,VehicleId::Bike,true).find("不计成就")!=std::string::npos &&
+          speed_caption(result,VehicleId::Bike,false).find("保速达成")!=std::string::npos,
+          "unranked and ranked speed finishes must differ");
     ++result.rules;
     check(!collect_speed(p,result,true),"unsupported rule");
     trial.enter_free_ride();

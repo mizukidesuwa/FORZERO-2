@@ -3154,7 +3154,7 @@ int main(int argc, char** argv) {
                         break;
                     }
                     if (events.session.active()) {
-                        if (events.session.phase()==ActivityPhase::Delivered && events.session.fixed_target()) {
+                        if (events.session.phase()==ActivityPhase::Delivered) {
                             close_for_action();
                             events.choose_next_stop(*world,rider.position);
                             nav.invalidate();
@@ -5632,7 +5632,7 @@ int main(int argc, char** argv) {
                     hs.race.speed_status=speed_progress(*challenge,active_vehicle,rider.speed,time_trial.next_gate()>0);
                 }
                 if (time_trial.phase()==TrialPhase::Finished && !time_trial.isolated())
-                    if (auto result=time_trial.speed_result()) hs.race.speed_result=speed_caption(*result,active_vehicle);
+                    hs.race.speed_result=time_trial.speed_result();
                 hs.journey.isolated=time_trial.isolated();
                 journey.decorate(hs,*world,rider,events);
                 hs.journey.playback=frame.playback;

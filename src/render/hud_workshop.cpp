@@ -399,14 +399,14 @@ void draw_trial_result(Canvas& c, const HudState& s) {
     if (s.race.last_finish_delta_ms)
         c.text(info_end, y + (medal.empty() ? 94 : 106), wide ? 20.f : 16.f, format_delta_time(*s.race.last_finish_delta_ms),
                *s.race.last_finish_delta_ms <= 0 ? ice : warning, Face::Bold, 1, wide ? 124.f : 85.f);
-    auto summary = !s.race.speed_result.empty() ? s.race.speed_result
+    auto summary = s.race.speed_result ? speed_caption(*s.race.speed_result,run.vehicle,cost.illegal)
                        : s.journey.isolated ? s.journey.challenge_result
                        : cost.illegal ? "娱乐改装不计榜"
                        : s.events.team ? fmt("本赛道同档胜场 %d", s.events.team_wins)
                        : s.race.pb_ms ? "个人最佳  " + format_race_time(*s.race.pb_ms) : "首次完赛";
     const bool found = s.race.discoveries>0;
     const float summary_w = info_end - left - (found ? 105 : 83);
-    if (ranked && s.race.last_new_pb && s.race.speed_result.empty()) {
+    if (ranked && s.race.last_new_pb && !s.race.speed_result) {
         if(auto gap=medal_gap(*s.race.medals,run.time_ms,summary_w>=289); !gap.empty()) summary=std::move(gap);
     }
     c.text(left, y + header - 18, 16, summary, dim, Face::Body, 0, summary_w);
@@ -1259,7 +1259,9 @@ void draw_activity_panel(Canvas& c, const HudState& s) {
         c.box(l,y+264,inner,55,garage_selected);
         c.text(l+14,y+298,17,"首门至终点",white,Face::Bold);
         c.text(r-14,y+299,21,fmt("至少 %d km/h",speed_target(s.ride.vehicle)),ice,Face::Bold,1,inner-142);
-        c.text(l,y+346,15,"自行车 10 km/h，摩托车 20 km/h，多圈全程保持。",dim,Face::Body,0,inner);
+        const bool unranked=summarize_build(s.ride.vehicle,s.garage.parts,s.garage.budget_class,s.garage.tuning).illegal;
+        c.text(l,y+346,15,unranked?"娱乐改装不计入保速成就和排行榜。":"自行车 10 km/h，摩托车 20 km/h，多圈全程保持。",
+               unranked?warning:dim,Face::Body,0,inner);
         c.text(l,y+374,15,s.events.unavailable.empty()?"前进速度低于目标或复位会中断保速，计时继续。":s.events.unavailable,
                s.events.unavailable.empty()?white:warning,Face::Body,0,inner);
         race_button(c,Action::EventStart,0,l,y+396,inner,56,"开始保速挑战",s.events.unavailable.empty());
@@ -1385,7 +1387,7 @@ void draw_event_result(Canvas& c, const HudState& s) {
     race_button(c, Action::Leave, 0, x + 20, y + 189, span - 8, 54, "自由骑行");
     race_button(c, Action::Playback, 0, x + 20 + span, y + 189, span - 8, 54, "查看回放");
     race_button(c, Action::Retry, 0, x + 20 + 2 * span, y + 189, span - 8, 54,
-                e.fixed_target() && won ? "选择下一站" : "再来一次", true);
+                e.phase()==ActivityPhase::Delivered ? "选择下一站" : "再来一次", true);
     if (!s.ride.save_notice.empty())
         c.text(c.w / 2, y + 275, 16, s.ride.save_notice, warning, Face::Bold, .5f, w - 40);
 }
