@@ -168,4 +168,106 @@ struct PinCheck : RideUiCheck {
         ++step;
     }
 };
+
+// Only stage the starting pose. Select the real caption through the map UI,
+// ride the approach and brake through the normal SDL and physics loop.
+struct BuildingCheck : RideUiCheck {
+    int step=0,index=-1,unavailable=-1;
+    Vec3 stop;
+    double start=0;
+    void prepare(MapWorldQuery& world,Rider& rider,const SimParams& params) {
+        CityMap probe;
+        probe.open(world,rider.position);
+        for (int i=0;i<int(probe.labels.size());++i) {
+            const auto& label=probe.labels[i];
+            if (!label.building() || world.safe_to_ride(label.x,label.z,true,false)) continue;
+            probe.clear_destination();
+            probe.selected=i;
+            probe.command(CityMap::Navigate,&world);
+            if (!probe.building_approach) {
+                unavailable=i;
+                if (index>=0) break;
+                continue;
+            }
+            if (index>=0) continue;
+            const auto p=*probe.building_approach;
+            stop=*probe.destination;
+            const auto distance=std::hypot(stop.x-p.x,stop.z-p.z);
+            if (distance<18 || distance>26 || std::hypot(stop.x-label.x,stop.z-label.z)<10) continue;
+            index=i;
+            relocate_rider(rider,p,std::atan2(stop.z-p.z,stop.x-p.x),params);
+            start=rider.travel;
+            std::cout<<"[MAP] "<<label.name<<" approach="<<distance<<" m\n";
+            if (unavailable>=0) break;
+        }
+        if (index<0) throw std::runtime_error("No building with a blocked caption and a rideable approach");
+    }
+    void advance(const RideNavigation& nav,const RideEvents& e,const Rider& rider,int w,int h,
+                 const std::string& dir,double ms) {
+        using A=UiAction;
+        const auto& map=e.city;
+        const auto distance=std::hypot(stop.x-rider.position.x,stop.z-rider.position.z);
+        auto expect=[&](bool ok) {
+            if (!ok) throw std::runtime_error("Building navigation step "+std::to_string(step)+
+                " distance="+std::to_string(distance)+" speed="+std::to_string(rider.speed));
+        };
+        auto shot=[&](const char* name) {
+            if (!dir.empty()) capture=(std::filesystem::path(dir)/(std::string(name)+".bmp")).string();
+        };
+        capture.clear();
+        expect(ms<25000);
+        switch (step) {
+        case 0: key(SDL_SCANCODE_M); break;
+        case 1: expect(e.map_open); click(nav,A::CityFilters,true,w,h); break;
+        case 2: click(nav,A::CityFilterPick,true,w,h,CityLabel::Place+1); break;
+        case 3:
+            expect(e.map_open && map.filter==CityLabel::Place+1 && !map.destination);
+            if (map.selected!=index) { click(nav,A::CityMapCommand,true,w,h,CityMap::Next); return; }
+            shot("01-caption");
+            break;
+        case 4: click(nav,A::CityMapCommand,true,w,h,CityMap::Navigate); break;
+        case 5:
+            expect(!e.map_open && map.destination_index==index && map.building_approach &&
+                   map.destination && std::hypot(stop.x-map.destination->x,stop.z-map.destination->z)<.01 &&
+                   !e.navigation.guide().line.empty());
+            key(SDL_SCANCODE_M); shot("02-route"); break;
+        case 6:
+            expect(e.map_open && map.cancel_selected() && map.building_approach);
+            key(SDL_SCANCODE_M); key(SDL_SCANCODE_W,true); break;
+        case 7:
+            expect(!e.map_open && map.destination_index==index);
+            if (rider.travel-start<5) return;
+            shot("03-approach"); break;
+        case 8:
+            expect(map.destination_index==index);
+            if (distance>7.8) return;
+            expect(rider.speed>1.15);
+            key(SDL_SCANCODE_W); key(SDL_SCANCODE_S,true); shot("04-brake"); break;
+        case 9:
+            if (map.destination) return;
+            expect(!map.building_approach && e.navigation.guide().line.empty() && distance<=7.8 &&
+                   std::abs(rider.speed)<=1.15 && rider.travel-start>10);
+            key(SDL_SCANCODE_S); shot("05-arrived"); break;
+        case 10:
+            std::cout<<"[PASS] Building stop distance="<<distance<<" speed="<<rider.speed
+                     <<" travel="<<rider.travel-start<<'\n';
+            if (unavailable<0) { passed=true; break; }
+            key(SDL_SCANCODE_M); break;
+        case 11: click(nav,A::CityFilters,true,w,h); break;
+        case 12: click(nav,A::CityFilterPick,true,w,h,CityLabel::Place+1); break;
+        case 13:
+            expect(e.map_open && !map.destination);
+            if (map.selected!=unavailable) { click(nav,A::CityMapCommand,true,w,h,CityMap::Next); return; }
+            click(nav,A::CityMapCommand,true,w,h,CityMap::Navigate);
+            shot("06-manual");
+            break;
+        case 14:
+            expect(e.map_open && !map.destination && map.unavailable_building==unavailable);
+            std::cout<<"[PASS] No automatic route to "<<map.labels[unavailable].name<<'\n';
+            passed=true;
+            break;
+        }
+        ++step;
+    }
+};
 } // namespace forzero

@@ -1080,16 +1080,19 @@ void draw_city_map(Canvas& c, const HudState& s) {
     c.text(edge + spacing + 9, v.bottom - 18, 13, fmt("%.0f 米", step), white, Face::Bold);
     c.box(c.w - edge - 51, v.bottom - 39, 56, 31, ink);
     c.text(c.w - edge, v.bottom - 18, 14, fmt("%.1fx", map.zoom), white, Face::Bold, 1);
-    const bool nav = s.events.can_navigate && (map.can_route() || map.destination);
+    const bool unavailable = map.selected>=0 && map.unavailable_building==map.selected;
+    const bool nav = s.events.can_navigate && !unavailable && (map.can_route() || map.destination);
     const bool linked = s.events.links && s.events.can_navigate;
     const bool nearby = linked && s.events.links->near_rider;
     const float room = c.w - edge * 2 - (compact ? 0 : linked && nav ? 382 : linked || nav ? 249 : 125);
     if (map.selected >= 0) {
         const auto& l = map.labels[map.selected];
         c.text(edge, v.bottom + 35, 21, l.name, white, Face::Bold, 0, room);
-        auto msg = string(l.category.empty() ? std::string_view(kinds[l.kind]) : l.category) +
-                   fmt("    距你 %.0f 米", std::hypot(s.ride.position.x - l.x, s.ride.position.z - l.z));
-        c.text(edge, v.bottom + 61, 15, msg, colors[l.kind], Face::Bold, 0, room);
+        const auto distance = std::hypot(s.ride.position.x-l.x, s.ride.position.z-l.z);
+        const auto msg = unavailable ? "未确认楼旁停车点，请点地图空白处"
+            : l.building() && s.events.can_navigate ? fmt("建筑注记    距你 %.0f 米    导航至楼旁可骑点",distance)
+            : string(l.category.empty() ? std::string_view(kinds[l.kind]) : l.category) + fmt("    距你 %.0f 米",distance);
+        c.text(edge, v.bottom + 61, 15, msg, unavailable ? warning : colors[l.kind], Face::Bold, 0, room);
         c.hit(command, M::Focus, edge, v.bottom + 4, room, compact ? 64.f : 78.f);
     } else if (s.events.can_navigate && (map.pin || map.destination)) {
         auto point = map.pin ? *map.pin : P{float(map.destination->x), float(map.destination->z)};

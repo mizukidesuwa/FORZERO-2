@@ -105,7 +105,9 @@ public:
     const CourierGuide& guide() const { return guide_; }
     // Idle sessions may guide a free rider to an arbitrary point without
     // starting a timed delivery or changing the player's discovery progress.
-    void guide_to(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* network, Vec3 goal);
+    // If supplied, approach is the verified road exit for the final off-road leg.
+    void guide_to(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* network, Vec3 goal,
+                  std::optional<Vec3> approach = {});
 
 private:
     ActivityPhase phase_ = ActivityPhase::Idle;
@@ -136,7 +138,7 @@ private:
     int deliveries_ = 0, collisions_ = 0;
     double remaining_ = 0, cooldown_ = 0;
     CourierGuide guide_;
-    std::optional<Vec3> last_plan_, goal_;
+    std::optional<Vec3> last_plan_, goal_, approach_;
     struct Snap { std::size_t edge; double at; };
     std::optional<Snap> destination_;
     bool begin_courier(MapWorldQuery&, const Rider&, const ActivityProgress&, const WorkshopNetwork*,

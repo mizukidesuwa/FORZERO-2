@@ -15,6 +15,7 @@ struct CityLabel {
     double x, z;
     double y = 0, radius = 0;
     std::string_view category = {};
+    bool building() const { return kind == Place && category == "建筑"; }
     bool has_pin() const { return kind <= Landmark || kind == Viewpoint; }
 };
 std::span<const CityLabel> city_labels(const MapWorldQuery&);
@@ -66,7 +67,10 @@ struct CityMap {
     double destination_radius = 0;
     int destination_index = -1;
 
-    bool arrived(Vec3 position, double speed) const;
+    // A building caption marks the lot. Only the approach and stop belong to the route.
+    std::optional<Vec3> building_approach;
+    int unavailable_building = -1;
+    bool arrived(Vec3 position, double speed, MapWorldQuery& world) const;
     bool can_route() const { return selected >= 0 || pin.has_value(); }
     bool cancel_selected() const { return destination && !pin && (selected < 0 || selected == destination_index); }
     bool ready_to_navigate(std::uint64_t now);
