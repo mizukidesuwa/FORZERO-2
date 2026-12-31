@@ -6,15 +6,16 @@ from pathlib import Path
 import subprocess
 import time
 
+from bake_content import build_host
 from ride_capture import RideCapture
+from runtime_content import ROOT, checked
 
-ROOT = Path(__file__).resolve().parents[1]
 FRAMES = [400, 800, 1000, 1500, 2000, 2400, 2500, 2600, 2820, 3000, 3140, 3500,
           3900, 4040, 4500, 6000, 7000, 7500, 7600, 7720, 8000, 9200, 9600, 10000]
 
 
-def ride(exe, client, via):
-    folder = exe.parent / via
+def ride(exe, client, output, via):
+    folder = output / via
     folder.mkdir()
     trace = folder / "navigation.txt"
     with trace.open("w") as out:
@@ -53,19 +54,17 @@ def ride(exe, client, via):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", type=Path, default=ROOT / "build", help="Windows client and static libraries")
+    parser.add_argument("--build", type=Path, default=ROOT / "build", help="Windows CMake build directory")
     build = parser.parse_args().build.resolve()
-    client = build / "FORZERO 2.exe"
+    build_host("forzero_whut_route_inputs", "forzero_app", build=build)
+    binaries = build / "Release" if (build / "Release/forzero_whut_route_inputs.exe").is_file() else build
+    client = checked(binaries / "FORZERO 2.exe")
+    exe = checked(binaries / "forzero_whut_route_inputs.exe")
     folder = ROOT / "build/scratch/whut-explore" / str(time.time_ns())
     folder.mkdir(parents=True)
-    exe = folder / "whut_route_inputs.exe"
     print(folder, flush=True)
-    subprocess.run(["g++", "-std=gnu++20", "-O2", "-DNDEBUG", "-Isrc", "-Isrc/gpu/include", f"-L{build}",
-                    "scripts/whut_route_inputs.cpp", "-lforzero_sim", "-lws2_32", "-liphlpapi",
-                    "-lforzero_motion", "-lforzero_terrain", "-lforzero_core", "-lforzero_zip",
-                    "-lforzero_import_engine", "-o", exe], cwd=ROOT, check=True)
-    tunnel, low = ride(exe, client, "mouth")
-    surface, high = ride(exe, client, "xGate")
+    tunnel, low = ride(exe, client, folder, "mouth")
+    surface, high = ride(exe, client, folder, "xGate")
     if tunnel != surface:
         raise ValueError("Different start, heading or goal")
     if high - low < 4:

@@ -113,7 +113,7 @@ python -X utf8 scripts/verify.py --suite launch rides
 
 ### 驾驶配装与自由探索
 
-在 Windows 后台对照大潭连续弯的刹车时机、粤海同预算传动和武理同起终点的两条路线。配装检查每次使用新的输出目录。武理导航检查需要对应的静态库和 MinGW g++，按客户端轨迹核对导航结果，不覆盖界面点选。
+在 Windows 后台对照大潭连续弯的刹车时机、粤海同预算传动和武理同起终点的两条路线。配装检查每次使用新的输出目录。武理导航检查在同一 CMake 构建目录内构建导航工具和客户端，按客户端轨迹核对导航结果，不覆盖界面点选。
 
 ```powershell
 python -B -X utf8 scripts/verify_ride_pairs.py --out build/scratch/ride-pairs/check-01

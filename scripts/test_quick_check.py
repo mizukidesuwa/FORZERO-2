@@ -51,6 +51,16 @@ class QuickCheckTests(unittest.TestCase):
         self.write("build/CTestTestfile.cmake", 'add_test(ui_copy "cmake" "-E" "true")\n')
         self.assertEqual(qc.check_ctest_ui_copy(build), [])
 
+    def test_verifiers_use_configured_native_targets(self):
+        self.write("scripts/verify_navigation.py", 'build_host("forzero_whut_route_inputs", build=build)\n')
+        self.assertEqual(qc.check_python_syntax(self.root), [])
+        self.write("scripts/verify_navigation.py",
+                   'subprocess.run(["g++", "scripts/whut_route_inputs.cpp", "-lforzero_sim"])\n')
+        errors = qc.check_python_syntax(self.root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("verify_navigation.py:1:", errors[0])
+        self.assertIn("bake_content.build_host", errors[0])
+
     def test_verification_survives_python_optimization(self):
         self.write("scripts/verify_library_android.py", 'assert device.read_bytes(path)==raw.encode()\n')
         self.write("scripts/audit_collision.py", 'assert magic == b"FZWQ"\n')

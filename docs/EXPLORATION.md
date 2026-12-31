@@ -96,7 +96,7 @@ Windows 开发版用原装自行车、标准模式、晴天正午、同一高密
 
 地下通道路线第 9,500 步，尚余 54.39 米直路时曾提示左转。终点与道路投影只相差约 9 × 10⁻¹⁶ 米，方向由舍入误差决定。现在只跳过小于 1 微米的末段方向计算，保留路线点、距离和真正驶离道路的转弯。广工图书馆旧对照的第 2、3 个样本也曾在约 1.14 × 10⁻¹³ 米的末段要求掉头，仅更正这两条的转角和转弯距离。原件与差异记录见本机 `build/scratch/whut-explore/` 下的 `guides-before.json`、`nav-diff.log`。
 
-在仓库根目录使用已构建的 Windows 客户端、对应静态库和 MinGW g++。
+在仓库根目录运行。脚本复用 Windows 的 CMake 构建目录，按需构建导航工具和客户端。自定义构建目录用 `--build` 指定。
 
 ```powershell
 python -B -X utf8 scripts/verify_whut_exploration.py

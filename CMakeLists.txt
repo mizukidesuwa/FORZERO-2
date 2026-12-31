@@ -284,6 +284,11 @@ endif()
 
 forzero_warnings(forzero_sim)
 
+if(WIN32 AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(forzero_whut_route_inputs EXCLUDE_FROM_ALL src/tools/whut_route_inputs.cpp)
+    target_link_libraries(forzero_whut_route_inputs PRIVATE forzero_sim)
+endif()
+
 if(BUILD_TESTING)
 add_executable(forzero_free_traffic_check src/tools/free_traffic_check.cpp)
 target_link_libraries(forzero_free_traffic_check PRIVATE forzero_sim)

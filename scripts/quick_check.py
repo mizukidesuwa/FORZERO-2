@@ -131,6 +131,13 @@ def check_python_syntax(root: Path = ROOT) -> list[str]:
             continue
         tree = ast.parse(path.read_bytes(), filename=str(path))
         for node in ast.walk(tree):
+            if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                    and node.value.startswith("-lforzero_")):
+                errors.append(
+                    f"{path.relative_to(root).as_posix()}:{node.lineno}: manual link flag {node.value} "
+                    "bypasses the configured toolchain and transitive libraries. Link the target in "
+                    "CMakeLists.txt and build it with bake_content.build_host()."
+                )
             if isinstance(node, ast.Assert):
                 errors.append(
                     f"{path.relative_to(root).as_posix()}:{node.lineno}: Python -O removes assert "
