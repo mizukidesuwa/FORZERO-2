@@ -8,12 +8,16 @@
 #include "race/route_store.hpp"
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 
 namespace forzero {
 
 struct RacePrep {
     WorkshopCache workshops;
+    // Alias the validated graph already held by workshops. Browsing nearby
+    // roads must not instantiate the editor or load another copy of the map.
+    std::shared_ptr<const WorkshopNetwork> exploration_network;
     Exploration exploration;
     std::optional<RouteEditor> editor;
     // Only keep junction ids between map visits, never a second road
@@ -177,8 +181,9 @@ struct RacePrep {
             ReadOnlyFile input;
             if (!input.open(network_file)) throw std::runtime_error("Missing workshop data");
             const std::string_view source(reinterpret_cast<const char*>(input.data()),input.size());
-            if (const auto network=workshops.load(source))
-                exploration.prepare(world,network.get(),courses);
+            exploration_network=workshops.load(source);
+            if (exploration_network)
+                exploration.prepare(world,exploration_network.get(),courses);
             else exploration.disable(segments::Status::Unsupported);
         } catch (const std::exception&) {
             exploration.disable(segments::Status::Invalid);

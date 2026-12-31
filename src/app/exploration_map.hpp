@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <string_view>
 
 namespace forzero {
 
@@ -98,8 +99,18 @@ struct SectionGuide {
 // the active RacePrep. Never attach exploration to a free-placed map pin.
 struct ExplorationMap {
     enum Filter { Nearby, Unknown, Known, All };
-    struct Row { int index; double distance; bool discovered; };
+    struct Row {
+        int index;
+        double distance;
+        bool discovered;
+        std::optional<double> road_distance;
+    };
+    static constexpr int candidate_limit=6;
     std::vector<Row> items;
+    std::vector<int> nearby;
+    bool by_road=false;
+    bool can_remember=false;
+    int remembered=-1;
     std::vector<int> matches;
     int filter=Nearby, cursor=0, found=0;
     CityMap::Point previous_center{};
@@ -127,14 +138,40 @@ struct ExplorationMap {
         filter=(next+4)%4;
         cursor=0;
         matches.clear();
-        for(int i=0;i<int(items.size());++i) {
-            const auto& row=items[i];
-            if (filter==All || row.discovered==(filter==Known)) matches.push_back(i);
-            if (filter==Nearby && matches.size()==3) break;
+        if (filter==Nearby) matches=nearby;
+        else for(int i=0;i<int(items.size());++i) {
+            if (filter==All || items[i].discovered==(filter==Known)) matches.push_back(i);
         }
         if(center) focus(map,data,0);
     }
-    void open(CityMap& map,const Exploration& data,const ActivityProgress& progress,Vec3 rider) {
+    // Compute only on opening. Do not modify the active destination or
+    // compare a fallback straight-line distance against a planned route.
+    void recommend(MapWorldQuery& world,const WorkshopNetwork* graph,const Exploration& data,const Rider& rider) {
+        nearby.clear();
+        ActivitySession preview;
+        for (int i=0;i<int(items.size()) && int(nearby.size())<candidate_limit;++i) {
+            auto& row=items[i];
+            if (row.discovered) continue;
+            nearby.push_back(i);
+            if (!graph) continue;
+            const auto& goal=data.sections()[row.index].gates.front().pos;
+            preview.guide_to(rider,world,graph,goal);
+            const auto& guide=preview.guide();
+            if (!guide.line.empty()) row.road_distance=guide.distance;
+        }
+        by_road=!nearby.empty() && std::all_of(nearby.begin(),nearby.end(),[&](int i){
+            return items[i].road_distance.has_value();
+        });
+        if (by_road) std::stable_sort(nearby.begin(),nearby.end(),[&](int a,int b){
+            return *items[a].road_distance<*items[b].road_distance;
+        });
+        if (nearby.size()>3) nearby.resize(3);
+    }
+    void open(CityMap& map,const Exploration& data,const ActivityProgress& progress,const Rider& rider,
+              MapWorldQuery& world,const WorkshopNetwork* graph,
+              std::optional<std::string_view> saved={}) {
+        can_remember=saved.has_value();
+        remembered=-1;
         previous_center=map.center;
         previous_zoom=map.zoom;
         // Locate, overview and gestures can clear the navigation selection.
@@ -150,14 +187,23 @@ struct ExplorationMap {
         found=0;
         int i=0;
         for(const auto& section:data.sections()) {
+            if (saved && section.id==*saved) remembered=i;
             const auto p=section.gates.front().pos;
             const bool known=data.discovered(progress,section);
             found+=known;
-            items.push_back({i++,std::hypot(rider.x-p.x,rider.z-p.z,rider.y-p.y),known});
+            const auto& pos=rider.position;
+            items.push_back({i++,std::hypot(pos.x-p.x,pos.z-p.z,pos.y-p.y),known,{}});
         }
         std::stable_sort(items.begin(),items.end(),[](const auto& a,const auto& b){return a.distance<b.distance;});
+        recommend(world,graph,data,rider);
         apply(map,data,found==int(items.size())?All:Nearby);
         if(items.empty()) map.command(CityMap::Overview);
+    }
+    void show(CityMap& map,const Exploration& data,int index) {
+        auto it=std::find_if(items.begin(),items.end(),[&](const auto& item){return item.index==index;});
+        if (it==items.end()) return;
+        apply(map,data,All,false);
+        focus(map,data,int(it-items.begin()));
     }
     void close(CityMap& map) const {
         map.exploring=false;

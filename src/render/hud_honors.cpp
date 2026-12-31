@@ -226,7 +226,9 @@ void draw_ride_log(Canvas& c,const HudState& s) {
             c.text(x+w-14,cy-4,18,fmt("%.2f km",map.riding.meters*.001),ice,Face::Bold,1,115);
             const auto at=key.find('@');
             const auto revision=at==std::string::npos?std::string{}:"    "+key.substr(at+1,key.find('#')-at-1);
-            c.text(x+14,cy+18,14,std::string(kind)+(key==journal.current?"    当前地图":"")+revision,dim,Face::Body,0,w-136);
+            const std::string label=map.next_road.empty()?"":"已标入口    ";
+            c.text(x+14,cy+18,14,label+kind+(key==journal.current?"    当前地图":"")+revision,
+                   label.empty()?dim:ice,Face::Body,0,w-136);
             c.text(x+w-14,cy+18,14,duration(map.riding.seconds),dim,Face::Body,1,109);
         }
         if(data.log_pages()>1) {

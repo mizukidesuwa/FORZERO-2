@@ -165,6 +165,7 @@ int main(int argc, char** argv) {
         PhoneCheck phone_check;
         PinCheck pin_check;
         BuildingCheck building_check;
+        NearbyCheck nearby_check;
         StoryCheck story_check;
 #ifdef SDL_PLATFORM_IOS
         constexpr bool generation_caution=true;
@@ -666,6 +667,7 @@ int main(int argc, char** argv) {
             relocate_rider(rider,start,std::atan2(g.forward.z,g.forward.x),params);
             camera.reset();
         }
+        if (task==Check::Nearby) nearby_check.prepare(*world,rider,params,prep);
         if (task==Check::Building || task==Check::BuildingScene) {
             building_check.prepare(*world,rider,params);
             if (task==Check::BuildingScene) building_check.make_barrier(*world,save_dir);
@@ -1778,6 +1780,12 @@ int main(int argc, char** argv) {
                 const auto* target=events.road.target(city,prep.exploration);
                 if(target && local_discovery() && events.road.update(city,*target,rider.position,next)) return;
                 events.navigation.guide_to(rider,*world,events.network(prep),*city.destination);
+            };
+            auto open_survey=[&] {
+                const auto saved=local_discovery() && journal.current==exploration_identity(world->campus(),world->map_revision())
+                    ? journal.next_road() : std::nullopt;
+                events.survey.open(events.city,prep.exploration,events.progress,rider,*world,
+                                   prep.exploration_network.get(),saved);
             };
             auto update_ride_links=[&] {
                 if (events.map_open && events.session.can_prioritize()) {
@@ -2909,11 +2917,28 @@ int main(int argc, char** argv) {
                             events.city.open(*world,rider.position);
                             events.map_open=true;
                         }
-                        events.survey.open(events.city,prep.exploration,events.progress,rider.position);
+                        open_survey();
                     }
                     actions.release_all();
                     nav.invalidate();
                     break;
+                case A::ExploreRemember:
+                case A::ExploreRecall: {
+                    auto& list=events.survey;
+                    if (!events.map_open || !events.city.exploring || !local_discovery() || !list.can_remember ||
+                        journal.current!=exploration_identity(world->campus(),world->map_revision())) break;
+                    if (action==A::ExploreRecall) {
+                        list.show(events.city,prep.exploration,list.remembered);
+                    } else if (list.current()) {
+                        const int id=list.choice();
+                        const bool clear=id==list.remembered;
+                        if (journal.remember_road(clear?std::string{}:prep.exploration.sections().at(id).id))
+                            list.remembered=clear?-1:id;
+                        else show_toast("入口未能保存，保留原来的选择");
+                    }
+                    nav.invalidate();
+                    break;
+                }
                 case A::ExploreFilter:
                     events.survey.apply(events.city,prep.exploration,index);
                     nav.invalidate();
@@ -2952,12 +2977,8 @@ int main(int argc, char** argv) {
                             show_toast(events.session.priority()?"已优先指引所选订单":"已恢复自动指引");
                         }
                     } else if(row.kind==RideLinks::Road) {
-                        auto& survey=events.survey;
-                        survey.open(events.city,prep.exploration,events.progress,rider.position);
-                        survey.apply(events.city,prep.exploration,ExplorationMap::All,false);
-                        auto it=std::find_if(survey.items.begin(),survey.items.end(),
-                            [&](const auto& item){return item.index==row.index;});
-                        if(it!=survey.items.end()) survey.focus(events.city,prep.exploration,int(it-survey.items.begin()));
+                        open_survey();
+                        events.survey.show(events.city,prep.exploration,row.index);
                         events.explore_from_map=true;
                     } else {
                         events.map_open=false;
@@ -3863,6 +3884,9 @@ int main(int argc, char** argv) {
                     break;
                 case Check::Story: case Check::StoryEconomy:
                     advance(story_check,nav,journey,time_trial,win_w,win_h,capture_dir,elapsed_ms,rider,active_parts_ref(),events);
+                    break;
+                case Check::Nearby:
+                    advance(nearby_check,nav,events,rider,win_w,win_h,capture_dir,elapsed_ms);
                     break;
                 case Check::Building: case Check::BuildingScene:
                     advance(building_check,nav,events,rider,studio,win_w,win_h,capture_dir,elapsed_ms);

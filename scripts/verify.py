@@ -267,6 +267,8 @@ def run(suites,build=False,visible=False):
         game("budget","budget",london)
     if "activities" in suites:
         game("exploration","explore",london)
+        game("nearby","nearby","--map=gdut",size=portrait)
+        game("nearby-direct","nearby","--map=tai-tam-tuk")
         game("road-links","road-links","--map=shunde2",size=portrait)
         for campus in ("gdut","whut","zzu"):
             game("building-"+campus,"building","--map="+campus,size=portrait)

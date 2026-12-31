@@ -14,7 +14,7 @@ namespace forzero {
 struct FirstRideCheck : RideUiCheck {
     int step=0;
     std::string first_id, next_id;
-    bool saw_split=false;
+    bool saw_split=false,marked=false;
     int section=0,nested=0,around=0,garage_check=0;
     double finish=0;
     std::uint64_t attempt=0;
@@ -330,6 +330,19 @@ struct FirstRideCheck : RideUiCheck {
             break;
         case 35:
             check(city && map.exploring && events.survey.choice()==road,"wrong directed road");
+            if (!marked) {
+                check(events.survey.can_remember && events.survey.remembered<0,"new journal has a bookmark");
+                marked=true;
+                click(nav,A::ExploreRemember,true,w,h);
+                shot("20a-bookmark");
+                return;
+            }
+            {
+                RideJournal saved;
+                check(events.survey.remembered==road && saved.open(trial.save_root()) &&
+                      saved.maps.at(exploration_identity(prep.draft_key.first,prep.draft_key.second)).next_road==roads.sections().at(road).id,
+                      "wrong direction saved in journal");
+            }
             click(nav,A::ShowRideLinks,true,w,h);
             shot("21-road-choices");
             break;
@@ -404,7 +417,7 @@ struct FirstRideCheck : RideUiCheck {
 // Re-enter with the files from FirstRideCheck in a separate process. The
 // expected course and time come from the saved selection and the original PB.
 struct ReturnRideCheck : RideUiCheck {
-    int step=0,found=0,weather_step=0,garage_step=-3;
+    int step=0,found=0,weather_step=0,garage_step=-3,bookmark_step=0;
     std::string course;
     double best=0,finish=0,loss=0;
     std::uint64_t attempt=0;
@@ -469,6 +482,22 @@ struct ReturnRideCheck : RideUiCheck {
             break;
         case 3:
             check(events.map_open && events.city.exploring && events.survey.found==found,"exploration map");
+            if (const auto id=journal.next_road();id && !id->empty()) {
+                const auto& list=events.survey;
+                check(list.remembered>=0 && prep.exploration.sections().at(list.remembered).id==*id &&
+                      !events.city.destination && trial.phase()==TrialPhase::FreeRide,"bookmark lost or auto-started");
+                if (!bookmark_step && list.choice()==list.remembered) {
+                    ++bookmark_step;
+                    click(nav,A::ExploreStep,true,w,h,1);return;
+                }
+                if (bookmark_step<2) {
+                    check(list.choice()!=list.remembered,"expected another entry");
+                    bookmark_step=2;
+                    click(nav,A::ExploreRecall,true,w,h);shot("02a-recall");return;
+                }
+                check(list.choice()==list.remembered,"recall moved to a different section");
+                std::cout<<"[RETURN] marked section "<<*id<<" preview only\n";
+            }
             key(SDL_SCANCODE_ESCAPE);
             break;
         case 4:

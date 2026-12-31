@@ -170,6 +170,113 @@ struct PinCheck : RideUiCheck {
     }
 };
 
+// Find a real road where the nearest entrance would mean a longer ride.
+// Stage only the starting pose. Selection and guidance use regular input.
+struct NearbyCheck : RideUiCheck {
+    int step=0,entrance=-1;
+    bool network=false;
+    double start=0,length=0;
+    void prepare(MapWorldQuery& world,Rider& rider,const SimParams& params,const RacePrep& prep) {
+        CityMap city;
+        city.open(world,rider.position);
+        ExplorationMap probe;
+        const auto& data=prep.exploration;
+        network=bool(prep.exploration_network);
+        Rider sample=rider;
+        for(const auto& road:data.sections()) {
+            const auto p=road.gates[road.gates.size()/2].pos;
+            if (!world.safe_to_ride(p.x,p.z,true,false)) continue;
+            sample.position=p;
+            probe.open(city,data,{},sample,world,prep.exploration_network.get());
+            const auto& near=probe.items.front();
+            const auto& pick=*probe.current();
+            if (pick.distance<20 || pick.distance>110) continue;
+            if (network && (!probe.by_road || *near.road_distance-*pick.road_distance<10 ||
+                            *pick.road_distance>pick.distance+4)) continue;
+            const auto goal=data.sections()[pick.index].gates.front().pos;
+            const double heading=std::atan2(goal.z-p.z,goal.x-p.x);
+            bool clear=true;
+            for(int m=0;m<=10;++m)
+                if (!world.safe_to_ride(p.x+m*std::cos(heading),p.z+m*std::sin(heading),true,false)) clear=false;
+            if (!clear) continue;
+            relocate_rider(rider,p,heading,params);
+            start=rider.travel;
+            std::cout<<"[Nearby] first="<<data.sections()[near.index].name<<" direct="<<near.distance
+                     <<" road="<<near.road_distance.value_or(-1)<<" selected="<<data.sections()[pick.index].name
+                     <<" direct="<<pick.distance<<" road="<<pick.road_distance.value_or(-1)<<'\n';
+            return;
+        }
+        throw std::runtime_error("No nearby comparison on this map");
+    }
+    void advance(const RideNavigation& nav,const RideEvents& e,const Rider& rider,int w,int h,
+                 const std::string& dir,double ms) {
+        using A=UiAction;
+        const auto& list=e.survey;
+        const auto& guide=e.navigation.guide();
+        auto expect=[&](bool ok) {
+            if (!ok) throw std::runtime_error("Nearby entry step "+std::to_string(step)+
+                " expected="+std::to_string(length)+" actual="+std::to_string(guide.distance));
+        };
+        auto shot=[&](const char* name) {
+            if (!dir.empty()) capture=(std::filesystem::path(dir)/(std::string(name)+".bmp")).string();
+        };
+        capture.clear();
+        expect(ms<12000);
+        switch(step) {
+        case 0: key(SDL_SCANCODE_M); break;
+        case 1: expect(e.map_open);key(SDL_SCANCODE_X);break;
+        case 2: {
+            expect(e.city.exploring && list.current() && !e.city.destination && !list.found &&
+                   list.filter==ExplorationMap::Nearby && list.by_road==network);
+            const auto& first=list.items.front();
+            const auto& choice=*list.current();
+            if (network) expect(first.road_distance && choice.road_distance &&
+                                *first.road_distance-*choice.road_distance>9);
+            else expect(choice.index==first.index && !choice.road_distance);
+            entrance=choice.index;
+            length=choice.road_distance.value_or(choice.distance);
+            shot("01-nearby");break;
+        }
+        case 3:
+            expect(list.can_remember && list.remembered<0);
+            click(nav,A::ExploreRemember,true,w,h);break;
+        case 4:
+            expect(list.remembered==entrance && !e.city.destination);
+            click(nav,A::ExploreFilter,true,w,h,ExplorationMap::All);break;
+        case 5:
+            expect(list.filter==ExplorationMap::All && list.choice()==list.items.front().index && !e.city.destination);
+            shot("02-direct");break;
+        case 6: if (list.choice()==entrance) click(nav,A::ExploreStep,true,w,h,1);break;
+        case 7:
+            expect(list.choice()!=entrance && list.remembered==entrance && !e.city.destination);
+            click(nav,A::ExploreRecall,true,w,h);break;
+        case 8:
+            expect(list.choice()==entrance && list.remembered==entrance && !e.city.destination);
+            click(nav,A::ExploreRemember,false,w,h);break;
+        case 9:
+            expect(list.remembered<0 && !e.city.destination);
+            click(nav,A::ExploreFilter,true,w,h,ExplorationMap::Nearby);break;
+        case 10:
+            expect(list.choice()==entrance && !e.city.destination);
+            click(nav,A::ExploreGuide,true,w,h);break;
+        case 11:
+            expect(!e.overlay() && e.city.entry_target && e.road.index==entrance && !e.road.riding &&
+                   (network?!guide.line.empty():guide.line.empty()) &&
+                   std::abs(guide.distance-length)<(network?.2:1.));
+            shot("03-guide");key(SDL_SCANCODE_W,true);break;
+        case 12:
+            if (rider.travel-start<6) return;
+            expect(rider.speed>1 && e.road.index==entrance && guide.distance<length-2);
+            key(SDL_SCANCODE_W);shot("04-approach");break;
+        case 13:
+            std::cout<<"[PASS] Nearby approach travel="<<rider.travel-start<<" m speed="<<rider.speed
+                     <<" m/s remaining="<<guide.distance<<" m\n";
+            passed=true;break;
+        }
+        ++step;
+    }
+};
+
 // Only stage the starting pose. Select the real caption through the map UI,
 // ride the approach and brake through the normal SDL and physics loop.
 struct BuildingCheck : RideUiCheck {

@@ -26,7 +26,7 @@ struct Honors {
         log_page=0;
         footprints.clear();
         for(const auto& [key,place]:journal.maps)
-            if(place.riding.meters>0) footprints.push_back(key);
+            if(place.riding.meters>0 || !place.next_road.empty()) footprints.push_back(key);
         std::stable_sort(footprints.begin(),footprints.end(),[&](const auto& a,const auto& b) {
             return journal.maps.at(a).riding.meters>journal.maps.at(b).riding.meters;
         });

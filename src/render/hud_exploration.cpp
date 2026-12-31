@@ -74,6 +74,7 @@ void draw_exploration(Canvas& c,const HudState& s) {
     const bool wide=v.left>0, folded=!wide && map.folded;
     const float w=wide?v.left:c.w, x=18, inner=w-2*x;
     const int total=int(list.items.size());
+    const bool ranked=list.filter==ExplorationMap::Nearby && list.by_road;
     const auto& sections=data.sections();
     auto pt=[&](Vec3 p){return v.pixel({float(p.x),float(p.z)});};
     auto guide=[&](CityMap::Point a,CityMap::Point b,float size,Color col) {
@@ -129,6 +130,14 @@ void draw_exploration(Canvas& c,const HudState& s) {
         constexpr const char* labels[]{"+","−","定位","全图"};
         race_button(c,A::CityMapCommand,cmd[i],c.w-65,v.top+10+51*i,52,44,labels[i]);
     }
+    if (list.can_remember && list.current() && !folded) {
+        const bool marked=list.choice()==list.remembered;
+        const bool recall=!marked && list.remembered>=0;
+        const float bx=v.left+12, by=v.top+10;
+        race_button(c,A::ExploreRemember,0,bx,by,100,44,marked?"取消标记":recall?"改记这里":"记下入口",
+                    false,marked?selected:ice);
+        if (recall) race_button(c,A::ExploreRecall,0,bx+107,by,100,44,"查看标记",false,selected);
+    }
     const float legend_x=v.left+12, legend_y=v.bottom-43;
     c.box(legend_x,legend_y,254,31,ink,6);
     for(int i=0;i<3;++i) {
@@ -173,6 +182,9 @@ void draw_exploration(Canvas& c,const HudState& s) {
     }
     const auto& cur=*list.current();
     const auto& part=sections[cur.index];
+    const auto distance=cur.road_distance?
+        fmt("直线 %.0f 米    沿路约 %.0f 米",cur.distance,*cur.road_distance):
+        fmt("到入口直线 %.0f 米",cur.distance);
     const auto& start=part.gates.front();
     const auto count=int(list.matches.size());
     const float bottom=c.h-(wide?27:12), detail=bottom-(wide?180:139);
@@ -185,7 +197,7 @@ void draw_exploration(Canvas& c,const HudState& s) {
         const float top=tabs+62;
         const int n=std::max(1,int((detail-top-27)/52));
         const int first=std::clamp(list.cursor-n/2,0,std::max(0,count-n));
-        c.text(x,top+7,14,list.filter==ExplorationMap::Nearby?"推荐入口":"按入口距离排列",dim);
+        c.text(x,top+7,14,ranked?"附近按沿路距离排列":"按直线距离排列",dim);
         c.text(w-x,top+7,14,fmt("第 %d 项，共 %d 项",list.cursor+1,count),dim,Face::Body,1);
         for(int i=first;i<std::min(count,first+n);++i) {
             const auto& row=list.items[list.matches[i]];
@@ -194,13 +206,16 @@ void draw_exploration(Canvas& c,const HudState& s) {
             if(i==list.cursor) c.box(x,line,inner,48,garage_selected);
             c.disc(x+13,line+24,4,row.discovered?known:hidden);
             c.text(x+26,line+30,16,road.name,white,Face::Bold,0,inner-111);
-            c.text(w-x-11,line+30,14,fmt("%.0f 米",row.distance),i==list.cursor?ice:dim,Face::Body,1,73);
+            c.text(w-x-11,line+30,14,ranked?fmt("约 %.0f 米",*row.road_distance):fmt("%.0f 米",row.distance),i==list.cursor?ice:dim,Face::Body,1,73);
             c.hit(A::ExploreSelect,i,x,line,inner,48);
         }
         c.rect(x,detail-12,inner,1,hair);
     } else {
         c.text(x,tabs+67,14,fmt("第 %d 项，共 %d 项",list.cursor+1,count),dim);
-        c.text(w-x,tabs+67,14,recording?"沿路骑完，方向分开记录":"本次不记发现",dim,Face::Body,1,inner-133);
+        c.text(w-x,tabs+67,14,distance,ice,Face::Body,1,inner-112);
+        if (detail-tabs>=102)
+            c.text(x,tabs+91,14,!recording?"本次不记发现":ranked?"附近按沿路距离排列，方向分开记录":
+                   "按直线距离排列，方向分开记录",dim,Face::Body,0,inner);
     }
     step(-1,x,detail); step(1,w-x-45,detail);
     c.text(w/2,detail+28,17,part.name,white,Face::Bold,.5f,inner-110);
@@ -208,10 +223,13 @@ void draw_exploration(Canvas& c,const HudState& s) {
     c.text(x,detail+67,15,fmt("向%s    %.0f 米    平均坡度 %+.1f%%",bearing(start.forward),part.features.length,
             part.features.grade*100),dim,Face::Body,0,inner-65);
     c.text(w-x,detail+67,15,cur.discovered?"已发现":"未发现",cur.discovered?known:hidden,Face::Bold,1);
-    if(wide) c.text(x,detail+101,15,recording?"顺着箭头骑过入口，无需停车":"仅导航到入口，停稳后结束导航",dim,Face::Body,0,inner);
+    if(wide) {
+        c.text(x,detail+92,15,distance,ice,Face::Body,0,inner);
+        c.text(x,detail+115,14,recording?"顺着箭头骑过入口，无需停车":"仅导航到入口，停稳后结束导航",dim,Face::Body,0,inner);
+    }
     const float link=s.events.links?std::min(118.f,inner*.36f):0;
     if(link) race_button(c,A::ShowRideLinks,0,x,bottom-51,link-7,51,
         s.input.touch_ui?"路段玩法":s.input.controller?"A 玩法":"J 玩法",false,ice);
-    race_button(c,A::ExploreGuide,0,x+link,bottom-51,inner-link,51,cur.distance<1 && recording?"沿箭头出发":fmt("导航到入口    %.0f 米",cur.distance),true);
+    race_button(c,A::ExploreGuide,0,x+link,bottom-51,inner-link,51,cur.distance<1 && recording?"沿箭头出发":"导航到入口",true);
 }
 } // namespace forzero::hud

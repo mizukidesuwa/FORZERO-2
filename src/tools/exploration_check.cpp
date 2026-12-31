@@ -166,6 +166,97 @@ void off_road(Exploration& map,MapWorldQuery& world) {
     check(!Exploration::follows(world,preview,*section),"associated route detouring between stations");
 }
 
+void recommendations(MapWorldQuery& world,const RacePrep& prep,const ActivityProgress& progress,bool scan) {
+    const auto& data=prep.exploration;
+    const auto graph=prep.exploration_network.get();
+    CityMap city;
+    city.open(world,{});
+    ExplorationMap survey;
+    Rider rider;
+    const auto& sections=data.sections();
+    const int n=int(sections.size());
+    int changed=0,comparable=0,outside=0,samples=0;
+    double largest=0,elapsed=0,peak=0;
+    std::string example;
+    for (int i=0;i<std::max(1,n);i+=scan?1:std::max(1,n/5)) {
+        if (n) {
+            const auto& gates=sections[i].gates;
+            rider.position=gates[gates.size()/2].pos;
+        }
+        const auto t=std::chrono::steady_clock::now();
+        survey.open(city,data,progress,rider,world,graph);
+        const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count();
+        elapsed+=ms;
+        peak=std::max(peak,ms);
+        ++samples;
+        std::vector<int> candidates;
+        for (int j=0;j<n;++j) {
+            const auto& row=survey.items[j];
+            if (row.discovered || int(candidates.size())>=ExplorationMap::candidate_limit) {
+                check(!row.road_distance,"planned beyond nearby budget");
+                continue;
+            }
+            candidates.push_back(j);
+            ActivitySession actual;
+            const auto goal=sections[row.index].gates.front().pos;
+            actual.guide_to(rider,world,graph,goal);
+            const auto& guide=actual.guide();
+            check(guide.line.empty()?!row.road_distance:
+                row.road_distance && std::abs(*row.road_distance-guide.distance)<.001,"preview differs from guide");
+        }
+        if (candidates.empty()) {
+            check(survey.filter==ExplorationMap::All && survey.nearby.empty() && !survey.by_road,"stale recommendations");
+            survey.close(city);
+            continue;
+        }
+        check(survey.filter==ExplorationMap::Nearby && survey.matches.size()==std::min(size_t(3),candidates.size()),
+              "nearby count");
+        const auto dist=[&](int j){return survey.items[j].road_distance;};
+        const bool complete=std::all_of(candidates.begin(),candidates.end(),[&](int j){return bool(dist(j));});
+        check(complete==survey.by_road,"mixed direct and routed ranking");
+        if (complete) {
+            ++comparable;
+            const int original=candidates.front(),selected=survey.matches.front();
+            const double saved=*dist(original)-*dist(selected);
+            changed+=saved>1;
+            outside+=std::find(candidates.begin(),candidates.begin()+survey.matches.size(),selected)==
+                     candidates.begin()+survey.matches.size();
+            if (saved>largest) {
+                largest=saved;
+                example=std::to_string(i)+" "+sections[survey.items[original].index].name+" "+
+                    std::to_string(*dist(original))+" -> "+sections[survey.items[selected].index].name+
+                    " "+std::to_string(*dist(selected));
+            }
+        }
+        for (int id:survey.matches) {
+            const auto first=std::min_element(candidates.begin(),candidates.end(),[&](int a,int b){
+                return complete ? *dist(a)<*dist(b) : a<b;
+            });
+            check(*first==id,"wrong entrance ranking or direction");
+            candidates.erase(first);
+        }
+        const auto before=survey.matches;
+        if (!i) {
+            const int selected=survey.choice();
+            survey.close(city);
+            survey.open(city,data,progress,rider,world,graph,sections[selected].id);
+            check(survey.can_remember && survey.remembered==selected,"bookmark changed direction");
+            survey.show(city,data,survey.remembered);
+            check(survey.choice()==selected && !city.destination,"bookmark started navigation");
+            survey.close(city);
+            survey.open(city,data,progress,rider,world,graph,"nonexistent-section");
+            check(survey.remembered<0,"guessed bookmark on a missing road");
+        }
+        survey.apply(city,data,ExplorationMap::All);
+        for(int j=0;j<n;++j) check(survey.matches[j]==j,"changed all sections order");
+        survey.apply(city,data,ExplorationMap::Nearby);
+        check(before==survey.matches && !city.destination,"lost preview on filter or changed destination");
+        survey.close(city);
+    }
+    std::cout<<"nearby "<<world.campus()<<" samples="<<samples<<" routed="<<comparable<<" saved>1m="<<changed
+             <<" outside3="<<outside<<" max="<<largest<<" mean_ms="<<elapsed/samples<<" peak_ms="<<peak<<" "<<example<<'\n';
+}
+
 void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgress& progress) {
     CityMap city;
     city.open(world,{});
@@ -256,7 +347,7 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
     update();
     check(!links.open && !links.size(),"unrelated map pin got activities");
     city.pin.reset();
-    survey.open(city,roads,progress,{});
+    survey.open(city,roads,progress,{},world,prep.exploration_network.get());
     survey.apply(city,roads,ExplorationMap::All);
     for(int i=0;i<int(survey.items.size());++i) {
         survey.focus(city,roads,i);
@@ -512,7 +603,9 @@ void archive(const fs::path& root,ActivityProgress progress) {
           !corrupt.flush(empty) && fs::file_size(file)==1,"corrupt save");
 }
 }
-int main() try {
+int main(int argc,char** argv) try {
+    const bool scan=argc==2 && std::string_view(argv[1])=="--nearby";
+    check(argc==1 || scan,"usage: forzero_exploration_check [--nearby]");
     const auto stamp=std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     const auto root=fs::path("build/scratch/explore-check")/stamp;
     check(fs::create_directories(root),"scratch isolation");
@@ -525,6 +618,7 @@ int main() try {
         std::cout<<id<<" sections="<<prep.exploration.sections().size()<<std::endl;
         ActivityProgress p;
         ride(prep.exploration,p);
+        recommendations(world,prep,p,scan);
         place_links(world,prep,p);
         if(id=="tai-tam-tuk") {
             for(bool reversed:{false,true}) {
@@ -555,6 +649,7 @@ int main() try {
             prep.exploration.prepare(world,nullptr,{});
             check(prep.exploration.status()==segments::Status::Missing && prep.exploration.sections().empty(),
                   "missing data");
+            recommendations(world,prep,p,scan);
             place_links(world,prep,p);
         }
     }
@@ -571,6 +666,7 @@ int main() try {
         std::cout<<world.campus()<<" sections="<<prep.exploration.sections().size()<<std::endl;
         ActivityProgress p;
         ride(prep.exploration,p);
+        recommendations(world,prep,p,scan);
         place_links(world,prep,p);
         const auto& route=prep.courses.front().route;
         missed_gate(world,route,params);
