@@ -57,7 +57,7 @@ VISUAL_FLAGS=("--quality=standard","--sky-lighting","--surface-response","--tran
 def check_directions_evidence(name, report, args=()):
     portraits={"exploration-portrait":"03-collection.bmp","return-ride":"06-compare.bmp",
                "delivery-road":"03-kept.bmp","nearby":"04-approach.bmp",
-               "gate-recovery":"03-corrected.bmp","pursuit-pass":"02b-lock.bmp"}
+               "replay-route":"03-preview.bmp","gate-recovery":"03-corrected.bmp","pursuit-pass":"02b-lock.bmp"}
     landscapes={"first-ride":"18-choices.bmp","team-trail":"04-team-replay.bmp"}
     if name in portraits or name in landscapes:
         path=report/(portraits[name] if name in portraits else landscapes[name])
@@ -336,6 +336,7 @@ def main(full,seconds,directions=False,apk=APK,rides=False):
             check_case("pin-portrait","--verify-pin","--map=bloomsbury",portrait=True)
             check_case("nearby","--verify-nearby","--map=gdut",portrait=True)
             check_case("gate-recovery","--verify-gate-recovery","--map=bloomsbury",portrait=True)
+            check_case("replay-route","--verify-replay-route","--map=bloomsbury",portrait=True)
             check_case("team-trail","--verify-team","--map=bloomsbury","--vehicle=trail")
             check_case("pursuit-pass",portrait=True)
         if not (directions or rides) or full:

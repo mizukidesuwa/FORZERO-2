@@ -14,6 +14,7 @@
 namespace forzero {
 
 enum class WeatherKind;
+enum class PlaybackRouteAction { Mark, Undo, Preview, Continue, Save, Cancel };
 enum class PlaybackCommand { Toggle, Previous, Next, Rate, Switch, Map, Camera, Exit };
 
 // Presentation samples never feed back into physics or leaderboard records.
@@ -105,7 +106,17 @@ public:
     const auto& target() const { return target_; }
     JourneyPage menu(bool allow_manual=false) const;
     bool open(const std::string& id);
-    void stop() { current_=nullptr; playing_=false; }
+    void stop() { current_=nullptr; playing_=false; draft_={}; }
+    // Only saved local free rides qualify. Never create a replay, result or
+    // vehicle state from these visual samples. Each marker is a user's pick.
+    bool can_mark_route() const;
+    void edit_route(PlaybackRouteAction,MapWorldQuery&);
+    struct Draft {
+        std::vector<std::size_t> marks;
+        bool preview=false;
+        std::string note;
+    };
+    const Draft& draft() const { return draft_; }
     bool active() const { return current_!=nullptr; }
     void update(double dt);
     void seek(double fraction);
@@ -155,6 +166,7 @@ private:
     std::array<PlaybackRecord,5> chases_;
     PlaybackFrame tail_{};
     std::vector<PlaybackRecord> imported_;
+    Draft draft_;
     Kind recording_=Kind::None;
     double last_ms_=0, interval_=112;
     bool terminal_=false;

@@ -16,7 +16,7 @@ python -B scripts/emulator_suite.py --full --apk $apk
 python -B scripts/emulator_suite.py --full --directions --endurance-seconds=1801 --apk $apk
 ~~~
 
-`--rides` 检查首骑、回访、闪送、选点和路段探索，并在广工选入口、反穿补门、摩托车队赛分段回看和折返追捕回看时核对截图方向。追捕样例单独写入一次性模拟器的测试目录，不随游戏分发。
+`--rides` 检查首骑、回访、闪送、选点和路段探索，并在广工选入口、反穿补门、自由骑行回放设门另存后实骑、摩托车队赛分段回看和折返追捕回看时核对截图方向。追捕样例单独写入一次性模拟器的测试目录，不随游戏分发。
 
 `--directions` 单独运行以下六项，`--full` 在原有回归项目基础上也运行这六项。每轮启动独立模拟器，报告位于 `build-emulator/suite-*/`，由 `inputs.json` 记下两端程序的 SHA256，`summary.json` 记录各项结果。Windows 房主和 Android 访客保存文件互相独立，邀请与采图的交换只发生在测试目录。
 

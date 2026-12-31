@@ -150,6 +150,7 @@ int main(int argc, char** argv) {
         BudgetCheck budget_check;
         FriendsCheck friends_check;
         PlaybackCheck playback_check;
+        ReplayRouteCheck replay_route_check;
         SkinCheck skin_check;
         StyleCheck style_check;
         AssemblyCheck assembly_check;
@@ -643,12 +644,17 @@ int main(int argc, char** argv) {
             save_journal();
         };
         if (startup.try_bedford || event_check.team || (event_check.pursuit && !event_check.pass_by) || event_check.explore ||
-            task==Check::Budget || task==Check::Host || task==Check::Playback || task==Check::GateRecovery) {
+            task==Check::Budget || task==Check::Host || task==Check::Playback ||
+            task==Check::ReplayRoute || task==Check::GateRecovery) {
             if (world->campus()!="bloomsbury") throw std::runtime_error("Use --map=bloomsbury for --verify-team");
             prep.load_editor(*world,rider.position);
             auto route=prep.editor->network.build({WorkshopCheck::from,WorkshopCheck::to})
                 .make_trial(*world,"team-bedford",WorkshopCheck::name);
-            if (task==Check::GateRecovery) prep.select(gate_recovery.prepare(route_store,route));
+            if (task==Check::ReplayRoute) {
+                const auto& g=route.gates.front();
+                relocate_rider(rider,g.pos,std::atan2(g.forward.z,g.forward.x),params);
+                camera.reset();
+            } else if (task==Check::GateRecovery) prep.select(gate_recovery.prepare(route_store,route));
             else {
                 prep.select(route);
                 if (!route_store.save_route(route, false)) throw std::runtime_error("Cannot stage Bedford route");
@@ -1775,6 +1781,9 @@ int main(int argc, char** argv) {
                 return !personal && !visiting && !journey.friends.active() && !journey.online_race &&
                        !journey.story.running() && !journey.budget.active();
             };
+            auto can_mark_replay=[&] {
+                return pb.can_mark_route() && free_ride() && local_discovery() && !protected_profile;
+            };
             auto guide_road=[&](std::size_t next) {
                 auto& city=events.city;
                 const auto* target=events.road.target(city,prep.exploration);
@@ -2403,6 +2412,10 @@ int main(int argc, char** argv) {
                 if (pb.active()) {
                     if (action==A::Back) pb.stop();
                     if (action==A::PlaybackCommand) pb.command(static_cast<PlaybackCommand>(index));
+                    if (action==A::PlaybackRoute && can_mark_replay()) {
+                        pb.edit_route(static_cast<PlaybackRouteAction>(index),*world);
+                        nav.invalidate();
+                    }
                     if (!pb.active()) {
                         journey.seeking=false;
                         actions.release_all();
@@ -3911,6 +3924,10 @@ int main(int argc, char** argv) {
                 case Check::Style:
                     if (!ride_models.styles_ready() || elapsed_ms>30000) throw std::runtime_error("Garage model unavailable or test timed out");
                     advance(style_check,nav,garage_state,profile,profile_path,sim_ticks,win_w,win_h,capture_dir);
+                    break;
+                case Check::ReplayRoute:
+                    advance(replay_route_check,nav,journey,time_trial,rider,routes_open,route_entries,
+                            route_cursor,win_w,win_h,capture_dir,elapsed_ms);
                     break;
                 case Check::Playback:
                     advance(playback_check,nav,journey,time_trial,practice,traffic,trim.open,win_w,win_h,capture_dir,elapsed_ms);
@@ -5756,6 +5773,7 @@ int main(int argc, char** argv) {
                 hs.journey.isolated=time_trial.isolated();
                 journey.decorate(hs,*world,rider,events);
                 hs.journey.playback=frame.playback;
+                hs.journey.playback_route=frame.playback && can_mark_replay();
                 hs.journey.skin_page=journey.screen==Journey::Skins;
                 hs.journey.skin_preview=hs.journey.skin_page ? journey.skins.display() : nullptr;
                 hs.journey.skin_studio=&journey.skins;

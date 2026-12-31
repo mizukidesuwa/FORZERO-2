@@ -231,6 +231,7 @@ def run(suites,build=False,visible=False):
         game("water","hazard","--map=tai-tam-tuk")
         game("mountain","hazard","--map=shunde")
         game("gate-recovery","gate-recovery",london,size=portrait)
+        game("replay-route","replay-route",london,size=portrait)
         game("recovery","three-maps","--ride-frames=90")
         from verify_map_memory import summarize as check_tour
         game("revisits","eight-maps","--map-loops=10","--ride-frames=90","--weather=rain",

@@ -482,7 +482,7 @@ JourneyPage Playback::menu(bool allow_manual) const {
     if (page.rows.empty() && rides_.empty() && imported_.empty() && page.body.empty()) page.body="结束比赛或录制自由骑行后，可在这里查看全程。";
     if (allow_manual && !root_.empty())
         page.rows.insert(page.rows.begin(),manual_ ? JourneyRow{"结束并保存录制","保存为独立回放文件","record"} :
-                                                      JourneyRow{"录制自由骑行","结束时单独保存，不覆盖比赛","record"});
+                                                      JourneyRow{"录制自由骑行","独立保存，回放暂停后可设门","record"});
     for (const auto& id:rides_) {
         const auto stamp=ride_date(id);
         page.rows.push_back({"自由骑行  "+stamp,"观看完整录制",id});
@@ -521,6 +521,80 @@ bool Playback::open(const std::string& id) {
     return true;
 }
 
+bool Playback::can_mark_route() const {
+    return current_==&manual_ride_ && !manual_ && !root_.empty() && !manual_file_.empty() &&
+           current_->main.frames.size()>1 && !versioned_.contains(manual_file_) &&
+           !unsaved_.contains(manual_file_) && !protected_.contains(manual_file_);
+}
+
+void Playback::edit_route(PlaybackRouteAction action,MapWorldQuery& world) {
+    using A=PlaybackRouteAction;
+    if (!can_mark_route() || campus_!=world.campus() || revision_!=world.map_revision()) return;
+    auto& marks=draft_.marks;
+    auto& note=draft_.note;
+    const auto& frames=current_->main.frames;
+    playing_=false;
+    note.clear();
+    if (action==A::Cancel) { draft_={}; return; }
+    if (action==A::Continue) { draft_.preview=false; return; }
+    if (action==A::Undo) {
+        draft_.preview=false;
+        if (!marks.empty()) marks.pop_back();
+        return;
+    }
+    if (action==A::Preview) {
+        if (marks.size()>=2) {
+            draft_.preview=true;
+            map_=true;
+        } else note="再选一处作终点";
+        return;
+    }
+    if (action==A::Save) {
+        if (!draft_.preview || !map_ || marks.size()<2) return;
+        // Use the existing workshop writer so a playback cannot provide
+        // route IDs or overwrite an existing course or its personal best.
+        TimeTrialSession workshop;
+        workshop.set_save_root(root_);
+        for (auto i:marks) {
+            const auto& f=frames[i];
+            if (!workshop.drop_gate(f.position,f.heading,world)) {
+                note="检查门间距不足，请调整";
+                return;
+            }
+        }
+        if (const auto route=workshop.save_workshop(world)) {
+            draft_={};
+            draft_.note="已另存为「"+route->name+"」";
+        } else note="保存失败，已保留选点";
+        return;
+    }
+    if (action!=A::Mark || draft_.preview || frames.empty()) return;
+    // Snap to an actual sample, never an interpolated point across a cut.
+    auto it=std::lower_bound(frames.begin(),frames.end(),ms_,[](const auto& f,double t){return f.ms<t;});
+    if (it==frames.end() || (it!=frames.begin() && ms_-(it-1)->ms < it->ms-ms_)) --it;
+    const auto index=std::size_t(it-frames.begin());
+    const auto& p=it->position;
+    if (!marks.empty()) {
+        if (index<=marks.back()) { note="请在上一道门之后选点";return; }
+        const auto prev=frames.begin()+marks.back();
+        if (std::hypot(p.x-prev->position.x,p.z-prev->position.z)<10.) {
+            note="请离上一道门至少 10 米";return;
+        }
+        if (std::any_of(prev+1,it+1,[](const auto& f){return f.disconnected;})) {
+            note="中间有轨迹断点，请分开设门";return;
+        }
+    }
+    if (world.flyover_at(p.x,p.z)) { note="桥层重叠，请在别处设门";return; }
+    if (it->crash>0 || it->speed<-.05 || !world.in_bounds(p.x,p.z) ||
+        std::abs(p.y-world.ride_elevation(p.x,p.z)-kRoadY)>.55 ||
+        !world.safe_to_ride(p.x,p.z,true,false)) {
+        note="请在平稳前行的路面设门";return;
+    }
+    marks.push_back(index);
+    ms_=it->ms;
+    refresh(true);
+}
+
 double Playback::rate() const { return rate_?2.:1.; }
 
 void Playback::update(double dt) {
@@ -532,6 +606,8 @@ void Playback::update(double dt) {
 
 void Playback::seek(double fraction) {
     if (!active() || !std::isfinite(fraction)) return;
+    draft_.note.clear();
+    draft_.preview=false;
     ms_=clamp(fraction,0.,1.)*duration_ms();
     playing_=false;
     refresh(true);
@@ -541,6 +617,7 @@ void Playback::command(PlaybackCommand action) {
     if (!active()) return;
     using C=PlaybackCommand;
     const auto& splits=current_->main.splits;
+    if (action==C::Toggle || action==C::Previous || action==C::Next) draft_.preview=false;
     const auto before=ms_;
     switch(action) {
     case C::Exit: stop(); return;
@@ -562,8 +639,8 @@ void Playback::command(PlaybackCommand action) {
     }
     case C::Rate: rate_=1-rate_; break;
     case C::Switch: if (comparing()) focus_=(focus_+1)%(1+std::max(size_t(1),current_->peers.size())); break;
-    case C::Map: map_=!map_; break;
-    case C::Camera: roadside_=!roadside_; map_=false; break;
+    case C::Map: map_=!map_; draft_.preview=false; break;
+    case C::Camera: roadside_=!roadside_; map_=false; draft_.preview=false; break;
     }
     refresh(ms_!=before);
 }
@@ -870,6 +947,7 @@ bool known_kind(std::string_view kind) {
 
 fs::path Playback::share_path(const std::string& kind) const {
     if(root_.empty() || !known_kind(kind) || unsaved_.contains(kind) || protected_.contains(kind)) return {};
+    if (manual_file(kind)) return path_for(root_,map_stem(campus_,revision_),kind.c_str());
     const auto name=kind+(versioned_.contains(kind)?"_v4":"");
     auto path=path_for(root_,map_stem(campus_,revision_),name.c_str());
     if (versioned_.contains(kind) && !fs::exists(path)) return path_for(root_,map_stem(campus_,revision_),kind.c_str());
@@ -980,7 +1058,7 @@ void Playback::load(PlaybackRecord& result,const char* type) {
         if (!fs::exists(path)) return;
         auto file=read_playback(path);
         require(file.campus==campus_ && file.kind==type);
-        if (versioned_.contains(type)) require(file.version==4 && file.record.revision==revision_);
+        if (path==newer) require(file.version==4 && file.record.revision==revision_);
         if (file.version<4 || file.record.revision!=revision_) versioned_.insert(type);
         restore_traffic(file,campus_,revision_);
         result=std::move(file.record);
