@@ -504,6 +504,8 @@ struct ReturnRideCheck : RideUiCheck {
             finish=trial.last_finish_ms();
             loss=(splits.at(1)-splits.at(0))-(old.at(1)-old.at(0));
             check(loss>500 && finish>best,"no measurable slowdown");
+            check(edit.slowest_gate==1 && edit.personal && edit.difference(*trial.last_record(),1)==loss,
+                  "result did not identify the slower opening interval");
             shot("05-repeated");
             break;
         }

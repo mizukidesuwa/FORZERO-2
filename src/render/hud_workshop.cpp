@@ -347,8 +347,15 @@ void draw_trial_result(Canvas& c, const HudState& s) {
     const bool wide = c.w >= 768;
     const float w = std::min(c.w - 30, wide ? 670.f : 504.f), x = (c.w - w) * .5f;
     const float pad = wide ? 25.f : 17.f, left = x + pad, right = x + w - pad;
-    const float header = wide ? 154.f : 145.f, pitch = wide ? 35.f : 34.f;
-    const float grid = 35 + pitch * std::min(5, n - first);
+    const auto* review=s.practice.result_sections;
+    const int slow=review?review->slowest_gate:-1;
+    const auto loss=slow>0?review->difference(run,slow):std::nullopt;
+    const float review_h=loss?36.f:0.f;
+    const float header = wide ? 154.f : 145.f;
+    const float rows=std::min(5, n-first);
+    const float room=c.h-header-review_h-35-(pages>1?46:0)-(s.race.advice?48:0)-133-26;
+    const float pitch=std::clamp(room/std::max(1.f,rows),27.f,wide?35.f:34.f);
+    const float grid = review_h + 35 + pitch * rows;
     const float height = header + grid + (pages > 1 ? 46 : 0) + (s.race.advice ? 48 : 0) + 133;
     // Reuse part of the existing bottom padding when five splits, page controls
     // and setup advice already fill the shortest supported canvas.
@@ -400,20 +407,34 @@ void draw_trial_result(Canvas& c, const HudState& s) {
     c.text(info_end, y + header - 18, 15, found?fmt("新发现 %d 段",s.race.discoveries):fmt("%d 道门", n - first),
            found?ice:dim, Face::Bold, 1, found?99.f:77.f);
 
-    const float top = y + header, span = right - left;
+    const float top = y + header + review_h, span = right - left;
     const float seg = left + span * (reference ? .516f : .63f), sum = reference ? left + span * .766f : right;
     const float name_w = span * (reference ? .26f : .345f);
     const auto ready=[&](int i) {
-        return s.practice.result_sections && s.practice.history &&
-               s.practice.result_sections->range(*s.practice.history,i).has_value();
+        return s.practice.from_result && review && s.practice.history &&
+               review->range(*s.practice.history,i).has_value();
     };
+    if(loss) {
+        const bool train=ready(slow);
+        const auto gates=slow==first ? string("起点 → 第 1 门") : fmt("第 %d → %d 门",slow-first,slow-first+1);
+        const auto label=gates+(review->personal?"  比最佳局慢 ":"  比参考慢 ")+fmt("%.3f 秒",*loss*.001);
+        const string action=train?"练这段":"仅复盘";
+        const float action_w=c.measure(action,14,Face::Bold);
+        c.box(left-7,top-review_h+3,span+14,review_h-4,{.10f,.19f,.20f,1},6);
+        c.text(left+4,top-12,15,label,warning,Face::Bold,0,span-action_w-32);
+        c.text(right-(train?15:4),top-12,14,action,train?ice:dim,Face::Bold,1);
+        if(train) {
+            c.chevron(right-4,top-17,1,ice);
+            c.hit(Action::SectionSplit,slow,left-7,top-review_h,span+14,review_h);
+        }
+    }
     bool selectable=false;
     for(int i=first+page*5;i<std::min(n,first+(page+1)*5);++i) selectable|=ready(i);
     c.text(left, top + 23, 14, found?fmt("%d 道门",n-first):"检查门", dim, Face::Bold, 0, name_w);
     c.text(seg, top + 23, 14, selectable?(wide?"本段用时  点选练习":"分段练习"):"本段用时", dim, Face::Bold, 1,
            seg-left-name_w-2);
     c.text(sum, top + 23, 14, "累计用时", dim, Face::Bold, 1);
-    if (reference) c.text(right, top + 23, 14, "较参考", dim, Face::Bold, 1);
+    if (reference) c.text(right, top + 23, 14, "累计差", dim, Face::Bold, 1);
     c.rect(left, top + 33, span, 1, hair);
     for (int i = first + page * 5; i < std::min(n, first + page * 5 + 5); ++i) {
         const float yy = top + 35 + pitch * ((i - first) % 5);
@@ -445,7 +466,7 @@ void draw_trial_result(Canvas& c, const HudState& s) {
         }
     }
     if (pages > 1) {
-        const float nav = top + grid + 4;
+        const float nav = y + header + grid + 4;
         c.text(c.w * .5f, nav + 26, 14, fmt("第 %d 页，共 %d 页", page + 1, pages), dim, Face::Body, .5f);
         if (page) race_button(c, Action::ResultPage, -1, left, nav, 80, 40, "上一页");
         if (page + 1 < pages) race_button(c, Action::ResultPage, 1, right - 80, nav, 80, 40, "下一页");

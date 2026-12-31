@@ -5257,6 +5257,8 @@ int main(int argc, char** argv) {
                         journey.result=journey.budget.finish(*time_trial.last_record());
                     else if (!time_trial.isolated()) prep.select(time_trial.active_route());
                     prep.split_page = 0;
+                    if (local_timed_ride() && time_trial.can_practice_result())
+                        trim.review(*time_trial.last_record());
                     actions.release_all();
                     toast_text.clear();
                     if (const auto* result=time_trial.speed_result(); result && !time_trial.isolated() &&
@@ -6040,7 +6042,8 @@ int main(int argc, char** argv) {
                 hs.practice.trim=trim.open?&trim:nullptr;
                 hs.practice.history=&practice;
                 hs.practice.from_result=can_practice_result() || time_trial.phase()==TrialPhase::ResultPractice;
-                if(hs.practice.from_result && hs.race.result) hs.practice.result_sections=&trim;
+                if(hs.race.result && local_timed_ride() && time_trial.can_practice_result())
+                    hs.practice.result_sections=&trim;
                 hs.practice.testing_kit=section_preview.has_value();
                 if(practice.phase()==PracticePhase::SectionFinished && before_kit) {
                     const auto* run=time_trial.phase()==TrialPhase::ResultPractice?&*time_trial.last_record():nullptr;
