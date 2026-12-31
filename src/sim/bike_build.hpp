@@ -22,21 +22,24 @@ struct BikeParts {
     bool operator==(const BikeParts& other) const = default;
 };
 
+// Party survives only as the identity of previously recorded runs and tickets.
 enum class BudgetClass { Cap400, Cap700, Open, Party };
 
+constexpr BudgetClass solo_budget_class(BudgetClass cls) {
+    return cls == BudgetClass::Party ? BudgetClass::Open : cls;
+}
 BudgetClass cycle_budget_class(BudgetClass cls, int direction);
 std::string budget_class_name(BudgetClass cls);
 std::string budget_class_label(BudgetClass cls);
 BudgetClass parse_budget_class(const std::string& s);
 int budget_class_limit(BudgetClass cls); // -1 = unlimited
-bool budget_allows_illegal(BudgetClass cls);
 
 struct BudgetSummary {
     int total_price = 0;
     int limit = -1;
     int over = 0;
-    bool illegal = false;
-    bool valid = true;
+    bool illegal = false; // Entertainment parts exclude ranked runs independently of price.
+    bool valid = true;    // Matching vehicle and within the requested price cap.
     std::string violation;
 };
 

@@ -99,9 +99,9 @@ int CheckSession::time_trial() const {
     const auto s_ill = summarize_budget(VehicleId::Bike, illegal_parts, BudgetClass::Open);
     if (!s400.valid || s400.total_price != 400) throw std::runtime_error("Cap400 budget400 preset check failed");
     if (s_over.valid || s_over.over <= 0) throw std::runtime_error("Cap400 aero over-budget rejection failed");
-    if (s_ill.valid || !s_ill.illegal) throw std::runtime_error("Illegal glue tyre rejection failed");
+    if (!s_ill.valid || !s_ill.illegal) throw std::runtime_error("Unranked glue tyre classification failed");
     std::cout << "[PASS] Budget rules: budget400=Y" << s400.total_price << " OK, aero rejected (+"
-              << s_over.over << "), glue rejected (illegal)\n";
+              << s_over.over << "), glue allowed without ranking\n";
 
     // 3. Pure bike-build physics checks on a flat open paved test world (no parapet collisions)
     struct FlatPavedWorld final : WorldQuery {
@@ -755,11 +755,11 @@ int CheckSession::trail() const {
     }
     const auto bud_circuit = summarize_budget(VehicleId::Trail, circuit_parts, BudgetClass::Cap400);
     const auto bud_rocket = summarize_budget(VehicleId::Trail, illegal_parts, BudgetClass::Open);
-    if (!bud_climb.valid || bud_climb.total_price != 400 || bud_circuit.valid || bud_rocket.valid) {
+    if (!bud_climb.valid || bud_climb.total_price != 400 || bud_circuit.valid || !bud_rocket.valid || !bud_rocket.illegal) {
         throw std::runtime_error("Trail budget verification failed");
     }
     std::cout << "[PASS] Trail budget rules: CLIMB=Y" << bud_climb.total_price
-              << " OK, CIRCUIT rejected in CAP400, ROCKET rejected in OPEN\n";
+              << " OK, CIRCUIT rejected in CAP400, ROCKET unranked in OPEN\n";
 
     const CustomRoute dam_route = make_starter_route(world);
     auto steer_to_gate = [&](const Rider& r, int gate_idx) {

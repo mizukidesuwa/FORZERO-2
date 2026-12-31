@@ -229,15 +229,14 @@ struct WorkshopCheck : WorkshopRideInput {
             break;
         case 14:
             check(budget == BudgetClass::Cap400, "budget");
-            tap(A::GarageCommand, G::part);
+            tap(A::GarageCommand, G::asm_bike_focus + 1);
             break;
         case 15:
-            tap(A::GarageCommand, G::option + 1);
+            tap(A::GarageCommand, G::asm_cycle_next + 1);
             save("04-parts");
             break;
         case 16:
-            check(garage.preview_slot == 0 && parts == BikeParts{}, "preview unchanged");
-            tap(A::GarageCommand, G::confirm);
+            check(parts.tyres == "usedSlick" && !garage.draft, "wheel changed directly");
             break;
         case 17:
             check(parts != BikeParts{} && summarize_budget(trial.active_vehicle(), parts, budget).valid, "install");
@@ -267,7 +266,7 @@ struct WorkshopCheck : WorkshopRideInput {
             tap(A::GarageCommand, G::stock);
             break;
         case 24:
-            tap(A::GarageCommand, G::confirm);
+            check(parts == BikeParts{} && !garage.draft, "one click stock");
             break;
         case 25:
             check(parts == BikeParts{}, "stock");
@@ -384,19 +383,18 @@ struct WorkshopCheck : WorkshopRideInput {
             break;
         case 39:
             check(garage.best == installed, "best loadout");
-            tap(A::GarageCommand, G::stock);
+            tap(A::GarageCommand, G::toggle_parts);
             break;
         case 40:
-            tap(A::GarageCommand, G::confirm);
+            tap(A::GarageCommand, G::stock);
             break;
         case 41:
             check(parts == BikeParts{}, "stock before best");
-            tap(A::GarageCommand, G::personal_best);
-            save("10-best");
+            tap(A::GarageCommand, G::toggle_parts);
             break;
         case 42:
-            check(garage.pending == G::personal_best, "best preview");
-            tap(A::GarageCommand, G::confirm);
+            tap(A::GarageCommand, G::personal_best);
+            save("10-best");
             break;
         case 43:
             check(parts == installed, "best restored");

@@ -63,6 +63,7 @@ public:
     void set_skin(SkinPtr skin);
     int seat() const;
     int cap() const; // -1 if the room has no active spending limit.
+    bool allows_entertainment() const;
     bool collision() const;
     bool chasing() const;
     bool district() const;

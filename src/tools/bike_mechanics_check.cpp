@@ -14,6 +14,27 @@ void check(bool condition, const char* message) {
 }
 
 void pricing() {
+    using B = BudgetClass;
+    check(cycle_budget_class(B::Open, 1)==B::Cap400 && cycle_budget_class(B::Cap400, 1)==B::Cap700 &&
+          cycle_budget_class(B::Cap700, 1)==B::Open && cycle_budget_class(B::Open, -1)==B::Cap700 &&
+          cycle_budget_class(B::Cap700, -1)==B::Cap400 && cycle_budget_class(B::Cap400, -1)==B::Open,
+          "single-player budgets must cycle over exactly three limits");
+    check(parse_budget_class("party")==B::Party && budget_class_name(B::Party)=="party" &&
+          solo_budget_class(B::Party)==B::Open,"legacy identity and current selection must remain distinct");
+    for (const auto v : {VehicleId::Bike, VehicleId::Trail}) {
+        const BikeParts glue{.tyres="glue"};
+        const auto first=summarize_budget(v,glue,B::Cap400);
+        check(first.valid && first.illegal && first.total_price==380 && first.limit==400,
+              "entertainment tyres should leave 20 at the lowest cap");
+        const auto mixed=BikeParts{.tyres="glue",.gears=v==VehicleId::Bike?"long":"speed"};
+        const auto low=summarize_budget(v,mixed,B::Cap400);
+        const auto high=summarize_budget(v,mixed,B::Cap700);
+        check(!low.valid && high.valid && low.illegal && high.illegal &&
+              low.total_price==high.total_price && low.over==low.total_price-400,
+              "entertainment parts must still respect price caps");
+        check(build_within_limits(v,glue,{},380,true) && !build_within_limits(v,glue,{},379,true) &&
+              !build_within_limits(v,glue,{},400,false),"room permissions independent of cost");
+    }
     for (const auto& front : slot_option_keys(VehicleId::Bike, 0)) {
         BikeParts parts{.tyres = front, .gears = "long"};
         for (const auto& rear : slot_option_keys(VehicleId::Bike, 0)) {
@@ -22,8 +43,8 @@ void pricing() {
             const bool illegal = front == "glue" || rear == "glue";
             const auto summary = summarize_build(VehicleId::Bike, parts, BudgetClass::Cap400, tuning);
             check(summary.total_price == price && summary.over == std::max(0, price - 400) &&
-                  summary.illegal == illegal && summary.valid == (!illegal && price <= 400), "two tyre budget");
-            check(summarize_build(VehicleId::Bike, parts, BudgetClass::Party, tuning).valid &&
+                  summary.illegal == illegal && summary.valid == (price <= 400), "two tyre budget");
+            check(summarize_build(VehicleId::Bike, parts, BudgetClass::Open, tuning).valid &&
                   build_tuned_vehicle(VehicleId::Bike, parts, tuning).illegal == illegal, "glue on either axle");
             check(build_within_limits(VehicleId::Bike, parts, tuning, 400, false) == (!illegal && price <= 400),
                   "canonical limit check");

@@ -1032,7 +1032,7 @@ struct FriendsRoom::Impl {
         clear_flow();
         resume_states={};
         raced=room.players;
-        auto budget=room.illegal?BudgetClass::Party:room.random_budget?BudgetClass::Open:room.budget;
+        const auto budget=room.random_budget || room.custom>=0 ? BudgetClass::Open : room.budget;
         parts=raced[me].parts;
         setup=raced[me].tuning;
         radar.clear(); impulses.clear(); pings={}; lock={}; last_ping=-4000;
@@ -2038,7 +2038,7 @@ struct FriendsRoom::Impl {
         if (room.random_budget && room.before_tuning())
             return "随机 ¥"+to_string(room.minimum)+" 至 "+to_string(room.maximum);
         if (room.random_budget || room.custom>=0) return "预算 ¥"+to_string(room.limit());
-        return budget_class_label(room.budget);
+        return room.limit()<0 ? "不限预算" : "预算 "+budget_class_label(room.budget);
     }
     JourneyPage page(const BudgetContext& ctx) const {
         JourneyPage page{"实时联机","2 至 4 人局域网同游与竞速",notice};
@@ -2107,8 +2107,8 @@ struct FriendsRoom::Impl {
         if (!route.official) page.subtitle+=string(route.reversed?"  反向":"  正向")+"  "+to_string(route.laps)+" 圈";
         if (!page.body.empty()) page.body+="\n";
         const string cap=cap_label();
-        page.body+=string(room.vehicle==VehicleId::Bike?"自行车":"摩托车")+"    "+(cap=="OPEN"?"不限预算":cap);
-        page.body+=room.illegal?"    允许魔改":"    禁用魔改";
+        page.body+=string(room.vehicle==VehicleId::Bike?"自行车":"摩托车")+"    "+cap;
+        page.body+=room.illegal?"    允许娱乐配件":"    禁用娱乐配件";
         if (room.before_tuning()) page.body+="\n限时改车 "+to_string(room.seconds())+" 秒";
         else if(room.phase==Lobby) page.body+="\n未开启限时改车";
         page.body+="\n"+conditions()+"    "+densities[room.traffic]+"车流";
@@ -2118,8 +2118,10 @@ struct FriendsRoom::Impl {
                 " km/h，按序过门，复位或倒回中断";
         if(room.phase==Race) page.body+="\n打开菜单时比赛仍在计时";
         if (room.phase==Tuning) {
-            const int cost=build_cost(ctx.vehicle,ctx.parts,BudgetClass::Open,ctx.tuning).total_price;
-            page.body+="\n已用 ¥"+to_string(cost)+"  超时未准备将使用原厂车";
+            page.body+="\n";
+            if (room.limit()>=0)
+                page.body+="已用 ¥"+to_string(build_cost(ctx.vehicle,ctx.parts,BudgetClass::Open,ctx.tuning).total_price)+"  ";
+            page.body+="超时未准备将使用原厂车";
         }
         if (room.round && room.phase!=Tuning) page.body+="  第 "+to_string(room.round)+" 轮";
         if (room.format==District) {
@@ -2202,12 +2204,12 @@ struct FriendsRoom::Impl {
                 if(room.format!=District) add("使用个人骑行环境","同步个人时刻、天气和风况","sky");
             }
             if (host() && room.phase==Lobby && room.format!=District) {
-                add("预算  "+cap,room.random_budget?"切换 0-300 或 300-700":"点击切换预算上限","budget");
+                add(cap,room.random_budget?"切换 0-300 或 300-700":"点击切换预算上限","budget");
                 add("自定义预算","复制固定金额或随机范围，如 550 或 150-650，再点此处","custom");
                 add(room.random_budget?"随机预算  开":"随机预算  关","每轮抽取额度，至少留 30 秒改车","random");
                 add("限时改车  "+(room.seconds()?to_string(room.seconds())+" 秒":string("关闭")),
                     "点击切换时长，最长 180 秒","tuning");
-                add(room.illegal?"魔改件  允许":"魔改件  禁用","点击切换，预算限制仍然生效","illegal");
+                add(room.illegal?"娱乐配件  允许":"娱乐配件  禁用","点击切换，预算限制仍然生效","illegal");
                 add(room.collision?"骑手碰撞  开":"骑手碰撞  关","点击切换骑手之间的碰撞","collision");
                 add("车流  "+string(densities[room.traffic]),"点击切换密度","traffic");
                 if (room.format!=Blind) {
@@ -2374,6 +2376,7 @@ int FriendsRoom::cap() const {
     return r.limit();
 }
 bool FriendsRoom::collision() const { return impl_->room.collision; }
+bool FriendsRoom::allows_entertainment() const { return impl_->room.illegal; }
 bool FriendsRoom::chasing() const { return impl_->chasing(); }
 bool FriendsRoom::district() const { return impl_->room.format==District; }
 bool FriendsRoom::locked() const { return impl_->locked(); }

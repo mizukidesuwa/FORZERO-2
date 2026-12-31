@@ -23,7 +23,7 @@ struct StyleCheck : RideUiCheck {
         auto view=[&](int code){click(nav,A::GarageView,true,w,h,code);};
         if(stage==1 && viewing<13) {
             switch(viewing++) {
-            case 0: choose(G::test_section);shot("01a-reason");break;
+            case 0: require(!g.can_test);shot("01a-vehicle");break;
             case 1: view(V::Open);shot("01b-inspect");break;
             case 2: require(g.view.open);view(V::Part+2);break;
             case 3: require(g.view.focus==2 && !g.angle);pad(SDL_GAMEPAD_BUTTON_DPAD_UP);break;
@@ -58,7 +58,7 @@ struct StyleCheck : RideUiCheck {
         case 6: press(5); break;
         case 7: press(G::color_start+1); break;
         case 8: press(G::rotate_left); shot("02-style"); break;
-        case 9: require(g.angle<0 && g.pending_style==look && profile.look==BikeStyle{}); press(G::apply_style); break;
+        case 9: require(g.angle<0 && g.pending_style==look && profile.look==look); press(G::apply_style); break;
         case 10: {
             PlayerProfile saved;
             require(!g.styling && profile.look==look && load_player_profile(path,saved) &&
@@ -66,8 +66,8 @@ struct StyleCheck : RideUiCheck {
             press(G::open_style); break;
         }
         case 11: press(1); break;
-        case 12: press(G::cancel_style); shot("03-committed"); break;
-        case 13: require(profile.look==look); choose(G::library_page); shot("04-library"); break;
+        case 12: press(G::apply_style); shot("03-committed"); break;
+        case 13: if(!g.can_redo(profile.tuning)){require(profile.look!=look);choose(G::asm_undo);return;} require(profile.look==look); choose(G::library_page); shot("04-library"); break;
         case 14: choose(G::save); break;
         case 15: choose(G::confirm); break;
         case 16: {
@@ -78,10 +78,10 @@ struct StyleCheck : RideUiCheck {
         case 17: key(SDL_SCANCODE_ESCAPE);key(SDL_SCANCODE_W,true);start_tick=ticks; break;
         case 18: if (ticks-start_tick<115) return;shot("05-ride");break;
         case 19: key(SDL_SCANCODE_TAB);break;
-        case 20: click(nav,A::Skins,true,w,h);break;
+        case 20: key(SDL_SCANCODE_K,false,SDL_KMOD_SHIFT);break;
         case 21: click(nav,A::JourneyClose,true,w,h); break;
         case 22: press(G::open_style);break;
-        case 23: require(g.styling);passed=true;std::cout<<"[PASS] Garage style preview, rotate, save, cancel, loadout, ride and skin studio\n";break;
+        case 23: require(g.styling);passed=true;std::cout<<"[PASS] Garage style, rotate, autosave, undo, loadout, ride and skin studio\n";break;
         }
         ++stage;
     }

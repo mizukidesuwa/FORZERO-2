@@ -24,8 +24,9 @@ struct TrailAssemblyCheck : RideUiCheck {
             if(!dir.empty())capture=(std::filesystem::path(dir)/(std::string(name)+".bmp")).string();
         };
         auto kit=[&]()->const BikeAssembly& {
-            require(g.draft && g.draft->assembly && g.draft->assembly->vehicle==vehicle);
-            return *g.draft->assembly;
+            const auto& current = g.draft ? *g.draft : profile.trail_tuning;
+            require(current.assembly && current.assembly->vehicle==vehicle);
+            return *current.assembly;
         };
         capture.clear();
         require(elapsed<80000 && rider.vehicle==vehicle);
@@ -44,10 +45,10 @@ struct TrailAssemblyCheck : RideUiCheck {
         case 11: shot("02-paint");break;
         case 12: style(G::apply_style);break;
         case 13: require(profile.trail_look==BikeStyle{1,1,1,1,1} && profile.trail_paint_id=="bay" &&
-                        profile.look==BikeStyle{} && profile.paint_id=="classic");choose(G::asm_open);break;
-        case 14: require(resolve_assembly(kit()).rideable);choose(G::asm_blank);break;
+                        profile.look==BikeStyle{} && profile.paint_id=="classic");choose(G::asm_trail_focus+1);break;
+        case 14: require(g.parts_open && g.editor_focus()==1 && !profile.trail_tuning.assembly && !g.draft);choose(G::asm_blank);break;
         case 15: require(kit().items.empty());shot("03-empty");break;
-        case 16: key(SDL_SCANCODE_RETURN);break;
+        case 16: require(profile.trail_draft && !is_rideable(profile.trail_draft->tuning));break;
         case 17: require(!profile.trail_tuning.assembly);choose(G::asm_trail_next);break;
         case 18: choose(G::asm_trail_next+2);break;
         case 19: choose(G::asm_save_copy);break;
@@ -58,7 +59,7 @@ struct TrailAssemblyCheck : RideUiCheck {
             shot("04-draft");break;
         }
         case 21: choose(G::library_page);break;
-        case 22: require(g.in_library && g.selected==4);pad(SDL_GAMEPAD_BUTTON_WEST);break;
+        case 22: require(g.in_library && g.selected==4);choose(G::confirm);break;
         case 23: require(kit().items.size()==2);choose(G::asm_trail_next+1);break;
         case 24: choose(G::asm_trail_next+3);break;
         case 25: choose(G::asm_trail_next+4);break;
@@ -110,16 +111,16 @@ struct TrailAssemblyCheck : RideUiCheck {
             if(!g.tested || !g.baseline) return;
             const auto m=resolve_trail(kit());
             require(g.tested->accel_0_20_s>0 && g.tested->brake_30_m>0 && *g.tested!=*g.baseline &&
-                    m.front_brake=="frontDisc" && m.rear_brake=="stock" && g.draft->front_brake_share==.6 &&
+                    m.front_brake=="frontDisc" && m.rear_brake=="stock" && profile.trail_tuning.front_brake_share==.6 &&
                     m.motor.engine=="torque" && m.motor.final_teeth==46 && m.price==630);
-            custom=*g.draft;shot("08-brakes");break;
+            custom=profile.trail_tuning;shot("08-brakes");break;
         }
-        case 65: style(G::open_style);break;
+        case 65: if(g.show_bench){choose(G::toggle_bench);return;} style(G::open_style);break;
         case 66: require(g.styling);style(1);break;
-        case 67: style(G::cancel_style);break;
-        case 68: require(g.draft==custom && profile.trail_look[0]==1);choose(G::library_page);break;
-        case 69: require(g.in_library);choose(G::library_page);break;
-        case 70: require(!g.in_library && g.draft==custom);choose(G::asm_save_copy);break;
+        case 67: style(G::apply_style);break;
+        case 68: require(!g.draft && profile.trail_tuning==custom && profile.trail_look[0]!=1);choose(G::asm_undo);break;
+        case 69: require(profile.trail_look[0]==1 && profile.trail_tuning==custom);break;
+        case 70: require(!g.in_library && profile.trail_tuning==custom);choose(G::asm_save_copy);break;
         case 71: pad(SDL_GAMEPAD_BUTTON_SOUTH);break;
         case 72: {
             PlayerProfile disk;
@@ -145,19 +146,19 @@ struct TrailAssemblyCheck : RideUiCheck {
         case 84: choose(G::confirm);break;
         case 85: require(profile.loadouts.trail.size()==5);choose(G::paste_setup);break;
         case 86: require(g.selection(vehicle).tuning==custom && g.selection(vehicle).look==profile.trail_look);
-            choose(G::stock);break;
-        case 87: choose(G::confirm);break;
-        case 88: require(profile.trail_tuning.is_neutral());choose(G::library_page);break;
-        case 89: choose(G::test_section);break;
+            choose(G::toggle_parts);break;
+        case 87: choose(G::stock);break;
+        case 88: require(profile.trail_tuning.is_neutral());choose(G::asm_undo);break;
+        case 89: require(profile.trail_tuning==custom);choose(G::test_section);break;
         case 90:
             if(practice.phase()!=PracticePhase::Active)return;
-            require(profile.trail_tuning.is_neutral() && rider.bike.trail.manual_start==1 && rider.bike.rear_tyre);
+            require(profile.trail_tuning==custom && rider.bike.trail.manual_start==1 && rider.bike.rear_tyre);
             shot("12-takeover");break;
         case 91: if(rider.shift>0)return;
             next_gear=rider.gear+(rider.gear>0?-1:1);
             click(nav,UiAction::ShiftCog,touch,w,h,rider.gear>0?1:2);break;
         case 92:
-            require(rider.gear==next_gear && profile.trail_tuning.is_neutral());
+            require(rider.gear==next_gear && profile.trail_tuning==custom);
             if(rider.shift>0)return;
             pad(next_gear?SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);break;
         case 93:
@@ -165,14 +166,14 @@ struct TrailAssemblyCheck : RideUiCheck {
             if(rider.shift>0)return;
             pad(next_gear?SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);break;
         case 94:
-            require(rider.gear==next_gear && profile.trail_tuning.is_neutral());
+            require(rider.gear==next_gear && profile.trail_tuning==custom);
             key(SDL_SCANCODE_ESCAPE);break;
         case 95:
             if(nav.reveal<1)return;
             require(nav.root);click(nav,UiAction::Leave,touch,w,h);break;
         case 96:
-            require(practice.phase()==PracticePhase::Off && !rider.bike.trail.manual_start &&
-                    !rider.bike.rear_tyre && profile.trail_tuning.is_neutral());
+            require(practice.phase()==PracticePhase::Off && rider.bike.trail.manual_start==1 &&
+                    rider.bike.rear_tyre && profile.trail_tuning==custom);
             key(SDL_SCANCODE_TAB);break;
         case 97: choose(G::library_page);break;
         case 98: require(g.selection(vehicle).tuning==custom);choose(G::confirm);break;
@@ -194,7 +195,7 @@ struct TrailAssemblyCheck : RideUiCheck {
             require(trial.phase()==TrialPhase::Countdown && rider.gear==0 && rider.shift==0 &&
                     trial.active_tuning()==custom && trial.active_parts()==profile.trail_parts &&
                     rider.bike.trail.suspension[1].damping==.95);
-            std::cout<<"[PASS] trail assembly: paint, draft, split axles, torque, independent stiffness and damping, 5 gears, final, manual shift, bench, share, reload, temporary takeover, return, timed start and retry\n";
+            std::cout<<"[PASS] trail assembly: paint, draft, split axles, torque, independent stiffness and damping, 5 gears, final, manual shift, bench, share, reload, same-section takeover, return, timed start and retry\n";
             passed=true;break;
         }
         ++stage;

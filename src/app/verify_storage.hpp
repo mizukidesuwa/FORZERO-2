@@ -72,7 +72,7 @@ public:
         case 97:click(nav,A::MusicMini,true,w,h,0);break;
         case 98:click(nav,A::MusicMini,true,w,h,3);break;
         case 99:key(SDL_SCANCODE_TAB);step_=30;return;
-        case 30:click(nav,A::Tab,true,w,h,2);shot("sound-tab.bmp");break;
+        case 30:key(SDL_SCANCODE_RIGHTBRACKET);key(SDL_SCANCODE_RIGHTBRACKET);shot("sound-tab.bmp");break;
         case 31:click(nav,A::Adjust,true,w,h,4);shot("sound-select.bmp");break;
         case 32:shot("sounds.bmp");click(nav,A::Select,true,w,h,5);break;
         case 33:expect(fs::exists(root/"audio"/"gate.wav"));key(SDL_SCANCODE_ESCAPE);break;

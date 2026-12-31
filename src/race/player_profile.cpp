@@ -362,7 +362,7 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
                         root.bool_or("windGusts",false));
         p.ride_mode = parse_ride_mode(root.string_or("rideMode", "standard"));
         p.vehicle = parse_vehicle_id(root.string_or("vehicle", "bike"));
-        p.budget_class = parse_budget_class(root.string_or("budgetClass", "open"));
+        p.budget_class = solo_budget_class(parse_budget_class(root.string_or("budgetClass", "open")));
         p.look=read_style(root);
         p.trail_look=read_style(root,{},VehicleId::Trail,"trailLook");
         p.trail_paint_id=find_bike_paint(root.string_or("trailPaintId","classic")).id;
@@ -372,6 +372,17 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
                 p.draft_for(v)=read_loadout(*item,v);
         }
         if (const auto* data = root.find("loadouts"); data && data->is_object()) read_library(*data, p.loadouts);
+        // Old previews were never accepted by the player. Preserve usable ones
+        // in the collection, and resume missing parts in place.
+        for (auto v : {VehicleId::Bike, VehicleId::Trail}) {
+            auto& pending = p.draft_for(v);
+            if (!pending || pending->name != "预选" || !is_rideable(pending->tuning)) continue;
+            pending->name = "旧版改装";
+            auto& saved = p.loadouts.slots(v);
+            if (std::find(saved.begin(), saved.end(), *pending) == saved.end())
+                saved.push_back(std::move(*pending));
+            pending.reset();
+        }
         if (root.has("parts") && root.at("parts").is_object()) {
             const auto& pj = root.at("parts");
             p.parts.tyres = pj.string_or("tyres", "stock");

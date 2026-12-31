@@ -322,13 +322,14 @@ struct FriendsCheck : RideUiCheck {
             return;
         case 30:
             expect(!j.open() && room.cap()==drawn_budget);
-            click(nav,A::GarageCommand,true,w,h,GarageState::part);
+            click(nav,A::GarageCommand,true,w,h,GarageState::asm_bike_focus+1);
             break;
         case 31:
-            click(nav,A::GarageCommand,true,w,h,GarageState::option+1);
+            click(nav,A::GarageCommand,true,w,h,GarageState::asm_cycle_next+1);
             shot("02-room-garage");
             break;
         case 32:
+            click(nav,A::GarageCommand,true,w,h,GarageState::asm_undo);
             key(SDL_SCANCODE_F4);
             shot("02-tuning");
             break;

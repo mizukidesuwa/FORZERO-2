@@ -24,120 +24,20 @@ struct GarageResult {
     std::optional<DrivingTuning> tuning{};
 };
 
-// Single unified history stack for GarageState: installed build history
-// (staged == false) persists across reset(), while live draft and assembly
-// edits (staged == true) are discarded on reset().
+// Each vehicle has a chronological edit history. An entry may be incomplete:
+// it belongs to the garage, not necessarily to the rider on the road.
 struct GarageHistory {
-    struct Entry {
-        GarageLoadout state;
-        bool staged = false;
-    };
-    static constexpr std::size_t kMaxInstalled = 40;
-    static constexpr std::size_t kMaxStaged = 48;
-
-    std::vector<Entry> undo_stack;
-    std::vector<Entry> redo_stack;
-
-    static void push_lane(std::vector<Entry>& stack, const GarageLoadout& item, bool staged, std::size_t cap) {
-        std::size_t count = 0;
-        for (const auto& e : stack) {
-            if (e.staged == staged) ++count;
-        }
-        if (count >= cap) {
-            auto it = std::find_if(stack.begin(), stack.end(), [staged](const Entry& e) { return e.staged == staged; });
-            if (it != stack.end()) stack.erase(it);
-        }
-        stack.push_back({item, staged});
+    std::vector<GarageLoadout> undo, redo;
+    static void push(std::vector<GarageLoadout>& stack, GarageLoadout item) {
+        if (stack.size() == 48) stack.erase(stack.begin());
+        stack.push_back(std::move(item));
     }
-    static bool empty_lane(const std::vector<Entry>& stack, bool staged) {
-        return std::none_of(stack.begin(), stack.end(), [staged](const Entry& e) { return e.staged == staged; });
-    }
-    static void clear_lane(std::vector<Entry>& stack, bool staged) {
-        std::erase_if(stack, [staged](const Entry& e) { return e.staged == staged; });
-    }
-    static const GarageLoadout* peek_lane(const std::vector<Entry>& stack, bool staged) {
-        for (auto it = stack.end(); it != stack.begin();) {
-            --it;
-            if (it->staged == staged) return &it->state;
-        }
-        return nullptr;
-    }
-    static std::optional<GarageLoadout> pop_lane(std::vector<Entry>& stack, bool staged) {
-        for (auto it = stack.end(); it != stack.begin();) {
-            --it;
-            if (it->staged == staged) {
-                auto out = std::move(it->state);
-                stack.erase(it);
-                return out;
-            }
-        }
-        return std::nullopt;
-    }
-
-    void push_staged(const GarageLoadout& item) {
-        push_lane(undo_stack, item, true, kMaxStaged);
-        clear_lane(redo_stack, true);
-    }
-    void push_installed(const GarageLoadout& item) {
-        clear_staged();
-        clear_lane(redo_stack, false);
-        push_lane(undo_stack, item, false, kMaxInstalled);
-    }
-    void clear_staged() {
-        clear_lane(undo_stack, true);
-        clear_lane(redo_stack, true);
-    }
-    void clear_installed() {
-        clear_lane(undo_stack, false);
-        clear_lane(redo_stack, false);
-    }
-    bool has_staged() const {
-        return !empty_lane(undo_stack, true) || !empty_lane(redo_stack, true);
-    }
-    bool can_undo(bool staged) const { return !empty_lane(undo_stack, staged); }
-    bool can_redo(bool staged) const { return !empty_lane(redo_stack, staged); }
-    const GarageLoadout* peek_undo(bool staged) const { return peek_lane(undo_stack, staged); }
-    const GarageLoadout* peek_redo(bool staged) const { return peek_lane(redo_stack, staged); }
-    std::optional<GarageLoadout> pop_undo(bool staged) { return pop_lane(undo_stack, staged); }
-    std::optional<GarageLoadout> pop_redo(bool staged) { return pop_lane(redo_stack, staged); }
-    void push_undo_entry(const GarageLoadout& item, bool staged) {
-        push_lane(undo_stack, item, staged, staged ? kMaxStaged : kMaxInstalled);
-    }
-    void push_redo_entry(const GarageLoadout& item, bool staged) {
-        push_lane(redo_stack, item, staged, staged ? kMaxStaged : kMaxInstalled);
+    void remember(GarageLoadout item) {
+        redo.clear();
+        push(undo, std::move(item));
     }
 };
 
-// Transitional non-owning view over a lane of GarageHistory, kept for Wave-1
-// external callers (app_main.cpp, bike_workbench.inl, assembly_panel.inl).
-struct GarageHistoryView {
-    GarageHistory* owner = nullptr;
-    bool is_redo = false;
-    bool is_staged = false;
-
-    GarageHistoryView() = default;
-    GarageHistoryView(GarageHistory* h, bool redo, bool staged) : owner(h), is_redo(redo), is_staged(staged) {}
-    GarageHistoryView(const GarageHistoryView&) = default;
-    GarageHistoryView& operator=(const GarageHistoryView&) = default;
-
-    bool empty() const {
-        if (!owner) return true;
-        return GarageHistory::empty_lane(is_redo ? owner->redo_stack : owner->undo_stack, is_staged);
-    }
-    void clear() {
-        if (!owner) return;
-        GarageHistory::clear_lane(is_redo ? owner->redo_stack : owner->undo_stack, is_staged);
-    }
-    void push(const GarageLoadout& item) {
-        if (!owner) return;
-        auto& stack = is_redo ? owner->redo_stack : owner->undo_stack;
-        GarageHistory::push_lane(stack, item, is_staged, is_staged ? GarageHistory::kMaxStaged : GarageHistory::kMaxInstalled);
-    }
-};
-
-// Transitional view of the assembly-editor cursor and constants kept for
-// Wave-1 external callers (app_main.cpp, render/*.inl, verify_*.hpp).
-// All editing logic and history storage live in GarageState.
 struct AssemblyEditor {
     enum {
         open = 200, blank, save_copy, undo, redo, road, brakes, drive,
@@ -159,13 +59,6 @@ struct AssemblyEditor {
         "车架", "前轮", "后轮", "前叉", "后减震", "引擎", "增压", "变速箱", "链条", "终传", "前刹", "后刹"};
 
     int page = 0, focus = 0, gear = 0;
-    GarageHistoryView past, future;
-
-    void clear() {
-        past.clear();
-        future.clear();
-        gear = focus = page = 0;
-    }
     static const BikeComponent* find(const BikeAssembly& kit, std::string_view mount) {
         return find_component(kit, mount);
     }
@@ -254,17 +147,16 @@ struct GarageStateData {
     bool can_test = false, repeat = false, detail = false, show_bench = false;
     std::string_view test_reason;
     std::optional<GarageLoadout> donor;
-    GarageHistory history;
-    // A result preview uses the fitted bike. Leave an unrelated saved draft
-    // alone for this visit, even when the suggestion is discarded or installed.
-    bool keep_saved_draft = false;
+    GarageHistory history, other_history;
+    bool allow_entertainment = true;
+    double event_limit = -1;
+    bool parts_open = false, show_prices = false, prices_required = false;
+
     int pending = -1;
-    int preview_slot = -1;
-    std::string preview_key, name;
+    std::string name;
 };
 
-// A preview never changes the equipped build. Only a validated GarageResult is
-// handed to the live simulation and profile writer.
+// Editing and installation share one operation. Only a roadworthy build reaches the rider.
 struct GarageState : GarageStateData {
     enum Command {
         prev,
@@ -275,21 +167,20 @@ struct GarageState : GarageStateData {
         stock,
         personal_best,
         opponent,
-        rebalance,
         save,
         rename,
         restore,
         duplicate, remove, previous_page, next_page,
-        rear_prev, rear_next, front_less, front_more, gear_less, gear_more, reset_setup,
         test_section, spin_left, spin_right, undo_setup, redo_setup, details, copy_setup, paste_setup, toggle_bench,
+        toggle_parts, toggle_prices, switch_vehicle, tune_reset,
+        tune_less = 50, tune_more = 60,
         part = 100,
-        option = 110,
         loadout = 120,
         // Unified assembly-editor commands (formerly split in AssemblyEditor).
-        asm_open = 200, asm_blank, asm_save_copy, asm_undo, asm_redo, asm_road, asm_brakes, asm_drive,
+        asm_blank = 201, asm_save_copy, asm_undo, asm_redo, asm_road, asm_brakes, asm_drive,
         asm_ring_less, asm_ring_more, asm_toggle_ring, asm_cog_less, asm_cog_more, asm_add_cog, asm_remove_cog, asm_toggle_chain,
-        asm_brake_less, asm_brake_more, asm_brake_auto, asm_install, asm_discard,
-        asm_cycle_back = 240, asm_cycle_next = 250, asm_detach = 260, asm_pick = 270,
+        asm_brake_less, asm_brake_more, asm_brake_auto,
+        asm_cycle_back = 240, asm_cycle_next = 250, asm_detach = 260, asm_pick = 270, asm_bike_focus = 280,
         asm_trail_page = 300, asm_trail_focus = 310, asm_trail_back = 330, asm_trail_next = 350, asm_trail_detach = 370,
         asm_mode_less = 390, asm_mode_more, asm_automatic, asm_tooth_less, asm_tooth_more, asm_tooth_reset,
         asm_select_gear = 400, asm_spring_less = 410, asm_spring_more = 420, asm_spring_reset = 430, asm_end = 440
@@ -301,55 +192,7 @@ struct GarageState : GarageStateData {
     static constexpr auto trail_mounts = AssemblyEditor::motor_mounts;
     static constexpr auto trail_mount_titles = AssemblyEditor::motor_titles;
 
-    // Transitional views bound to GarageStateData::history.
-    AssemblyEditor editor{0, 0, 0, {&history, false, true}, {&history, true, true}};
-    GarageHistoryView undo{&history, false, false};
-    GarageHistoryView redo{&history, true, false};
-    GarageHistoryView staged_undo{&history, false, true};
-    GarageHistoryView staged_redo{&history, true, true};
-
-    GarageState() = default;
-    GarageState(const GarageState& other) : GarageStateData(other) {
-        editor.page = other.editor.page;
-        editor.focus = other.editor.focus;
-        editor.gear = other.editor.gear;
-        rebind_history_views();
-    }
-    GarageState(GarageState&& other) noexcept : GarageStateData(std::move(other)) {
-        editor.page = other.editor.page;
-        editor.focus = other.editor.focus;
-        editor.gear = other.editor.gear;
-        rebind_history_views();
-    }
-    GarageState& operator=(const GarageState& other) {
-        if (this != &other) {
-            GarageStateData::operator=(other);
-            editor.page = other.editor.page;
-            editor.focus = other.editor.focus;
-            editor.gear = other.editor.gear;
-            rebind_history_views();
-        }
-        return *this;
-    }
-    GarageState& operator=(GarageState&& other) noexcept {
-        if (this != &other) {
-            GarageStateData::operator=(std::move(other));
-            editor.page = other.editor.page;
-            editor.focus = other.editor.focus;
-            editor.gear = other.editor.gear;
-            rebind_history_views();
-        }
-        return *this;
-    }
-
-    void rebind_history_views() {
-        undo = {&history, false, false};
-        redo = {&history, true, false};
-        staged_undo = {&history, false, true};
-        staged_redo = {&history, true, true};
-        editor.past = {&history, false, true};
-        editor.future = {&history, true, true};
-    }
+    AssemblyEditor editor;
 
     // Clean read accessors for HUD rendering and input wiring.
     int editor_page() const { return editor.page; }
@@ -375,35 +218,25 @@ struct GarageState : GarageStateData {
         return -1;
     }
 
-    bool editing(const DrivingTuning& active) const {
-        return !in_library && pending < 0 && !styling && (draft ? draft->assembly.has_value() : active.assembly.has_value());
+    bool editing() const { return parts_open && !in_library && !styling && !show_bench; }
+    bool can_undo(const DrivingTuning&) const { return !history.undo.empty(); }
+    bool can_redo(const DrivingTuning&) const { return !history.redo.empty(); }
+    void change_vehicle() {
+        std::swap(history, other_history);
+        selected = 0;
+        reset();
     }
-    bool has_staged_history() const { return history.has_staged(); }
-    bool can_undo(const DrivingTuning& active) const {
-        const bool staged_mode = (editing(active) && draft.has_value()) || history.has_staged();
-        return history.can_undo(staged_mode);
-    }
-    bool can_redo(const DrivingTuning& active) const {
-        const bool staged_mode = (editing(active) && draft.has_value()) || history.has_staged();
-        return history.can_redo(staged_mode);
-    }
-    void record_installed(const GarageLoadout& item) { history.push_installed(item); }
-    void clear_history() { history.clear_installed(); }
-
-    // Transitional helper for Wave-1 app_main.cpp callsite.
-    static void remember(GarageHistoryView& view, const GarageLoadout& item) { view.push(item); }
-
     const GarageLoadout* preview_style(VehicleId v) const {
         if (in_library) return &selection(v);
         return donor && pending < 0 ? &*donor : nullptr;
     }
     bool save_draft(PlayerProfile& profile, VehicleId v, const BikeParts& installed, const DrivingTuning& current) const {
-        if (keep_saved_draft || in_library || pending >= 0 || styling) return false;
+        if (in_library || pending >= 0 || styling) return false;
         auto& saved = profile.draft_for(v);
         std::optional<GarageLoadout> next;
         if ((assembly && *assembly != installed) || (draft && *draft != current) ||
             (donor && (donor->paint_id != profile.paint_for(v) || donor->look != profile.look_for(v)))) {
-            next = GarageLoadout{"预选", assembly.value_or(installed), donor ? donor->paint_id : profile.paint_for(v),
+            next = GarageLoadout{"改装", assembly.value_or(installed), donor ? donor->paint_id : profile.paint_for(v),
                                  donor ? donor->look : profile.look_for(v), draft.value_or(current)};
         }
         if (next == saved) return false;
@@ -411,7 +244,6 @@ struct GarageState : GarageStateData {
         return true;
     }
     void resume_draft(PlayerProfile& profile, VehicleId v) {
-        keep_saved_draft = false;
         if (const auto& item = profile.draft_for(v)) {
             assembly = item->parts;
             draft = item->tuning;
@@ -420,72 +252,38 @@ struct GarageState : GarageStateData {
     }
     DrivingTuning candidate_tuning(VehicleId v, const DrivingTuning& active) const {
         if (in_library) return selection(v).tuning;
-        if (pending == personal_best) return best_tuning.value_or(DrivingTuning{});
-        if (pending == opponent) return rival_tuning;
-        if (pending == stock) return {};
         return draft.value_or(active);
-    }
-    static bool mechanics(int code) { return code >= rear_prev && code <= reset_setup; }
-    static void adjust(DrivingTuning& t, const BikeParts& parts, int code, BudgetClass budget) {
-        const int dir = (code == rear_prev || code == front_less || code == gear_less) ? -1 : 1;
-        if (code == rear_prev || code == rear_next) {
-            auto keys = slot_option_keys(VehicleId::Bike, 0);
-            if (!budget_allows_illegal(budget)) {
-                std::erase_if(keys, [](const auto& key) { return part_is_illegal(key); });
-            }
-            keys.insert(keys.begin(), "");
-            auto i = std::find(keys.begin(), keys.end(), t.rear_tyre);
-            const int n = int(keys.size());
-            t.rear_tyre = keys[(int(i - keys.begin()) + n + dir) % n];
-        } else if (code == front_less || code == front_more) {
-            const int pct = t.front_brake_share == 0 ? (dir > 0 ? 60 : 50) : int(std::lround(t.front_brake_share * 100)) + dir * 5;
-            t.front_brake_share = pct < 30 || pct > 90 ? 0. : pct / 100.;
-        } else if (code == gear_less || code == gear_more) {
-            const double ratio = t.drive_ratio > 0 ? t.drive_ratio : fitted_drive_ratio(parts);
-            t.drive_ratio = std::clamp(std::round((ratio + dir * .04) * 100) / 100, 1.8832, 2.3968);
-        } else if (code == reset_setup) {
-            t.rear_tyre.clear();
-            t.front_brake_share = t.drive_ratio = 0;
-        }
     }
     int page_first() const { return selected / 4 * 4; }
 
     void reset() {
         styling = false;
         editor.page = editor.focus = editor.gear = 0;
-        history.clear_staged();
+        parts_open = show_bench = detail = false;
         donor.reset();
         draft.reset();
         assembly.reset();
         angle = 0;
         view = {};
         in_library = naming = false;
-        pending = preview_slot = -1;
-        preview_key.clear();
+        pending = -1;
         name.clear();
     }
 
-    void stage_advice(const BuildAdvice& tip, int& row, const BikeParts& equipped, const DrivingTuning& current) {
-        keep_saved_draft = draft && (assembly != tip.parts || *draft != tip.tuning);
-        reset();
-        row = tip.slot + 1;
-        assembly = tip.parts;
-        history.push_staged({"", equipped, "", {}, current});
-        if (tip.tuning.assembly) {
-            draft = tip.tuning;
-            if (tip.tuning.assembly->vehicle == VehicleId::Trail) {
-                editor.focus_motor(tip.slot == 0 ? 1 : 7);
-            } else {
-                editor.page = tip.slot == 0 ? 0 : 2;
-                editor.focus = tip.slot == 0 ? 1 : 0;
-            }
-        }
+    void focus_bike(int i) {
+        editor.page = i < 4 ? 0 : i < 6 ? 1 : 2;
+        editor.focus = i < 4 ? i : i < 6 ? i - 4 : i - 6;
+    }
+    void focus_advice(const BuildAdvice& tip, VehicleId v) {
+        parts_open = true;
+        if (v == VehicleId::Trail) editor.focus_motor(tip.slot == 0 ? 1 : 7);
+        else focus_bike(tip.slot == 0 ? 1 : 6);
     }
 
     enum StyleAction { open_style = 0, rotate_left = 10, rotate_right, apply_style, cancel_style, color_start = 20 };
     bool edit_style(int code, PlayerProfile& profile, std::string& paint, VehicleId vehicle = VehicleId::Bike) {
         if (code == open_style) {
-            if (naming) return false;
+            if (naming || in_library) return false;
             const auto* source = preview_style(vehicle);
             styling = true;
             pending_style = source ? source->look : profile.look_for(vehicle);
@@ -493,15 +291,7 @@ struct GarageState : GarageStateData {
             style_row = 0;
         } else if (!styling) {
             return false;
-        } else if (code == apply_style) {
-            profile.look_for(vehicle) = pending_style;
-            if (awards.allowed(pending_paint)) paint = pending_paint;
-            donor.reset();
-            in_library = false;
-            pending = -1;
-            styling = false;
-            return true;
-        } else if (code == cancel_style) {
+        } else if (code == apply_style || code == cancel_style) {
             styling = false;
         } else if (code == rotate_left || code == rotate_right) {
             angle = std::remainder(angle + (code == rotate_left ? -.5235988f : .5235988f), 6.2831853f);
@@ -514,7 +304,17 @@ struct GarageState : GarageStateData {
             const int n = style_menu(vehicle)[style_row].count;
             k = (k + n + (code < 0 ? -1 : 1)) % n;
         }
-        return false;
+        if (!styling || code == open_style || code == rotate_left || code == rotate_right) return false;
+        const auto& current = vehicle == VehicleId::Bike ? profile.tuning : profile.trail_tuning;
+        auto before = working(vehicle, vehicle == VehicleId::Bike ? profile.parts : profile.trail_parts,
+                              current, paint, profile);
+        const auto next_paint = awards.allowed(pending_paint) ? pending_paint : paint;
+        if (before.look == pending_style && before.paint_id == next_paint) return false;
+        history.remember(before);
+        paint = next_paint;
+        profile.look_for(vehicle) = pending_style;
+        donor.reset();
+        return true;
     }
 
     void append(std::string_view input) {
@@ -550,175 +350,72 @@ struct GarageState : GarageStateData {
     const GarageLoadout& selection(VehicleId vehicle) const {
         return (library ? *library : default_loadouts()).slots(vehicle)[selected];
     }
-    BikeParts preview(VehicleId vehicle, const BikeParts& equipped, int slot) const {
-        if (in_library) return selection(vehicle).parts;
-        if (pending == stock) return {};
-        if (pending == opponent && rival) return *rival;
-        if (pending == personal_best && best) return *best;
-        BikeParts result = assembly.value_or(equipped);
-        if (slot >= 0 && slot < 5 && preview_slot == slot) result.slot(slot) = preview_key;
-        return result;
+    BikeParts preview(VehicleId vehicle, const BikeParts& equipped, int) const {
+        return in_library ? selection(vehicle).parts : assembly.value_or(equipped);
+    }
+    GarageLoadout working(VehicleId vehicle, const BikeParts& equipped, const DrivingTuning& current,
+                          const std::string& paint, PlayerProfile& profile) const {
+        return {"", assembly.value_or(equipped), donor ? donor->paint_id : paint,
+                donor ? donor->look : profile.look_for(vehicle), draft.value_or(current)};
     }
 
     GarageResult command(int code, VehicleId vehicle, int& row, const BikeParts& equipped, BudgetClass budget,
-                         std::string& paint_id, PlayerProfile& profile, int room_cap = -1) {
+                         std::string& paint_id, PlayerProfile& profile, int room_cap = -1,
+                         const DrivingTuning* live = nullptr) {
         library = &profile.loadouts;
         auto& slots = profile.loadouts.slots(vehicle);
         if (selected < 0 || selected >= int(slots.size())) selected = 0;
         auto& chosen = slots[selected];
-        const auto& current = vehicle == VehicleId::Bike ? profile.tuning : profile.trail_tuning;
-        auto snapshot = [&]() {
-            GarageLoadout item{"", equipped};
-            item.tuning = current;
-            item.paint_id = paint_id;
-            item.look = profile.look_for(vehicle);
-            return item;
-        };
-        auto staged = [&]() {
-            auto item = snapshot();
-            item.parts = assembly.value_or(equipped);
-            item.tuning = draft.value_or(current);
-            return item;
-        };
+        const auto& current = live ? *live : vehicle == VehicleId::Bike ? profile.tuning : profile.trail_tuning;
+        const bool motor = vehicle == VehicleId::Trail;
         if (code == spin_left || code == spin_right) {
             angle = std::remainder(angle + (code == spin_left ? -.392699f : .392699f), 6.2831853f);
             return {};
         }
-        if (code == toggle_bench) { show_bench = !show_bench; detail = false; return {}; }
+        if (code == toggle_prices) { if (!prices_required) show_prices = !show_prices; return {}; }
+        if (code == toggle_bench) {
+            show_bench = !show_bench;
+            if (show_bench) { in_library = false; pending = -1; }
+            detail = false;
+            return {};
+        }
         if (code == details) { detail = !detail; return {}; }
-
-        // Route both quick-garage and assembly-editor undo/redo through one handler.
-        if (!naming && (code == asm_undo || code == asm_redo)) {
-            if (!editing(current)) return {};
-            code = (code == asm_undo) ? undo_setup : redo_setup;
-        }
-        if (code == undo_setup || code == redo_setup) {
-            const bool is_undo = (code == undo_setup);
-            const bool staged_mode = (editing(current) && draft.has_value()) || history.has_staged();
-            if (staged_mode) {
-                auto restored = is_undo ? history.pop_undo(true) : history.pop_redo(true);
-                if (!restored) return {};
-                if (is_undo) history.push_redo_entry(staged(), true);
-                else history.push_undo_entry(staged(), true);
-                draft = restored->tuning;
-                assembly = draft->assembly ? project_assembly(*draft) : restored->parts;
-                preview_slot = pending = -1;
-                preview_key.clear();
-                return {};
-            }
-            const auto* next_item = is_undo ? history.peek_undo(false) : history.peek_redo(false);
-            if (!next_item) return {};
-            if (!summarize_build(vehicle, next_item->parts, budget, next_item->tuning).valid) {
-                return {{}, "请先切换到合适的预算"};
-            }
-            auto item = *(is_undo ? history.pop_undo(false) : history.pop_redo(false));
-            if (is_undo) history.push_redo_entry(snapshot(), false);
-            else history.push_undo_entry(snapshot(), false);
-            paint_id = item.paint_id;
-            profile.look_for(vehicle) = item.look;
-            reset();
-            return {item.parts, is_undo ? "已撤销改装" : "已重做改装", true, item.tuning};
-        }
-
-        if (!naming && code >= asm_open && code < asm_end) {
-            if (code == asm_discard) { reset(); return {}; }
-            auto t = candidate_tuning(vehicle, current);
-            if (code == asm_open) {
-                auto p = preview(vehicle, equipped, row - 1);
-                std::optional<GarageLoadout> copy;
-                if (in_library) copy = chosen;
-                reset();
-                donor = copy;
-                if (!t.assembly) t.assembly = split_vehicle_assembly(vehicle, p, t);
-                assembly = canonicalize_build(vehicle, p, t);
-                draft = t;
-                return {};
-            }
-            if (!editing(current) || !t.assembly) return {};
-            if (code == asm_save_copy) {
-                auto item = donor.value_or(snapshot());
-                item.parts = canonicalize_build(vehicle, item.parts, t);
-                item.tuning = t;
-                item.name = (is_rideable(t) ? "组装车 " : "草稿 ") + std::to_string(slots.size() - 3);
-                slots.push_back(item);
-                selected = int(slots.size()) - 1;
-                return {{}, "已另存到配装库", true};
-            }
-            if (code != asm_install) {
-                const auto before_state = staged();
-                const auto before_tuning = t;
-                auto message = edit_assembly(code, t);
-                if (!draft && t == current) return {{}, message};
-                if (t != before_tuning) {
-                    auto prev_item = before_state;
-                    prev_item.tuning = before_tuning;
-                    history.push_staged(prev_item);
-                }
-                assembly = canonicalize_build(vehicle, equipped, t);
-                draft = t;
-                return {{}, message};
-            }
-            code = confirm;
-        }
-
-        if (editing(current) &&
-            (mechanics(code) || code == prev || code == next || (code >= part && code < loadout))) {
-            return {};
-        }
-        if (mechanics(code) && vehicle == VehicleId::Bike && !in_library && pending < 0) {
-            history.push_staged(staged());
-            auto t = draft.value_or(current);
-            adjust(t, preview(vehicle, equipped, row - 1), code, budget);
-            draft = t;
-            return {};
-        }
         if (naming) {
-            if (code == cancel) {
-                naming = false;
-            } else if (code == confirm) {
-                while (!name.empty() && name.back() == ' ') name.pop_back();
-                if (!name.empty()) chosen.name = name;
-                naming = false;
-                return {{}, "已更新配装名称", true};
-            }
-            return {};
+            if (code == cancel) naming = false;
+            if (code != confirm) return {};
+            while (!name.empty() && name.back() == ' ') name.pop_back();
+            if (!name.empty()) chosen.name = name;
+            naming = false;
+            return {{}, "已更新名称", true};
         }
-        if (code == cancel || code == library_page) {
-            const bool open = code == library_page && !in_library;
-            if (!draft || !draft->assembly) reset();
+        if (code == library_page || code == cancel) {
+            if (code == library_page || pending < 0) in_library = code == library_page && !in_library;
             pending = -1;
-            in_library = open;
+            show_bench = false;
             return {};
         }
-        if (code >= part && code < part + 5) {
-            if (in_library || pending >= 0) reset();
-            // Party-only items can be inspected but cannot stick to a legal draft.
-            if (assembly && !budget_allows_illegal(budget)) {
-                for (int i = 0; i < 5; ++i) {
-                    if (part_is_illegal(assembly->slot(i))) assembly->slot(i) = equipped.slot(i);
-                }
-                preview_slot = -1;
-                preview_key.clear();
-            }
-            row = code - part + 1;
+        if (code == toggle_parts) {
+            parts_open = in_library || show_bench || !parts_open;
+            in_library = show_bench = false;
+            pending = -1;
             return {};
         }
         if (code >= loadout && code < loadout + 4) {
-            if (!draft || !draft->assembly) reset();
             pending = -1;
             in_library = true;
             selected = std::min(int(slots.size()) - 1, page_first() + code - loadout);
             return {};
         }
-        if (code == opponent && !rival) return {};
-        if (code == personal_best || code == stock || code == opponent) {
-            if (code == personal_best && !best) return {{}, "这条路线在本组还没有最佳成绩"};
-            if (!draft || !draft->assembly) reset();
-            in_library = false;
-            pending = code;
-            return {};
+        const auto before = working(vehicle, equipped, current, paint_id, profile);
+        auto item = before;
+        const bool undoing = code == asm_undo || code == undo_setup;
+        const bool replay = undoing || code == asm_redo || code == redo_setup;
+        if (code == asm_save_copy) {
+            item.name = (motor ? "我的摩托车 " : "我的自行车 ") + std::to_string(slots.size() - 3);
+            slots.push_back(item);
+            selected = int(slots.size()) - 1;
+            return {{}, "已收藏这辆车", true};
         }
-        const int slot = row >= 1 && row <= 5 ? row - 1 : 0;
         if (in_library) {
             if (code == prev || code == next) {
                 const int n = int(slots.size());
@@ -732,7 +429,7 @@ struct GarageState : GarageStateData {
                 return {};
             }
             if (code == duplicate) {
-                auto copy = snapshot();
+                auto copy = before;
                 copy.name = (vehicle == VehicleId::Bike ? "我的自行车 " : "我的摩托车 ") + std::to_string(slots.size() - 3);
                 slots.push_back(copy);
                 selected = int(slots.size()) - 1;
@@ -758,83 +455,109 @@ struct GarageState : GarageStateData {
             if (code == confirm && (pending == save || pending == restore)) {
                 const bool overwrite = pending == save;
                 if (overwrite) {
-                    chosen.parts = equipped;
-                    chosen.tuning = current;
-                    chosen.paint_id = paint_id;
-                    chosen.look = profile.look_for(vehicle);
+                    auto label = chosen.name;
+                    chosen = before;
+                    chosen.name = std::move(label);
                 } else {
                     chosen = default_loadouts().slots(vehicle)[selected];
                 }
                 pending = -1;
                 return {{}, overwrite ? "已保存当前整车" : "已恢复默认配装", true};
             }
-        } else if (code == prev || code == next || (code >= option && code < option + 10)) {
-            const auto keys = slot_option_keys(vehicle, slot);
-            std::string key;
-            if (code == prev || code == next) {
-                key = cycle_part_option(vehicle, slot, preview(vehicle, equipped, slot).slot(slot),
-                                        code == next ? 1 : -1, budget_allows_illegal(budget));
-            } else if (code - option < int(keys.size())) {
-                key = keys[code - option];
+            if (code != confirm) return {};
+            item = chosen;
+            item.name.clear();
+            in_library = false;
+            pending = -1;
+            parts_open = !is_rideable(item.tuning);
+        } else if (replay) {
+            auto& source = undoing ? history.undo : history.redo;
+            if (source.empty()) return {};
+            item = std::move(source.back());
+            source.pop_back();
+            GarageHistory::push(undoing ? history.redo : history.undo, before);
+        } else if (code == stock) {
+            item.parts = {};
+            item.tuning = {};
+        } else if (code == personal_best || code == opponent) {
+            const auto& source = code == opponent ? rival : best;
+            if (!source) return {{}, "暂无可用的车辆记录"};
+            item.parts = *source;
+            item.tuning = code == opponent ? rival_tuning : best_tuning.value_or(DrivingTuning{});
+        } else if (code == tune_reset || (code >= tune_less && code < tune_less+5) ||
+                   (code >= tune_more && code < tune_more+5)) {
+            const int index = code == tune_reset ? 0 : code % 10;
+            const int dir = code < tune_more ? -1 : 1;
+            if (!index) {
+                const auto presets = tuning_presets();
+                int pos = 0;
+                for (int i = 0; i < int(presets.size()); ++i) {
+                    auto t = presets[i].tuning;
+                    bool same = true;
+                    for (int j = 0; j < 4; ++j) same &= item.tuning.param(j) == t.param(j);
+                    if (same) pos = i;
+                }
+                auto t = presets[code == tune_reset ? 0 : (pos + dir + int(presets.size())) % int(presets.size())].tuning;
+                for (int j = 0; j < 4; ++j) item.tuning.param(j) = t.param(j);
             } else {
+                auto& value = item.tuning.param(index - 1);
+                value = std::clamp(value + dir * .25, -1., 1.);
+            }
+        } else if (code >= part && code < part+5) {
+            row = code - part + 1;
+            parts_open = true;
+            if (motor) editor.focus_motor(std::array{1,7,3,10,6}[row-1]);
+            else focus_bike(std::array{1,6,4,0,3}[row-1]);
+            return {};
+        } else if (code >= asm_blank && code < asm_end) {
+            parts_open = true;
+            show_bench = false;
+            if (code >= asm_bike_focus && code < asm_bike_focus+9) {
+                if (!motor) focus_bike(code - asm_bike_focus);
                 return {};
             }
-            history.push_staged(staged());
-            if (!assembly) assembly = equipped;
-            assembly->slot(slot) = key;
-            pending = -1;
-            row = slot + 1;
-            preview_key = key;
-            preview_slot = slot;
-            return {};
-        }
-        if (code != confirm && code != rebalance) return {};
-        auto candidate = preview(vehicle, equipped, slot);
-        auto setup = candidate_tuning(vehicle, current);
-        if (setup.assembly) {
-            if (vehicle != setup.assembly->vehicle || !valid_assembly(*setup.assembly) || !is_rideable(setup)) {
-                return {{}, vehicle == VehicleId::Trail ? "请补齐车架、双轮、前叉和后减震" : "还需要车架、前轮和后轮才能上路"};
+            if (motor && code >= asm_trail_focus && code < asm_trail_focus + 12) {
+                editor.focus_motor(code - asm_trail_focus);
+                return {};
             }
-            candidate = canonicalize_build(vehicle, candidate, setup);
-        }
-        const auto summary = summarize_build(vehicle, candidate, budget, setup);
-        if (!summary.valid) {
-            if (summary.illegal) return {{}, "该配装仅限派对组"};
-            if (code != rebalance || setup.assembly) return {{}, "超出预算 " + std::to_string(summary.over) + " 元"};
-            const auto revised = budget_swap(vehicle, candidate, in_library || pending >= 0 ? -1 : slot, budget, setup);
-            if (!revised || !summarize_build(vehicle, *revised, budget, setup).valid) {
-                return {{}, "没有符合预算的换件方案"};
+            if (motor && code >= asm_trail_page && code < asm_trail_page + trail_pages) {
+                editor.page = code - asm_trail_page;
+                editor.focus = 0;
+                return {};
             }
-            candidate = *revised;
+            if (motor && code >= asm_select_gear && code < asm_select_gear + 5) {
+                editor.gear = code - asm_select_gear;
+                editor.focus = 1;
+                return {};
+            }
+            auto& t = item.tuning;
+            if (!t.assembly) t.assembly = split_vehicle_assembly(vehicle, item.parts, t);
+            const auto initial = t;
+            const auto message = edit_assembly(code, t);
+            if (!message.empty() || (t.assembly == initial.assembly && t.front_brake_share == initial.front_brake_share)) return {{}, message};
+            item.parts = canonicalize_build(vehicle, item.parts, t);
+        } else return {};
+
+        if (!awards.allowed(item.paint_id)) item.paint_id = paint_id;
+        if (before == item && !replay && !draft && code != stock) return {};
+        if (!replay && item != before) history.remember(before);
+        const auto cost = summarize_build(vehicle, item.parts, budget, item.tuning);
+        if (!is_rideable(item.tuning) || (room_cap >= 0 && cost.total_price > room_cap) || (!allow_entertainment && cost.illegal)) {
+            assembly = item.parts;
+            draft = item.tuning;
+            donor = item;
+            return {{}, !is_rideable(item.tuning) ? "" : cost.illegal && !allow_entertainment ? "当前规则禁用娱乐配件" : "超出房间预算，已保留改动", true};
         }
-        if (room_cap >= 0 && setup.assembly && summary.total_price > room_cap) {
-            return {{}, "超出房间预算 " + std::to_string(summary.total_price - room_cap) + " 元"};
-        }
-        history.push_installed(snapshot());
-        if (const auto* style = preview_style(vehicle)) {
-            if (awards.allowed(style->paint_id)) paint_id = style->paint_id;
-            profile.look_for(vehicle) = style->look;
-        }
-        reset();
-        return {candidate, "已装上并保存", true, setup};
+        assembly.reset();
+        draft.reset();
+        donor.reset();
+        paint_id = item.paint_id;
+        profile.look_for(vehicle) = item.look;
+        return {item.parts, code == stock ? "已恢复原厂" : replay ? (undoing ? "已撤销" : "已重做") : "", true, item.tuning};
     }
 
 private:
     std::string edit_trail_assembly(int code, BikeAssembly& kit) {
-        if (code >= asm_trail_focus && code < asm_trail_focus + 12) {
-            editor.focus_motor(code - asm_trail_focus);
-            return {};
-        }
-        if (code >= asm_trail_page && code < asm_trail_page + trail_pages) {
-            editor.page = code - asm_trail_page;
-            editor.focus = 0;
-            return {};
-        }
-        if (code >= asm_select_gear && code < asm_select_gear + 5) {
-            editor.gear = code - asm_select_gear;
-            editor.focus = 1;
-            return {};
-        }
         auto& items = kit.items;
         auto remove_mount = [&](std::string_view mount) {
             std::erase_if(items, [&](const auto& i) { return i.mount == mount; });

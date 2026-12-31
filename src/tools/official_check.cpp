@@ -1,6 +1,7 @@
 #include "core/json.hpp"
 #include "app/section_editor.hpp"
 #include "race/official_courses.hpp"
+#include "race/route_store.hpp"
 #include "render/gate_mesh.hpp"
 
 #include <cmath>
@@ -122,14 +123,18 @@ void check_medals(const MedalTargets& t, const CustomRoute& route) {
 
 // Supply synthetic poses immediately before and after each gate. This tests the
 // timer at the original fractional split times, without simulating a rider.
-void check_clock(const OfficialCourse& course, MapWorldQuery& world, VehicleId vehicle, bool team=false) {
+void check_clock(const OfficialCourse& course, MapWorldQuery& world, VehicleId vehicle, bool team=false,
+                 std::optional<BudgetClass> entertainment=std::nullopt) {
     const auto& route = course.route;
     const auto& targets = course.targets(vehicle);
     check_medals(targets, route);
     TimeTrialSession session;
     session.set_save_root("build/official-check");
     session.set_vehicle(vehicle);
-    session.start_route(route, BudgetClass::Open, "day", {}, 0,team);
+    const auto budget=entertainment.value_or(BudgetClass::Open);
+    const auto sky=entertainment?"unranked":"day";
+    const BikeParts parts=entertainment?BikeParts{.tyres="glue"}:BikeParts{};
+    session.start_route(route, budget, sky, parts, 0,team);
     if (team) {
         session.retry(BudgetClass::Open,"day",{},0);
         check(session.team() && !session.pb_record(), "team retry loaded solo PB");
@@ -163,6 +168,12 @@ void check_clock(const OfficialCourse& course, MapWorldQuery& world, VehicleId v
         check(gap && gap->position.x==10 && end && end->position.x==45,"ghost interpolated across a rejoin");
     }
     const auto& run = session.last_record();
+    if (entertainment) {
+        check(run && run->parts==parts && run->budget_class==budget_class_name(budget) && !session.pb_record() &&
+              !session.last_was_new_pb() && !session.last_pb_save_failed() &&
+              !RouteStore(session.save_root()).load_best(route,budget,sky,vehicle,session.traffic_density()),
+              "entertainment run must finish without creating an official best");
+    }
     check(run && run->splits_ms.size() == route.gates.size()
         && std::abs(run->time_ms - targets.benchmark_ms) < 1e-7, route.route_code + " finish");
     for (std::size_t i = 0; i < run->splits_ms.size(); ++i) {
@@ -192,6 +203,9 @@ void check_map(const Sample& sample, std::set<std::string>& ids) {
     const auto dir = "assets/maps/" + sample.campus + "/";
     MapWorldQuery world(dir + "world.fzwq");
     const auto courses = load_official_courses(world, dir + "official.json");
+    for (auto budget : {BudgetClass::Cap400, BudgetClass::Cap700, BudgetClass::Open})
+        for (auto vehicle : {VehicleId::Bike, VehicleId::Trail})
+            check_clock(courses.at(0),world,vehicle,false,budget);
     for (const auto& c:courses) check_guidance(world,c.route);
     if (std::filesystem::exists(dir+"designed.json"))
         for (const auto& c:load_designed_courses(world,dir+"designed.json")) check_guidance(world,c.route);

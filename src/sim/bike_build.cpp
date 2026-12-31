@@ -229,8 +229,8 @@ std::string& BikeParts::slot(int index) {
 }
 
 BudgetClass cycle_budget_class(BudgetClass cls, int direction) {
-    constexpr std::array order{BudgetClass::Cap400, BudgetClass::Cap700, BudgetClass::Open, BudgetClass::Party};
-    const auto it = std::find(order.begin(), order.end(), cls);
+    constexpr std::array order{BudgetClass::Cap400, BudgetClass::Cap700, BudgetClass::Open};
+    const auto it = std::find(order.begin(), order.end(), solo_budget_class(cls));
     if (direction < 0) return it == order.begin() ? order.back() : *(it - 1);
     return it == order.end() || it + 1 == order.end() ? order.front() : *(it + 1);
 }
@@ -246,10 +246,9 @@ std::string budget_class_name(BudgetClass cls) {
 
 std::string budget_class_label(BudgetClass cls) {
     switch (cls) {
-        case BudgetClass::Cap400: return "CAP 400";
-        case BudgetClass::Cap700: return "CAP 700";
-        case BudgetClass::Party:  return "PARTY";
-        default: return "OPEN";
+        case BudgetClass::Cap400: return "400 元";
+        case BudgetClass::Cap700: return "700 元";
+        default: return "不限";
     }
 }
 
@@ -266,10 +265,6 @@ int budget_class_limit(BudgetClass cls) {
         case BudgetClass::Cap700: return 700;
         default: return -1;
     }
-}
-
-bool budget_allows_illegal(BudgetClass cls) {
-    return cls == BudgetClass::Party;
 }
 
 const char* slot_label(VehicleId vehicle, int slot_index) {
@@ -381,10 +376,7 @@ BikeParts sanitize_parts(VehicleId vehicle, const BikeParts& parts) {
 static BudgetSummary check_budget(BudgetSummary out, BudgetClass cls) {
     out.limit = budget_class_limit(cls);
     out.over = out.limit >= 0 ? std::max(0, out.total_price - out.limit) : 0;
-    if (out.illegal && !budget_allows_illegal(cls)) {
-        out.valid = false;
-        out.violation = "ILLEGAL PART";
-    } else if (out.over > 0) {
+    if (out.over > 0) {
         out.valid = false;
         out.violation = "OVER BUDGET +Y" + std::to_string(out.over);
     }
@@ -437,7 +429,7 @@ double fitted_drive_ratio(const BikeParts& parts) {
 std::optional<BikeParts> budget_swap(VehicleId vehicle, const BikeParts& parts, int keep, BudgetClass cls,const DrivingTuning& tuning) {
     if (tuning.assembly) return std::nullopt;
     const auto summary = summarize_build(vehicle, parts, cls, tuning);
-    if (summary.illegal || !summary.over) return std::nullopt;
+    if (!summary.over) return std::nullopt;
     std::optional<BikeParts> best;
     int fewest = 6, highest = -1;
     for (unsigned mask = 1; mask < 32; ++mask) {

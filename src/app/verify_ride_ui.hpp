@@ -42,10 +42,11 @@ protected:
         if (!SDL_PushEvent(&e))
             throw std::runtime_error(SDL_GetError());
     }
-    static void key(SDL_Scancode sc, bool held = false) {
+    static void key(SDL_Scancode sc, bool held = false, SDL_Keymod modifiers = SDL_KMOD_NONE) {
         auto e=input_event();
         e.type = SDL_EVENT_KEY_DOWN;
         e.key.scancode = sc;
+        e.key.mod = modifiers;
         e.key.down=true;
         push(e);
         if (!held) {
@@ -269,7 +270,7 @@ public:
         case 11:
             check(garage && nav.root, "finger open garage");
             if (audio_step_ == 0) {
-                click(nav, UiAction::Tab, true, w, h, 2);
+                key(SDL_SCANCODE_RIGHTBRACKET);key(SDL_SCANCODE_RIGHTBRACKET);
                 save("04a-sound");
                 ++audio_step_;
                 --frame_;
