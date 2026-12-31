@@ -101,6 +101,7 @@ void draw_directory(Canvas& c,const HudState& s,const JourneyView& view,JourneyL
         if(budget) {
             if(id=="route" || id=="limit" || id=="issue") return "新建挑战单";
             if(id.starts_with("pick:")) return "已有挑战";
+            if(id.starts_with("split:")) return "区间与累计差距";
             if(id.starts_with("compare:") || id.starts_with("rank:")) return "独立成绩";
             if(id=="begin" || id=="garage") return "实车与挑战";
             if(id=="back") return {};

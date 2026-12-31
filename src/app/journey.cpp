@@ -541,7 +541,14 @@ JourneyIntent Journey::pick(int index, const PickInput& in) {
         transition(Workshop, in.budget, in.rider, intent);
         intent.unpause = true;
     } else if (screen == Challenge) {
-        if(id=="open-document") intent.file_op.kind=JourneyIntent::FileOp::OpenChallenge;
+        if (id.starts_with("split:")) {
+            auto& row=view.page.rows[index];
+            const auto line=row.detail.find('\n');
+            if (line==std::string::npos) row.detail+="\n"+row.stamp;
+            else row.detail.resize(line);
+            view.focus=index;
+            view.reveal=true;
+        } else if(id=="open-document") intent.file_op.kind=JourneyIntent::FileOp::OpenChallenge;
         else if(id=="save-document") intent.file_op.kind=JourneyIntent::FileOp::SaveChallenge;
         else if(id=="share-document") intent.file_op.kind=JourneyIntent::FileOp::ShareChallenge;
         else if (auto launch = budget.select(id, in.budget)) {

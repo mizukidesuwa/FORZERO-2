@@ -67,7 +67,12 @@ public:
     std::optional<BudgetLaunch> select(const std::string& id, const BudgetContext& ctx,
                                        const std::filesystem::path& selected_file={});
     const std::optional<BudgetDocument>& exchange() const { return exchange_; }
-    bool back() { if(!exchange_) return false; exchange_.reset(); return true; }
+    bool back() {
+        if (splits_) { splits_.reset(); return true; }
+        if (!exchange_) return false;
+        exchange_.reset();
+        return true;
+    }
     std::optional<BudgetComparison> comparison(const BudgetContext& ctx) const;
     // Use the selected ticket's frozen rules, or the next ticket's limit if none exists.
     double garage_limit() const; // -1 = unlimited. Imported caps can exceed INT_MAX.
@@ -86,6 +91,7 @@ private:
     std::string notice_, participant_, selected_id_, attempt_id_, running_id_, course_id_, traffic_suffix_, compare_id_;
     std::optional<BudgetLaunch> launch_;
     std::optional<BudgetDocument> exchange_;
+    std::optional<JourneyPage> splits_;
     std::optional<BudgetDocument> document(std::string_view kind) const;
     BudgetClass draft_budget_ = BudgetClass::Cap400;
     bool read_only_ = false;

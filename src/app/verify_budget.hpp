@@ -38,7 +38,7 @@ struct BudgetCheck : RideUiCheck {
         };
         auto saved=[&] { return parse_json_file(trial.save_root()+"/challenges/archive-v2.json"); };
         capture.clear();
-        expect(ms<45000);
+        expect(ms<60000);
         if (entry<16) {
             switch (entry) {
             case 0:
@@ -184,8 +184,43 @@ struct BudgetCheck : RideUiCheck {
         case 7:
             expect(j.budget.active() && trial.isolated() && trial.active_budget()==BudgetClass::Open && trial.phase()==TrialPhase::Countdown &&
                    trial.active_route().route_code==route_code && saved().at("selectedId").as_string()==challenge_id);
+            key(SDL_SCANCODE_W,true);
+            step=21;
+            return;
+        case 21:
+            if (trial.elapsed_ms()<2500) return;
+            key(SDL_SCANCODE_LSHIFT,true);
+            break;
+        case 22:
+            if (trial.phase()!=TrialPhase::Finished) return;
+            expect(saved().at("entries").as_array().at(0).at("results").as_array().size()==2);
+            click(nav,A::Leave,true,w,h);
+            break;
+        case 23:
+            expect(trial.phase()==TrialPhase::FreeRide);
+            key(SDL_SCANCODE_Q);
+            break;
+        case 24:
+            if (!pick("rank:1")) return;
+            break;
+        case 25:
+            expect(j.view.page.title=="逐门对照" && j.view.page.rows.size()==3 &&
+                   j.view.page.rows[1].detail.starts_with("累计"));
+            shot("06-splits");
+            break;
+        case 26:
+            if (!pick("split:1")) return;
+            break;
+        case 27:
+            expect(j.view.page.rows[1].detail.find("本段  我 ")!=std::string::npos);
+            shot("07-segment");
+            break;
+        case 28: key(SDL_SCANCODE_ESCAPE);break;
+        case 29:
+            expect(j.screen==Journey::Challenge && j.view.page.title=="友人对战" &&
+                   saved().at("selectedId").as_string()==challenge_id);
             passed=true;
-            std::cout<<"[PASS] SDL budget challenge created, raced, ranked separately and retried\n";
+            std::cout<<"[PASS] SDL budget challenge created, raced twice, ranked separately and compared by gate\n";
             break;
         }
         ++step;

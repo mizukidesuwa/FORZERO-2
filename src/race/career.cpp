@@ -277,17 +277,74 @@ std::string course_conditions(const J& entry) {
     return label+"    单号 "+text(c,"challengeId").substr(0,8);
 }
 
-std::optional<BudgetComparison> leaderboard(JourneyPage& page,const J& entry,const BudgetContext& ctx,const std::string& compare) {
-    std::optional<BudgetComparison> comparison;
-    struct Rank { const J* row; double time; int total; };
+struct Rank { const J* row; double time; int total; };
+std::vector<Rank> standings(const J& entry) {
     std::vector<Rank> ranks;
-    int rejected=0;
     for (const auto& row : entry.at("results").as_array()) {
         try {
             ranks.push_back({&row,row.at("timeMs").as_number(),validate_result(entry,row)});
-        } catch (const std::exception&) { ++rejected; }
+        } catch (const std::exception&) { continue; }
     }
     std::stable_sort(ranks.begin(),ranks.end(),[](auto a,auto b){return a.time<b.time;});
+    return ranks;
+}
+
+const J* personal_best(const std::vector<Rank>& ranks,const std::string& participant) {
+    for (const auto& rank:ranks)
+        if (text(rank.row->at("snapshot"),"participantId")==participant) return rank.row;
+    return nullptr;
+}
+
+std::string race_gap(double ms,bool cumulative) {
+    const auto ticks=std::llround(ms);
+    if (!ticks) return cumulative?"累计持平":"本段持平";
+    const auto prefix=cumulative?(ticks<0?"累计领先 ":"累计落后 "):(ticks<0?"快 ":"慢 ");
+    std::ostringstream out;
+    out<<prefix<<std::fixed<<std::setprecision(3)<<std::abs(ticks)/1000.<<" 秒";
+    return out.str();
+}
+
+// Both rows have been validated against this ticket. All gaps are from
+// the local rider's perspective, with no reconstruction of either ride.
+JourneyPage split_page(const J& entry,const J& best,const J& other,const std::string& participant) {
+    const auto& a=best.at("splitsMs").as_array();
+    const auto& b=other.at("splitsMs").as_array();
+    const bool zero=a.front().as_number()==0;
+    require(zero==(b.front().as_number()==0),"两次起点计时方式不同，无法逐门对照");
+    const auto rider=text(other.at("snapshot"),"participantId");
+    JourneyPage p{"逐门对照",text(entry,"name"),
+        "本单我的最佳  "+minutes(best.at("timeMs").as_number())+"\n"+
+        (rider==participant?"我的另一次":rider.substr(0,8))+"  "+minutes(other.at("timeMs").as_number())+
+        "\n快慢以我为准。点区间看双方用时。"};
+    double prev_a=0,prev_b=0;
+    int previous_leader=0;
+    for (size_t i=zero?1:0;i<a.size();++i) {
+        const double x=a[i].as_number(),y=b[i].as_number();
+        const auto gate=i+(zero?0:1);
+        const auto from=gate==1?"起步":std::to_string(gate-1)+" 门";
+        const auto to=i+1==a.size()?"终点":std::to_string(gate)+" 门";
+        const auto gap=std::llround(x-y);
+        const int leader=(gap<0)-(gap>0);
+        auto detail=race_gap(x-y,true);
+        if (leader*previous_leader<0) detail+=leader>0?"    我反超":"    被反超";
+        if (leader) previous_leader=leader;
+        p.rows.push_back({from+" → "+to+"    "+race_gap((x-prev_a)-(y-prev_b),false),
+            detail,"split:"+std::to_string(i),true,
+            "本段  我 "+minutes(x-prev_a)+"    对照 "+minutes(y-prev_b)+"\n"+
+            "累计  我 "+minutes(x)+"    对照 "+minutes(y)});
+        prev_a=x;
+        prev_b=y;
+    }
+    p.rows.push_back({"返回榜单",{},"back"});
+    return p;
+}
+
+std::optional<BudgetComparison> leaderboard(JourneyPage& page,const J& entry,const BudgetContext& ctx,
+                                            const std::string& compare,const std::string& participant) {
+    std::optional<BudgetComparison> comparison;
+    const auto ranks=standings(entry);
+    const auto rejected=entry.at("results").as_array().size()-ranks.size();
+    const auto* best=personal_best(ranks,participant);
     size_t place=0;
     for (size_t i=0;i<ranks.size();++i) {
         const auto& rank=ranks[i];
@@ -295,7 +352,11 @@ std::optional<BudgetComparison> leaderboard(JourneyPage& page,const J& entry,con
         const auto rider=text(snapshot,"participantId");
         if (!i || ranks[i-1].time!=rank.time) place=i+1;
         const auto id="compare:"+std::to_string(i);
-        page.rows.push_back({"第 "+std::to_string(place)+" 名  "+minutes(rank.time),rider.substr(0,8)+"  "+price(rank.total),id});
+        const auto name=rank.row==best?"我的最佳":rider==participant?"我":rider.substr(0,8);
+        page.rows.push_back({"第 "+std::to_string(place)+" 名  "+minutes(rank.time),name+"  "+price(rank.total)+"    看配装",id});
+        if (best && rank.row!=best)
+            page.rows.push_back({"逐门对照",name+"  "+minutes(rank.time)+"  与我的最佳比较",
+                                 "rank:"+std::to_string(i)});
         if ((compare.empty() && !i) || compare==id) {
             const auto v=parse_vehicle_id(text(snapshot,"vehicle"));
             const auto parts=decode_parts(v,snapshot.at("parts"));
@@ -327,7 +388,7 @@ std::optional<BudgetComparison> BudgetChallenges::comparison(const BudgetContext
     JourneyPage page;
     const auto* entry=find_entry(archive_,selected_id_);
     if (!entry || compare_id_.empty()) return {};
-    return leaderboard(page,*entry,ctx,compare_id_);
+    return leaderboard(page,*entry,ctx,compare_id_,participant_);
 }
 
 double BudgetChallenges::garage_limit() const {
@@ -437,6 +498,7 @@ std::optional<BudgetDocument> BudgetChallenges::document(std::string_view kind) 
 JourneyPage BudgetChallenges::page(const BudgetContext& ctx) const {
     JourneyPage p{"友人对战","离线自赛，与朋友交换挑战单和成绩",notice_};
     if (read_only_ || archive_.is_null()) return p;
+    if (splits_) return *splits_;
     if(exchange_) {
         p.title="核对导出内容";
         p.subtitle=exchange_->title;
@@ -488,7 +550,7 @@ JourneyPage BudgetChallenges::page(const BudgetContext& ctx) const {
         if(auto d=document(kind)) p.rows.push_back({"导出"+d->title,d->description.substr(0,d->description.find('\n')),
                                                      std::string("review:")+kind});
     }
-    if (entry) leaderboard(p,*entry,ctx,compare_id_);
+    if (entry) leaderboard(p,*entry,ctx,compare_id_,participant_);
     for (const auto& saved : archive_.at("entries").as_array()) {
         const auto id=text(saved.at("challenge"),"challengeId");
         p.rows.push_back({(id==selected_id_?"已选  ":"")+text(saved,"name"),summary(saved)+"    "+id.substr(0,8),"pick:"+id});
@@ -512,10 +574,23 @@ std::optional<BudgetLaunch> BudgetChallenges::select(const std::string& id,const
                                                      const fs::path& selected_file) {
     if (read_only_ || archive_.is_null()) return {};
     notice_.clear();
-    compare_id_.clear();
+    if (id=="back") { back(); return {}; }
+    splits_.reset();
     try {
-        if (id=="back") back();
-        else if (id.starts_with("review:")) {
+        if (id.starts_with("rank:")) {
+            const auto* entry=find_entry(archive_,selected_id_);
+            require(entry,"请先选择挑战单");
+            const auto ranks=standings(*entry);
+            const auto* best=personal_best(ranks,participant_);
+            for (size_t i=0;best && i<ranks.size();++i) {
+                if (id!="rank:"+std::to_string(i) || best==ranks[i].row) continue;
+                splits_=split_page(*entry,*best,*ranks[i].row,participant_);
+                return {};
+            }
+            throw Rejected("缺少本单可对照的成绩");
+        }
+        compare_id_.clear();
+        if (id.starts_with("review:")) {
             exchange_=document(id.substr(7));
             require(bool(exchange_),"找不到可导出的有效记录");
         } else if (id=="limit") draft_budget_=cycle_budget_class(draft_budget_,1);
