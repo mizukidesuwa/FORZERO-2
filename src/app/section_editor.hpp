@@ -17,7 +17,7 @@ struct SectionEditor {
     // Keep the comparison that was available before this attempt. The PB
     // can be replaced by the run itself on the last physics step.
     std::vector<double> reference_ms;
-    bool personal=false,official_column=false;
+    bool personal=false,official_column=false,replay_segments=false;
     // The full run can reveal a slower interval even after its physics
     // history has expired. Only range() may enable taking control.
     int slowest_gate=-1;
@@ -28,6 +28,7 @@ struct SectionEditor {
         slowest_gate=-1;
         personal=best!=nullptr;
         official_column=false;
+        replay_segments=false;
         reference_ms.clear();
         if(best) reference_ms=best->splits_ms;
         else if(reference) reference_ms=*reference;

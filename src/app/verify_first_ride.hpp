@@ -3,6 +3,7 @@
 #include "app/verify_traffic_race.hpp"
 #include "app/ride_events.hpp"
 #include "app/garage.hpp"
+#include "race/playback.hpp"
 #include "race/section_comparison.hpp"
 #include "race/ride_journal.hpp"
 
@@ -424,7 +425,7 @@ struct ReturnRideCheck : RideUiCheck {
     void advance(const RideNavigation& nav,bool hint,VehicleId vehicle,const RideEvents& events,
                  const RacePrep& prep,const RideJournal& journal,const TimeTrialSession& trial,bool routes,
                  const std::vector<RouteLibraryEntry>& entries,int cursor,const Rider& rider,TrafficRaceCheck& controls,
-                 const SectionEditor& edit,const PracticeSession& practice,
+                 const SectionEditor& edit,const PracticeSession& practice,const Playback& player,
                  const DrivingTuning& installed,const DrivingTuning& riding,const SectionComparison& pair,
                  int w,int h,const std::string& dir,double ms) {
         using A=UiAction;
@@ -555,6 +556,21 @@ struct ReturnRideCheck : RideUiCheck {
             step=82;return;
         case 82:
             check(!edit.official_column && edit.difference(*trial.last_record(),1)==loss,"lost PB reference");
+            click(nav,A::ResultSegments,true,w,h);shot("05b-watch");step=83;return;
+        case 83:
+            check(edit.replay_segments && !edit.official_column,"wrong segment action or benchmark");
+            click(nav,A::ReplaySegment,true,w,h,edit.slowest_gate);shot("05c-approach");step=84;return;
+        case 84:
+            check(player.active() && !player.playing() && player.comparing() &&
+                  std::abs(player.time_ms()-trial.last_record()->splits_ms.at(0))<.001,
+                  "replay missed segment start");
+            key(SDL_SCANCODE_ESCAPE);step=85;return;
+        case 85:
+            check(!player.active() && edit.replay_segments && edit.difference(*trial.last_record(),1)==loss &&
+                  trial.last_finish_ms()==finish && trial.attempt_serial()==attempt,"replay changed result");
+            click(nav,A::ResultSegments,true,w,h);step=86;return;
+        case 86:
+            check(!edit.replay_segments,"could not switch back to practice");
             key(SDL_SCANCODE_F3);shot("06-compare");step=9;return;
         case 9: {
             const auto interval=edit.range(practice,1);
@@ -652,7 +668,7 @@ struct ReturnRideCheck : RideUiCheck {
             break;
         case 13:
             check(trial.phase()==TrialPhase::Countdown && trial.attempt_serial()==attempt+1 &&
-                  !practice.history_ticks() && !events.discoveries && trial.active_route().id==course,
+                  !edit.replay_segments && !practice.history_ticks() && !events.discoveries && trial.active_route().id==course,
                   "retry did not start a clean run");
             std::cout<<"[PASS] Returning player, saved exploration, medal target and race restart\n";
             passed=true;

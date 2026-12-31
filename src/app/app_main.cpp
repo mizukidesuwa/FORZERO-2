@@ -2514,15 +2514,15 @@ int main(int argc, char** argv) {
                     nav.invalidate();
                     break;
                 case A::ChaseMoment:
-                case A::TeamSegment:
+                case A::ReplaySegment:
                 case A::Playback:
                     if (map_loader.state()==AsyncLoadState::Loading) break;
                     if (free_ride() || events.ended() || time_trial.phase()==TrialPhase::Finished) {
                         if (action!=A::Playback || (index==0 && !free_ride())) {
                             std::optional<double> at;
-                            if (action==A::TeamSegment) {
+                            if (action==A::ReplaySegment) {
                                 const auto& run=time_trial.last_record();
-                                if (!time_trial.team() || time_trial.phase()!=TrialPhase::Finished ||
+                                if ((!time_trial.team() && !local_timed_ride()) || time_trial.phase()!=TrialPhase::Finished ||
                                     !pb.has_timed_result() || !run || index<time_trial.active_route().first_timed_gate() ||
                                     index>=int(run->splits_ms.size())) break;
                                 at=index?run->splits_ms[index-1]:0.;
@@ -3758,6 +3758,12 @@ int main(int argc, char** argv) {
                         show_toast("请填写名称并确认可以保存");
                     nav.invalidate();
                     break;
+                case A::ResultSegments:
+                    if (pb.has_timed_result() && can_practice_result()) {
+                        trim.replay_segments=!trim.replay_segments;
+                        nav.invalidate();
+                    }
+                    break;
                 case A::ResultReference:
                     if (time_trial.phase()==TrialPhase::Finished && trim.personal)
                         trim.official_column=!trim.official_column;
@@ -3961,7 +3967,7 @@ int main(int argc, char** argv) {
                     break;
                 case Check::ReturnRide:
                     advance(return_check,nav,first_ride,active_vehicle,events,prep,journal,time_trial,
-                            routes_open,route_entries,route_cursor,rider,traffic_race,trim,practice,profile.tuning,riding_tuning(),comparison,win_w,win_h,capture_dir,elapsed_ms);
+                            routes_open,route_entries,route_cursor,rider,traffic_race,trim,practice,pb,profile.tuning,riding_tuning(),comparison,win_w,win_h,capture_dir,elapsed_ms);
                     break;
                 case Check::Courses: case Check::Designed:
                     advance(course_check,nav,prep,route_entries,route_cursor,routes_open,time_trial,win_w,win_h,capture_dir,elapsed_ms);
@@ -5756,7 +5762,7 @@ int main(int argc, char** argv) {
                 events.preview_team(prep,*world,active_vehicle,profile.team_difficulty,route_entries,route_cursor);
                 events.decorate(hs,*world,rider,profile,time_trial,route_entries,route_cursor);
                 hs.events.pursuit_replay=pb.has_pursuit_result();
-                hs.events.team_replay=pb.has_timed_result();
+                hs.events.timed_replay=pb.has_timed_result();
                 update_ride_links();
                 if(events.map_open && events.links.size()) hs.events.links=&events.links;
                 if(events.map_open && events.city.exploring) {

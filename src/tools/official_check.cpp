@@ -77,7 +77,9 @@ void check_result_sections() {
         rider.travel=i*.08;
         history.record_pre_step(i,i/120.,i*1000./120,rider,{},"after recovery");
     }
+    edit.replay_segments=true;
     edit.reset_course(nullptr,&reference);
+    check(!edit.replay_segments,"new result inherited previous replay selection");
     gates();
     edit.review(run);
     check(edit.slowest_gate==2 && !edit.range(history,edit.slowest_gate),"expired interval must remain review-only");

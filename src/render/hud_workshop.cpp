@@ -423,29 +423,41 @@ void draw_trial_result(Canvas& c, const HudState& s) {
         return s.practice.from_result && review && s.practice.history &&
                review->range(*s.practice.history,i).has_value();
     };
+    bool selectable=false;
+    for(int i=first+page*5;i<std::min(n,first+(page+1)*5);++i) selectable|=ready(i);
+    const bool solo_replay=review && s.events.timed_replay;
+    const bool switch_segments=solo_replay && (selectable || (loss && ready(slow)));
+    const bool watching=solo_replay && (!switch_segments || review->replay_segments);
     if(loss) {
-        const bool train=ready(slow);
+        const bool train=ready(slow) && !watching;
+        const bool watch=!train && solo_replay;
         const auto gates=slow==first ? string("起点 → 第 1 门") : fmt("第 %d → %d 门",slow-first,slow-first+1);
         const auto label=gates+(review->personal?"  比最佳局慢 ":"  比参考慢 ")+fmt("%.3f 秒",*loss*.001);
-        const string action=train?"练这段":"仅复盘";
+        const string action=train?"练这段":watch?"看这段":"仅复盘";
         const float action_w=c.measure(action,14,Face::Bold);
         c.box(left-7,top-review_h+3,span+14,review_h-4,{.10f,.19f,.20f,1},6);
         c.text(left+4,top-12,15,label,warning,Face::Bold,0,span-action_w-32);
-        c.text(right-(train?15:4),top-12,14,action,train?ice:dim,Face::Bold,1);
-        if(train) {
+        c.text(right-(train || watch?15:4),top-12,14,action,train || watch?ice:dim,Face::Bold,1);
+        if(train || watch) {
             c.chevron(right-4,top-17,1,ice);
-            c.hit(Action::SectionSplit,slow,left-7,top-review_h,span+14,review_h);
+            c.hit(train?Action::SectionSplit:Action::ReplaySegment,slow,left-7,top-review_h,span+14,review_h);
         }
     }
-    bool selectable=false;
-    for(int i=first+page*5;i<std::min(n,first+(page+1)*5);++i) selectable|=ready(i);
     const auto ranks=s.events.gate_ranks;
     const bool team=s.events.team && n>first && int(ranks.size())==n;
-    const bool replay=team && s.events.team_replay;
+    const bool replay=watching || (team && s.events.timed_replay);
     c.text(left, top + 23, 14, team?"过门名次":found?fmt("%d 道门",n-first):"检查门", dim, Face::Bold, 0, name_w);
-    c.text(seg, top + 23, 14, replay?(wide?"本段用时  点选回看":"分段回看"):
-           selectable?(wide?"本段用时  点选练习":"分段练习"):"本段用时", dim, Face::Bold, 1,
-           seg-left-name_w-2);
+    if (switch_segments) {
+        const float start=left+name_w;
+        c.box(start,top+3,seg-start,28,{.10f,.25f,.26f,1},6);
+        c.text(seg-14,top+23,14,watching?"分段回看":"分段练习",ice,Face::Bold,1,seg-start-17);
+        c.chevron(seg-5,top+17,1,ice);
+        c.hit(Action::ResultSegments,0,start,top,seg-start+4,33);
+    } else {
+        c.text(seg, top + 23, 14, replay?(wide?"本段用时  点选回看":"分段回看"):
+               selectable?(wide?"本段用时  点选练习":"分段练习"):"本段用时", dim, Face::Bold, 1,
+               seg-left-name_w-2);
+    }
     c.text(sum, top + 23, 14, "累计用时", dim, Face::Bold, 1);
     if (reference) {
         const bool switchable=personal && official;
@@ -481,7 +493,7 @@ void draw_trial_result(Canvas& c, const HudState& s) {
             c.box(seg-std::min(106.f,seg-left-name_w-1),yy+4,std::min(110.f,seg-left-name_w+3),pitch-8,
                   {.10f,.25f,.26f,1},6);
             c.chevron(seg-3,baseline-5,1,ice);
-            c.hit(replay?Action::TeamSegment:Action::SectionSplit,i,left-7,yy,span+14,pitch);
+            c.hit(replay?Action::ReplaySegment:Action::SectionSplit,i,left-7,yy,span+14,pitch);
         }
         c.text(seg-(link?13:0), baseline, 16, format_race_time(run.splits_ms[i] - (i ? run.splits_ms[i - 1] : 0.)),
                link?ice:dim, Face::Body, 1, seg - left - name_w - (link?17:6));

@@ -415,6 +415,28 @@ struct ReplayRouteCheck : RideUiCheck {
                    std::filesystem::last_write_time(file)==recorded);
             shot("07-finish");break;
         case 27:
+            expect(p.has_timed_result());
+            click(nav,A::ResultSegments,true,w,h);
+            shot("08-segments");break;
+        case 28:
+            click(nav,A::ReplaySegment,true,w,h,1);break;
+        case 29:
+            expect(p.active() && !p.playing() && p.time_ms()==0 && !p.can_mark_route());
+            tap(P::Exit);break;
+        case 30:
+            expect(!p.active() && trial.phase()==TrialPhase::Finished);
+            click(nav,A::ReplaySegment,false,w,h,2);
+            shot("09-replay");break;
+        case 31:
+            expect(p.active() && !p.playing() && std::abs(p.time_ms()-trial.last_record()->splits_ms[1])<.001);
+            tap(P::Exit);break;
+        case 32:
+            click(nav,A::ResultSegments,false,w,h);break;
+        case 33:
+            expect(!p.active() && trial.last_record() && trial.pb_record() &&
+                   std::any_of(nav.buttons.begin(),nav.buttons.end(),[](auto& b){
+                       return b.action==A::SectionSplit && b.index==2;
+                   }));
             std::cout<<"[PASS] Free ride to new course, start and 2 timed gates, first finish "<<trial.last_finish_ms()<<" ms\n";
             passed=true;break;
         }

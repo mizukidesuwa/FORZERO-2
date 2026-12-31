@@ -476,7 +476,7 @@ struct EventCheck : RideUiCheck {
                 break;
             }
             case 7:
-                tap(A::TeamSegment,int(e.pack.gate_ranks().size())-1);break;
+                tap(A::ReplaySegment,int(e.pack.gate_ranks().size())-1);break;
             case 8: {
                 const auto& splits=trial.last_record()->splits_ms;
                 expect(player.active() && !player.playing() && !player.switched() &&
