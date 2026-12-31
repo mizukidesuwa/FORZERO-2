@@ -2,6 +2,7 @@
 
 #include "app/verify_traffic_race.hpp"
 #include "app/ride_events.hpp"
+#include "app/garage.hpp"
 #include "race/ride_journal.hpp"
 
 namespace forzero {
@@ -401,14 +402,15 @@ struct FirstRideCheck : RideUiCheck {
 // Re-enter with the files from FirstRideCheck in a separate process. The
 // expected course and time come from the saved selection and the original PB.
 struct ReturnRideCheck : RideUiCheck {
-    int step=0,found=0,weather_step=0;
+    int step=0,found=0,weather_step=0,garage_step=0;
     std::string course;
     double best=0,finish=0,loss=0;
     std::uint64_t attempt=0;
     void advance(const RideNavigation& nav,bool hint,VehicleId vehicle,const RideEvents& events,
                  const RacePrep& prep,const RideJournal& journal,const TimeTrialSession& trial,bool routes,
                  const std::vector<RouteLibraryEntry>& entries,int cursor,const Rider& rider,TrafficRaceCheck& controls,
-                 const SectionEditor& edit,const PracticeSession& practice,int w,int h,const std::string& dir,double ms) {
+                 const SectionEditor& edit,const PracticeSession& practice,
+                 const DrivingTuning& installed,const DrivingTuning& riding,int w,int h,const std::string& dir,double ms) {
         using A=UiAction;
         capture.clear();
         auto check=[&](bool ok,const char* message) {
@@ -533,7 +535,49 @@ struct ReturnRideCheck : RideUiCheck {
             shot("07-recovered");
             break;
         }
-        case 11: click(nav,A::Leave,true,w,h); break;
+        case 11: {
+            using G=GarageState;
+            auto garage=[&](int cmd){click(nav,A::GarageCommand,true,w,h,cmd);};
+            auto gear=[&](int teeth) {
+                check(installed.assembly && installed.assembly->engaged==stock_cog &&
+                      riding.assembly && riding.assembly->engaged==teeth &&
+                      std::abs(rider.bike.drive_ratio-double(stock_ring)/teeth)<1e-8,
+                      "practice gear, dashboard or garage mismatch");
+            };
+            switch(garage_step) {
+            case 0:
+                controls.driver.reset();
+                controls.line.path.clear();
+                click(nav,A::Garage,true,w,h);
+                break;
+            case 1: garage(G::asm_bike_focus+6); break;
+            case 2: case 3: garage(G::asm_add_cog); break;
+            case 4: garage(G::asm_pick); break;
+            case 5: garage(G::test_section); break;
+            case 6:
+                if(practice.phase()==PracticePhase::LeadInReplay) return;
+                check(practice.phase()==PracticePhase::Active,"garage rerun did not start");
+                gear(stock_cog); click(nav,A::ShiftCog,true,w,h,1); break;
+            case 7: gear(stock_cog+3); click(nav,A::ShiftCog,true,w,h,1); break;
+            case 8: gear(stock_cog+6); shot("08-shift"); key(SDL_SCANCODE_PERIOD); break;
+            case 9: gear(stock_cog+3); key(SDL_SCANCODE_PERIOD); break;
+            case 10: gear(stock_cog); break;
+            default:
+                if(practice.phase()==PracticePhase::Active) {
+                    controls.follow(rider,trial.active_route(),false);
+                    return;
+                }
+                controls.mouse_button(SDL_EVENT_MOUSE_BUTTON_UP);
+                check(practice.phase()==PracticePhase::SectionFinished && installed.assembly &&
+                      installed.assembly->engaged==stock_cog,"rerun altered installed gear");
+                std::cout<<"[RETURN] garage rerun, consecutive shifts and restored gear passed\n";
+                click(nav,A::Leave,true,w,h);
+                ++step;
+                return;
+            }
+            ++garage_step;
+            return;
+        }
         case 12:
             check(trial.can_practice_result() && trial.attempt_serial()==attempt && trial.last_finish_ms()==finish &&
                   trial.pb_record() && trial.pb_record()->time_ms==best && !events.discoveries &&
