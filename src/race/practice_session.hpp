@@ -60,6 +60,7 @@ struct RecordedTick {
     int engaged = 0; // Bicycle sprocket teeth, independent of the trail gearbox.
     int gear = 0;
     double shift = 0;
+    bool restore_cog(DrivingTuning& tuning) const;
     DrivingTuning takeover_tuning(const RunRecord& run, const BikeParts& installed, DrivingTuning tuning) const;
     void restore_gear(Rider& rider) const {
         auto& bike=rider.bike;

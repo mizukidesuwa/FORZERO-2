@@ -180,6 +180,10 @@ void rewind_shifts(Dam& dam) {
             "an earlier section must use its own cog, not the starting cog");
     require(entry->takeover_tuning(run, run.parts, installed) == run.tuning &&
             installed.assembly->engaged == 15, "takeover must restore the entry cog without changing the installed setup");
+    auto live=installed;
+    require(entry->restore_cog(live) && live==run.tuning && !entry->restore_cog(live),
+            "free ride takeover must match recorded cog");
+    require(!RecordedTick{}.restore_cog(live) && live==run.tuning,"missing free ride gear");
     auto changed = installed;
     find(*changed.assembly, "ring").teeth = 36;
     require(entry->takeover_tuning(run, run.parts, changed) == changed, "changed chainring lost its selected cog");

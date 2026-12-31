@@ -739,7 +739,7 @@ int main(int argc, char** argv) {
         std::optional<TrafficSystem> before_section_traffic;
         std::optional<GarageLoadout> before_kit;
         bool repeat_with_current_car = false;
-        // Gear changes in a result drill are local to that attempt. An
+        // Gear changes in a section drill are local to that attempt. An
         // explicit installation in the garage still changes the real build.
         std::optional<DrivingTuning> drill_tuning;
         practice.set_traffic(&traffic);
@@ -1748,7 +1748,7 @@ int main(int argc, char** argv) {
             };
             using A = UiAction;
             auto riding_tuning=[&]() -> const DrivingTuning& {
-                return time_trial.phase()==TrialPhase::ResultPractice && drill_tuning && !garage_open &&
+                return practice.is_section_drill() && drill_tuning && !garage_open &&
                        practice.phase()!=PracticePhase::LeadInReplay ? *drill_tuning : driving_tuning;
             };
             auto drawer = [&] { return trim.open || studio.editing() || pb.active() || journey.open() || garage_open || routes_open || maps_open || events.overlay(); };
@@ -3548,7 +3548,7 @@ int main(int argc, char** argv) {
                     if(!m.chain || next<0 || next>=int(m.cogs.size()))break;
                     kit.engaged=m.cogs[next];
                     rider.bike=build_tuned_vehicle(active_vehicle,active_parts_ref(),tuning,params.cornering.landing_stability_cap);
-                    if(time_trial.phase()==TrialPhase::ResultPractice) drill_tuning=std::move(tuning);
+                    if(practice.is_section_drill()) drill_tuning=std::move(tuning);
                     else {
                         driving_tuning=std::move(tuning);
                         if(!journey.prior) profile.tuning=driving_tuning;
@@ -3830,7 +3830,7 @@ int main(int argc, char** argv) {
                     advance(trail_assembly_check,nav,garage_state,profile,profile_path,sim_ticks,win_w,win_h,capture_dir,rider,practice,time_trial,elapsed_ms);
                     break;
                 case Check::Assembly:
-                    advance(assembly_check,nav,garage_state,profile,budget_class,profile_path,sim_ticks,win_w,win_h,capture_dir,rider,practice,elapsed_ms);
+                    advance(assembly_check,nav,garage_state,profile,budget_class,profile_path,sim_ticks,win_w,win_h,capture_dir,rider,practice,riding_tuning(),elapsed_ms);
                     break;
                 case Check::BikeLab: case Check::TrailLab:
                     advance(lab_check,nav,garage_state,profile,profile_path,sim_ticks,win_w,win_h,capture_dir,rider,practice,elapsed_ms);
@@ -5144,30 +5144,35 @@ int main(int argc, char** argv) {
                                 light_check.trace(sim_ticks,t->clock_sec,t->traffic_sec,t->input,rider,true);
                             const PracticeStepResult pres = practice.step_lead_in(rider, *world, weather, ride_mode, params);
                             if (pres.lead_in_finished) {
+                                const auto* tick=practice.anchored_takeover_tick();
                                 if (!practice.is_section_drill()) {
-                                    if (auto tick=practice.anchored_takeover_tick()) {
+                                    if (tick) {
+                                        // A rewind resumes free riding at the recorded gear.
+                                        if (tick->restore_cog(driving_tuning) && !journey.prior)
+                                            profile.tuning=driving_tuning;
                                         free_traffic_offset=tick->traffic_sec-(sim_ticks+1)*params.clock.physics_step;
                                         if (tick->sky && !sky_locked()) {
                                             ride_sky.minute=tick->sky->minute;
                                             traffic.sync_events(tick->traffic_sec,ride_sky.minute);
                                         }
                                     }
+                                } else {
+                                    // Garage reruns use the installed kit. Otherwise mirror the
+                                    // recorded gear already restored by the lead-in simulation.
+                                    const bool result=time_trial.phase()==TrialPhase::ResultPractice;
+                                    const bool refitted=before_kit && (active_parts_ref()!=before_kit->parts ||
+                                                                       driving_tuning!=before_kit->tuning);
+                                    drill_tuning=driving_tuning;
+                                    if (tick && !repeat_with_current_car) {
+                                        if (result) drill_tuning=tick->takeover_tuning(*time_trial.last_record(),
+                                                                                       active_parts_ref(),driving_tuning);
+                                        else if (!refitted) tick->restore_cog(*drill_tuning);
+                                    }
+                                    if (result || repeat_with_current_car || refitted)
+                                        rider.bike=build_tuned_vehicle(active_vehicle,active_parts_ref(),*drill_tuning,
+                                                                      params.cornering.landing_stability_cap);
+                                    comparison.begin(active_vehicle,active_parts_ref(),*drill_tuning,rider.gear);
                                 }
-                                if(time_trial.phase()==TrialPhase::ResultPractice) {
-                                    // Garage reruns start from the installed cog. Subsequent shifts
-                                    // belong to this attempt, just like shifts on the recorded kit.
-                                    const auto& run=*time_trial.last_record();
-                                    const auto* tick=repeat_with_current_car?nullptr:practice.anchored_takeover_tick();
-                                    drill_tuning=tick?tick->takeover_tuning(run,active_parts_ref(),driving_tuning):driving_tuning;
-                                    rider.bike=build_tuned_vehicle(active_vehicle,active_parts_ref(),*drill_tuning,
-                                                                  params.cornering.landing_stability_cap);
-                                }
-                                else if(practice.is_section_drill() && (repeat_with_current_car || (before_kit &&
-                                    (active_parts_ref()!=before_kit->parts || driving_tuning!=before_kit->tuning))))
-                                    rider.bike=build_tuned_vehicle(active_vehicle,active_parts_ref(),driving_tuning,
-                                                                  params.cornering.landing_stability_cap);
-                                if (practice.is_section_drill())
-                                    comparison.begin(active_vehicle,active_parts_ref(),riding_tuning(),rider.gear);
                                 audio.play_countdown(true);
                                 show_toast(practice.is_section_drill() ? "开始接管" : "继续骑行", 1.2);
                             }

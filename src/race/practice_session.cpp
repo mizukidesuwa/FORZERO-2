@@ -20,6 +20,15 @@ const std::string& PracticeSetup::key(const std::string& map,VehicleId vehicle,S
     return key_;
 }
 
+bool RecordedTick::restore_cog(DrivingTuning& tuning) const {
+    if (!engaged || !tuning.assembly || tuning.assembly->vehicle!=VehicleId::Bike ||
+        tuning.assembly->engaged==engaged) return false;
+    const auto drive=resolve_assembly(*tuning.assembly);
+    if (drive.cogs.size()<2 || !std::binary_search(drive.cogs.begin(),drive.cogs.end(),engaged)) return false;
+    tuning.assembly->engaged=engaged;
+    return true;
+}
+
 DrivingTuning RecordedTick::takeover_tuning(const RunRecord& run, const BikeParts& installed,
                                            DrivingTuning tuning) const {
     if (!engaged || run.vehicle != VehicleId::Bike || run.parts != installed ||
@@ -33,11 +42,7 @@ DrivingTuning RecordedTick::takeover_tuning(const RunRecord& run, const BikePart
     kit.engaged = run.tuning.assembly->engaged;
     const bool unchanged = tuning == run.tuning;
     kit.engaged = installed_cog;
-    if (unchanged) {
-        const auto drive = resolve_assembly(kit);
-        if (drive.cogs.size() > 1 && std::binary_search(drive.cogs.begin(), drive.cogs.end(), engaged))
-            kit.engaged = engaged;
-    }
+    if (unchanged) restore_cog(tuning);
     return tuning;
 }
 
