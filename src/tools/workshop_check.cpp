@@ -434,6 +434,25 @@ void check_route_store_crud() {
         if (!r3 || r3->id != "custom-3")
             throw std::runtime_error("Deleted manual route ID was reused despite existing PB");
 
+        // Some maps isolate PBs by terrain revision. Removing the local route
+        // leaves the current revision's record under its own storage key.
+        {
+            MapWorldQuery london("assets/maps/bloomsbury/world.fzwq");
+            auto first=store.create_manual_route(london.campus(),london.map_revision(),{0,0,0},0,gates);
+            if (!first) throw std::runtime_error("Cannot create course for revision-specific PB");
+            auto record=orphan;
+            record.campus=first->campus;
+            record.map_revision=first->map_revision;
+            record.route_id=first->id;
+            if (!store.save_best(*first,record,BudgetClass::Open,"day",VehicleId::Bike) ||
+                !store.delete_route(first->campus,first->id))
+                throw std::runtime_error("Cannot prepare revision-specific PB");
+            auto next=store.create_manual_route(first->campus,first->map_revision,{0,0,0},0,gates);
+            if (!next || next->id==first->id ||
+                !store.load_best(*first,BudgetClass::Open,"day",VehicleId::Bike))
+                throw std::runtime_error("Manual route reused revision-specific PB");
+        }
+
         // A visible PB and a reusable build do not imply eligibility for current medals.
         RouteLibraryEntry entry;
         entry.route = *r1;

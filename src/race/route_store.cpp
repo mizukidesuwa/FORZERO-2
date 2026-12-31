@@ -10,7 +10,9 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
+#include <limits>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -140,6 +142,12 @@ WorkshopRoute build_workshop_from_ref(const J& ref, const std::string& campus, c
     auto workshop = WorkshopNetwork(data).build(nodes);
     require_route(workshop.status == WorkshopRoute::Status::Ready && ids == workshop.edges, "无法按原来的顺序还原道路");
     return workshop;
+}
+
+std::string record_stem(const std::string& campus,const std::string& revision) {
+    if (const auto* map=official_map(campus,revision); map && !map->storage_key.empty())
+        return std::string(map->storage_key);
+    return campus;
 }
 
 bool safe_route_id(std::string_view id) {
@@ -523,9 +531,7 @@ std::string RouteStore::record_path(const CustomRoute& route, BudgetClass budget
     const int density = std::clamp(traffic_density, 0, 3);
     const std::string vtag = (vehicle == VehicleId::Trail) ? "_trail_" : "_";
     // Local fixed IDs repeat the campus. Keep paths short and isolate revisions.
-    auto prefix=route.campus+"_"+route.id;
-    if(const auto* map=official_map(route.campus,route.map_revision); map && !map->storage_key.empty())
-        prefix=std::string(map->storage_key)+"_"+route.id;
+    auto prefix=record_stem(route.campus,route.map_revision)+"_"+route.id;
     if(!route.package_distances.empty()) {
         const auto base=route.id.substr(10+route.campus.size());
         std::uint64_t key=14695981039346656037ull;
@@ -602,41 +608,39 @@ std::optional<CustomRoute> RouteStore::create_manual_route(const std::string& ca
                                                            const Vec3& start_pos, double start_heading,
                                                            const std::vector<RouteGate>& gates) const {
     if (campus.empty() || gates.size() < 2) return std::nullopt;
-    const fs::path routes_dir = fs::path(save_root_) / "routes";
-    const std::string prefix = campus + "_custom-";
-    int next_num = 1;
-    std::error_code ec;
-    if (fs::exists(routes_dir, ec)) {
-        for (const auto& entry : fs::directory_iterator(routes_dir, ec)) {
-            if (!entry.is_regular_file()) continue;
-            const std::string fname = entry.path().filename().string();
-            if (fname.rfind(prefix, 0) == 0 && fname.size() > prefix.size() + 5 &&
-                fname.substr(fname.size() - 5) == ".json") {
-                const std::string num_str = fname.substr(prefix.size(), fname.size() - prefix.size() - 5);
-                try {
-                    const int val = std::stoi(num_str);
-                    if (val >= next_num) next_num = val + 1;
-                } catch (...) {
-                }
+    // Routes use the campus ID. Records may additionally use a revision-specific
+    // storage key. Keep deleted IDs reserved under both names, including variants.
+    const auto prefix=campus+"_custom-";
+    const auto current=record_stem(campus,map_revision)+"_custom-";
+    std::uint64_t next_num=1;
+    auto scan=[&](const char* folder,bool records) {
+        std::error_code ec;
+        const auto dir=fs::path(save_root_)/folder;
+        if (!fs::exists(dir,ec)) return !ec;
+        for (fs::directory_iterator it(dir,ec),end;!ec && it!=end;it.increment(ec)) {
+            const auto& path=it->path();
+            if (path.extension()!=".json") continue;
+            const auto utf8=path.stem().generic_u8string();
+            const std::string file(utf8.begin(),utf8.end());
+            std::string_view number=file;
+            if (file.starts_with(prefix)) number.remove_prefix(prefix.size());
+            else if (records && file.starts_with(current)) number.remove_prefix(current.size());
+            else continue;
+            if (records) {
+                const auto suffix=number.find('_');
+                if (suffix==number.npos) continue;
+                number=number.substr(0,suffix);
             }
+            std::uint64_t n=0;
+            const auto last=number.data()+number.size();
+            auto [pos,error]=std::from_chars(number.data(),last,n);
+            if (error!=std::errc{} || pos!=last) continue;
+            if (n==std::numeric_limits<std::uint64_t>::max()) return false;
+            next_num=std::max(next_num,n+1);
         }
-    }
-
-    // A deleted manual course can still have records. Never assign its PB to a
-    // newly drawn course just because the saved route was the last in the list.
-    const fs::path records_dir = fs::path(save_root_) / "records";
-    if (fs::exists(records_dir, ec)) {
-        for (const auto& entry : fs::directory_iterator(records_dir, ec)) {
-            const auto file = entry.path().filename().string();
-            if (file.rfind(prefix, 0) != 0 || entry.path().extension() != ".json") continue;
-            const auto end = file.find('_', prefix.size());
-            if (end == std::string::npos || end - prefix.size() > 9) continue;
-            try {
-                next_num = std::max(next_num, std::stoi(file.substr(prefix.size(), end - prefix.size())) + 1);
-            } catch (const std::exception&) {
-            }
-        }
-    }
+        return !ec;
+    };
+    if (!scan("routes",false) || !scan("records",true)) return std::nullopt;
 
     CustomRoute r;
     r.id = "custom-" + std::to_string(next_num);
@@ -646,7 +650,7 @@ std::optional<CustomRoute> RouteStore::create_manual_route(const std::string& ca
     r.start_pos = start_pos;
     r.start_heading = start_heading;
     r.gates = gates;
-    if (!save_route(r, true)) return std::nullopt;
+    if (!save_route(r, false)) return std::nullopt;
     return r;
 }
 
