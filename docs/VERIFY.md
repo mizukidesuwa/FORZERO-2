@@ -59,6 +59,12 @@ python -X utf8 scripts/verify.py --full --visible
 4. 看 `17-place` 到 `23-pad`。退出第二趟后，从地图地标查闪送点、探索入口和对应方向的赛线。中途测试 F4 进入好友房再退出、探索图层切全图、手柄返回。核对骑手未移动，预览未开赛，返回原地点、缩放和之前的路线选择。最后手动选中有成绩的路线。
 5. `--suite rides` 在新进程运行 `--verify-return-ride=<首骑日志中 Save root 后面的验证档目录>`。此项复制首骑档案到新的隔离目录，检查主页与探索进度，再用正常输入提前减速，核对推荐分段、接管改善、原个人最佳和探索去重。点末列表头切到官方参考，再用鼠标切回赛前最佳，确认推荐段差值不变。再从练习结算进入车库，加两片飞轮并重跑。模拟触屏连续换两挡、键盘换回，核对仪表、实际齿比和车库保留挡位。触屏固定和取消、键盘重新固定，检查同一区间重跑保留第一次用时、识别飞轮变化并在退出时清空。CTest 的 `assembly_ride` 另查同价不同件、途中改装和手动摩托车挡位。直接复跑时另设新的 `--save-dir`、`--capture-dir`。
 
+在正式客户端加 `--headless --no-audio` 和各自独立的 `--save-dir`、`--capture-dir`，从工程根目录复验下列场景。
+
+- `--verify-gate-recovery --map=bloomsbury` 使用自建折返门，直行反穿，刹停再倒车补过，随后正向完赛。核对正向误穿时未记成绩、补过后提示消失。独立 `exploration` 检查桥层、擦边、折返、提示过期和复位。
+- `--verify-team --map=bloomsbury` 从无成绩档选择个人最佳难度，检查精英基准与开赛、重试一致。独立 `rivals` 另查已有快慢成绩、圈数和车型。
+- `--verify-chase=tools/activities/pursuit-pass.json` 在玩家折返图依次点最后目击、锁定中断，核对逃跑者视角、回放暂停时刻和重试清空。另用 `--verify-chase --map=bloomsbury` 查官方路线。时间点只供本局结算使用。
+
 `build/forzero_activities_check.exe --order-routes` 逐图列出默认目标的直线距离、沿路估算、各单中最短的沿路距离和原时限。无路网或有订单缺少道路路径时，沿路距离记为 -1，不纳入对比。此命令只做测量。常规 `activities` 测试检查优先单、顺路交单、清除选择和自动派单计时一致。`--verify-events` 在大地图点选另一订单，用键盘恢复自动指引，再次指定后实际骑行并退出。`scripts/verify_map_library.py` 用单站玩家图和 `--verify-delivery=<单站 JSON 路径>` 实骑，检查连续接单送达一次后，原地不能重复接单。
 
 另用 `python -B -X utf8 scripts/verify.py --suite activities` 复验保速、车队、追捕、闪送和乘车。单独的 `--verify-delivery-road --map=bloomsbury` 从地图选择远处送达点，真实通过探索段，暂停保存并退出。检查未完成的订单不计送达，已骑的道路仍在。
