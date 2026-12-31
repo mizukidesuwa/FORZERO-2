@@ -168,7 +168,7 @@ void draw_honors(Canvas& c,const HudState& s) {
     c.text(panel_x+18,content+25,15,item.progress,dim,Face::Body,0,inner);
     c.box(panel_x+18,content+37,inner,4,garage_slate,2);
     if(item.ratio>0) c.box(panel_x+18,content+37,std::max(2.f,inner*item.ratio),4,tone(item.kind),2);
-    if(wide) c.text(mid,bottom-98,14,item.kind==J::Count?"按方向分别记录，探索只在自由骑行生效":
+    if(wide) c.text(mid,bottom-98,14,item.kind==J::Count?"自由骑行和单机竞速共用探索进度":
         item.kind>=J::Solo1?"不同地图、路线、方向、圈数和车型分别记录":"收藏纪念章，无需领取",dim,Face::Body,.5f,inner);
     const auto go=item.visit==Action::Explore?"查看探索地图":item.visit==Action::Maps?
         (item.target.empty()?"此修订未安装":"查看旅行目的地"):item.visit==Action::Routes?"前往赛事中心":
