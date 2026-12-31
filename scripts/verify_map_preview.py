@@ -9,15 +9,16 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+from ride_capture import read_motion
 from verify import ROOT, BUILD, Report, rotate, FLAGS
 
 
-def check_motion(folder, data, log):
+def check_motion(folder, data, log, last_tick):
     if "[OK] FORZERO 2 app exited cleanly" not in log.read_text(encoding="utf8",errors="replace"):
         raise ValueError("Client did not finish")
-    rows = [json.loads(line) for line in (folder/"motion.jsonl").read_text().splitlines()]
-    if len(rows)<150 or len(list(folder.glob("*.bmp")))!=3:
-        raise ValueError("Incomplete motion or frames")
+    rows = read_motion(folder, last_tick)
+    if len(list(folder.glob("*.bmp")))!=3:
+        raise ValueError("Incomplete frames")
     x,z = data["spawn"]["point"]
     if math.dist((x,z),rows[0]["position"][::2])>.05:
         raise ValueError("Did not use authored spawn")
@@ -55,7 +56,7 @@ def main():
                           "--script-inputs="+str(controls),"--capture-dir="+str(folder),
                           "--trace-camera","--capture-hud","--capture-ticks=16,190,"+str(ticks-10),
                           "--exit-after-ticks="+str(ticks),
-                          validate=lambda log:check_motion(folder,data,log)):
+                          validate=lambda log:check_motion(folder,data,log,ticks)):
             continue
         ident="preview-tai-tam-tuk" if name=="tai-tam-tuk" else data["id"]
         out=BUILD/"map-preview"/("map-"+ident)

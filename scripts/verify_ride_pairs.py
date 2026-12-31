@@ -68,14 +68,8 @@ def ride(build, out, name):
     with inputs.open('x', encoding='utf8') as stream:
         for tick in range(ticks[-1]):
             print(json.dumps(controls(tick, name)), file=stream)
-    capture(build, out / name, site, options, ticks=ticks, inputs=inputs)
+    records = capture(build, out / name, site, options, ticks=ticks, inputs=inputs)
 
-def read(out, name):
-    folder = out / name
-    records = [json.loads(x) for x in (folder / 'motion.jsonl').read_text().splitlines()]
-    last = 2040 if name in BRAKE else 2640
-    if [r['tick'] for r in records] != list(range(2, last+1, 2)):
-        raise ValueError(f'Incomplete ride: {name}')
     for r in records:
         if not r['paved'] or (r['tick'] > 2 and not r['speed'] > 0):
             raise ValueError(f'Left pavement or stopped in {name} at {r["tick"]}')
@@ -102,11 +96,11 @@ def crossing(rows, path, index):
     raise ValueError(f'Missed road section {index}')
 
 
-def analyze(out):
+def analyze(out, traces):
     result = {}
     road = route(CORNICHE, 'corniche-road-gp')
     for name in BRAKE:
-        rows = read(out, name)
+        rows = traces[name]
         start, turn, end = [crossing(rows, road, i) for i in (385, 409, 425)]
         if not start['sec'] < BRAKE[name]/120 < turn['sec'] < end['sec']:
             raise ValueError('Brake and section order mismatch')
@@ -117,7 +111,7 @@ def analyze(out):
                             unloaded=[r['tick'] for r in rows if not r['terrainContact']['groundedSupport']])
     road = route(AVENUE, 'shuttle-run')
     for name in GEARS:
-        rows = read(out, name)
+        rows = traces[name]
         log = (out / name / 'capture.log').read_text(encoding='utf8')
         prefix = '[SCRIPT] budget=400 price='
         line, = [s[len(prefix):] for s in log.splitlines() if s.startswith(prefix)]
@@ -137,9 +131,8 @@ def main():
     args = parser.parse_args()
     out = ROOT / args.out
     out.mkdir(parents=True, exist_ok=False)
-    for name in (*BRAKE, *GEARS):
-        ride(args.build, out, name)
-    report = json.dumps(analyze(out), indent=2)
+    traces = {name: ride(args.build, out, name) for name in (*BRAKE, *GEARS)}
+    report = json.dumps(analyze(out, traces), indent=2)
     print(report)
     (out / 'report.json').write_text(report, encoding='utf8')
 

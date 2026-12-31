@@ -7,6 +7,7 @@ from statistics import mean
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 from compare_frames import compare, motion
 from render_samples import ROOT, capture
+from ride_capture import read_motion
 
 
 def regions(dest):
@@ -122,9 +123,7 @@ def main():
                         time='20:15' if rain else '12:00',sky='rain' if rain else 'clear')
         report[scene] = check(dest,ticks)
         if args.cross_map:
-            trace = (dest/'off'/'motion.jsonl').read_text(encoding='utf8').splitlines()
-            if [json.loads(line)['tick'] for line in trace] != list(range(2,ticks[-1]+1,2)):
-                raise RuntimeError(f'Incomplete motion trace in {dest}')
+            trace = read_motion(dest/'off', ticks[-1])
             # FXAA reads neighbouring pixels and, with temporal depth in alpha,
             # reconstructs luma. Test rejection before those spatial operations.
             for variant in ('raw','resolved'):
@@ -138,7 +137,7 @@ def main():
                 tags = read_frame(dest/'probe'/file)
                 row['preFxaa'] = {key: masked_error(delta,tags,color) for key,color in (
                     ('moving',(0,0,255)), ('revealed',(255,0,0)), ('depth',(255,255,0)), ('eligible',(0,255,0)))}
-                row['speedKmh'] = 3.6*abs(json.loads(trace[row['tick']//2-1])['speed'])
+                row['speedKmh'] = 3.6*abs(trace[row['tick']//2-1]['speed'])
                 for region in ('moving','revealed','depth'):
                     if row['preFxaa'][region].get('full',{}).get('max',0)>0:
                         raise RuntimeError(f'History reached rejected {region} region at {dest}, tick {row["tick"]}')

@@ -1,11 +1,12 @@
 """Ride two WHUT corridors in the background Windows client with the same bicycle."""
 import argparse
 import csv
-import json
 import math
 from pathlib import Path
 import subprocess
 import time
+
+from ride_capture import read_motion
 
 ROOT = Path(__file__).resolve().parents[1]
 FRAMES = [400, 800, 1000, 1500, 2000, 2400, 2500, 2600, 2820, 3000, 3140, 3500,
@@ -30,14 +31,14 @@ def ride(exe, client, via):
                         f"--capture-dir={folder}", "--capture-ticks=" + ",".join(map(str, frames)),
                         f"--exit-after-ticks={ticks}"], cwd=ROOT, check=True, timeout=180,
                        stdout=out, stderr=subprocess.STDOUT)
-    motion = [json.loads(line) for line in (folder / "motion.jsonl").read_bytes().splitlines()]
+    motion = read_motion(folder, ticks)
     with (folder / "sound.csv").open() as stream:
         sound = list(csv.DictReader(stream))
-    if len(list(folder.glob("*.bmp"))) != len(frames) or len(motion) * 2 != ticks:
+    if len(list(folder.glob("*.bmp"))) != len(frames):
         raise ValueError(f"{via} incomplete capture")
-    for i, (frame, audio, line) in enumerate(zip(motion, sound, nav, strict=True), 1):
+    for frame, audio, line in zip(motion, sound, nav, strict=True):
         t, px, py, pz, distance, turn, ahead, points = map(float, line.split())
-        if t != frame["tick"] or t != 2*i or math.dist(frame["position"], (px, py, pz)) > 1e-6:
+        if t != frame["tick"] or math.dist(frame["position"], (px, py, pz)) > 1e-6:
             raise ValueError(f"{via} navigation and client diverged at {t}")
         if points < 2 or not frame["paved"] or int(audio["impacts"]):
             raise ValueError(f"{via} lost route, road or traffic clearance at {t}")

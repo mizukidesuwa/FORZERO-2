@@ -8,6 +8,7 @@ from PIL import Image, ImageStat
 
 from compare_frames import motion, run
 from render_samples import capture
+from ride_capture import read_motion
 from runtime_content import ROOT
 
 
@@ -79,9 +80,7 @@ def samples(build, out):
 
 
 def read_trace(folder, last=1020):
-    rows = [json.loads(line) for line in (folder/'motion.jsonl').read_text().splitlines()]
-    if [row['tick'] for row in rows] != list(range(2, last+1, 2)):
-        raise ValueError(f'Incomplete ride in {folder}')
+    rows = read_motion(folder, last)
     if not all(row['paved'] for row in rows):
         raise ValueError(f'Rider left the dam road in {folder}')
     return rows

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from ride_capture import read_motion
 from runtime_content import ROOT, checked
 
 
@@ -39,6 +40,7 @@ def capture(build, dest, scene, switches, time='12:00', sky='clear', ticks=(360,
                 or record['surfaceResponse']!=('--surface-response' in switches)
                 or (not scene.endswith('.json') and record['map']!=scene)):
             raise ValueError(f'Unexpected capture parameters for {bmp}')
+    return read_motion(dest, ticks[-1])
 
 
 if __name__=='__main__':

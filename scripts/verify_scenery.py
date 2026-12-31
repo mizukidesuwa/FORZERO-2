@@ -38,12 +38,8 @@ def rides(build, dest, *, riders=False, atlas=False, landmarks=False, university
         if site not in sources['maps']:
             sources['maps'][site] = digest(checked(assets/'maps'/site/'scene.fzmb'))
             (dest/'sources.json').write_text(json.dumps(sources, indent=2)+'\n', encoding='utf8')
-        capture(build, output, site, ['--headless', *options], time, sky, ticks, inputs,
-                size=size, camera=camera, low_power=False, quality=quality, runtime_root=runtime)
-        with (output/'motion.jsonl').open(encoding='utf8') as trace:
-            actual = [json.loads(row)['tick'] for row in trace]
-        if actual != list(range(2, ticks[-1]+1, 2)):
-            raise ValueError(f'Incomplete ride in {output}')
+        return capture(build, output, site, ['--headless', *options], time, sky, ticks, inputs,
+                       size=size, camera=camera, low_power=False, quality=quality, runtime_root=runtime)
 
     if london_streets:
         # Straight runs on the surveyed streets. Each target is beyond the
@@ -70,20 +66,18 @@ def rides(build, dest, *, riders=False, atlas=False, landmarks=False, university
             for suffix, camera, time, sky in [('', 'first', '11:00', 'clear'),
                                               ('-wet', 'third', '20:15', 'rain')]:
                 name = street+suffix
-                ride(name, ticks, site='bloomsbury', camera=camera, time=time, sky=sky,
-                     options=[*dressed, start], inputs=inputs)
+                track = ride(name, ticks, site='bloomsbury', camera=camera, time=time, sky=sky,
+                             options=[*dressed, start], inputs=inputs)
                 path = dest/name/'motion.jsonl'
                 # Samples are 1/60 s apart. A 40 cm step already implies
                 # 86 km/h on a straight urban bicycle run without sprint.
                 previous = None
-                with path.open(encoding='utf8') as trace:
-                    for line in trace:
-                        row = json.loads(line)
-                        pos = row['position']
-                        step = math.dist(pos, previous) if previous else math.dist(pos[::2], (x, z))
-                        if not (step <= .4 and row['paved'] and row['terrainContact']['groundedSupport']):
-                            raise ValueError(f"Broken street ride at tick {row['tick']} in {path}")
-                        previous = pos
+                for row in track:
+                    pos = row['position']
+                    step = math.dist(pos, previous) if previous else math.dist(pos[::2], (x, z))
+                    if not (step <= .4 and row['paved'] and row['terrainContact']['groundedSupport']):
+                        raise ValueError(f"Broken street ride at tick {row['tick']} in {path}")
+                    previous = pos
                 if previous is None or math.dist(previous[::2], target) > 3:
                     raise ValueError(f'Street exit missed in {path}')
         return
@@ -125,6 +119,7 @@ def rides(build, dest, *, riders=False, atlas=False, landmarks=False, university
                                               ('-wet', 'third', '20:15', 'rain')]:
                 ride(name+suffix, (10, 170, 300), site='bloomsbury', camera=camera,
                      time=time, sky=sky, options=[*dressed, '--script-start='+start])
+        tracks = {}
         for name, start, ticks in (
             ('ioe-ramp', '308.8,140.8,-.97909', (10, 300, 440, 570)),
             ('ioe-door', '366.3,94.7,2.54317', (10, 160, 240)),
@@ -142,16 +137,17 @@ def rides(build, dest, *, riders=False, atlas=False, landmarks=False, university
             ('birkbeck-entry', '159,238,-.31', (10, 160, 240)),
             ('soas-entry', '269,243,-1.71', (10, 160, 240)),
         ):
-            ride(name, ticks, site='bloomsbury', time='15:30', options=[*dressed, '--script-start='+start])
+            tracks[name] = ride(name, ticks, site='bloomsbury', time='15:30', options=[*dressed, '--script-start='+start])
         # Straight, partial throttle to the landing, in addition to the
         # standard full-speed ride. Exercise the ordinary contact solver.
         inputs = dest/'concourse.jsonl'
         straight_inputs(inputs, 1324, .385)
-        ride('ioe-walkway', (10, 840, 1180, 1324), site='bloomsbury', time='09:15', camera='first',
-             inputs=inputs, options=[*dressed, '--script-start=308.8,140.8,-.97909'])
+        tracks['ioe-walkway'] = ride('ioe-walkway', (10, 840, 1180, 1324), site='bloomsbury',
+                                     time='09:15', camera='first', inputs=inputs,
+                                     options=[*dressed, '--script-start=308.8,140.8,-.97909'])
         for name in ('ioe-ramp', 'ioe-walkway', 'north-arch', 'south-arch'):
             path = dest/name/'motion.jsonl'
-            track = [json.loads(line) for line in path.read_text(encoding='utf8').splitlines()]
+            track = tracks[name]
             start, end = track[0]['position'], track[-1]['position']
             if name.startswith('ioe-'):
                 if end[1]-start[1] < 2 or math.dist(end[::2], (328.5, 111.9)) > 2:

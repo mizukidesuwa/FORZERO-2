@@ -73,10 +73,7 @@ def capture_pairs(build, sites, lighting):
             traces=[]
             for preset in PRESETS:
                 dest=SCENES/site/weather/preset
-                capture(build,dest,site,[],clock,sky,TICKS,size=(1600,900),low_power=False,quality=preset)
-                poses=[json.loads(line) for line in checked(dest/"motion.jsonl").read_text(encoding="utf8").splitlines()]
-                if [p["tick"] for p in poses]!=list(range(2,TICKS[-1]+1,2)):
-                    raise ValueError(f"Incomplete motion trace in {dest}")
+                poses=capture(build,dest,site,[],clock,sky,TICKS,size=(1600,900),low_power=False,quality=preset)
                 if "quality="+preset not in (dest/"capture.log").read_text(encoding="utf8",errors="replace"):
                     raise ValueError(f"Unexpected quality preset in {dest}")
                 traces.append(poses)

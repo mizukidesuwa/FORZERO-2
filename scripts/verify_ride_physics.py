@@ -3,6 +3,7 @@ import json
 import math
 
 from capture_retention import rotate
+from ride_capture import read_motion
 from verify import BUILD, Report
 
 SKIES = ("clear", "showers", "rain")
@@ -34,8 +35,8 @@ def controls(case, tick):
 
 
 def check(folder, case, ticks):
-    rows = [json.loads(line) for line in (folder / "motion.jsonl").read_bytes().splitlines()]
-    if not rows or rows[-1]["tick"] != ticks[-1] or len(list(folder.glob("*.bmp"))) != len(ticks):
+    rows = read_motion(folder, ticks[-1])
+    if len(list(folder.glob("*.bmp"))) != len(ticks):
         raise ValueError("Incomplete ride capture")
     if case in SKIES:
         turn = [r for r in rows if 330 <= r["tick"] <= 390]

@@ -30,11 +30,8 @@ def ride(build, out, reference, exact):
         ('first', 'first', [], (420, 680, 800, 920, 1100, 1200)),
     ]:
         folder = out/name
-        capture(build, folder, 'whut', ['--headless', '--script-start=-852,79.37,0.17', *flags],
-                '07:45', ticks=ticks, inputs=controls, camera=camera)
-        rows = [json.loads(line) for line in (folder/'motion.jsonl').read_text().splitlines()]
-        if [row['tick'] for row in rows] != list(range(2, ticks[-1]+1, 2)):
-            raise ValueError(f'Incomplete morning ride in {folder}')
+        rows = capture(build, folder, 'whut', ['--headless', '--script-start=-852,79.37,0.17', *flags],
+                       '07:45', ticks=ticks, inputs=controls, camera=camera)
         x, _, z = rows[-1]['position']
         if not (math.hypot(x+774, z-85) < 2.5 and abs(rows[-1]['speed']) < .1):
             raise ValueError(f'Missed the canteen stop in {folder}')
