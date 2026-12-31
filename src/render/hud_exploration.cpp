@@ -1,5 +1,6 @@
 #include "render/hud_canvas.hpp"
 #include "app/ride_links.hpp"
+#include "race/activities.hpp"
 
 namespace forzero::hud {
 namespace {
@@ -30,7 +31,8 @@ void draw_ride_links(Canvas& c,const HudState& s) {
     const float h=116+(end-start)*77+(links.pages()>1?51:0),y=(c.h-h)*.5f;
     c.box(x,y,w,h,sheet,15);
     c.hit(Action::None,0,x,y,w,h);
-    c.text(x+20,y+30,15,links.exploring?"路段玩法":"地点玩法",ice,Face::Bold);
+    const auto* delivery=links.orders()?s.events.active:nullptr;
+    c.text(x+20,y+30,15,delivery?"连续闪送":links.exploring?"路段玩法":"地点玩法",ice,Face::Bold);
     c.text(x+20,y+62,22,links.title,white,Face::Bold,0,w-126);
     race_button(c,Action::Back,0,x+w-92,y+17,74,44,"返回");
     for(int i=start;i<end;++i) {
@@ -39,6 +41,10 @@ void draw_ride_links(Canvas& c,const HudState& s) {
         const bool selected=i==links.cursor;
         const auto tone=selected?ice:white;
         const char* mode=r.kind==RideLinks::Trial?"计时":r.kind==RideLinks::Road?"探索":"闪送";
+        if(delivery && i<int(delivery->orders().size())) {
+            const auto* site=delivery->orders()[i];
+            mode=site==delivery->priority()?"优先":site==delivery->target()?"当前":"待送";
+        }
         c.box(x+14,line,w-28,69,selected?garage_selected:garage_slate,9);
         c.text(x+30,line+29,16,mode,selected?ice:dim,Face::Bold);
         c.text(x+79,line+29,18,r.name,white,Face::Bold,0,w-132);
@@ -52,7 +58,9 @@ void draw_ride_links(Canvas& c,const HudState& s) {
         if(links.page()+1<links.pages()) race_button(c,Action::RideLinksPage,1,x+w-98,top,84,44,"下一页");
         c.text(c.w*.5f,top+28,15,fmt("第 %d 页，共 %d 页",links.page()+1,links.pages()),dim,Face::Body,.5f,w-208);
     }
-    c.text(x+21,y+h-16,14,s.input.touch_ui?"点选查看详情，发车前还可调整":
+    c.text(x+21,y+h-16,14,delivery ? (delivery->priority()?"再选优先订单可恢复自动指引，时限不变":
+           s.input.touch_ui?"点选优先送达，顺路经过其他站也可交单":s.input.controller?"上下选择    A 优先送达    B 返回":"上下选择    Enter 优先送达    Esc 返回")
+           :s.input.touch_ui?"点选查看详情，发车前还可调整":
            s.input.controller?"上下选择    A 查看    B 返回":"↑ ↓ 选择    Enter 查看    Esc 返回",dim,Face::Body,0,w-42);
 }
 

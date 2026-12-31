@@ -1089,7 +1089,8 @@ void draw_city_map(Canvas& c, const HudState& s) {
     c.text(c.w - edge, v.bottom - 18, 14, fmt("%.1fx", map.zoom), white, Face::Bold, 1);
     const bool unavailable = map.selected>=0 && map.unavailable_building==map.selected;
     const bool nav = s.events.can_navigate && !unavailable && (map.can_route() || map.destination);
-    const bool linked = s.events.links && s.events.can_navigate;
+    const bool orders=s.events.links && s.events.links->orders() && s.events.active && s.events.active->target();
+    const bool linked = orders || (s.events.links && s.events.can_navigate);
     const bool nearby = linked && s.events.links->near_rider;
     const float room = c.w - edge * 2 - (compact ? 0 : linked && nav ? 382 : linked || nav ? 249 : 125);
     if (map.selected >= 0) {
@@ -1107,6 +1108,13 @@ void draw_city_map(Canvas& c, const HudState& s) {
         auto msg = fmt("距你 %.0f 米    坐标 %.0f，%.0f",
                        std::hypot(s.ride.position.x - point.x, s.ride.position.z - point.y), point.x, point.y);
         c.text(edge, v.bottom + 61, 15, msg, ice, Face::Bold, 0, room);
+    } else if(orders) {
+        const auto& activity=*s.events.active;
+        const auto& g=activity.guide();
+        const string prefix=activity.priority()?"优先送达  ":"自动指引  ";
+        c.text(edge,v.bottom+35,19,prefix+string(activity.target()->name),white,Face::Bold,0,room);
+        c.text(edge,v.bottom+61,14,fmt(g.line.empty()?"直线 %.0f 米    剩余 %.1f 秒":"沿路约 %.0f 米    剩余 %.1f 秒",
+               g.distance,activity.remaining_sec()),ice,Face::Body,0,room);
     } else if(nearby) {
         c.text(edge,v.bottom+35,20,"附近  "+s.events.links->title,white,Face::Bold,0,room);
         c.text(edge,v.bottom+61,14,s.input.controller?"A 定位地点    X 选地点    Start 导航":
@@ -1127,7 +1135,7 @@ void draw_city_map(Canvas& c, const HudState& s) {
     if(linked) {
         const float bw=compact && nav?std::min(125.f,c.w-2*edge-248):125;
         const float left=compact?(nav?edge+125:edge):c.w-edge-(nav?372:247);
-        city_button(c,left,controls,bw,bw<88?"玩法":nearby?"附近玩法":"地点玩法",
+        city_button(c,left,controls,bw,orders?"闪送订单":bw<88?"玩法":nearby?"附近玩法":"地点玩法",
                     Action::ShowRideLinks,0,false,bw<110 || s.input.touch_ui?"":s.input.controller?"A":"J");
     }
     if (nav) {
@@ -1284,7 +1292,7 @@ void draw_activity_panel(Canvas& c, const HudState& s) {
            white, Face::Body, 0, inner);
     c.text(l, y + 375, 15,
            !s.events.unavailable.empty()?s.events.unavailable:tab == 0 ? "车队赛只记胜场，个人计时成绩不变。"
-                    : tab == 1 ? "目标离开视线后，地图会短暂保留线索。" : "连续接单时优先指引最近的一单。",
+                    : tab == 1 ? "目标离开视线后，地图会短暂保留线索。" : "默认按直线距离指引，可在大地图选择优先订单。",
            s.events.unavailable.empty()?dim:warning, Face::Body, 0, inner);
     if (tab == 2 && !s.events.unavailable.empty()) {
         c.box(l, y + 396, inner, 56, {.12f, .165f, .196f, 1}, 9);
@@ -1328,9 +1336,10 @@ void draw_event_status(Canvas& c, const HudState& s) {
     } else {
         const auto& g = s.events.navigation ? *s.events.navigation : activity->guide();
         title = s.events.navigation ? s.events.destination_name : activity->target() ? string(activity->target()->name) : "闪送";
+        if (activity && activity->priority()) title="优先  "+title;
         angle = g.heading - s.ride.heading;
         arrow = true;
-        detail = fmt("还剩 %.0f 米", g.distance);
+        detail = fmt(g.line.empty()?"直线 %.0f 米":"沿路约 %.0f 米", g.distance);
         if (!s.events.guide_hint.empty()) detail = s.events.guide_hint;
         else if (g.turn_now) detail += g.turn > 0 ? "    现在右转" : "    现在左转";
         else if (g.turn_distance > 0)

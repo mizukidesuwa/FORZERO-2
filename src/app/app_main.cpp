@@ -207,10 +207,18 @@ int main(int argc, char** argv) {
         if(local_enabled) {
             try {
                 library.load(true);
+                if (event_check.delivery && !verification.source().empty()) {
+                    const auto map=library.prepare(path_from_utf8(verification.source()));
+                    if (map->sites.size()!=1 || !library.install(map))
+                        throw std::runtime_error("Expected a one-stop delivery fixture");
+                    map_id=map->desc.id;
+                    event_check.single_stop=true;
+                }
                 if(task==Check::Host && fs::exists(fs::path(capture_dir)/"room-map.json"))
                     library.install(library.prepare(fs::path(capture_dir)/"room-map.json"));
                 library.publish(catalog);
             } catch(const std::exception& e) {
+                if (event_check.delivery && !verification.source().empty()) throw;
                 library_error=true;
                 local_enabled=false;
                 std::cerr<<"[MAP] Cannot load local maps: "<<e.what()<<"\n";
@@ -1763,6 +1771,11 @@ int main(int argc, char** argv) {
                 events.navigation.guide_to(rider,*world,events.network(prep),*city.destination);
             };
             auto update_ride_links=[&] {
+                if (events.map_open && events.session.can_prioritize()) {
+                    if (!events.links.orders()) events.list_orders(*world,events.network(prep),rider);
+                    return;
+                }
+                if (events.links.orders()) events.links={};
                 if(!events.map_open || !free_ride() || !local_discovery() || journey.prior ||
                    journey.phone.active() || journey.returning) {
                     if(events.links.selection!=-1) events.links={};
@@ -2895,7 +2908,7 @@ int main(int argc, char** argv) {
                     update_ride_links();
                     if(!events.links.size() || events.city.popup!=CityMap::Popup::None) break;
                     events.links.open=true;
-                    events.links.cursor=0;
+                    if (!events.links.orders()) events.links.cursor=0;
                     events.city.fingers.clear();
                     events.city.last_tap_ns=0;
                     nav.invalidate();
@@ -2910,7 +2923,12 @@ int main(int argc, char** argv) {
                     if(!links.open || index<0 || index>=links.size()) break;
                     const auto& row=links.rows[index];
                     links.open=false;
-                    if(row.kind==RideLinks::Road) {
+                    if(row.kind==RideLinks::Priority) {
+                        if (events.session.prioritize(row.index,rider,*world,events.network(prep))) {
+                            links.cursor=index;
+                            show_toast(events.session.priority()?"已优先指引所选订单":"已恢复自动指引");
+                        }
+                    } else if(row.kind==RideLinks::Road) {
                         auto& survey=events.survey;
                         survey.open(events.city,prep.exploration,events.progress,rider.position);
                         survey.apply(events.city,prep.exploration,ExplorationMap::All,false);
@@ -3042,10 +3060,14 @@ int main(int argc, char** argv) {
                     nav.invalidate();
                     break;
                 case A::EventStart:
-                    if (events.panel && events.tab==2 && events.at_selected_stop(*world,rider.position)) {
-                        events.choose_next_stop(*world,rider.position);
-                        nav.invalidate();
-                        break;
+                    if (events.panel && events.tab==2) {
+                        const auto stops=roadside_landmarks(world->campus(),world->map_revision());
+                        if (!events.next_stop(stops,rider.position)) break;
+                        if (events.at_selected_stop(*world,rider.position)) {
+                            events.choose_next_stop(*world,rider.position);
+                            nav.invalidate();
+                            break;
+                        }
                     }
                     if (events.panel && start_event()) close_for_action();
                     break;
@@ -4321,7 +4343,7 @@ int main(int argc, char** argv) {
                     }
                     if (sc==SDL_SCANCODE_Y || sc==SDL_SCANCODE_M) activate(A::Back);
                     else if((sc==SDL_SCANCODE_J || (pad && ev.gbutton.button==SDL_GAMEPAD_BUTTON_SOUTH)) && events.links.size()) {
-                        if(pad) {
+                        if(pad && (!events.links.orders() || city.selected>=0)) {
                             const auto old=city.center;
                             const auto zoom=city.zoom;
                             if(events.links.near_rider) city.selected=events.links.selection;

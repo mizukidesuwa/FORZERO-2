@@ -49,6 +49,24 @@ struct RideEvents {
     static const WorkshopNetwork* network(const RacePrep& prep) {
         return prep.editor ? &prep.editor->network : nullptr;
     }
+    // The map pauses local delivery. Calculate up to three estimates once
+    // on opening it and keep previews independent of the live guide.
+    void list_orders(MapWorldQuery& world, const WorkshopNetwork* graph, const Rider& rider) {
+        links={};
+        links.title="先送哪一单";
+        ActivitySession preview;
+        for (auto* site:session.orders()) {
+            const Vec3 goal{site->x,site->y,site->z};
+            preview.guide_to(rider,world,graph,goal);
+            const auto& guide=preview.guide();
+            const auto direct=std::hypot(goal.x-rider.position.x,goal.z-rider.position.z);
+            std::string note="直线 "+std::to_string(std::lround(direct))+" 米";
+            if(!guide.line.empty())
+                note="沿路约 "+std::to_string(std::lround(guide.distance))+" 米    "+note;
+            if(site==session.target()) links.cursor=links.size();
+            links.rows.push_back({RideLinks::Priority,links.size(),std::string(site->name),std::move(note)});
+        }
+    }
     bool at_selected_stop(const MapWorldQuery& world, Vec3 pos) const {
         const auto stops=roadside_landmarks(world.campus(),world.map_revision());
         return site>0 && site<=int(stops.size()) && at_courier_stop(pos,stops[site-1]);
@@ -108,8 +126,9 @@ struct RideEvents {
         if (panel) {
             if (tab==2) {
                 s.events.title="连续接单";
-                s.events.note="同时接三单，沿途补单";
                 const auto stops=roadside_landmarks(world.campus(),world.map_revision());
+                s.events.note=stops.empty()?"本图没有送达点":stops.size()==1?"本站送达后，离站再接":
+                              stops.size()==2?"最多同时接两单，沿途补单":"最多同时接三单，沿途补单";
                 if(stops.empty()) s.events.unavailable="本图暂无可送达的地点";
                 else if(!next_stop(stops,player.position)) s.events.unavailable="请先骑出送达范围再接单";
                 if (site>0 && site<=int(stops.size())) {

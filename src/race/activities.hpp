@@ -100,6 +100,10 @@ public:
     const RoadsideLandmark* target() const { return target_; }
     const auto& orders() const { return orders_; }
     bool fixed_target() const { return fixed_; }
+    bool can_prioritize() const { return running() && !chase() && !fixed_ && orders_.size()>1; }
+    const RoadsideLandmark* priority() const { return priority_; }
+    // Select the same order again to resume automatic guidance.
+    bool prioritize(std::size_t index, const Rider&, MapWorldQuery&, const WorkshopNetwork*);
     int deliveries() const { return deliveries_; }
     double remaining_sec() const { return remaining_; }
     const CourierGuide& guide() const { return guide_; }
@@ -134,6 +138,8 @@ private:
 
     std::vector<const RoadsideLandmark*> orders_;
     const RoadsideLandmark* target_ = nullptr;
+    const RoadsideLandmark* priority_ = nullptr;
+    const RoadsideLandmark* nearest_order(Vec3) const;
     bool fixed_ = false, must_leave_stop_ = false;
     int deliveries_ = 0, collisions_ = 0;
     double remaining_ = 0, cooldown_ = 0;

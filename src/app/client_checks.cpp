@@ -68,7 +68,7 @@ bool CheckRequest::parse(std::string_view arg) {
     for (const auto& spec : checks) {
         if (spec.name!=name) continue;
         if (spec.task==C::Route || spec.task==C::Reopen || spec.task==C::ReturnRide ||
-            spec.task==C::Library || spec.task==C::Light) {
+            spec.task==C::Library || spec.task==C::Light || (spec.task==C::Delivery && eq!=arg.npos)) {
             if (eq==arg.npos || eq+1==arg.size()) throw std::runtime_error("Missing verification source");
             source_=arg.substr(eq+1);
         } else if (eq!=arg.npos) throw std::runtime_error("Unexpected verification value");

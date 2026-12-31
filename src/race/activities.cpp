@@ -585,8 +585,11 @@ void ActivitySession::replenish(Vec3 pos, const ActivityProgress& progress) {
 double ActivitySession::allowance(const Rider& rider) const {
     const double cruise = std::max(3.6, rider.bike.road_speed * .65);
     const double detour = features_.long_detours() ? 2.1 : 1.75;
-    const double climb = std::max(0., target_->y - rider.position.y);
-    const double distance = std::sqrt(distance_sq(rider.position, position(target_)));
+    // Choosing a distant order must never grant extra time, even if the
+    // rider happens to deliver a different order first.
+    const auto* automatic = priority_ ? nearest_order(rider.position) : target_;
+    const double climb = std::max(0., automatic->y - rider.position.y);
+    const double distance = std::sqrt(distance_sq(rider.position, position(automatic)));
     return std::ceil(std::max(18., distance / cruise * (detour - std::min(.15, deliveries_ * .015)) + climb * .55 + 12));
 }
 
@@ -663,6 +666,7 @@ ActivityEvent ActivitySession::step_courier(double dt, const Rider& rider, MapWo
         progress.best_streak = std::max(progress.best_streak, deliveries_);
         if (!features_.ephemeral_stops()) progress.discovered[destination(campus_,revision_)].insert(std::string(delivered->id));
         // Overlapping delivery areas on player maps still count as one arrival.
+        if (priority_ && here(priority_)) priority_=nullptr;
         std::erase_if(orders_, here);
         if (!fixed_) replenish(pos, progress);
         if (!orders_.empty()) {
@@ -680,7 +684,7 @@ ActivityEvent ActivitySession::step_courier(double dt, const Rider& rider, MapWo
     event.finished = true;
     must_leave_stop_ = false;
     orders_.clear();
-    target_ = nullptr;
+    target_ = priority_ = nullptr;
     guide_ = {};
     remaining_ = 0;
     return event;
@@ -700,13 +704,23 @@ ActivityEvent ActivitySession::step(double dt_sec, const Rider& rider, MapWorldQ
 }
 
 
-// world/road-guidance.js createPointRoadPlanner and data/navigation.js.
-// Project on the road in 3D, then try all four combinations of endpoint legs.
-void ActivitySession::navigate(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* g) {
-    const Vec3 pos = rider.position;
-    target_ = *std::min_element(orders_.begin(), orders_.end(), [&](Site a, Site b) {
+const RoadsideLandmark* ActivitySession::nearest_order(Vec3 pos) const {
+    return *std::min_element(orders_.begin(), orders_.end(), [&](Site a, Site b) {
         return distance_sq(pos, position(a)) < distance_sq(pos, position(b));
     });
+}
+
+bool ActivitySession::prioritize(std::size_t index, const Rider& rider, MapWorldQuery& world,
+                                 const WorkshopNetwork* graph) {
+    if (!can_prioritize() || index>=orders_.size() || campus_!=world.campus() ||
+        revision_!=world.map_revision() || (network_ && (!graph || !graph->matches(world)))) return false;
+    priority_=priority_==orders_[index] ? nullptr : orders_[index];
+    navigate(rider,world,graph);
+    return true;
+}
+
+void ActivitySession::navigate(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* g) {
+    target_=priority_ ? priority_ : nearest_order(rider.position);
     update_guide(rider,world,g,position(target_));
 }
 
@@ -728,6 +742,7 @@ void ActivitySession::guide_to(const Rider& rider, MapWorldQuery& world, const W
     update_guide(rider,world,g,goal);
 }
 
+// Project onto the road in 3D, then try all four combinations of endpoint legs.
 void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* g, Vec3 goal) {
     constexpr double advance_m = 3, turn_now_m = 12;
     const Vec3 pos = rider.position;

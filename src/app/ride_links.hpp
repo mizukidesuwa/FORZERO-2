@@ -10,7 +10,7 @@ namespace forzero {
 // Resolve only the selected map item. A link opens an existing preparation
 // screen, never moves the rider, starts a race or grants a discovery.
 struct RideLinks {
-    enum Kind { Trial, Delivery, Road };
+    enum Kind { Trial, Delivery, Road, Priority };
     struct Row {
         Kind kind;
         int index;
@@ -19,6 +19,7 @@ struct RideLinks {
     std::vector<Row> rows;
     static constexpr int page_size=3;
     int size() const { return int(rows.size()); }
+    bool orders() const { return !rows.empty() && rows.front().kind==Priority; }
     int pages() const { return (size()+page_size-1)/page_size; }
     int page() const { return cursor/page_size; }
     void turn_page(int direction) {

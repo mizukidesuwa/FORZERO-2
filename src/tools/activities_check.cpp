@@ -1,6 +1,7 @@
 #include "race/activities.hpp"
 #include "race/playback.hpp"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -408,9 +409,77 @@ void compare(MapWorldQuery& world, const OfficialCourse& course, const WorkshopN
     check(timeout.finished && !timeout.save && s.phase() == Phase::Timeout && !s.target(), id + " timeout");
 }
 
+void courier_priority(MapWorldQuery& world,const WorkshopNetwork* graph) {
+    ActivitySession automatic,manual;
+    ActivityProgress a,b;
+    auto rider=make_cyclist(world);
+    const auto id=world.campus();
+    check(automatic.start_courier(world,rider,a,graph) && manual.start_courier(world,rider,b,graph) &&
+          manual.can_prioritize() && automatic.orders()==manual.orders(),id+" comparable courier run");
+    const auto* normal=automatic.target();
+    const auto index=std::size_t(normal==manual.orders()[0]);
+    const auto* chosen=manual.orders().at(index);
+    const auto timer=manual.remaining_sec();
+    auto pick=[&](std::size_t i){return manual.prioritize(i,rider,world,graph);};
+    check(!pick(manual.orders().size()) && pick(index) && manual.target()==chosen &&
+          manual.priority()==chosen && manual.remaining_sec()==timer && b==a,id+" pick without reward");
+    check(pick(index) && !manual.priority() && manual.target()==normal && pick(index),id+" restore automatic");
+    manual.step(dt,rider,world,b,graph);
+    automatic.step(dt,rider,world,a,graph);
+    check(manual.target()==chosen && automatic.target()==normal,id+" priority did not stick");
+    rider.position=at(normal);
+    check(manual.step(dt,rider,world,b,graph).delivered && automatic.step(dt,rider,world,a,graph).delivered &&
+          manual.priority()==chosen && manual.target()==chosen && a==b && manual.orders()==automatic.orders() &&
+          manual.remaining_sec()==automatic.remaining_sec(),id+" incidental delivery or free time");
+    rider.position=at(chosen);
+    check(manual.step(dt,rider,world,b,graph).delivered && automatic.step(dt,rider,world,a,graph).delivered &&
+          !manual.priority() && manual.target()==automatic.target() && a==b &&
+          manual.remaining_sec()==automatic.remaining_sec(),id+" delivered priority did not clear");
+    check(pick(0),id+" prioritize again");
+    manual.stop();
+    check(!manual.priority() && !pick(0) && manual.start_courier(world,rider,b,graph,normal->id) &&
+          !pick(0) && manual.target()==normal,id+" priority leak into fixed delivery");
+}
+
+// Optional report, only when requested. Use normal order generation and the
+// in-game planner. A guide without a road path is not a riding distance.
+void survey_orders(MapWorldQuery& world,const WorkshopNetwork* graph) {
+    const auto sites=roadside_landmarks(world.campus(),world.map_revision());
+    auto rider=make_cyclist(world);
+    for (const auto& from:sites) {
+        rider.position=at(&from);
+        for(int seed=0;seed<4;++seed) {
+            ActivitySession task,preview;
+            if(!task.start_courier(world,rider,{},graph,{},std::to_string(seed))) continue;
+            const auto begin=std::chrono::steady_clock::now();
+            double shortest=INFINITY,normal=INFINITY;
+            std::string_view nearest;
+            bool complete=true;
+            for(const auto* site:task.orders()) {
+                preview.guide_to(rider,world,graph,at(site));
+                const auto& guide=preview.guide();
+                if(guide.line.empty()) {complete=false;break;}
+                if(guide.distance<shortest) {
+                    shortest=guide.distance;
+                    nearest=site->id;
+                }
+                if(task.target()==site) normal=guide.distance;
+            }
+            const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+            const auto* goal=task.target();
+            const double direct=std::hypot(goal->x-from.x,goal->z-from.z);
+            std::cout<<world.campus()<<'\t'<<from.id<<'\t'<<seed<<'\t'<<goal->id<<'\t'<<direct<<'\t'
+                     <<(complete?normal:-1)<<'\t'<<(complete?nearest:"-")<<'\t'<<(complete?shortest:-1)
+                     <<'\t'<<task.remaining_sec()<<'\t'<<ms<<'\n';
+        }
+    }
+}
 } // namespace
 
-int main() try {
+int main(int argc,char** argv) try {
+    const bool survey=argc==2 && std::string_view(argv[1])=="--order-routes";
+    check(argc==1 || survey,"usage: forzero_activities_check [--order-routes]");
+    if(survey) std::cout<<"map\tfrom\tseed\tauto\tdirect_m\tauto_m\tshortest\tshortest_m\tlimit_s\tplan_ms\n";
     const auto fixture = parse_json_file("tools/activities/reference.json");
     const auto rejoin = parse_json_file("tools/activities/rejoin.json");
     const auto guides = parse_json_file("tools/activities/guides.json");
@@ -423,9 +492,14 @@ int main() try {
         check(course!=nullptr, path + " fixture course");
         std::optional<WorkshopNetwork> network;
         if (std::filesystem::exists(path+"workshop.json")) network.emplace(parse_json_file(path+"workshop.json"));
+        if(survey) {
+            survey_orders(world,network ? &*network : nullptr);
+            continue;
+        }
         compare(world,*course,network ? &*network : nullptr,row);
         settlement(world,*course,network ? &*network : nullptr);
         courier_reentry(world,network ? &*network : nullptr);
+        courier_priority(world,network ? &*network : nullptr);
         for (const auto& data : rejoin.as_array())
             if (data.at("id").as_string()==world.campus()) recover(world,*course,network ? &*network : nullptr,data);
         if (world.campus()=="shunde") contact_and_save(world,*course);
@@ -433,6 +507,7 @@ int main() try {
         if (world.campus()=="whut") check_final_straight(world,network.value());
         check_guidance(world,network ? &*network : nullptr,guides);
     }
+    if(survey) return 0;
     check(recoveries == 104 && samples == 80 && legs == 32 && instructions == 404, "fixture coverage");
     std::cout << "8 maps with courier retry, reload, return and story checks, " << samples << " chase poses, " << legs << " courier legs, " << recoveries
               << " rejoin poses, " << instructions << " navigation updates. Max errors in metres: " << max_position_error << " position, "
