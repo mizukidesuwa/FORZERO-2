@@ -5257,8 +5257,10 @@ int main(int argc, char** argv) {
                         journey.result=journey.budget.finish(*time_trial.last_record());
                     else if (!time_trial.isolated()) prep.select(time_trial.active_route());
                     prep.split_page = 0;
-                    if (local_timed_ride() && time_trial.can_practice_result())
+                    if (local_timed_ride() && time_trial.can_practice_result()) {
+                        practice.finish_timed_history();
                         trim.review(*time_trial.last_record());
+                    }
                     actions.release_all();
                     toast_text.clear();
                     if (const auto* result=time_trial.speed_result(); result && !time_trial.isolated() &&
@@ -5547,7 +5549,7 @@ int main(int argc, char** argv) {
                                 else if (!traffic_racing || (time_trial.phase()==TrialPhase::Racing && local_timed_ride())) {
                                     practice.record_pre_step(sim_ticks,clock_sec,now_ms,rider,in,practice_ctx,sky_frame,
                                         traffic_racing ? race_traffic_time() : free_traffic_time(sim_ticks),
-                                        driving_tuning.assembly?driving_tuning.assembly->engaged:0);
+                                        driving_tuning.assembly?driving_tuning.assembly->engaged:0,traffic_racing);
                                     if(traffic_racing) practice.set_timed_wind(race_sky.wind,time_trial.elapsed_ms());
                                 }
                                 if (task==Check::Light && !work_play)

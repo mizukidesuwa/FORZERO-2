@@ -104,6 +104,7 @@ class PracticeSession {
 public:
     void set_traffic(const TrafficSystem* traffic) { traffic_ = traffic; }
     static constexpr std::size_t kMaxHistoryTicks = 3600; // 30s @ 120 Hz
+    static constexpr std::size_t kMaxTimedHistoryTicks = 180 * 120;
     static constexpr int kSnapshotIntervalTicks = 30;     // 0.25s @ 120 Hz
 
     PracticePhase phase() const { return phase_; }
@@ -120,7 +121,7 @@ public:
         const auto& start=ticks_[ticks_.size()>721?ticks_.size()-721:96];
         return std::abs(end.travel-start.travel)>1.;
     }
-    std::size_t history_ticks() const { return ticks_.size(); }
+    std::size_t history_ticks() const { return borrowed_history_ ? anchored_ticks_.size() : ticks_.size(); }
     // Selection uses immutable recorded indices. Scrubbing never advances simulation.
     size_t source_size() const { return is_section_drill_?anchored_ticks_.size():ticks_.size(); }
     const RecordedTick& source(size_t i) const { return is_section_drill_?anchored_ticks_.at(i):ticks_.at(i); }
@@ -144,7 +145,10 @@ public:
         const Rider& rider_before_step,
         const DriveInput& input,
         const std::string& context_key, std::optional<SkySample> sky = {},
-        std::optional<double> traffic_sec = {}, int engaged = 0);
+        std::optional<double> traffic_sec = {}, int engaged = 0, bool timed = false);
+    // Check after the last physics step too: a final contact can evict
+    // earlier traffic data after we recorded the pre-step rider.
+    void finish_timed_history();
 
     double traffic_time(double live) const;
     // Supply the pre-step trial clock after recording a timed tick. Penalties
@@ -216,9 +220,12 @@ private:
     };
     std::optional<TimedWind> timed_wind_;
 
-    // Active replay buffer (either copied from live history for rewind, or frozen for drill)
-    std::vector<RecordedTick> anchored_ticks_;
-    std::vector<RiderSnapshot> anchored_snaps_;
+    void trim_history(std::size_t limit);
+    // A result drill owns the paused recording until it returns to the
+    // result. Rewinds still need their own copy to discard the old future.
+    bool borrowed_history_ = false;
+    std::deque<RecordedTick> anchored_ticks_;
+    std::deque<RiderSnapshot> anchored_snaps_;
     std::size_t exit_idx_ = 0;
     std::size_t takeover_idx_ = 0;
     std::size_t lead_in_ticks_ = 96;

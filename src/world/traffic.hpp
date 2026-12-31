@@ -238,6 +238,9 @@ class TrafficSystem {
     void share_riders(std::span<const TrafficVisitor>);
     std::string free_snapshot(const Rider&,double seconds) const;
     bool apply_free_snapshot(Rider&,double seconds,std::string_view);
+    // Race motion and contact samples can outlive the free-ride rewind
+    // window. Local events and loose roadside props only retain 32 seconds.
+    bool has_full_race_history() const;
     std::string race_record() const;
     bool restore_race(const std::string& data);
     void fork_contacts();

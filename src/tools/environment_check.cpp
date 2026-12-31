@@ -286,7 +286,7 @@ void timed_practice(const SimParams& params, MapWorldQuery& map) {
         const double elapsed=2000.+i*ms;
         race.wind_clock=elapsed/1000.;
         const auto sky=race.sample();
-        practice.record_pre_step(i,i*dt,i*ms,rider,{},"timed",sky,i*dt);
+        practice.record_pre_step(i,i*dt,i*ms,rider,{},"timed",sky,i*dt,0,true);
         practice.set_timed_wind(race.wind,elapsed);
         move_cyclist(rider,{},dt,false,i*dt,i*ms,sky.road(params),RideMode::Standard,true,map,params);
     }
@@ -319,7 +319,44 @@ void timed_practice(const SimParams& params, MapWorldQuery& map) {
     check(practice.restart_section(rider,map,dry,RideMode::Standard,params),"timed section restart");
     compare(24);
     practice.exit_practice();
-    check(!practice.timed_sky(),"timed sky persisted after practice");
+    check(!practice.timed_sky() && practice.history_ticks()==241 && practice.source(120).sim_tick==120,
+          "leaving practice lost the result or retained the timed sky");
+
+    // The cap can expire between snapshots. Take over at the oldest legal
+    // tick, replay a second time and leave without duplicating the history.
+    practice.clear_history();
+    const int cap=PracticeSession::kMaxTimedHistoryTicks;
+    const int excess=17;
+    Rider expected;
+    rider=make_vehicle_rider(VehicleId::Bike,build_tuned_vehicle(VehicleId::Bike,{},{}),map);
+    rider.speed=6.;
+    for(int i=0;i<cap+excess;++i) {
+        if(i==excess+96) expected=rider;
+        race.wind_clock=i*dt;
+        auto sky=race.sample();
+        practice.record_pre_step(i,i*dt,i*ms,rider,{},"timed",sky,i*dt,0,true);
+        practice.set_timed_wind(race.wind,i*ms);
+        if(i<excess+220)
+            move_cyclist(rider,{},dt,false,i*dt,i*ms,sky.road(params),RideMode::Standard,true,map,params);
+    }
+    practice.finish_timed_history();
+    check(practice.source_size()==std::size_t(cap) && practice.source(0).sim_tick==excess,"timed history cap");
+    const auto* origin=&practice.source(0);
+    check(practice.select_section(96,216,rider,map,dry,RideMode::Standard,params) &&
+          &practice.source(0)==origin && practice.history_ticks()==std::size_t(cap),"timed selection copied history");
+    for(int attempt=0;attempt<2;++attempt) {
+        if(attempt) check(practice.restart_section(rider,map,dry,RideMode::Standard,params),"restart oldest");
+        for(int i=0;i<96;++i) practice.step_lead_in(rider,map,dry,RideMode::Standard,params);
+        check(practice.phase()==PracticePhase::Active && rider.position.x==expected.position.x &&
+              rider.position.z==expected.position.z && rider.speed==expected.speed &&
+              std::abs(practice.traffic_time(0)-(excess+96)*dt)<1e-9,"oldest timed section drift");
+    }
+    practice.exit_practice();
+    check(&practice.source(0)==origin && practice.source_size()==std::size_t(cap),"result recording lost");
+    check(practice.select_section(96,216,rider,map,dry,RideMode::Standard,params),"second selection");
+    practice.clear_history();
+    practice.exit_practice();
+    check(!practice.history_ticks() && !practice.source_size(),"cleared recording resurrected on exit");
 }
 
 void riding(const SimParams& params, MapWorldQuery& map, VehicleId vehicle) {

@@ -57,6 +57,7 @@ void replay_step(const RecordedTick& rt, Rider& rider, MapWorldQuery& world, con
 } // namespace
 
 void PracticeSession::clear_history() {
+    borrowed_history_ = false;
     ticks_.clear();
     snaps_.clear();
     last_snap_tick_ = -1000000;
@@ -64,6 +65,13 @@ void PracticeSession::clear_history() {
 }
 
 void PracticeSession::exit_practice() {
+    if (borrowed_history_) {
+        anchored_ticks_.swap(ticks_);
+        anchored_snaps_.swap(snaps_);
+        borrowed_history_ = false;
+    }
+    anchored_ticks_.clear();
+    anchored_snaps_.clear();
     phase_ = PracticePhase::Off;
     is_section_drill_ = false;
     practice_gates_.clear();
@@ -141,7 +149,7 @@ void PracticeSession::record_pre_step(
     const Rider& rider_before_step,
     const DriveInput& input,
     const std::string& context_key, std::optional<SkySample> sky, std::optional<double> traffic_sec,
-    int engaged) {
+    int engaged, bool timed) {
     if (context_key != context_key_) {
         clear_history();
         context_key_ = context_key;
@@ -177,7 +185,15 @@ void PracticeSession::record_pre_step(
     ticks_.push_back(rt);
     timed_wind_.reset();
 
-    while (ticks_.size() > kMaxHistoryTicks) {
+    trim_history(timed && (!traffic_ || traffic_->has_full_race_history()) ? kMaxTimedHistoryTicks : kMaxHistoryTicks);
+}
+
+void PracticeSession::finish_timed_history() {
+    if (traffic_ && !traffic_->has_full_race_history()) trim_history(kMaxHistoryTicks);
+}
+
+void PracticeSession::trim_history(std::size_t limit) {
+    while (ticks_.size() > limit) {
         // Keep up to one partial snapshot interval for exact reconstruction.
         if (snaps_.size() >= 2 && snaps_[1].sim_tick <= ticks_[1].sim_tick)
             snaps_.pop_front();
@@ -210,10 +226,9 @@ bool PracticeSession::reconstruct_at_index(
         replay_step(rt, out_rider, world, weather, ride_mode, params, traffic_);
     };
     for (const auto& rt : chosen->prefix) replay(rt);
-    for (std::size_t i = 0; i < target_idx; ++i) {
-        const auto& rt = anchored_ticks_[i];
-        if (rt.sim_tick >= chosen->sim_tick) replay(rt);
-    }
+    auto first = target_idx;
+    while (first && anchored_ticks_[first-1].sim_tick >= chosen->sim_tick) --first;
+    for (auto i=first; i<target_idx; ++i) replay(anchored_ticks_[i]);
     target.restore_gear(out_rider);
     return true;
 }
@@ -332,8 +347,16 @@ bool PracticeSession::select_section(size_t first,size_t last,Rider& rider,MapWo
     if(first<approach_ticks || last>=source_size() || first+min_section_ticks>last) return false;
     if(!is_section_drill_) {
         if(snaps_.empty()) return false;
-        anchored_ticks_.assign(ticks_.begin(),ticks_.end());
-        anchored_snaps_.assign(snaps_.begin(),snaps_.end());
+        if (timed_wind_) {
+            anchored_ticks_.clear();
+            anchored_snaps_.clear();
+            anchored_ticks_.swap(ticks_);
+            anchored_snaps_.swap(snaps_);
+            borrowed_history_=true;
+        } else {
+            anchored_ticks_.assign(ticks_.begin(),ticks_.end());
+            anchored_snaps_.assign(snaps_.begin(),snaps_.end());
+        }
     }
     if(!is_section_drill_ || first!=takeover_idx_ || last!=exit_idx_) {
         is_section_drill_=true;
