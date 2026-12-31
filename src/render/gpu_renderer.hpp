@@ -10,7 +10,7 @@
 #include "gpu/device.hpp"
 #include "gpu/dynamic.hpp"
 #include "gpu/indexed_draw.hpp"
-#include "gpu/reflection.hpp"
+#include "render/water_reflection.hpp"
 #include "gpu/scene.hpp"
 #include "gpu/shadow.hpp"
 #include "gpu/light_field.hpp"
@@ -150,11 +150,6 @@ struct GpuSignGroup {
     GpuSubmesh mesh;
 };
 
-struct WaterPatchBounds {
-    Vec3 lo{0.0, 0.0, 0.0};
-    Vec3 hi{0.0, 0.0, 0.0};
-};
-
 struct ExternalInstance {
     Vec3 position{0.0, 0.0, 0.0};
     double yaw = 0.0;
@@ -242,12 +237,10 @@ public:
         std::vector<GpuSubmesh> meshes,puddles;
         std::vector<GpuPropProto> props;
         std::vector<GpuSignGroup> signs;
-        std::vector<WaterPatchBounds> water;
+        WaterSurface water;
         std::vector<Vec3> lamps;
         SDL_GPUTexture* cover=nullptr;
         std::size_t cover_bytes=0;
-        bool wet=false;
-        float level=.017f;
     public:
         bool advance(MapUploadStats* measurement,bool blocking=false);
         StagedMap(const StagedMap&)=delete;
@@ -345,13 +338,7 @@ private:
     gpu::ShadowMaps shadows_;
     Mat4 cached_far_light_vp_;
 
-    // Water & planar reflection cache
-    bool has_water_ = false;
-    float water_level_ = 0.017f;
-    std::vector<WaterPatchBounds> water_chunks_;
-    gpu::PlanarReflection reflection_;
-    Mat4 reflection_camera_vp_;
-    std::array<float,4> reflection_uv_bounds_{};
+    WaterReflection reflection_;
 
     // Ground cover
     float cover_origin_x_ = 0.0f;
@@ -467,7 +454,6 @@ private:
     SDL_GPUSampler* repeat_linear_sampler_ = nullptr;
 
     std::uint32_t target_w_ = 0, target_h_ = 0;
-    std::uint32_t reflect_w_ = 0, reflect_h_ = 0;
 
 
 

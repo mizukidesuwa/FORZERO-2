@@ -21,11 +21,9 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
-#include <map>
 #include <span>
 #include <stdexcept>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
 
 namespace forzero {
@@ -163,44 +161,6 @@ WeatherPalette get_weather_palette(WeatherKind w) {
 
 #include "sky_lighting.inl"
 
-struct Plane {
-    double a = 0.0, b = 0.0, c = 0.0, d = 0.0;
-};
-
-using FrustumPlanes = std::array<Plane, 6>;
-
-FrustumPlanes extract_frustum_planes_zo(const Mat4& vp) {
-    auto r = [&](int row) -> std::array<double, 4> {
-        return {vp.m[row], vp.m[4 + row], vp.m[8 + row], vp.m[12 + row]};
-    };
-    const auto r0 = r(0), r1 = r(1), r2 = r(2), r3 = r(3);
-    auto make_plane = [](double a, double b, double c, double d) -> Plane {
-        const double len = std::hypot(a, b, c);
-        if (len > 1e-12) return {a / len, b / len, c / len, d / len};
-        return {a, b, c, d};
-    };
-    return {
-        make_plane(r3[0] + r0[0], r3[1] + r0[1], r3[2] + r0[2], r3[3] + r0[3]),
-        make_plane(r3[0] - r0[0], r3[1] - r0[1], r3[2] - r0[2], r3[3] - r0[3]),
-        make_plane(r3[0] + r1[0], r3[1] + r1[1], r3[2] + r1[2], r3[3] + r1[3]),
-        make_plane(r3[0] - r1[0], r3[1] - r1[1], r3[2] - r1[2], r3[3] - r1[3]),
-        make_plane(r2[0],         r2[1],         r2[2],         r2[3]),
-        make_plane(r3[0] - r2[0], r3[1] - r2[1], r3[2] - r2[2], r3[3] - r2[3]),
-    };
-}
-
-bool aabb_intersects_frustum(const FrustumPlanes& planes, const Vec3& lo, const Vec3& hi) {
-    for (const auto& p : planes) {
-        const double px = (p.a >= 0.0) ? hi.x : lo.x;
-        const double py = (p.b >= 0.0) ? hi.y : lo.y;
-        const double pz = (p.c >= 0.0) ? hi.z : lo.z;
-        if (p.a * px + p.b * py + p.c * pz + p.d < -0.05) {
-            return false;
-        }
-    }
-    return true;
-}
-
 // Traffic meshes are rigid. Test the support point of their local box against
 // each side plane independently for camera and light. Ignore depth planes so
 // depth clamping cannot turn a rejected draw into visible geometry.
@@ -216,66 +176,6 @@ bool traffic_intersects_view(const FrustumPlanes& planes,const Mat4& model,const
             z*(z>=0 ? hi.z : lo.z)<-.05) return false;
     }
     return true;
-}
-
-double aabb_horiz_dist_sq(const Vec3& eye, const Vec3& lo, const Vec3& hi) {
-    const double dx = eye.x < lo.x ? (lo.x - eye.x) : (eye.x > hi.x ? (eye.x - hi.x) : 0.0);
-    const double dz = eye.z < lo.z ? (lo.z - eye.z) : (eye.z > hi.z ? (eye.z - hi.z) : 0.0);
-    return dx * dx + dz * dz;
-}
-
-bool compute_water_scissor_rect(
-    const CameraFrame& cam,
-    const FrustumPlanes& frustum,
-    const std::vector<WaterPatchBounds>& patches,
-    std::uint32_t rw,
-    std::uint32_t rh,
-    SDL_Rect& out_rect) {
-    gpu::ReflectionRegion receivers;
-    for (const auto& patch : patches) {
-        if (aabb_horiz_dist_sq(cam.eye, patch.lo, patch.hi) >= 160.0 * 160.0) continue;
-        if (!aabb_intersects_frustum(frustum, patch.lo, patch.hi)) continue;
-        const double y = patch.lo.y;
-        receivers.add(cam.vp.m, {{{patch.lo.x,y,patch.lo.z}, {patch.hi.x,y,patch.lo.z},
-                                 {patch.hi.x,y,patch.hi.z}, {patch.lo.x,y,patch.hi.z}}});
-    }
-    return receivers.scissor(rw,rh,.045,4,out_rect);
-}
-
-void collect_water_patches(const std::vector<float>& v, const std::vector<std::uint32_t>& ix, std::vector<WaterPatchBounds>& out,
-                           std::map<float,double>& area) {
-    if (v.size() < 11u || ix.size() < 3u) return;
-    // Do not merge distant elevations in the same horizontal tile.
-    std::map<std::tuple<int,int,float>,WaterPatchBounds> cells;
-    for (std::size_t i = 0; i + 2u < ix.size(); i += 3u) {
-        const float* a = &v[static_cast<std::size_t>(ix[i]) * 11u];
-        const float* b = &v[static_cast<std::size_t>(ix[i + 1u]) * 11u];
-        const float* c = &v[static_cast<std::size_t>(ix[i + 2u]) * 11u];
-        // A mirror must lie on a real surface. Different water levels can
-        // share a material and a mesh, including in imported scenes.
-        if (a[1]==b[1] && a[1]==c[1]) {
-            const double twice_area=std::abs(double(b[0]-a[0])*(c[2]-a[2])-double(b[2]-a[2])*(c[0]-a[0]));
-            if (twice_area>0) area[a[1]]+=twice_area;
-        }
-        const int gx = static_cast<int>(std::floor((a[0] + b[0] + c[0]) / (3.0 * 48.0)));
-        const int gz = static_cast<int>(std::floor((a[2] + b[2] + c[2]) / (3.0 * 48.0)));
-        auto [it, inserted] = cells.try_emplace({gx,gz,a[1]});
-        if (inserted) {
-            it->second.lo = {1e9, 1e9, 1e9};
-            it->second.hi = {-1e9, -1e9, -1e9};
-        }
-        const float* pts[3] = {a, b, c};
-        for (const float* p : pts) {
-            it->second.lo.x = std::min(it->second.lo.x, static_cast<double>(p[0]));
-            it->second.lo.y = std::min(it->second.lo.y, static_cast<double>(p[1]));
-            it->second.lo.z = std::min(it->second.lo.z, static_cast<double>(p[2]));
-            it->second.hi.x = std::max(it->second.hi.x, static_cast<double>(p[0]));
-            it->second.hi.y = std::max(it->second.hi.y, static_cast<double>(p[1]));
-            it->second.hi.z = std::max(it->second.hi.z, static_cast<double>(p[2]));
-        }
-    }
-    out.reserve(out.size()+cells.size());
-    for (const auto& [_, bounds] : cells) out.push_back(bounds);
 }
 
 struct SkyUBO {
@@ -1580,7 +1480,6 @@ std::unique_ptr<GpuRenderer::StagedMap> GpuRenderer::stage_resources(
                         const std::vector<MeshChunk>& chunks,bool cull,bool spatial) {
             return upload_mesh_buffers(name,material,vertices,indices,chunks,cull,spatial,.65f,0.f,next.get());
         };
-        std::map<float,double> water_area;
         std::size_t uploaded_static = 0;
         for (auto& sm : pack.submeshes) {
             if (MeshUpload::vehicle_mesh(sm)) continue;
@@ -1614,28 +1513,15 @@ std::unique_ptr<GpuRenderer::StagedMap> GpuRenderer::stage_resources(
                     sm.name, sm.material_id, sm.vertices, sm.indices, sm.chunks, back_cull, spatial_chunk));
             }
             staged.back().groups.build(staged.back().chunks);
-            if (sm.material_id == 4u && sm.vertex_count > 0u) {
-                if (!next->wet) {
-                    next->level=sm.vertices[1];
-                    next->wet = true;
-                }
-                collect_water_patches(sm.vertices, sm.indices, next->water, water_area);
-            }
+            if (sm.material_id == 4u && sm.vertex_count > 0u)
+                next->water.add(sm.vertices,sm.indices);
             ++uploaded_static;
             if (inject_upload_fail && uploaded_static == 1u) {
                 (void)batch.advance(true);
                 throw std::runtime_error("Injected GPU upload failure after partial submesh upload");
             }
         }
-        if (!water_area.empty()) {
-            next->level=std::max_element(water_area.begin(),water_area.end(),
-                [](const auto& a,const auto& b) { return a.second<b.second; })->first;
-            // Only receivers in the fragment shader's one-centimetre band
-            // can sample the mirror. Keep boundary and sloping faces.
-            std::erase_if(next->water,[plane=next->level](const WaterPatchBounds& patch) {
-                return patch.lo.y>plane+.0101 || patch.hi.y<plane-.0101;
-            });
-        }
+        next->water.finish();
         if(measurement) measurement->geometry_bytes+=batch.bytes();
         if (pack.cover_size > 0u &&
             pack.cover_pixels.size() == static_cast<std::size_t>(pack.cover_size) * static_cast<std::size_t>(pack.cover_size)) {
@@ -1742,7 +1628,6 @@ void GpuRenderer::install_map(std::unique_ptr<StagedMap> next,const MeshPack& pa
     uploaded_arrows_.clear();
     gate_uploaded_indices_=0;
     sign_groups_.swap(next->signs);
-    water_chunks_.swap(next->water);
     lamp_sites_.swap(next->lamps);
     ground_cover_tex_=next->cover;
     cover_bytes_=next->cover_bytes;
@@ -1752,11 +1637,8 @@ void GpuRenderer::install_map(std::unique_ptr<StagedMap> next,const MeshPack& pa
     radiance_grid_=std::move(light);
     reference_crc_=pack.crc32;
     refresh_transfer();
-    has_water_=next->wet;
-    water_level_=next->level;
+    reflection_.install(std::move(next->water));
     shadows_.invalidate();
-    if (!has_water_) reflection_.reset();
-    else reflection_.invalidate();
     light_field_.invalidate();
     ++map_generation_;
     next.reset();
@@ -1890,13 +1772,9 @@ void GpuRenderer::ensure_targets(std::uint32_t w, std::uint32_t h) {
     const auto& post_targets=post_.resize({w,h,unsigned(budget_.ao_step),bloom,bloom && budget_.full_bloom});
     if (last==post_targets.color && target_w_==w && target_h_==h) return;
     previous_frame_={};
-    const double r_scale = std::min(budget_.mirror_scale, budget_.mirror_edge / static_cast<double>(std::max(w, h)));
-    reflect_w_ = std::max(1u, static_cast<std::uint32_t>(std::lround(static_cast<double>(w) * r_scale)));
-    reflect_h_ = std::max(1u, static_cast<std::uint32_t>(std::lround(static_cast<double>(h) * r_scale)));
-
+    reflection_.resize(w,h,budget_);
     target_w_ = w;
     target_h_ = h;
-    reflection_.invalidate();
 }
 
 void GpuRenderer::invalidate_dynamic_uploads() noexcept {
@@ -2756,7 +2634,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         const bool limited = max_dist_sq < 1e17;
         double distance_sq = 0;
         auto visible = [&](const auto& part) {
-            if (part.aabb_max.y < water_level_ - mirror_height_margin) return false;
+            if (part.aabb_max.y < reflection_.level() - mirror_height_margin) return false;
             if (limited || allow_lod) distance_sq = aabb_horiz_dist_sq(cam.eye,part.aabb_min,part.aabb_max);
             if (limited && distance_sq > max_dist_sq) return false;
             return mirror.clip.intersects(part.aabb_min,part.aabb_max) &&
@@ -2899,16 +2777,11 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     sky.observer[0]=float(cam.eye.x); sky.observer[1]=float(cam.eye.y);
     sky.observer[2]=float(cam.eye.z); sky.observer[3]=atmosphere.threshold;
 
-    // Water reflection visibility test
-    SDL_Rect refl_scissor{0, 0, static_cast<int>(reflect_w_), static_cast<int>(reflect_h_)};
-    const bool water_visible = has_water_ && compute_water_scissor_rect(cam, cam_frustum, water_chunks_, reflect_w_, reflect_h_, refl_scissor);
-    const gpu::ReflectionView reflected_view{
-        {cam.eye.x,cam.eye.y,cam.eye.z}, {-cam.back.x,-cam.back.y,-cam.back.z},
-        time_sec,(std::uint64_t(std::uint32_t(key))<<32) | std::uint32_t(weather)};
-    if (water_visible) reflection_plane=water_level_;
-    if (water_visible) reflection_.resize(device_,hdr_format_,reflect_w_,reflect_h_);
-    const bool refresh_reflection = water_visible && (relight ||
-        reflection_.needs_update(reflected_view,{budget_.mirror_interval,0.35,0.9996}));
+    const auto mirror_state=reflection_.prepare(device_,hdr_format_,cam,cam_frustum,time_sec,
+        (std::uint64_t(std::uint32_t(key))<<32) | std::uint32_t(weather),budget_.mirror_interval,relight);
+    const bool water_visible=mirror_state!=WaterReflection::Hidden;
+    const bool refresh_reflection=mirror_state==WaterReflection::Refresh;
+    if (water_visible) reflection_plane=reflection_.level();
 
     FragUBO frag{};
     std::memcpy(frag.vp, cam.vp.m.data(), sizeof(frag.vp));
@@ -2916,7 +2789,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
     frag.sun[0] = wp.sun[0]; frag.sun[1] = wp.sun[1]; frag.sun[2] = wp.sun[2]; frag.sun[3] = wp.daylight;
     frag.sun_color[0] = wp.sun_color[0]; frag.sun_color[1] = wp.sun_color[1]; frag.sun_color[2] = wp.sun_color[2]; frag.sun_color[3] = wp.cloud_shadow;
     frag.fill_low[0] = wp.fill_low[0]; frag.fill_low[1] = wp.fill_low[1]; frag.fill_low[2] = wp.fill_low[2]; frag.fill_low[3] = wp.headlight;
-    frag.fill_high[0] = wp.fill_high[0]; frag.fill_high[1] = wp.fill_high[1]; frag.fill_high[2] = wp.fill_high[2]; frag.fill_high[3] = water_level_;
+    frag.fill_high[0] = wp.fill_high[0]; frag.fill_high[1] = wp.fill_high[1]; frag.fill_high[2] = wp.fill_high[2]; frag.fill_high[3] = reflection_.level();
     frag.fog_color[0] = wp.fog[0]; frag.fog_color[1] = wp.fog[1]; frag.fog_color[2] = wp.fog[2]; frag.fog_color[3] = wp.fog_height;
     frag.sun_scatter[0] = wp.sun_scatter[0]; frag.sun_scatter[1] = wp.sun_scatter[1]; frag.sun_scatter[2] = wp.sun_scatter[2]; frag.sun_scatter[3] = 0.0f;
     frag.params[0] = wp.fog_density; frag.params[1] = wp.wetness; frag.params[2] = water_visible ? 2.0f : 0.0f;
@@ -3109,28 +2982,22 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         std::unique_ptr<SDL_GPUCommandBuffer,decltype(abandon_output)> reflection_commands(
             per_stage ? SDL_AcquireGPUCommandBuffer(device_) : nullptr,abandon_output);
         auto* c=per_stage ? reflection_commands.get() : cmd;
-        Mat4 refl_mat = mat4_identity();
-        refl_mat.m[5] = -1.0f;
-        refl_mat.m[13] = 2.0f * water_level_;
-        const Mat4 reflected_vp = mat4_multiply(cam.vp, refl_mat);
-        // world.vert uses |sway| <= 1.45 and wind weight <= .0148.
-        // Allow extra space for that displacement and matrix rounding.
-        const double padding=.15+.016*std::hypot(vubo.wind[0],vubo.wind[1]);
+        const Mat4 reflected_vp=reflection_.mirrored_view();
         const MirrorView mirror{extract_frustum_planes_zo(reflected_vp),
-            {reflected_vp.m,reflect_w_,reflect_h_,refl_scissor,padding}};
-        auto* rpass=reflection_.begin(c,reflected_view,refl_scissor,{.15f,.25f,.35f,1.f});
+            reflection_.clip(reflected_vp,vubo.wind[0],vubo.wind[1])};
+        auto* rpass=reflection_.begin(c);
 
         VertUBO rvubo = vubo;
         std::memcpy(rvubo.vp, reflected_vp.m.data(), sizeof(rvubo.vp));
         std::memcpy(rvubo.model, ident.m.data(), sizeof(rvubo.model));
         FragUBO rfrag = frag;
         std::memcpy(rfrag.vp, reflected_vp.m.data(), sizeof(rfrag.vp));
-        rfrag.eye[1] = 2.0f * water_level_ - static_cast<float>(cam.eye.y);
+        rfrag.eye[1] = 2.0f * reflection_.level() - static_cast<float>(cam.eye.y);
         rfrag.params[2] = 5.0f;
         rfrag.sun_scatter[3] = 0.0f;
         rfrag.light_meta[0] = 0.0f;
-        rfrag.screen_size[0] = static_cast<float>(reflect_w_);
-        rfrag.screen_size[1] = static_cast<float>(reflect_h_);
+        rfrag.screen_size[0] = static_cast<float>(reflection_.width());
+        rfrag.screen_size[1] = static_cast<float>(reflection_.height());
 
         SDL_GPUGraphicsPipeline* mirror_pipeline=nullptr;
         for (const auto& m : static_meshes_) {
@@ -3164,12 +3031,6 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
 
         draw_signs(c, rpass, rvubo, rfrag, &mirror);
         reflection_.end();
-        // Cache the unmirrored camera (including jitter) with the texels it
-        // actually rendered. Keep bilinear taps inside the old scissor.
-        reflection_camera_vp_ = cam.vp;
-        const auto& r = refl_scissor;
-        reflection_uv_bounds_ = {(r.x+.5f)/reflect_w_, (r.y+.5f)/reflect_h_,
-                                 (r.x+r.w-.5f)/reflect_w_, (r.y+r.h-.5f)/reflect_h_};
         if (per_stage) stats.reflect_ms = submit_and_wait_ms(reflection_commands.release());
     }
 
@@ -3190,13 +3051,13 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
         if (!surface_pass.bound(pipeline))
             surface_pass.bind(pipeline,depth_only ? depth_samplers : color_samplers);
         if (depth_only) surface_pass.uniforms(&vubo,sizeof(vubo));
-        else if (frag.params[3]==4.f && water_visible && !refresh_reflection) {
+        else if (frag.params[3]==4.f && mirror_state==WaterReflection::Reuse) {
             // Keep the current projection for wet roads and the cover
             // domain for terrain. Only this water draw uses the cached view.
             FragUBO water = frag;
             water.params[2] = float(2 | 8); // hasReflect | reproject
-            std::memcpy(water.vp,reflection_camera_vp_.m.data(),sizeof(water.vp));
-            water.surface_domain = reflection_uv_bounds_;
+            std::memcpy(water.vp,reflection_.sampling().camera.m.data(),sizeof(water.vp));
+            water.surface_domain = reflection_.sampling().bounds;
             surface_pass.uniforms(&vubo,sizeof(vubo),&water,sizeof(water));
         } else surface_pass.uniforms(&vubo,sizeof(vubo),&frag,sizeof(frag));
     };

@@ -640,10 +640,14 @@ if(SDL3_FOUND AND (GLSLC_EXECUTABLE OR (APPLE AND FORZERO_IOS_CONTENT)))
     endif()
     set(FORZERO_CLIENT_SOURCES
         src/render/gpu_renderer.cpp
+        src/render/water_reflection.cpp
         src/platform/input_actions.cpp
         src/platform/memory_stats.cpp
         src/platform/document_transfer.cpp
         src/app/ride_setup.cpp
+        src/app/ride_frame.cpp
+        src/app/ride_models.cpp
+        src/app/client_launch.cpp
         src/app/client_checks.cpp
         src/app/client_map_checks.cpp
         src/app/client_ride_checks.cpp

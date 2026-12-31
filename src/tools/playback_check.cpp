@@ -1,4 +1,5 @@
 #include "race/playback.hpp"
+#include "app/ride_frame.hpp"
 #include "race/profile_archive.hpp"
 #include "race/player_profile.hpp"
 #include "engine/view_history.hpp"
@@ -251,6 +252,22 @@ void traffic_recording(const fs::path& root,const std::string& campus) {
     const auto file=player.share_path("timed");
     const auto plan=traffic.race_record();
     check(!plan.empty() && read_playback(file).traffic_plan==plan,"traffic history on disk");
+    const SkySample live_sky{};
+    const RideFrame::Clocks clocks{11.,12.,13.,14.};
+    const auto frame=[&](const Playback& source) {
+        return RideFrame(source,rider,nullptr,live_sky,traffic,nullptr,nullptr,clocks);
+    };
+    {
+        TrafficSystem saved;
+        RecordedTick cursor;
+        cursor.clock_sec=27.;
+        cursor.traffic_sec=31.;
+        Rider preview;
+        const RideFrame section(player,rider,&preview,live_sky,traffic,&saved,&cursor,clocks);
+        check(&section.shown==&preview && section.vehicles.source==&saved && section.places.source==&traffic &&
+              section.vehicles.seconds==31. && section.places.seconds==31. && section.birds_time==27. &&
+              section.actors_time==11. && section.display_time==12.,"section preview mixed its clocks or traffic");
+    }
     auto verify=[&](Playback& p,const char* id) {
         check(p.open(id) && p.paint_id()=="classic" && p.traffic() && p.traffic()->race_record()==plan,
               "retry traffic history lost");
@@ -259,6 +276,12 @@ void traffic_recording(const fs::path& root,const std::string& campus) {
         for(double fraction:{.95,.1,0.,.51,1.}) {
             p.seek(fraction);
             near(p.traffic_time(),8*fraction,"traffic seek");
+            const auto view=frame(p);
+            check(&view.shown==&p.rider() && view.vehicles.source==p.traffic() && view.places.source==p.traffic() &&
+                  view.vehicles.seconds==p.traffic_time() && view.places.seconds==p.traffic_time() &&
+                  view.actors_time==p.scene_time() && view.display_time==p.scene_time() &&
+                  view.sky==p.sky() && &view.audio_sky==(p.sky()?p.sky():&live_sky) &&
+                  view.recorded_street().empty(),"playback frame did not follow seek");
             for (size_t i=0;i<actors.size();++i) {
                 auto a=traffic_position(actors[i],p.traffic_time());
                 auto b=traffic_position(traffic.actors()[i],p.traffic_time());
@@ -271,6 +294,10 @@ void traffic_recording(const fs::path& root,const std::string& campus) {
             }
         }
         p.stop();
+        const auto live=frame(p);
+        check(!live.playback && &live.shown==&rider && live.sky==&live_sky &&
+              live.vehicles.source==&traffic && live.vehicles.seconds==14. &&
+              live.places.source==&traffic && live.places.seconds==13.,"live frame not restored after playback");
     };
     verify(player,"timed");
     player.bind(root.string(),world);
@@ -307,6 +334,9 @@ void traffic_recording(const fs::path& root,const std::string& campus) {
         std::ofstream(edited,std::ios::binary)<<to_json_string(header)<<'\n'<<tracks;
         guest.import_file(edited,world);
         check(guest.open("friend:0") && !guest.traffic(),"invalid traffic should preserve ride only");
+        const auto view=frame(guest);
+        check(!view.vehicles.source && !view.places.source && view.recorded_street().size()==guest.street().size(),
+              "invalid plan borrowed live traffic");
         near(guest.duration_ms(),8000,"ride duration without traffic");
         guest.stop();
     }
@@ -329,6 +359,9 @@ void traffic_recording(const fs::path& root,const std::string& campus) {
     for (const auto& row:player.menu().rows) if (row.id.starts_with("ride-")) {
         guest.import_file(player.share_path(row.id),world);
         check(guest.open("friend:0") && !guest.street().empty(),"nearby traffic lost on disk");
+        const auto view=frame(guest);
+        check(!view.vehicles.source && view.recorded_street().data()==guest.street().data() &&
+              view.recorded_street().size()==guest.street().size(),"manual replay lost recorded street objects");
         guest.stop();
     }
     std::cout<<"[PASS] "<<campus<<" retry, traffic replay, seek, reload, import and malformed traffic isolation\n";

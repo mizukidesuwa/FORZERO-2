@@ -4,6 +4,8 @@
 #include "race/journey_page.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <optional>
+#include <utility>
 
 namespace forzero {
 
@@ -12,8 +14,81 @@ struct RideNavigation {
     bool root = false, settings = false;
     SettingsPage section=SettingsPage::Root;
     int section_row=0;
+private:
     struct Location { SettingsPage page; int row; bool settings; };
     std::vector<Location> parents;
+    struct Origin {
+        int row,focus;
+        SettingsPage page;
+        bool root,routes,settings;
+        std::vector<Location> parents;
+    };
+    std::optional<Origin> scene_origin,journey_origin;
+    struct PhoneApp {
+        SettingsPage page;
+        int focus,sheet;
+        bool key_focus;
+        HandsetScroll scroll;
+        std::optional<Origin> parent;
+    };
+    std::optional<PhoneApp> phone;
+
+    Origin remember(bool routes) {
+        return {row,focus(),section,root,routes,settings,parents};
+    }
+    // Consuming a return point also restores the parent stack. Only a
+    // restored route list needs a refresh from the current map.
+    bool restore(std::optional<Origin>& origin,bool& routes) {
+        if (!origin) return false;
+        root=origin->root;
+        reveal=1;
+        settings=origin->settings;
+        parents=std::move(origin->parents);
+        row=origin->row;
+        submenu(origin->page);
+        focus()=origin->focus;
+        routes=origin->routes;
+        origin.reset();
+        return routes;
+    }
+
+public:
+    void open_scene(bool routes) {
+        if (root) scene_origin=remember(routes);
+        else scene_origin.reset();
+    }
+    bool leave_scene(bool play,bool& routes) {
+        if (play) scene_origin.reset();
+        return restore(scene_origin,routes);
+    }
+    void open_journey(bool drawer,bool routes,bool preview) {
+        if ((root && !drawer) || routes || preview) journey_origin=remember(routes || preview);
+        else journey_origin.reset();
+    }
+    bool leave_journey(bool can_return,bool& routes) {
+        if (!can_return) journey_origin.reset();
+        return restore(journey_origin,routes);
+    }
+    bool from_works() const {
+        return journey_origin && (journey_origin->page==SettingsPage::Create || journey_origin->page==SettingsPage::Works);
+    }
+    bool returning_to_menu() const { return journey_origin.has_value(); }
+    void open_phone_app(SettingsPage page,int index,const JourneyView& view) {
+        phone=PhoneApp{page,index,view.sheet,view.key_focus,view.scroll,std::exchange(journey_origin,std::nullopt)};
+    }
+    bool from_phone(SettingsPage page) const { return phone && phone->page==page; }
+    auto resume_phone() {
+        close();
+        auto saved=std::move(*phone);
+        phone.reset();
+        journey_origin=std::exchange(saved.parent,std::nullopt);
+        return saved;
+    }
+    // A garage or route picker may temporarily hide the originating page.
+    void discard_closed(bool drawer,bool garage_origin,bool journey_or_map) {
+        if (!root && !drawer && !garage_origin) phone.reset();
+        if (!journey_or_map && !garage_origin) journey_origin.reset();
+    }
     void enter(SettingsPage page) {
         parents.push_back({section, focus(), settings});
         submenu(page);
@@ -32,6 +107,71 @@ struct RideNavigation {
         section=page;
         section_row=0;
         invalidate();
+    }
+    void back(SettingsPage fallback=SettingsPage::Root) {
+        if (nested()) {
+            if (!previous()) submenu(fallback);
+        } else if (settings) settings=false;
+        else if (root) close();
+        else {
+            root=true;
+            row=0;
+            reveal=0;
+        }
+    }
+    // Actions that only navigate. Gameplay and settings changes stay with
+    // their owners, after the same input and confirmation checks.
+    bool navigate(UiAction action,int index) {
+        using A=UiAction;
+        switch (action) {
+        case A::Controls:
+            controls_tab=touch_ui?2:pad_ui?1:0;
+            enter(SettingsPage::Controls);
+            break;
+        case A::ControlsTab:
+            controls_tab=(index+3)%3;
+            section_row=0;
+            invalidate();
+            break;
+        case A::Interface: enter(SettingsPage::Interface); break;
+        case A::VersionLink: case A::About:
+            enter(SettingsPage::About);
+            settings=true;
+            break;
+        case A::GuideTopic:
+            section_row=(index+guide_chapters)%guide_chapters;
+            break;
+        case A::Shortcuts: enter(SettingsPage::Shortcuts); break;
+        case A::Guide:
+            enter(SettingsPage::Guide);
+            break;
+        case A::Options:
+            settings = true;
+            settings_row = 0;
+            invalidate();
+            break;
+        case A::Graphics:
+            graphics_tab=0;
+            compare_after=true;
+            enter(SettingsPage::Graphics);
+            break;
+        case A::GraphicsTab:
+            graphics_tab=(index+3)%3;
+            section_row=0;
+            invalidate();
+            break;
+        case A::GraphicsFocus:
+            section_row=index;
+            break;
+        case A::CompareEffect:
+            compare_after=!compare_after;
+            break;
+        case A::Sizes:
+            enter(SettingsPage::Sizes);
+            break;
+        default: return false;
+        }
+        return true;
     }
     // Follow the actual safe-area layout in the home and settings pages.
     bool move_in_grid(SDL_Scancode key,int n,JourneyView* phone=nullptr) {
