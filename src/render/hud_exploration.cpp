@@ -205,7 +205,10 @@ void draw_exploration(Canvas& c,const HudState& s) {
             const float line=top+18+(i-first)*52;
             if(i==list.cursor) c.box(x,line,inner,48,garage_selected);
             c.disc(x+13,line+24,4,row.discovered?known:hidden);
-            c.text(x+26,line+30,16,road.name,white,Face::Bold,0,inner-111);
+            c.text(x+26,line+20,16,road.name,white,Face::Bold,0,inner-111);
+            const bool marked=row.index==list.remembered;
+            c.text(x+26,line+39,14,fmt("向%s    路段 %.0f 米%s",bearing(road.gates.front().forward),
+                   road.features.length,marked?"    已标记":""),marked?selected:dim,Face::Body,0,inner-111);
             c.text(w-x-11,line+30,14,ranked?fmt("约 %.0f 米",*row.road_distance):fmt("%.0f 米",row.distance),i==list.cursor?ice:dim,Face::Body,1,73);
             c.hit(A::ExploreSelect,i,x,line,inner,48);
         }
