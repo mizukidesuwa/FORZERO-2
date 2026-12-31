@@ -2,6 +2,7 @@
 #include "app/verify_ride_ui.hpp"
 #include "app/ride_events.hpp"
 #include "race/route_store.hpp"
+#include "race/playback.hpp"
 
 namespace forzero {
 // A manual course with a return gate on a straight. The rider misses it
@@ -164,6 +165,7 @@ struct EventCheck : RideUiCheck {
     int priority_index=-1;
     double order_timer=0;
     RivalPace previewed_pace;
+    bool pass_by=false;
     bool bus=false, delivery=false, single_stop=false, delivery_road=false, team=false, pursuit=false, explore=false;
     static std::pair<Vec3,double> approach(MapWorldQuery& world, const RoadsideLandmark& goal) {
         // Find an unobstructed approach to this entrance, outside the arrival radius.
@@ -179,7 +181,7 @@ struct EventCheck : RideUiCheck {
     }
     Vec3 origin;
     void advance(const RideNavigation& nav, const RideEvents& e, const TimeTrialSession& trial,const JourneyPage& phone,
-                 const Rider& rider, int ticks, int w, int h, const std::string& dir, double ms) {
+                 const Rider& rider,const Playback& player,int ticks, int w, int h, const std::string& dir, double ms) {
         using A=UiAction;
         auto expect=[&](bool ok) {
             if (!ok) throw std::runtime_error("Activity UI failed at step "+std::to_string(step)+" browse "+std::to_string(browse));
@@ -379,16 +381,45 @@ struct EventCheck : RideUiCheck {
             case 3: tap(A::EventStart); shot("01-count"); break;
             case 4: expect(e.session.strong() && e.session.countdown()); break;
             case 5: {
-                if (e.session.running()) return;
+                if (e.session.running()) { expect(!e.session.chase_review());return; }
                 ActivityProgress saved;
                 expect(e.session.phase()==ActivityPhase::Escaped && saved.load(e.progress_file.path()));
                 expect(saved.attempts==1 && saved.wins==0 && saved==e.progress);
+                expect(e.session.chase_review() && player.has_pursuit_result());
+                if (pass_by) {
+                    const auto& review=*e.session.chase_review();
+                    expect(review.sight_ms && review.last_break && review.last_break->at_ms<*review.sight_ms &&
+                           review.last_break->reason==ChaseReview::Reason::Distance);
+                }
                 shot("02-escaped");
                 break;
             }
-            case 6: tap(A::Retry); break;
+            case 6:
+                if (e.session.chase_review()->sight_ms && !browse) {
+                    tap(A::ChaseMoment,0);++browse;return;
+                }
+                if (browse==1) {
+                    expect(player.active() && !player.playing() && player.switched() &&
+                           std::abs(player.time_ms()-*e.session.chase_review()->sight_ms)<.001);
+                    std::cout<<"[Pursuit] last sighting replay "<<player.time_ms()<<" ms\n";
+                    shot("02a-sighting");++browse;return;
+                }
+                if (browse==2 || browse==5) {key(SDL_SCANCODE_ESCAPE);++browse;return;}
+                if (pass_by && browse==3) {
+                    expect(!player.active() && e.ended());
+                    tap(A::ChaseMoment,1);++browse;return;
+                }
+                if (browse==4) {
+                    expect(player.active() && !player.playing() && player.switched() &&
+                           std::abs(player.time_ms()-e.session.chase_review()->last_break->at_ms)<.001);
+                    std::cout<<"[Pursuit] lock break replay "<<player.time_ms()<<" ms\n";
+                    shot("02b-lock");++browse;return;
+                }
+                expect(!player.active() && e.ended());
+                tap(A::Retry);break;
             case 7:
-                expect(e.session.strong() && e.session.countdown() && !e.discoveries);
+                expect(e.session.strong() && e.session.countdown() && !e.discoveries && !e.session.chase_review());
+                if (pass_by) { passed=true;break; }
                 key(SDL_SCANCODE_W,true); key(SDL_SCANCODE_LSHIFT,true);
                 break;
             case 8:

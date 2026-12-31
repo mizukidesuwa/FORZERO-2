@@ -83,7 +83,7 @@ enum class UiAction {
     Controls, ControlsTab, Interface, About, GraphicsTab, GraphicsFocus, GraphicsDecrease, CompareEffect,
     ConfirmChoice, RestoreBinding, SelectMode,
     GuideTopic, GuideVisit, Shortcuts, VersionLink, RideNotices,
-    Skins, Style, Friends, Playback, PlaybackCommand, PlaybackSeek,
+    Skins, Style, Friends, Playback, ChaseMoment, PlaybackCommand, PlaybackSeek,
     Phone, Story, Challenges, Venue, JourneyPick, JourneyTurn, JourneyClose, PhoneDesktop, PhoneNotice, HideOffer,
     Activities, EventTab, EventChoice, EventOption, EventStart, EventRecover,
     CityMapOpen, CityMapCommand, CityFilters, CityFilterPick, BusCommand,
@@ -448,6 +448,7 @@ struct HudEvents {
     bool record_roads = false;
     bool panel_open = false;
     bool choose_next_stop = false;
+    bool pursuit_replay = false;
     bool team = false;
     bool team_unranked = false;
     bool strong = false;

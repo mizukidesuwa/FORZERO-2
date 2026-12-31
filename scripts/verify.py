@@ -275,6 +275,7 @@ def run(suites,build=False,visible=False):
         game("events-trail","events","--vehicle=trail","--weather=rain",size=(896,414))
         for name in ("team","chase","delivery","delivery-road","pin"):
             game(name,name,london,size=portrait if name=="delivery" else (1280,720))
+        game("pursuit-pass","chase="+(ROOT/"tools/activities/pursuit-pass.json").as_posix(),size=portrait)
         game("pin-portrait","pin",london,size=portrait)
         for site in ("yuehai","whut","bloomsbury"): game("bus-"+site,"bus","--map="+site)
     if "workshops" in suites:

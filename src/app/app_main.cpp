@@ -180,6 +180,7 @@ int main(int argc, char** argv) {
         event_check.team=task==Check::Team;
         event_check.explore=task==Check::Explore;
         event_check.pursuit=task==Check::Chase;
+        event_check.pass_by=event_check.pursuit && !verification.source().empty();
         event_check.bus=task==Check::Bus;
         event_check.delivery=task==Check::Delivery;
         event_check.delivery_road=task==Check::DeliveryRoad;
@@ -208,18 +209,19 @@ int main(int argc, char** argv) {
         if(local_enabled) {
             try {
                 library.load(true);
-                if (event_check.delivery && !verification.source().empty()) {
+                if (event_check.pass_by || (event_check.delivery && !verification.source().empty())) {
                     const auto map=library.prepare(path_from_utf8(verification.source()));
-                    if (map->sites.size()!=1 || !library.install(map))
-                        throw std::runtime_error("Expected a one-stop delivery fixture");
+                    if ((event_check.delivery && map->sites.size()!=1) ||
+                        (event_check.pass_by && map->courses.empty()) || !library.install(map))
+                        throw std::runtime_error("Cannot install activity fixture");
                     map_id=map->desc.id;
-                    event_check.single_stop=true;
+                    event_check.single_stop=event_check.delivery;
                 }
                 if(task==Check::Host && fs::exists(fs::path(capture_dir)/"room-map.json"))
                     library.install(library.prepare(fs::path(capture_dir)/"room-map.json"));
                 library.publish(catalog);
             } catch(const std::exception& e) {
-                if (event_check.delivery && !verification.source().empty()) throw;
+                if (event_check.pass_by || (event_check.delivery && !verification.source().empty())) throw;
                 library_error=true;
                 local_enabled=false;
                 std::cerr<<"[MAP] Cannot load local maps: "<<e.what()<<"\n";
@@ -639,7 +641,7 @@ int main(int argc, char** argv) {
             }
             save_journal();
         };
-        if (startup.try_bedford || event_check.team || event_check.pursuit || event_check.explore ||
+        if (startup.try_bedford || event_check.team || (event_check.pursuit && !event_check.pass_by) || event_check.explore ||
             task==Check::Budget || task==Check::Host || task==Check::Playback || task==Check::GateRecovery) {
             if (world->campus()!="bloomsbury") throw std::runtime_error("Use --map=bloomsbury for --verify-team");
             prep.load_editor(*world,rider.position);
@@ -651,6 +653,7 @@ int main(int argc, char** argv) {
                 if (!route_store.save_route(route, false)) throw std::runtime_error("Cannot stage Bedford route");
             }
         }
+        if (event_check.pass_by) prep.select(prep.courses.at(0).route);
         if (event_check.explore || event_check.delivery_road) {
             const auto& sections=prep.exploration.sections();
             const auto s=std::find_if(sections.begin(),sections.end(),[](const auto& section) {
@@ -2489,11 +2492,25 @@ int main(int argc, char** argv) {
                     }
                     nav.invalidate();
                     break;
+                case A::ChaseMoment:
                 case A::Playback:
                     if (map_loader.state()==AsyncLoadState::Loading) break;
                     if (free_ride() || events.ended() || time_trial.phase()==TrialPhase::Finished) {
-                        if (index==0 && !free_ride()) {
+                        if (action==A::ChaseMoment || (index==0 && !free_ride())) {
+                            std::optional<double> at;
+                            if (action==A::ChaseMoment) {
+                                const auto* review=events.session.chase_review();
+                                if (!review || !pb.has_pursuit_result()) break;
+                                if (index==0) at=review->sight_ms;
+                                if (index==1 && review->last_break) at=review->last_break->at_ms;
+                                if (!at) break;
+                            }
                             if (!pb.open_result()) { show_toast("本局没有可用的完整回放"); break; }
+                            if (at && pb.duration_ms()>0) {
+                                pb.seek(*at/pb.duration_ms());
+                                // The target may already be behind the rider at the moment of separation.
+                                if (pb.comparing()) pb.command(PlaybackCommand::Switch);
+                            }
                             actions.release_all();
                             nav.invalidate();
                             camera.reset();
@@ -3879,7 +3896,7 @@ int main(int argc, char** argv) {
                     break;
                 case Check::Explore: case Check::Events: case Check::Chase: case Check::Team: case Check::Bus:
                 case Check::Delivery: case Check::DeliveryRoad:
-                    advance(event_check,nav,events,time_trial,journey.view.page,rider,sim_ticks,win_w,win_h,capture_dir,elapsed_ms);
+                    advance(event_check,nav,events,time_trial,journey.view.page,rider,pb,sim_ticks,win_w,win_h,capture_dir,elapsed_ms);
                     break;
                 case Check::GateRecovery:
                     advance(gate_recovery,time_trial,rider,routes_open,capture_dir,elapsed_ms);
@@ -5688,6 +5705,7 @@ int main(int argc, char** argv) {
                 }
                 events.preview_team(prep,*world,active_vehicle,profile.team_difficulty,route_entries,route_cursor);
                 events.decorate(hs,*world,rider,profile,time_trial,route_entries,route_cursor);
+                hs.events.pursuit_replay=pb.has_pursuit_result();
                 update_ride_links();
                 if(events.map_open && events.links.size()) hs.events.links=&events.links;
                 if(events.map_open && events.city.exploring) {

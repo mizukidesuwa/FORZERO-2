@@ -1395,10 +1395,12 @@ void draw_event_status(Canvas& c, const HudState& s) {
 
 void draw_event_result(Canvas& c, const HudState& s) {
     const auto& e = *s.events.active;
-    const float w = std::min(c.w - 32, 424.f), x = (c.w - w) / 2, y = (c.h - 290) / 2;
+    const auto* review=e.chase_review();
+    const float extra=review?100.f:0.f;
+    const float w=std::min(c.w-32,424.f),x=(c.w-w)/2,y=(c.h-290-extra)/2;
     const bool won = e.phase() == ActivityPhase::Caught || e.phase() == ActivityPhase::Delivered;
     c.rect(0, 0, c.w, c.h, {0, 0, .02f, .4f});
-    c.box(x, y, w, 290, ink, 12);
+    c.box(x, y, w, 290+extra, ink, 12);
     c.rect(x + 20, y, 70, 4, won ? ice : warning);
     c.text(x + 22, y + 48, 24, e.chase() ? (won ? "追捕成功" : "目标逃脱") : (won ? "已送达" : "配送时间到"),
            won ? ice : warning, Face::Bold);
@@ -1412,13 +1414,39 @@ void draw_event_result(Canvas& c, const HudState& s) {
                         : e.chase() ? (e.new_best() ? "刷新追捕纪录" : fmt("参加 %d 次，成功 %d 次", p.attempts, p.wins))
                                     : fmt("累计送达 %d 单，最长连续 %d 单", p.total_deliveries, p.best_streak),
            dim, Face::Body, 0, w - 42);
+    if (review) {
+        auto moment=[&](int index,string label,std::optional<double> ms) {
+            const float top=y+168+50*index;
+            const bool play=ms && s.events.pursuit_replay;
+            c.box(x+20,top,w-40,46,play?garage_selected:garage_slate,6);
+            c.text(x+32,top+29,15,label,ms?white:dim,Face::Body,0,w-(ms?181:64));
+            if (ms) c.text(x+w-46,top+29,15,format_race_time(*ms),ice,Face::Bold,1,96);
+            if (play) {
+                c.chevron(x+w-32,top+23,1,ice);
+                c.hit(Action::ChaseMoment,index,x+20,top,w-40,46);
+            }
+        };
+        string seen=review->sight_ms?"最后目击":"没有目击目标";
+        if (!review->landmark.empty()) seen+="  "+string(review->landmark)+"附近";
+        moment(0,seen,review->sight_ms);
+        if (auto lost=review->last_break) {
+            using Why=ChaseReview::Reason;
+            const auto reason=lost->reason==Why::Rejoin?"复位":lost->reason==Why::Height?"高度差":
+                              lost->reason==Why::Obstructed?"遮挡":"距离拉开";
+            moment(1,fmt("锁定 %.3f 秒后因%s中断",lost->held_ms*.001,reason),lost->at_ms);
+        } else {
+            const auto status=won?(e.distance()<=.85?"贴近目标，直接抓获":"连续锁定成功"):
+                              e.lock_ms()>0?"已锁定，持续时间不足":"未锁定，需贴近并连续跟住 0.65 秒";
+            moment(1,status,{});
+        }
+    }
     const float span = (w - 32) / 3;
-    race_button(c, Action::Leave, 0, x + 20, y + 189, span - 8, 54, "自由骑行");
-    race_button(c, Action::Playback, 0, x + 20 + span, y + 189, span - 8, 54, "查看回放");
-    race_button(c, Action::Retry, 0, x + 20 + 2 * span, y + 189, span - 8, 54,
+    race_button(c, Action::Leave, 0, x + 20, y + extra + 189, span - 8, 54, "自由骑行");
+    race_button(c, Action::Playback, 0, x + 20 + span, y + extra + 189, span - 8, 54, "查看回放");
+    race_button(c, Action::Retry, 0, x + 20 + 2 * span, y + extra + 189, span - 8, 54,
                 e.phase()==ActivityPhase::Delivered ? "选择下一站" : "再来一次", true);
     if (!s.ride.save_notice.empty())
-        c.text(c.w / 2, y + 275, 16, s.ride.save_notice, warning, Face::Bold, .5f, w - 40);
+        c.text(c.w / 2, y + extra + 275, 16, s.ride.save_notice, warning, Face::Bold, .5f, w - 40);
 }
 
 } // namespace forzero::hud

@@ -47,6 +47,15 @@ struct ChasePing {
     double heading = 0, age_ms = 0;
     std::string_view landmark;
 };
+// Elapsed pursuit time, including rejoin penalties. Retained only until
+// the settled attempt is dismissed. Never infer sightings from replay poses.
+struct ChaseReview {
+    enum class Reason { Distance, Obstructed, Height, Rejoin };
+    struct Break { double at_ms, held_ms; Reason reason; };
+    std::optional<double> sight_ms;
+    std::string_view landmark;
+    std::optional<Break> last_break;
+};
 struct CourierGuide {
     std::vector<Vec3> line;
     double distance = 0, heading = 0, turn = 0, turn_distance = 0;
@@ -97,6 +106,9 @@ public:
     // For the settled replay only. Live pursuit still uses visible_runner().
     const auto& replay_runner() const { return runner_; }
     std::optional<ChasePing> ping() const;
+    const ChaseReview* chase_review() const {
+        return phase_==ActivityPhase::Caught || phase_==ActivityPhase::Escaped ? &review_ : nullptr;
+    }
     const RoadsideLandmark* target() const { return target_; }
     const auto& orders() const { return orders_; }
     bool fixed_target() const { return fixed_; }
@@ -132,6 +144,8 @@ private:
     std::optional<RunRecord> reference_;
     std::optional<GhostPose> runner_;
     std::optional<ChasePing> ping_;
+    ChaseReview review_;
+    void break_lock(ChaseReview::Reason reason);
     bool pick_edge(const WorkshopNetwork&, std::size_t node, Vec3 hunter);
     void advance(double ms, Vec3 hunter, MapWorldQuery& world, const WorkshopNetwork*);
     ActivityEvent step_chase(double ms, Vec3 hunter, MapWorldQuery&, ActivityProgress&, const WorkshopNetwork*);

@@ -311,6 +311,11 @@ bool ActivitySession::start_chase(MapWorldQuery& world, const OfficialCourse& co
     return true;
 }
 
+void ActivitySession::break_lock(ChaseReview::Reason reason) {
+    if (lock_ms_>0) review_.last_break=ChaseReview::Break{elapsed_ms_,lock_ms_,reason};
+    lock_ms_=0;
+}
+
 ActivityEvent ActivitySession::step_chase(double ms, Vec3 hunter, MapWorldQuery& world, ActivityProgress& progress,
                                            const WorkshopNetwork* network) {
     ActivityEvent event;
@@ -339,10 +344,18 @@ ActivityEvent ActivitySession::step_chase(double ms, Vec3 hunter, MapWorldQuery&
         if (visible_) {
             const auto* mark = nearest_roadside_landmark(roadside_landmarks(campus_, revision_), p.x, p.z);
             ping_ = ChasePing{p, runner_->heading, 0, mark ? mark->name : std::string_view{}};
+            review_.sight_ms=elapsed_ms_;
+            review_.landmark=ping_->landmark;
         }
     }
     const bool close = visible_ && distance_ <= (strong_ ? 3 : 3.5);
-    lock_ms_ = close ? lock_ms_ + ms : 0;
+    if (close) lock_ms_+=ms;
+    else if (lock_ms_>0) {
+        using Why=ChaseReview::Reason;
+        if (!runner_ || visible_ || distance_>(strong_?23:28)) break_lock(Why::Distance);
+        else if (std::abs(runner_->position.y-hunter.y)>1.6) break_lock(Why::Height);
+        else break_lock(Why::Obstructed);
+    }
     const bool caught = close && (distance_ <= .85 || lock_ms_ >= 650);
     if (!caught && runner_ && runner_ms_ < limit_ms_) return event;
     phase_ = caught ? Phase::Caught : Phase::Escaped;
@@ -550,7 +563,7 @@ bool ActivitySession::rejoin(Rider& rider, MapWorldQuery& world) {
     rider.position = safe;
     rider.heading = heading;
     rider.speed = rider.yaw_rate = rider.throttle = rider.brake = 0;
-    lock_ms_ = 0;
+    break_lock(ChaseReview::Reason::Rejoin);
     elapsed_ms_ += 2000;
     if (ping_) ping_->age_ms += 2000;
     return true;

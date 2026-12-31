@@ -1,5 +1,6 @@
 #include "race/activities.hpp"
 #include "race/playback.hpp"
+#include "world/map_library.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -70,8 +71,55 @@ void settlement(MapWorldQuery& world, const OfficialCourse& course, const Worksh
     check(playback.open_result() && playback.data().finish=="已逃脱" && playback.comparing(),
           id+" pursuit replay lost runner or outcome");
     near(playback.duration_ms(),s.elapsed_ms(),id+" pursuit duration");
+    check(s.chase_review() && !s.chase_review()->sight_ms && !s.chase_review()->last_break,
+          id+" no sighting should be inferred from replay");
     check(event.finished && event.save && s.phase()==Phase::Escaped && progress.wins==2 && progress.attempts==3,
           id + " escape");
+}
+
+void pursuit_replay() {
+    // The return road passes two metres from the stationary hunter. The
+    // target leaves lock range before the final sighting, then escapes.
+    const auto stamp=std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    MapLibrary library(std::filesystem::path("build/scratch/explore-check")/stamp);
+    library.load();
+    const auto map=library.prepare("tools/activities/pursuit-pass.json");
+    check(library.install(map) && !map->courses.empty(),"pass-by course");
+    std::vector<MapDescriptor> catalog;
+    library.publish(catalog);
+    MapWorldQuery world(map->desc.world_path);
+    const auto& course=map->courses.front();
+    Rider hunter;
+    hunter.position=course.route.start_pos;
+    ActivitySession session;
+    ActivityProgress progress;
+    check(session.start_chase(world,course,VehicleId::Bike,true,42,"day",progress,nullptr),"pass-by start");
+    TimeTrialSession trial;
+    Playback playback;
+    playback.bind("",world);
+    double sight=0,lost=0;
+    for (int tick=0;session.running() && tick<120*60;++tick) {
+        const double lock=session.lock_ms();
+        session.step(dt,hunter,world,progress,nullptr);
+        if (session.visible_runner()) sight=session.elapsed_ms();
+        if (lock && !session.lock_ms()) lost=session.elapsed_ms();
+        playback.record(dt,hunter,tick*dt,tick*dt,trial,session,world);
+    }
+    const auto* review=session.chase_review();
+    check(session.phase()==Phase::Escaped && review && review->sight_ms==sight && review->last_break &&
+          review->last_break->at_ms==lost && review->last_break->reason==ChaseReview::Reason::Distance &&
+          lost>0 && lost<sight && sight<session.elapsed_ms(),"expected two distinct pursuit moments");
+    for (double at:{lost,sight}) {
+        check(playback.has_pursuit_result() && playback.open_result(),"missing pursuit replay");
+        playback.seek(at/playback.duration_ms());
+        near(playback.time_ms(),at,"pursuit time");
+        check(!playback.playing() && playback.comparing(),"moment should open paused");
+        playback.stop();
+    }
+    std::cout<<"[PASS] pursuit held "<<review->last_break->held_ms<<" ms, lost "<<lost<<" ms, sight "<<sight
+             <<" ms, finish "<<session.elapsed_ms()<<" ms\n";
+    session.stop();
+    check(!session.chase_review(),"review survived leaving result");
 }
 
 void contact_and_save(MapWorldQuery& world, const OfficialCourse& course) {
@@ -110,8 +158,27 @@ void contact_and_save(MapWorldQuery& world, const OfficialCourse& course) {
     step(.1);
     check(s.visible_runner() && !s.lock_ms() && !s.ping(), "strong lock radius");
     rider.position.x = pos.x + 2;
-    check(!step(.649).finished && s.lock_ms()==649, "lock before threshold");
+    check(!step(.649).finished && s.lock_ms()==649 && !s.chase_review(), "lock before threshold");
+    const auto held=s;
+    auto verify_break=[&](ActivitySession copy,Rider hunter,ChaseReview::Reason reason) {
+        ActivityProgress ignored;
+        const double sight=copy.elapsed_ms();
+        copy.step(.01,hunter,world,ignored,nullptr);
+        check(!copy.lock_ms() && !copy.chase_review(),"review leaked while live");
+        hunter.position.y+=100;
+        for (int n=0;copy.running() && n<60;++n) copy.step(10,hunter,world,ignored,nullptr);
+        const auto* review=copy.chase_review();
+        check(review && review->sight_ms && review->last_break && review->last_break->reason==reason &&
+              review->last_break->held_ms==649 && copy.phase()==Phase::Escaped,"lost lock details");
+        near(review->last_break->at_ms,sight+10,"first step without lock");
+        near(*review->sight_ms,sight+(reason==ChaseReview::Reason::Distance?10:0),"last visible sample");
+    };
+    auto gap=rider;gap.position.x+=2;
+    verify_break(held,gap,ChaseReview::Reason::Distance);
+    gap=rider;gap.position.y+=1.61;
+    verify_break(held,gap,ChaseReview::Reason::Height);
     world.add_obstacle_footprint(pos.x+1,pos.z,1.5,2,0,pos.y+4);
+    verify_break(held,rider,ChaseReview::Reason::Obstructed);
     step(.01);
     check(!s.visible_runner() && s.ping() && !s.lock_ms(), "building occlusion breaks lock");
     world.clear_dynamic_obstacles();
@@ -126,6 +193,10 @@ void contact_and_save(MapWorldQuery& world, const OfficialCourse& course) {
     rider.position = pos;
     rider.position.x += 2;
     check(!step(.649).finished && step(.001).finished && s.phase()==Phase::Caught, "continuous lock");
+    const auto* review=s.chase_review();
+    check(review && review->last_break && review->last_break->reason==ChaseReview::Reason::Rejoin &&
+          review->last_break->held_ms==100 && review->last_break->at_ms==before &&
+          review->sight_ms==s.elapsed_ms(),"rejoin must mark the break before adding its penalty");
     progress.discovered[world.campus()].insert(std::string(roadside_landmarks(world.campus()).front().id));
     progress.total_deliveries = 5;
     progress.best_streak = 3;
@@ -484,6 +555,7 @@ int main(int argc,char** argv) try {
     const auto rejoin = parse_json_file("tools/activities/rejoin.json");
     const auto guides = parse_json_file("tools/activities/guides.json");
     check(fixture.as_array().size()==8, "expected eight maps");
+    if (!survey) pursuit_replay();
     for (const auto& row : fixture.as_array()) {
         const std::string path = "assets/maps/" + row.at("campus").as_string() + "/";
         MapWorldQuery world(path + "world.fzwq");
