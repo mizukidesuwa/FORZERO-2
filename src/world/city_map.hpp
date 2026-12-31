@@ -70,6 +70,9 @@ struct CityMap {
     // A building caption marks the lot. Only the approach and stop belong to the route.
     std::optional<Vec3> building_approach;
     int unavailable_building = -1;
+    // Called after a local scene adds collision geometry. A true result
+    // invalidates the current guide, even if no alternate stop exists.
+    bool refresh_building(MapWorldQuery& world);
     bool arrived(Vec3 position, double speed, MapWorldQuery& world) const;
     bool can_route() const { return selected >= 0 || pin.has_value(); }
     bool cancel_selected() const { return destination && !pin && (selected < 0 || selected == destination_index); }

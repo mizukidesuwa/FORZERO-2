@@ -1,5 +1,6 @@
 #pragma once
 #include "app/ride_events.hpp"
+#include "app/scene_studio.hpp"
 #include "app/verify_ride_ui.hpp"
 
 #include <iostream>
@@ -202,7 +203,14 @@ struct BuildingCheck : RideUiCheck {
         }
         if (index<0) throw std::runtime_error("No building with a blocked caption and a rideable approach");
     }
-    void advance(const RideNavigation& nav,const RideEvents& e,const Rider& rider,int w,int h,
+    std::string barrier;
+    void make_barrier(const MapWorldQuery& world,const std::string& save) {
+        Scenery project(world);
+        project.items.push_back({1,"barrier",stop.x,stop.z});
+        barrier=(std::filesystem::path(save)/"stop.fzscene").string();
+        project.save(barrier);
+    }
+    void advance(const RideNavigation& nav,const RideEvents& e,const Rider& rider,const SceneStudio& studio,int w,int h,
                  const std::string& dir,double ms) {
         using A=UiAction;
         const auto& map=e.city;
@@ -230,6 +238,7 @@ struct BuildingCheck : RideUiCheck {
             expect(!e.map_open && map.destination_index==index && map.building_approach &&
                    map.destination && std::hypot(stop.x-map.destination->x,stop.z-map.destination->z)<.01 &&
                    !e.navigation.guide().line.empty());
+            if (!barrier.empty()) {key(SDL_SCANCODE_F12);step=15;return;}
             key(SDL_SCANCODE_M); shot("02-route"); break;
         case 6:
             expect(e.map_open && map.cancel_selected() && map.building_approach);
@@ -266,6 +275,29 @@ struct BuildingCheck : RideUiCheck {
             std::cout<<"[PASS] No automatic route to "<<map.labels[unavailable].name<<'\n';
             passed=true;
             break;
+        case 15: {
+            expect(studio.editing());
+            SDL_Event file{};
+            file.type=SDL_EVENT_DROP_FILE;
+            file.drop.data=barrier.c_str();
+            push(file);
+            break;
+        }
+        case 16:
+            expect(studio.selection() && studio.selection()->kind=="barrier" && studio.selection()->solid);
+            shot("02-barrier");
+            break;
+        case 17: click(nav,A::SceneTool,true,w,h,int(SceneTool::Play)); break;
+        case 18:
+            expect(!studio.editing() && studio.applied());
+            expect(map.destination ? map.destination_index==index && map.building_approach &&
+                       std::hypot(stop.x-map.destination->x,stop.z-map.destination->z)>.1 :
+                       map.unavailable_building==index && e.navigation.guide().line.empty());
+            shot("03-route-change");
+            break;
+        case 19:
+            std::cout<<"[PASS] Blocked stop "<<(map.destination?"replaced":"cancelled")<<'\n';
+            passed=true;break;
         }
         ++step;
     }

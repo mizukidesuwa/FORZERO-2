@@ -378,7 +378,22 @@ void check_wall(CityMap& map, MapWorldQuery& world) {
     check(world.safe_to_ride(before.x,before.z,true,false) && world.safe_to_ride(stop.x,stop.z,true,false) &&
           !map.arrived(before,0,world),"arrival across a wall");
     world.clear_dynamic_obstacles();
-    check(map.arrived(before,0,world),"removed obstacle still blocked arrival");
+    check(map.arrived(before,0,world) && !map.refresh_building(world),"removed obstacle still blocked arrival");
+    auto obstructed=map;
+    world.add_obstacle_footprint(stop.x,stop.z,3,3,0,stop.y+5);
+    check(obstructed.refresh_building(world),"scene blocked a stop without invalidating guidance");
+    if (obstructed.destination) {
+        check(obstructed.destination_index==map.destination_index && obstructed.building_approach &&
+              obstructed.arrived(*obstructed.destination,0,world) && !obstructed.refresh_building(world),
+              "unusable alternate stop");
+    }
+    world.clear_dynamic_obstacles();
+    obstructed=map;
+    const auto& label=map.labels[map.destination_index];
+    world.add_obstacle_footprint(label.x,label.z,350,350,0,stop.y+300);
+    check(obstructed.refresh_building(world) && !obstructed.destination && !obstructed.building_approach &&
+          obstructed.unavailable_building==map.destination_index,"no available stop retained a stale route");
+    world.clear_dynamic_obstacles();
 }
 
 void test_switches(const CityMap& source, MapWorldQuery& world, const WorkshopNetwork& network,

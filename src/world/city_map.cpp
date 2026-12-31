@@ -143,6 +143,19 @@ CityMap::View CityMap::canvas_view(float w, float h) const {
     return {w, h, top, bottom, std::max(.0001f,scale) * zoom, center, left};
 }
 
+bool CityMap::refresh_building(MapWorldQuery& world) {
+    if (!building_approach || !destination || clear_ground(world,*building_approach,*destination)) return false;
+    const int index=destination_index;
+    if (auto replacement=building_stop(world,labels[index])) {
+        building_approach=replacement->road;
+        destination=replacement->stop;
+    } else {
+        clear_destination();
+        unavailable_building=index;
+    }
+    return true;
+}
+
 bool CityMap::arrived(Vec3 position, double speed, MapWorldQuery& world) const {
     if (!destination || !(std::abs(speed) <= venue_stop_speed &&
         std::hypot(position.x-destination->x, position.z-destination->z) <= destination_radius)) return false;

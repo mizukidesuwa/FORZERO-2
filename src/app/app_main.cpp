@@ -659,8 +659,9 @@ int main(int argc, char** argv) {
             relocate_rider(rider,start,std::atan2(g.forward.z,g.forward.x),params);
             camera.reset();
         }
-        if (task==Check::Building) {
+        if (task==Check::Building || task==Check::BuildingScene) {
             building_check.prepare(*world,rider,params);
+            if (task==Check::BuildingScene) building_check.make_barrier(*world,save_dir);
             camera.reset();
         }
         if (task==Check::Story || task==Check::StoryEconomy) {
@@ -3838,8 +3839,8 @@ int main(int argc, char** argv) {
                 case Check::Story: case Check::StoryEconomy:
                     advance(story_check,nav,journey,time_trial,win_w,win_h,capture_dir,elapsed_ms,rider,active_parts_ref(),events);
                     break;
-                case Check::Building:
-                    advance(building_check,nav,events,rider,win_w,win_h,capture_dir,elapsed_ms);
+                case Check::Building: case Check::BuildingScene:
+                    advance(building_check,nav,events,rider,studio,win_w,win_h,capture_dir,elapsed_ms);
                     break;
                 case Check::Pin:
                     advance(pin_check,nav,events,win_w,win_h,capture_dir,elapsed_ms);
@@ -4849,7 +4850,13 @@ int main(int argc, char** argv) {
             }
             const bool allow_scene=!visiting && !events.busy() && time_trial.phase()==TrialPhase::FreeRide &&
                                    !sky_locked() && !pb.active();
+            const bool was_applied=studio.applied();
             studio.sync(allow_scene,*world,rider,renderer);
+            if (!was_applied && studio.applied() && events.city.refresh_building(*world)) {
+                events.navigation.stop();
+                show_toast(events.city.destination?"布置挡路，已改用其他楼旁停靠点":
+                                                  "楼旁停靠点被挡，请在地图上重新选点",3);
+            }
             const bool sky_free=free_ride() && !sky_locked() && !pb.active();
             const auto race_sky=room.active()?room.environment():sky_locked()?standard_sky(is_rain):ride_sky.at_start();
             auto current_sky=[&] {
