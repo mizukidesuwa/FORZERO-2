@@ -514,7 +514,19 @@ struct ReturnRideCheck : RideUiCheck {
             shot("05-repeated");
             break;
         }
-        case 8: key(SDL_SCANCODE_F3); shot("06-compare"); break;
+        case 8:
+            check(!edit.official_column && edit.reference_ms==trial.pb_record()->splits_ms,"wrong cumulative benchmark");
+            click(nav,A::ResultReference,true,w,h);
+            step=80;return;
+        case 80:
+            check(edit.official_column && edit.personal,"official table overwrote training reference");
+            shot("05a-official");step=81;return;
+        case 81:
+            click(nav,A::ResultReference,false,w,h);
+            step=82;return;
+        case 82:
+            check(!edit.official_column && edit.difference(*trial.last_record(),1)==loss,"lost PB reference");
+            key(SDL_SCANCODE_F3);shot("06-compare");step=9;return;
         case 9: {
             const auto interval=edit.range(practice,1);
             check(edit.open && edit.personal && interval && edit.first==interval->first && edit.last==interval->last &&

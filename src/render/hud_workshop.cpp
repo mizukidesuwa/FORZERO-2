@@ -349,11 +349,14 @@ void draw_trial_result(Canvas& c, const HudState& s) {
     const int pages = std::max(1, (n - first + 4) / 5);
     const int page = std::clamp(s.race.split_page, 0, pages - 1);
     const bool named = s.race.route_preview && int(s.race.route_preview->gate_names.size()) == n;
-    const bool reference = s.race.medals && int(s.race.medals->splits_ms.size()) == n;
+    const auto* review=s.practice.result_sections;
+    const bool official=s.race.medals && int(s.race.medals->splits_ms.size())==n;
+    const bool personal=review && review->personal && int(review->reference_ms.size())==n;
+    const bool use_best=personal && (!official || !review->official_column);
+    const bool reference=use_best || official;
     const bool wide = c.w >= 768;
     const float w = std::min(c.w - 30, wide ? 670.f : 504.f), x = (c.w - w) * .5f;
     const float pad = wide ? 25.f : 17.f, left = x + pad, right = x + w - pad;
-    const auto* review=s.practice.result_sections;
     const int slow=review?review->slowest_gate:-1;
     const auto loss=slow>0?review->difference(run,slow):std::nullopt;
     const float review_h=loss?36.f:0.f;
@@ -440,7 +443,16 @@ void draw_trial_result(Canvas& c, const HudState& s) {
     c.text(seg, top + 23, 14, selectable?(wide?"本段用时  点选练习":"分段练习"):"本段用时", dim, Face::Bold, 1,
            seg-left-name_w-2);
     c.text(sum, top + 23, 14, "累计用时", dim, Face::Bold, 1);
-    if (reference) c.text(right, top + 23, 14, "累计较参考", dim, Face::Bold, 1, right-sum-5);
+    if (reference) {
+        const bool switchable=personal && official;
+        if (switchable) {
+            c.box(sum+4,top+3,right-sum,28,{.10f,.25f,.26f,1},6);
+            c.chevron(right-4,top+17,1,ice);
+            c.hit(Action::ResultReference,0,sum,top,right-sum+7,33);
+        }
+        c.text(right-(switchable?13:0),top+23,14,use_best?"累计较最佳":"累计较参考",
+               switchable?ice:dim,Face::Bold,1,right-sum-(switchable?18:5));
+    }
     c.rect(left, top + 33, span, 1, hair);
     for (int i = first + page * 5; i < std::min(n, first + page * 5 + 5); ++i) {
         const float yy = top + 35 + pitch * ((i - first) % 5);
@@ -467,7 +479,8 @@ void draw_trial_result(Canvas& c, const HudState& s) {
                train?ice:dim, Face::Body, 1, seg - left - name_w - (train?17:6));
         c.text(sum, baseline, 16, format_race_time(run.splits_ms[i]), white, Face::Bold, 1, sum - seg - 6);
         if (reference) {
-            const double delta = run.splits_ms[i] - s.race.medals->splits_ms[i];
+            const auto& comparison_ms=use_best?review->reference_ms:s.race.medals->splits_ms;
+            const double delta=run.splits_ms[i]-comparison_ms[i];
             c.text(right, baseline, 15, format_delta_time(delta), delta <= 0 ? ice : warning, Face::Bold, 1, right - sum - 5);
         }
     }

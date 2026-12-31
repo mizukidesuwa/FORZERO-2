@@ -3696,6 +3696,10 @@ int main(int argc, char** argv) {
                         show_toast("请填写名称并确认可以保存");
                     nav.invalidate();
                     break;
+                case A::ResultReference:
+                    if (time_trial.phase()==TrialPhase::Finished && trim.personal)
+                        trim.official_column=!trim.official_column;
+                    break;
                 case A::ResultPage:
                     prep.split_page=std::clamp(prep.split_page+index,0,std::max(0,(time_trial.active_route().timed_gate_count()-1)/5));
                     break;

@@ -135,7 +135,7 @@ enum class UiAction {
     Laps,
     RouteDelete,
     RouteRename,
-    ResultPage,
+    ResultPage, ResultReference,
     Reset,
     Unpause
 };
