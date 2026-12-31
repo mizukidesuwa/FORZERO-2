@@ -25,15 +25,17 @@ void draw_ride_links(Canvas& c,const HudState& s) {
     c.rect(0,0,c.w,c.h,{0,.016f,.033f,.62f});
     c.hit(Action::Back,0,0,0,c.w,c.h);
     const float w=std::min(c.w-30,504.f),x=(c.w-w)*.5f;
-    const float h=116+links.count*77,y=(c.h-h)*.5f;
+    const int start=links.page()*RideLinks::page_size;
+    const int end=std::min(links.size(),start+RideLinks::page_size);
+    const float h=116+(end-start)*77+(links.pages()>1?51:0),y=(c.h-h)*.5f;
     c.box(x,y,w,h,sheet,15);
     c.hit(Action::None,0,x,y,w,h);
     c.text(x+20,y+30,15,links.exploring?"路段玩法":"地点玩法",ice,Face::Bold);
     c.text(x+20,y+62,22,links.title,white,Face::Bold,0,w-126);
     race_button(c,Action::Back,0,x+w-92,y+17,74,44,"返回");
-    for(int i=0;i<links.count;++i) {
+    for(int i=start;i<end;++i) {
         const auto& r=links.rows[i];
-        const float line=y+79+i*77;
+        const float line=y+79+(i-start)*77;
         const bool selected=i==links.cursor;
         const auto tone=selected?ice:white;
         const char* mode=r.kind==RideLinks::Trial?"计时":r.kind==RideLinks::Road?"探索":"闪送";
@@ -43,6 +45,12 @@ void draw_ride_links(Canvas& c,const HudState& s) {
         c.text(x+79,line+53,14,r.note,dim,Face::Body,0,w-132);
         c.chevron(x+w-34,line+35,1,tone);
         c.hit(Action::PickRideLink,i,x+14,line,w-28,69);
+    }
+    if(links.pages()>1) {
+        const float top=y+h-87;
+        if(links.page()>0) race_button(c,Action::RideLinksPage,-1,x+14,top,84,44,"上一页");
+        if(links.page()+1<links.pages()) race_button(c,Action::RideLinksPage,1,x+w-98,top,84,44,"下一页");
+        c.text(c.w*.5f,top+28,15,fmt("第 %d 页，共 %d 页",links.page()+1,links.pages()),dim,Face::Body,.5f,w-208);
     }
     c.text(x+21,y+h-16,14,s.input.touch_ui?"点选查看详情，发车前还可调整":
            s.input.controller?"上下选择    A 查看    B 返回":"↑ ↓ 选择    Enter 查看    Esc 返回",dim,Face::Body,0,w-42);

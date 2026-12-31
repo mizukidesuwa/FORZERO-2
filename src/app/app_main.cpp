@@ -144,6 +144,7 @@ int main(int argc, char** argv) {
         FirstRideCheck first_check;
         ReturnRideCheck return_check;
         EventCheck event_check;
+        RoadLinksCheck road_links_check;
         BudgetCheck budget_check;
         FriendsCheck friends_check;
         PlaybackCheck playback_check;
@@ -2882,17 +2883,21 @@ int main(int argc, char** argv) {
                     break;
                 case A::ShowRideLinks:
                     update_ride_links();
-                    if(!events.links.count || events.city.popup!=CityMap::Popup::None) break;
+                    if(!events.links.size() || events.city.popup!=CityMap::Popup::None) break;
                     events.links.open=true;
                     events.links.cursor=0;
                     events.city.fingers.clear();
                     events.city.last_tap_ns=0;
                     nav.invalidate();
                     break;
+                case A::RideLinksPage:
+                    events.links.turn_page(index);
+                    nav.invalidate();
+                    break;
                 case A::PickRideLink: {
                     update_ride_links();
                     auto& links=events.links;
-                    if(!links.open || index<0 || index>=links.count) break;
+                    if(!links.open || index<0 || index>=links.size()) break;
                     const auto& row=links.rows[index];
                     links.open=false;
                     if(row.kind==RideLinks::Road) {
@@ -3821,6 +3826,10 @@ int main(int argc, char** argv) {
                 case Check::Delivery: case Check::DeliveryRoad:
                     advance(event_check,nav,events,time_trial,journey.view.page,rider,sim_ticks,win_w,win_h,capture_dir,elapsed_ms);
                     break;
+                case Check::RoadLinks:
+                    advance(road_links_check,nav,events,prep,time_trial,rider,routes_open,route_entries,
+                            route_cursor,win_w,win_h,capture_dir,elapsed_ms);
+                    break;
                 case Check::FirstRide:
                     advance(first_check,nav,first_ride,active_vehicle,events.map_open,maps_open,garage_open,
                             routes_open,journey.screen==Journey::Room,route_entries,route_cursor,time_trial,rider,traffic_race,events,prep,
@@ -4270,7 +4279,7 @@ int main(int argc, char** argv) {
                     if(events.links.open) {
                         auto& l=events.links;
                         if(sc==SDL_SCANCODE_UP || sc==SDL_SCANCODE_DOWN || sc==SDL_SCANCODE_TAB)
-                            l.cursor=(l.cursor+l.count+(sc==SDL_SCANCODE_UP?-1:1))%l.count;
+                            l.cursor=(l.cursor+l.size()+(sc==SDL_SCANCODE_UP?-1:1))%l.size();
                         if(sc==SDL_SCANCODE_RETURN || sc==SDL_SCANCODE_SPACE)
                             activate(A::PickRideLink,l.cursor);
                         else if(sc==SDL_SCANCODE_Y || sc==SDL_SCANCODE_M) activate(A::Back);
@@ -4287,7 +4296,7 @@ int main(int argc, char** argv) {
                         continue;
                     }
                     if (sc==SDL_SCANCODE_Y || sc==SDL_SCANCODE_M) activate(A::Back);
-                    else if((sc==SDL_SCANCODE_J || (pad && ev.gbutton.button==SDL_GAMEPAD_BUTTON_SOUTH)) && events.links.count) {
+                    else if((sc==SDL_SCANCODE_J || (pad && ev.gbutton.button==SDL_GAMEPAD_BUTTON_SOUTH)) && events.links.size()) {
                         if(pad) {
                             const auto old=city.center;
                             const auto zoom=city.zoom;
@@ -5603,7 +5612,7 @@ int main(int argc, char** argv) {
                 }
                 events.decorate(hs,*world,rider,profile,time_trial,route_entries,route_cursor);
                 update_ride_links();
-                if(events.map_open && events.links.count) hs.events.links=&events.links;
+                if(events.map_open && events.links.size()) hs.events.links=&events.links;
                 if(events.map_open && events.city.exploring) {
                     hs.events.survey=&events.survey;
                     hs.events.exploration=&prep.exploration;

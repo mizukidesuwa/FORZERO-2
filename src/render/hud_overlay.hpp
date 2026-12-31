@@ -87,7 +87,7 @@ enum class UiAction {
     Activities, EventTab, EventChoice, EventOption, EventStart, EventRecover,
     CityMapOpen, CityMapCommand, CityFilters, CityFilterPick, BusCommand,
     Explore, ExploreFilter, ExploreSelect, ExploreStep, ExploreGuide, ExploreFold,
-    ShowRideLinks, PickRideLink,
+    ShowRideLinks, PickRideLink, RideLinksPage,
     Honors, HonorSelect, HonorStep, HonorVisit, HonorNotice, SpeedChallenge, RideLog, LogPage,
     Retry, ReturnToTrack, PerformanceExport,
     Leave,

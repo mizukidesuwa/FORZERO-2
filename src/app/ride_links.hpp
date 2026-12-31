@@ -2,7 +2,8 @@
 
 #include "app/exploration_map.hpp"
 #include "world/roadside.hpp"
-#include <array>
+#include <algorithm>
+#include <vector>
 
 namespace forzero {
 
@@ -15,9 +16,17 @@ struct RideLinks {
         int index;
         std::string name, note;
     };
-    std::array<Row,3> rows{};
+    std::vector<Row> rows;
+    static constexpr int page_size=3;
+    int size() const { return int(rows.size()); }
+    int pages() const { return (size()+page_size-1)/page_size; }
+    int page() const { return cursor/page_size; }
+    void turn_page(int direction) {
+        if(!open || pages()<2) return;
+        cursor=std::clamp(page()+direction,0,pages()-1)*page_size;
+    }
     std::string title;
-    int count=0,cursor=0,selection=-1;
+    int cursor=0,selection=-1;
     bool exploring=false,open=false,near_rider=false;
 
     static double nearby(Vec3 a,Vec3 b) {
@@ -47,7 +56,11 @@ struct RideLinks {
             }
         }
         if(selection==index && exploring==city.exploring && near_rider==around) return;
-        *this={};
+        rows.clear();
+        title.clear();
+        open=false;
+        cursor=0;
+        selection=-1;
         near_rider=around;
         exploring=city.exploring;
         if(index<0) return;
@@ -85,14 +98,18 @@ struct RideLinks {
                 if(d<best) { best=d; entry=i; }
             }
         }
+        auto add_course=[&](int i) {
+            const auto& r=courses[i].route;
+            rows.push_back({Trial,i,r.name,std::string(segment?"同向经过本段":"附近有检查门")+
+                "    全程 "+std::to_string(int(std::round(r.length_m)))+" 米"});
+        };
         double closest=24.;
         for(int i=0;i<int(courses.size());++i) {
             const auto& c=courses[i];
             const auto& r=c.route;
             if(c.laps!=1 || r.map_revision!=world.map_revision() || r.campus!=world.campus()) continue;
             if(segment) {
-                if((course<0 || r.length_m<courses[course].route.length_m) && Exploration::follows(world,r,*segment))
-                    course=i;
+                if(Exploration::follows(world,r,*segment)) add_course(i);
             } else if(!c.reverse) {
                 for(const auto& gate:r.gates) {
                     const auto& p=gate.pos;
@@ -104,16 +121,23 @@ struct RideLinks {
                 }
             }
         }
-        if(course>=0) {
-            const auto& r=courses[course].route;
-            rows[count++]={Trial,course,r.name,std::string(segment?"经过本段":"附近有检查门")+
-                           (r.reversed?"    反向":"    正向")+"    "+std::to_string(int(std::round(r.length_m)))+" 米"};
+        if(course>=0) add_course(course);
+        if(segment && rows.size()>1) {
+            // Keep the previous shortest match first, including catalogue order on ties.
+            std::sort(rows.begin(),rows.end(),[&](const Row& a,const Row& b) {
+                const double x=courses[a.index].route.length_m,y=courses[b.index].route.length_m;
+                return x==y?a.index<b.index:x<y;
+            });
         }
-        if(site>=0) rows[count++]={Delivery,site,std::string(sites[site].name),segment?"路旁的送达点":"指定这里为送达点"};
+        if(site>=0) {
+            // A nearby delivery stays on page one even on popular shared roads.
+            rows.insert(rows.begin()+std::min(1,size()),Row{Delivery,site,std::string(sites[site].name),
+                        segment?"路旁的送达点":"指定这里为送达点"});
+        }
         if(entry>=0) {
             const auto& road=sections[entry];
-            rows[count++]={Road,entry,road.name,std::string(roads.discovered(progress,road)?"已发现":"未发现")+
-                "    入口距此 "+std::to_string(int(std::round(nearby(location,road.gates.front().pos))))+" 米"};
+            rows.push_back({Road,entry,road.name,std::string(roads.discovered(progress,road)?"已发现":"未发现")+
+                "    入口距此 "+std::to_string(int(std::round(nearby(location,road.gates.front().pos))))+" 米"});
         }
     }
 };

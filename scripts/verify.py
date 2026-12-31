@@ -266,6 +266,7 @@ def run(suites,build=False,visible=False):
         game("budget","budget",london)
     if "activities" in suites:
         game("exploration","explore",london)
+        game("road-links","road-links","--map=shunde2",size=portrait)
         game("events","events",whut)
         game("events-trail","events","--vehicle=trail","--weather=rain",size=(896,414))
         for name in ("team","chase","delivery","delivery-road","pin"):

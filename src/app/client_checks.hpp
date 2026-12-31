@@ -10,7 +10,7 @@ enum class ClientCheck {
     None, Collision, Street, ThreeMaps, EightMaps, TimeTrial, Practice, Trail, Framing, Ride,
     Route, TrafficStop, TrafficRace, Hazard, Controller, Pin, Courses, Designed, Story, Phone, Handset, Arcade, Storage, Library,
     Scenery, Environment, Assembly, TrailAssembly, BikeLab, TrailLab, Style, Skin, Playback, Host, Guest, Budget,
-    Events, Explore, Chase, Team, Bus, Delivery, DeliveryRoad, Workshop, Reopen, PerfRide, PerfMaps, Light, StoryEconomy,
+    Events, Explore, Chase, Team, Bus, Delivery, DeliveryRoad, RoadLinks, Workshop, Reopen, PerfRide, PerfMaps, Light, StoryEconomy,
     FirstRide, ReturnRide,
 };
 

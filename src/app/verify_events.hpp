@@ -4,6 +4,84 @@
 #include "race/route_store.hpp"
 
 namespace forzero {
+// Find a shared road through the real map controls. Previewing another
+// route must not start a race, award discovery or replace the saved pick.
+struct RoadLinksCheck : RideUiCheck {
+    int step=0,road=-1,course=-1;
+    std::string prior;
+    Vec3 at{};
+    void advance(const RideNavigation& nav,const RideEvents& events,const RacePrep& prep,
+                 const TimeTrialSession& trial,const Rider& rider,bool routes,
+                 const std::vector<RouteLibraryEntry>& entries,int selected,int w,int h,
+                 const std::string& dir,double ms) {
+        using A=UiAction;
+        capture.clear();
+        auto expect=[&](bool ok) {
+            if(!ok) throw std::runtime_error("Road choices step "+std::to_string(step));
+        };
+        auto tap=[&](A action,int i=-1){ click(nav,action,true,w,h,i); };
+        auto shot=[&](const char* name) {
+            if(!dir.empty()) capture=(std::filesystem::path(dir)/(std::string(name)+".bmp")).string();
+        };
+        const auto& links=events.links;
+        expect(ms<45000 && trial.phase()==TrialPhase::FreeRide && !events.busy() && !events.city.destination);
+        if(step>2) expect(at.x==rider.position.x && at.z==rider.position.z && !events.survey.found);
+        switch(step) {
+        case 0: key(SDL_SCANCODE_M); break;
+        case 1: expect(events.map_open); key(SDL_SCANCODE_X); break;
+        case 2:
+            expect(events.city.exploring);
+            prior=prep.selected_id;
+            at=rider.position;
+            tap(A::ExploreFilter,ExplorationMap::All);
+            break;
+        case 3:
+            expect(events.survey.filter==ExplorationMap::All && events.survey.current());
+            if(links.pages()<2) {
+                expect(events.survey.cursor+1<int(events.survey.matches.size()));
+                tap(A::ExploreStep,1);
+                return;
+            }
+            road=events.survey.choice();
+            tap(A::ShowRideLinks);
+            shot("01-options");
+            break;
+        case 4:
+            expect(links.open && !links.page());
+            tap(A::RideLinksPage,1);
+            shot("02-page");
+            break;
+        case 5:
+            expect(links.page()==1 && links.cursor==RideLinks::page_size);
+            pad(SDL_GAMEPAD_BUTTON_DPAD_UP);
+            break;
+        case 6:
+            expect(!links.page() && links.cursor==RideLinks::page_size-1);
+            key(SDL_SCANCODE_DOWN);
+            break;
+        case 7:
+            expect(links.page()==1 && links.rows.at(links.cursor).kind==RideLinks::Trial);
+            course=links.rows.at(links.cursor).index;
+            tap(A::PickRideLink,links.cursor);
+            shot("03-route");
+            break;
+        case 8:
+            expect(routes && events.from_map && entries.at(selected).route.id==prep.courses.at(course).route.id);
+            key(SDL_SCANCODE_ESCAPE);
+            shot("04-back");
+            break;
+        case 9:
+            expect(!routes && !events.from_map && events.city.exploring && events.survey.choice()==road &&
+                   prep.selected_id==prior);
+            std::cout<<"[PASS] Shared road "<<road<<" previewed "<<prep.courses.at(course).route.id
+                     <<" and returned without starting a race\n";
+            passed=true;
+            break;
+        }
+        ++step;
+    }
+};
+
 // Only the initial location of the stop and delivery fixtures is staged.
 // All subsequent actions go through the same SDL events as a human ride.
 struct EventCheck : RideUiCheck {
@@ -55,8 +133,8 @@ struct EventCheck : RideUiCheck {
             case 3: {
                 expect(e.links.open);
                 int i=0;
-                while(i<e.links.count && e.links.rows[i].kind!=RideLinks::Delivery) ++i;
-                expect(i<e.links.count);
+                while(i<e.links.size() && e.links.rows[i].kind!=RideLinks::Delivery) ++i;
+                expect(i<e.links.size());
                 tap(A::PickRideLink,i);
                 break;
             }

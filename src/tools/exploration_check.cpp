@@ -180,7 +180,7 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
         if(point.kind!=CityLabel::Viewpoint) continue;
         city.selected=i;
         update();
-        const auto choices=links.count;
+        const auto choices=links.size();
         for(int k=0;k<choices;++k) {
             const auto& row=links.rows[k];
             const Vec3 p{point.x,point.y,point.z};
@@ -198,26 +198,26 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
         city.selected=-1;
         rider={point.x,point.y,point.z};
         update();
-        check(!choices || (links.near_rider && links.count && !city.destination && city.selected<0),
+        check(!choices || (links.near_rider && links.size() && !city.destination && city.selected<0),
               "lost onward ride after arriving at scenery");
-        std::cout<<"scenic "<<point.id<<" choices="<<choices<<" on arrival="<<links.count<<'\n';
+        std::cout<<"scenic "<<point.id<<" choices="<<choices<<" on arrival="<<links.size()<<'\n';
         city.destination=rider;
         update();
-        check(!links.count,"scenery over active navigation");
+        check(!links.size(),"scenery over active navigation");
         city.destination.reset();
         rider.y+=4;
         update();
-        check(!links.count || city.labels[links.selection].kind!=CityLabel::Viewpoint,"scenery on another deck");
+        check(!links.size() || city.labels[links.selection].kind!=CityLabel::Viewpoint,"scenery on another deck");
     }
     rider={};
-    int landmarks=0,deliveries=0,entries=0,along=0,nearby=0;
+    int landmarks=0,deliveries=0,entries=0,along=0,nearby=0,shared=0,paged=0;
     for(int i=0;i<int(city.labels.size());++i) {
         const auto& point=city.labels[i];
         if(point.kind!=CityLabel::Landmark) continue;
         ++landmarks;
         city.selected=i;
         update();
-        for(int k=0;k<links.count;++k) {
+        for(int k=0;k<links.size();++k) {
             const auto& row=links.rows[k];
             if(row.kind==RideLinks::Delivery) {
                 check(row.index>=0 && row.index<int(sites.size()) && sites[row.index].id==point.id,"wrong delivery site");
@@ -241,20 +241,20 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
         city.selected=-1;
         rider={p.x,p.y,p.z};
         update();
-        check(links.near_rider && links.count && links.title==p.name && city.selected<0 && !city.destination,
+        check(links.near_rider && links.size() && links.title==p.name && city.selected<0 && !city.destination,
               "missing nearby place or unexpected map selection");
         rider.y+=4;
         update();
-        check(!links.count,"nearby activity on a different deck");
+        check(!links.size(),"nearby activity on a different deck");
         rider.y=p.y;
         city.destination=rider;
         update();
-        check(!links.count,"nearby suggestion over active navigation");
+        check(!links.size(),"nearby suggestion over active navigation");
         city.destination.reset();
     }
     city.pin=city.center;
     update();
-    check(!links.open && !links.count,"unrelated map pin got activities");
+    check(!links.open && !links.size(),"unrelated map pin got activities");
     city.pin.reset();
     survey.open(city,roads,progress,{});
     survey.apply(city,roads,ExplorationMap::All);
@@ -263,7 +263,9 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
         update();
         const auto& s=roads.sections().at(survey.choice());
         bool found=false;
-        for(int k=0;k<links.count;++k) {
+        double previous_length=0;
+        std::vector<int> matches;
+        for(int k=0;k<links.size();++k) {
             const auto& row=links.rows[k];
             if(row.kind==RideLinks::Delivery) {
                 check(row.index>=0 && row.index<int(sites.size()),"bad roadside destination");
@@ -271,8 +273,12 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
                 check(std::any_of(s.gates.begin(),s.gates.end(),[&](const auto& g){
                     return RideLinks::nearby({site.x,site.y,site.z},g.pos)<24;}),"unrelated destination");
             } else {
-                check(!found && row.kind==RideLinks::Trial,"duplicate road preview");
+                check(row.kind==RideLinks::Trial && std::find(matches.begin(),matches.end(),row.index)==matches.end(),
+                      "duplicate road preview");
                 const auto& c=prep.courses.at(row.index);
+                check(c.route.length_m>=previous_length,"road previews not shortest first");
+                previous_length=c.route.length_m;
+                matches.push_back(row.index);
                 check(c.laps==1 && Exploration::follows(world,c.route,s),"wrong course for road");
                 if(!found && !along) {
                     auto stale=c.route;
@@ -287,12 +293,30 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
             }
         }
         check(found || s.course_id.empty(),"missing fixed course");
+        int expected=0;
+        for(const auto& c:prep.courses)
+            if(c.laps==1 && Exploration::follows(world,c.route,s)) ++expected;
+        check(expected==int(matches.size()),"omitted a same-direction route");
+        if(matches.size()>1) ++shared;
+        if(links.pages()>1) {
+            ++paged;
+            links.open=true;
+            for(int page=1;page<links.pages();++page) {
+                links.turn_page(1);
+                check(links.page()==page && links.cursor<links.size(),"invalid route page");
+            }
+            links.turn_page(1);
+            check(links.page()==links.pages()-1,"last page overflow");
+            while(links.page()) links.turn_page(-1);
+            check(!links.cursor && !city.destination,"preview moved map destination");
+            links.open=false;
+        }
     }
     if(roads.sections().empty()) {
         update();
-        check(!links.count,"empty exploration got road activities");
+        check(!links.size(),"empty exploration got road activities");
     } else if(!prep.courses.empty()) check(along>0,"no associated courses");
-    std::cout<<"place links: delivery="<<deliveries<<" trial="<<nearby<<" entrances="<<entries<<" shared="<<along<<'\n';
+    std::cout<<"place links: delivery="<<deliveries<<" trial="<<nearby<<" entrances="<<entries<<" matches="<<along<<" shared="<<shared<<" paged="<<paged<<'\n';
 }
 
 void challenge(MapWorldQuery& world,const CustomRoute& route,ActivityProgress& p,

@@ -56,7 +56,8 @@ bool CheckRequest::parse(std::string_view arg) {
         {"skin",C::Skin,ProfileUi}, {"playback",C::Playback,ProfileUi}, {"host",C::Host,ProfileUi},
         {"guest",C::Guest,ProfileUi}, {"budget",C::Budget,ProfileUi}, {"events",C::Events,ProfileUi},
         {"explore",C::Explore,ProfileUi}, {"chase",C::Chase,ProfileUi}, {"team",C::Team,ProfileUi}, {"bus",C::Bus,ProfileUi},
-        {"delivery",C::Delivery,ProfileUi}, {"delivery-road",C::DeliveryRoad,ProfileUi}, {"workshop",C::Workshop,ProfileUi},
+        {"delivery",C::Delivery,ProfileUi}, {"delivery-road",C::DeliveryRoad,ProfileUi},
+        {"road-links",C::RoadLinks,ProfileUi}, {"workshop",C::Workshop,ProfileUi},
         {"workshop-reopen",C::Reopen,ProfileUi},
     };
     if(name=="map-dialog" && eq==arg.npos) {

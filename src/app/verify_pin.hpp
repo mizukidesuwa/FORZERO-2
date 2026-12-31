@@ -129,7 +129,7 @@ struct PinCheck : RideUiCheck {
         case 16:
             expect(map.selected>=0 && map.labels[map.selected].kind==CityLabel::Viewpoint &&
                    !map.labels[map.selected].category.empty() && map.destination_index==named && !map.last_tap_ns);
-            expect(e.links.count && !e.links.open);
+            expect(e.links.size() && !e.links.open);
             click(nav,A::ShowRideLinks,true,w,h);
             shot("11-scenic-links");
             break;

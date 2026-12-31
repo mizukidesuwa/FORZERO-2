@@ -44,7 +44,7 @@ struct FirstRideCheck : RideUiCheck {
         const auto& roads=prep.exploration;
         const auto& links=events.links;
         auto link=[&](RideLinks::Kind kind) {
-            for(int i=0;i<links.count;++i)
+            for(int i=0;i<links.size();++i)
                 if(links.rows[i].kind==kind) return i;
             check(false,"missing place link");
             return -1;
@@ -73,7 +73,7 @@ struct FirstRideCheck : RideUiCheck {
         case 3: key(SDL_SCANCODE_M); shot("02a-nearby"); break;
         case 4:
             check(city && !travel,"local map");
-            check(links.near_rider && links.count && map.selected<0 && !map.destination,
+            check(links.near_rider && links.size() && map.selected<0 && !map.destination,
                   "nearby landmark missing or selected automatically");
             if(around==0) {
                 ++around;
@@ -299,7 +299,7 @@ struct FirstRideCheck : RideUiCheck {
             shot("17-place");
             break;
         case 30:
-            check(map.selected>=0 && links.count==3 && !links.open,"expected connected landmark");
+            check(map.selected>=0 && links.size()==3 && !links.open,"expected connected landmark");
             place=map.selected;
             center=map.center;
             zoom=map.zoom;
