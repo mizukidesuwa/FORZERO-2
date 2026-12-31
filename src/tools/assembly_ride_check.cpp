@@ -1,4 +1,5 @@
 #include "race/practice_session.hpp"
+#include "race/section_comparison.hpp"
 #include "sim/bike_bench.hpp"
 #include "sim/bike_build.hpp"
 #include "sim/rider.hpp"
@@ -267,9 +268,65 @@ void price_and_bench(const SimParams& params) {
     remove_part(kit, "frame");
     require(!is_rideable(setup(kit)) && run_vehicle_bench(params, VehicleId::Bike, {}, setup(kit)) == BikeBenchResult{}, "missing frame");
 }
+void compare_attempts() {
+    SectionComparison pair;
+    auto kit=split_vehicle_assembly(VehicleId::Bike,{});
+    kit.items.push_back({"cog","stock",24});
+    auto first=setup(kit);
+    auto finish=[&](int n,double ms) {
+        PracticeSectionStats stats;
+        stats.attempt_count=n;
+        stats.section_ms=ms;
+        pair.finish(stats);
+    };
+    pair.begin(VehicleId::Bike,{},first,0);
+    pair.toggle_reference();
+    require(!pair.reference(),"unfinished run pinned");
+    finish(1,6200);
+    pair.toggle_reference();
+    auto second=first;
+    second.assembly->items.back().teeth=27;
+    pair.begin(VehicleId::Bike,{},second,0);
+    finish(2,6550);
+    require(pair.reference() && pair.reference()->cost==pair.current().cost &&
+            pair.reference()->stats.section_ms==6200 && pair.current().stats.section_ms==6550 &&
+            pair.changes().find("飞轮")!=std::string::npos,"same price, different cassette");
+    std::reverse(first.assembly->items.begin(),first.assembly->items.end());
+    pair.begin(VehicleId::Bike,{},first,0);
+    finish(3,6110);
+    require(pair.changes()=="接管配装相同","mount order is not a change");
+    first.assembly->engaged=24;
+    pair.begin(VehicleId::Bike,{},first,0);
+    first.assembly->engaged=21;
+    finish(4,5800);
+    require(pair.current().gear=="24 齿" && pair.reference()->gear=="21 齿" &&
+            pair.changes()=="接管挡位不同","starting gear, not the final shift");
+    pair.begin(VehicleId::Bike,{},first,0);
+    pair.refit();
+    finish(5,6450);
+    require(pair.changes().find("途中")!=std::string::npos,"mixed setup reported as one");
+    pair.begin(VehicleId::Bike,{},{},0);
+    finish(6,6210);
+    require(pair.reference()->cost!=pair.current().cost && pair.reference()->stats.attempt_count==1,
+            "price difference or reference lost on retry");
+    auto motor=split_vehicle_assembly(VehicleId::Trail,{});
+    motor.engaged=1;
+    DrivingTuning manual;
+    manual.assembly=motor;
+    pair.begin(VehicleId::Trail,{},manual,3);
+    require(!pair.reference() && pair.current().gear=="手动 4 挡","manual motorcycle takeover");
+    finish(1,4800);
+    pair.toggle_reference();
+    pair.begin(VehicleId::Trail,{},manual,2);
+    finish(2,4700);
+    require(pair.reference()->gear=="手动 4 挡" && pair.current().gear=="手动 3 挡","live gear comparison");
+    pair.clear();
+    require(!pair.reference() && !pair.current().stats.attempt_count,"different section leaked a reference");
+}
 } // namespace
 
 int main() try {
+    compare_attempts();
     Dam dam;
     price_and_bench(dam.params);
     rewind_shifts(dam);

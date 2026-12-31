@@ -1,6 +1,7 @@
 #include "render/hud_canvas.hpp"
 
 #include "app/section_editor.hpp"
+#include "race/section_comparison.hpp"
 #include "race/activities.hpp"
 #include "world/roadside.hpp"
 
@@ -626,14 +627,10 @@ void draw_section_editor(Canvas& c, const HudState& s) {
                    s.input.touch_ui?"":s.input.controller?"A":"Enter");
 }
 
-void draw_section_result(Canvas& c, const HudState& s) {
-    const auto& r = s.practice.stats;
-    c.rect(0, 0, c.w, c.h, {.015f, .034f, .055f, .55f});
-    const float w = std::min(488.f, c.w - 28), x = (c.w - w) * .5f, y = (c.h - 526) * .5f, mid = c.w * .5f;
-    dial_panel(c, x, y, w, 526, 16);
-    icon(c, Action::Routes, x + 32, y + 30, accent, .9f);
-    c.text(x + 54, y + 38, 20, s.practice.testing_kit ? "重跑路段完成" : "区间练习完成", white, Face::Bold, 0, w - 172);
-    c.text(x + w - 22, y + 37, 14, fmt("第 %d 次", r.attempt_count), dim, Face::Body, 1);
+void section_summary(Canvas& c, const HudState& s, float x, float y, float w) {
+    const auto& r=s.practice.stats;
+    const auto* comparison=s.practice.comparison;
+    const float mid=x+w*.5f;
     c.text(mid - 4, y + 110, 60, format_race_time(r.section_ms), white, Face::Sport, .5f, w - 52);
     const auto gain = std::round(r.orig_section_ms) - std::round(r.section_ms);
     const auto tone = gain > -.5 ? ice : warning;
@@ -656,18 +653,65 @@ void draw_section_result(Canvas& c, const HudState& s) {
     };
     row(y + 253, "原段", r.orig_min_kmh, r.orig_exit_kmh, s.practice.original_cost, dim);
     c.box(x + 15, y + 262, w - 30, 32, blend_tint(dial_base, ice, .1f), 7);
-    row(y + 284, "本次", r.min_apex_kmh, r.exit_speed_kmh, s.practice.practice_cost, white);
+    row(y + 284, "本次", r.min_apex_kmh, r.exit_speed_kmh, comparison ? comparison->current().cost : 0, white);
     c.text(mid, y + 318, 14,
-           fmt("起点 %.1f km/h    ", r.entry_speed_kmh) + (s.practice.testing_kit ? "使用当前车辆，改装已保留" : "仅作练习，不计入正式成绩"),
+           fmt("起点 %.1f km/h    ", r.entry_speed_kmh) + (comparison && comparison->current().changed_on_road ? "途中改车，显示起点车价" :
+               s.practice.testing_kit ? "使用当前车辆，改装已保留" : "仅作练习，不计入正式成绩"),
            ice, Face::Body, .5f, w - 32);
+}
+
+void section_pair(Canvas& c, const SectionComparison& pair, float x, float y, float w) {
+    const auto& a=*pair.reference();
+    const auto& b=pair.current();
+    const float left=x+22, right=x+w-22, mid=x+w*.5f;
+    const float col=(right-left)*.36f;
+    const float first=right-1.5f*col, last=right-.5f*col;
+    c.box(right-col,y+56,col,198,blend_tint(dial_base,ice,.1f),8);
+    c.text(left,y+80,14,"同一区间",dim,Face::Body);
+    c.text(first,y+80,15,fmt("固定第 %d 次",a.stats.attempt_count),dim,Face::Bold,.5f,col-4);
+    c.text(last,y+80,15,"本次",ice,Face::Bold,.5f,col-4);
+    auto row=[&](float top,const char* name,const string& original,const string& now,bool time=false) {
+        c.text(left,y+top,14,name,dim,Face::Body,0,right-left-2*col-2);
+        const float size=time?21.f:16.f;
+        c.text(first,y+top,size,original,white,Face::Bold,.5f,col-4);
+        c.text(last,y+top,size,now,ice,Face::Bold,.5f,col-4);
+    };
+    row(112,"用时",format_race_time(a.stats.section_ms),format_race_time(b.stats.section_ms),true);
+    row(140,"接管挡位",a.gear,b.gear);
+    row(166,"最低 km/h",fmt("%.1f",a.stats.min_apex_kmh),fmt("%.1f",b.stats.min_apex_kmh));
+    row(192,"终点 km/h",fmt("%.1f",a.stats.exit_speed_kmh),fmt("%.1f",b.stats.exit_speed_kmh));
+    row(218,"起点车价",fmt("¥%d",a.cost),fmt("¥%d",b.cost));
+    row(244,"起点 km/h",fmt("%.1f",a.stats.entry_speed_kmh),fmt("%.1f",b.stats.entry_speed_kmh));
+    const double gain=std::round(a.stats.section_ms)-std::round(b.stats.section_ms);
+    const string delta=a.stats.attempt_count==b.stats.attempt_count ? "已固定本次成绩"
+        : std::abs(gain)<.5 ? "与固定成绩持平" : fmt("比固定成绩%s %.3f 秒",gain>0?"快":"慢",std::abs(gain)*.001);
+    c.text(mid,y+278,17,delta,gain<0?warning:ice,Face::Bold,.5f,w-32);
+    c.text(mid,y+302,15,pair.changes(),white,Face::Body,.5f,w-32);
+    c.text(mid,y+324,14,"走线和操作也会影响成绩",dim,Face::Body,.5f,w-32);
+}
+
+void draw_section_result(Canvas& c, const HudState& s) {
+    const auto& r = s.practice.stats;
+    const auto* comparison=s.practice.comparison;
+    const bool paired=comparison && comparison->reference();
+    c.rect(0, 0, c.w, c.h, {.015f, .034f, .055f, .55f});
+    const float w = std::min(488.f, c.w - 28), x = (c.w - w) * .5f, y = (c.h - 526) * .5f, mid = c.w * .5f;
+    dial_panel(c, x, y, w, 526, 16);
+    icon(c, Action::Routes, x + 32, y + 30, accent, .9f);
+    c.text(x + 54, y + 38, 20, paired ? "同段对照" : s.practice.testing_kit ? "重跑路段完成" : "区间练习完成", white, Face::Bold, 0, w - 172);
+    c.text(x + w - 22, y + 37, 14, fmt("第 %d 次", r.attempt_count), dim, Face::Body, 1);
+    if (paired) section_pair(c,*comparison,x,y,w);
+    else section_summary(c,s,x,y,w);
     float half = (w - 52) * .5f;
     section_button(c, Action::Retry, 0, x + 20, y + 342, w - 40, "再练一次", s.practice.result_focus == 0,
                    s.input.touch_ui || s.input.controller ? "" : s.shortcut("R"));
     section_button(c, Action::Section, 0, x + 20, y + 399, half, "调整区间", s.practice.result_focus == 1);
     section_button(c, Action::Garage, 0, mid + 6, y + 399, half, s.practice.testing_kit ? "返回车库" : "改车再试",
                    s.practice.result_focus == 2);
-    section_button(c, Action::Leave, 0, x + 20, y + 456, w - 40,
-                   s.practice.from_result?"结束练习，返回结算":"结束练习，返回骑行", s.practice.result_focus == 3);
+    section_button(c, Action::Leave, 0, x + 20, y + 456, half,
+                   s.practice.from_result?"返回结算":"返回骑行", s.practice.result_focus == 3);
+    section_button(c, Action::SectionCompare, 0, mid + 6, y + 456, half, paired?"取消对照":"固定本次对照",
+                   s.practice.result_focus == 4);
 }
 
 void draw_race_info(Canvas& c, const HudState& s) {

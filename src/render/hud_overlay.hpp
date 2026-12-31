@@ -23,6 +23,7 @@ namespace forzero {
 enum class SettingsPage { Root, Bindings, RideTools, Create, Community, Environment, Sizes, Graphics, Storage, Library, Guide, Honors, RideLog,
                           RouteCreation, Works, Controls, Interface, About, Shortcuts };
 struct SectionEditor;
+class SectionComparison;
 class SceneStudio;
 class Playback;
 struct RiderSkin;
@@ -115,7 +116,7 @@ enum class UiAction {
     Fullscreen,
     Ghost,
     Rewind,
-    Section, SectionSplit, SectionStart, SectionPlay, SectionTrack, SectionHandle, SectionNudge, Spawn,
+    Section, SectionSplit, SectionStart, SectionCompare, SectionPlay, SectionTrack, SectionHandle, SectionNudge, Spawn,
     Place,
     Undo,
     Start,
@@ -416,7 +417,7 @@ struct HudPractice {
     bool is_section = false;
     bool testing_kit = false;
     int original_cost = 0;
-    int practice_cost = 0;
+    const SectionComparison* comparison = nullptr;
     int result_focus = 0;
     double section_distance = 0.0;
     double lead_in_sec = 0.0;

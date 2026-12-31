@@ -3,6 +3,7 @@
 #include "app/verify_traffic_race.hpp"
 #include "app/ride_events.hpp"
 #include "app/garage.hpp"
+#include "race/section_comparison.hpp"
 #include "race/ride_journal.hpp"
 
 namespace forzero {
@@ -402,7 +403,7 @@ struct FirstRideCheck : RideUiCheck {
 // Re-enter with the files from FirstRideCheck in a separate process. The
 // expected course and time come from the saved selection and the original PB.
 struct ReturnRideCheck : RideUiCheck {
-    int step=0,found=0,weather_step=0,garage_step=0;
+    int step=0,found=0,weather_step=0,garage_step=-3;
     std::string course;
     double best=0,finish=0,loss=0;
     std::uint64_t attempt=0;
@@ -410,7 +411,8 @@ struct ReturnRideCheck : RideUiCheck {
                  const RacePrep& prep,const RideJournal& journal,const TimeTrialSession& trial,bool routes,
                  const std::vector<RouteLibraryEntry>& entries,int cursor,const Rider& rider,TrafficRaceCheck& controls,
                  const SectionEditor& edit,const PracticeSession& practice,
-                 const DrivingTuning& installed,const DrivingTuning& riding,int w,int h,const std::string& dir,double ms) {
+                 const DrivingTuning& installed,const DrivingTuning& riding,const SectionComparison& pair,
+                 int w,int h,const std::string& dir,double ms) {
         using A=UiAction;
         capture.clear();
         auto check=[&](bool ok,const char* message) {
@@ -545,7 +547,19 @@ struct ReturnRideCheck : RideUiCheck {
                       "practice gear, dashboard or garage mismatch");
             };
             switch(garage_step) {
+            case -3: click(nav,A::SectionCompare,true,w,h); break;
+            case -2:
+                check(pair.reference() && pair.reference()->stats.attempt_count==1,"did not pin practice");
+                click(nav,A::SectionCompare,true,w,h);
+                break;
+            case -1:
+                check(!pair.reference(),"did not clear reference");
+                key(SDL_SCANCODE_LEFT);
+                key(SDL_SCANCODE_RETURN);
+                break;
             case 0:
+                check(pair.reference() && pair.reference()->stats.section_ms==practice.stats().section_ms,
+                      "keyboard pin did not use the latest practice");
                 controls.driver.reset();
                 controls.line.path.clear();
                 click(nav,A::Garage,true,w,h);
@@ -571,7 +585,16 @@ struct ReturnRideCheck : RideUiCheck {
                 controls.mouse_button(SDL_EVENT_MOUSE_BUTTON_UP);
                 check(practice.phase()==PracticePhase::SectionFinished && installed.assembly &&
                       installed.assembly->engaged==stock_cog,"rerun altered installed gear");
-                std::cout<<"[RETURN] garage rerun, consecutive shifts and restored gear passed\n";
+                check(pair.reference() && pair.reference()->stats.attempt_count==1 &&
+                      pair.current().stats.attempt_count==2 && pair.changes().find("飞轮")!=std::string::npos &&
+                      pair.current().gear==std::to_string(stock_cog)+" 齿","reference or starting gear changed");
+                if(garage_step==12) {
+                    shot("09-pair");
+                    ++garage_step;
+                    return;
+                }
+                std::cout<<"[RETURN] garage rerun, consecutive shifts and restored gear passed, fixed_ms="
+                         <<pair.reference()->stats.section_ms<<" retry_ms="<<pair.current().stats.section_ms<<'\n';
                 click(nav,A::Leave,true,w,h);
                 ++step;
                 return;
@@ -580,7 +603,7 @@ struct ReturnRideCheck : RideUiCheck {
             return;
         }
         case 12:
-            check(trial.can_practice_result() && trial.attempt_serial()==attempt && trial.last_finish_ms()==finish &&
+            check(!pair.reference() && trial.can_practice_result() && trial.attempt_serial()==attempt && trial.last_finish_ms()==finish &&
                   trial.pb_record() && trial.pb_record()->time_ms==best && !events.discoveries &&
                   prep.exploration.found(events.progress)==found,"drill rewrote race or discoveries");
             click(nav,A::Retry,true,w,h);

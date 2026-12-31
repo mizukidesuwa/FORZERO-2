@@ -59,6 +59,7 @@
 #include "render/trail_pose.hpp"
 #include "app/ride_navigation.hpp"
 #include "app/section_editor.hpp"
+#include "race/section_comparison.hpp"
 #include "app/ride_bindings.hpp"
 #include "core/json.hpp"
 #include "core/math.hpp"
@@ -721,6 +722,7 @@ int main(int argc, char** argv) {
             camera.reset();
         }
         PracticeSession practice;
+        SectionComparison comparison;
         PracticeSetup practice_setup;
         SectionEditor trim;
         int result_focus=0;
@@ -885,6 +887,7 @@ int main(int argc, char** argv) {
         auto apply_parts_if_valid = [&](const BikeParts& next_parts) {
             const auto bud = build_cost(active_vehicle,next_parts,BudgetClass::Open,driving_tuning);
             if (bud.valid) {
+                if (practice.is_section_drill() && practice.phase()==PracticePhase::Active) comparison.refit();
                 repeat_with_current_car=false;
                 drill_tuning.reset();
                 if (!journey.prior) profile.draft_for(active_vehicle).reset();
@@ -926,6 +929,7 @@ int main(int argc, char** argv) {
             time_trial.enter_free_ride();
             time_trial.set_vehicle(active_vehicle);
             practice.exit_practice();
+            comparison.clear();
             before_practice.reset(); before_kit.reset(); before_section_traffic.reset();
             repeat_with_current_car=false;
             practice.clear_history();
@@ -1223,6 +1227,7 @@ int main(int argc, char** argv) {
                         ext_inst.visible = false;
                         time_trial.enter_free_ride();
                         practice.exit_practice();
+                        comparison.clear();
                         trim.open = false; before_practice.reset(); before_kit.reset(); before_section_traffic.reset();
                         repeat_with_current_car=false;
                         practice.clear_history();
@@ -3203,6 +3208,7 @@ int main(int argc, char** argv) {
                     }
                     prep.exploration.reset();
                     practice.exit_practice();
+                    comparison.clear();
                     repeat_with_current_car=false;
                     drill_tuning.reset();
                     if(before_practice) {
@@ -3413,6 +3419,12 @@ int main(int argc, char** argv) {
                     trim.end=std::abs(index)==2;
                     trim.set((trim.end?trim.last:trim.first)+(index<0?-12:12));
                     break;
+                case A::SectionCompare:
+                    if (!modal() && practice.phase()==PracticePhase::SectionFinished) {
+                        comparison.toggle_reference();
+                        nav.invalidate();
+                    }
+                    break;
                 case A::SectionStart: {
                     if(!trim.open)break;
                     if(trim.distance(practice)<1) {show_toast("这段路太短，请扩大范围或继续骑行");break;}
@@ -3423,6 +3435,7 @@ int main(int argc, char** argv) {
                         show_toast("无法恢复这段骑行，请重新选段");
                         break;
                     }
+                    if (!practice.stats().attempt_count) comparison.clear();
                     remember_ride(original);
                     time_trial.practice_result();
                     prep.exploration.reset();
@@ -3552,6 +3565,7 @@ int main(int argc, char** argv) {
                         bool ok=g.repeat?practice.restart_section(rider,*world,wp,ride_mode,params)
                                         :practice.anchor_section_from_history(6.,.8,rider,*world,wp,ride_mode,params);
                         if (ok) {
+                            if (!g.repeat) comparison.clear();
                             remember_ride(original);
                             repeat_with_current_car=true;
                             close_for_action();
@@ -3847,7 +3861,7 @@ int main(int argc, char** argv) {
                     break;
                 case Check::ReturnRide:
                     advance(return_check,nav,first_ride,active_vehicle,events,prep,journal,time_trial,
-                            routes_open,route_entries,route_cursor,rider,traffic_race,trim,practice,profile.tuning,riding_tuning(),win_w,win_h,capture_dir,elapsed_ms);
+                            routes_open,route_entries,route_cursor,rider,traffic_race,trim,practice,profile.tuning,riding_tuning(),comparison,win_w,win_h,capture_dir,elapsed_ms);
                     break;
                 case Check::Courses: case Check::Designed:
                     advance(course_check,nav,prep,route_entries,route_cursor,routes_open,time_trial,win_w,win_h,capture_dir,elapsed_ms);
@@ -4182,12 +4196,13 @@ int main(int argc, char** argv) {
                 }
                 if(!modal() && practice.phase()==PracticePhase::SectionFinished) {
                     if(sc==SDL_SCANCODE_ESCAPE) {activate(A::Leave);continue;}
+                    constexpr A choices[]={A::Retry,A::Section,A::Garage,A::Leave,A::SectionCompare};
                     if(sc==SDL_SCANCODE_UP || sc==SDL_SCANCODE_DOWN || sc==SDL_SCANCODE_LEFT || sc==SDL_SCANCODE_RIGHT){
-                        result_focus=(result_focus+((sc==SDL_SCANCODE_UP || sc==SDL_SCANCODE_LEFT)?3:1))%4;
+                        constexpr int count=int(std::size(choices));
+                        result_focus=(result_focus+((sc==SDL_SCANCODE_UP || sc==SDL_SCANCODE_LEFT)?count-1:1))%count;
                         continue;
                     }
                     if(sc==SDL_SCANCODE_RETURN || (pad && ev.gbutton.button==SDL_GAMEPAD_BUTTON_SOUTH)){
-                        constexpr A choices[]={A::Retry,A::Section,A::Garage,A::Leave};
                         activate(choices[result_focus]); continue;
                     }
                 }
@@ -5128,6 +5143,8 @@ int main(int argc, char** argv) {
                                     (active_parts_ref()!=before_kit->parts || driving_tuning!=before_kit->tuning))))
                                     rider.bike=build_tuned_vehicle(active_vehicle,active_parts_ref(),driving_tuning,
                                                                   params.cornering.landing_stability_cap);
+                                if (practice.is_section_drill())
+                                    comparison.begin(active_vehicle,active_parts_ref(),riding_tuning(),rider.gear);
                                 audio.play_countdown(true);
                                 show_toast(practice.is_section_drill() ? "开始接管" : "继续骑行", 1.2);
                             }
@@ -5140,6 +5157,7 @@ int main(int argc, char** argv) {
                             record_ride(RideJournal::Practice);
                             const PracticeStepResult pres = practice.step_active(recover_ride()?rider.position:prev_pos, rider, params.clock.step_ms);
                             if (pres.section_finished) {
+                                comparison.finish(practice.stats());
                                 audio.play_finish(pres.new_best);
                                 result_focus=0;
                                 toast_text.clear();
@@ -5603,7 +5621,7 @@ int main(int argc, char** argv) {
                     const auto* run=time_trial.phase()==TrialPhase::ResultPractice?&*time_trial.last_record():nullptr;
                     hs.practice.original_cost=summarize_build(active_vehicle,run?run->parts:before_kit->parts,
                         budget_class,run?run->tuning:before_kit->tuning).total_price;
-                    hs.practice.practice_cost=active_cost(budget_class).total_price;
+                    hs.practice.comparison=&comparison;
                 }
                 hs.practice.result_focus=result_focus;
                 if(practice.is_section_drill() && !practice.practice_gates().empty()) {
