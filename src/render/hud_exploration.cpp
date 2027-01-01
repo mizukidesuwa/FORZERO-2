@@ -28,7 +28,7 @@ void draw_ride_links(Canvas& c,const HudState& s) {
     const float h=116+links.count*77,y=(c.h-h)*.5f;
     c.box(x,y,w,h,sheet,15);
     c.hit(Action::None,0,x,y,w,h);
-    c.text(x+20,y+30,15,links.exploring?"路段玩法":"地点玩法",ice,Face::Bold);
+    c.text(x+20,y+30,15,links.at_stop?"从这里出发":links.exploring?"路段玩法":"地点玩法",ice,Face::Bold);
     c.text(x+20,y+62,22,links.title,white,Face::Bold,0,w-126);
     race_button(c,Action::Back,0,x+w-92,y+17,74,44,"返回");
     for(int i=0;i<links.count;++i) {
@@ -36,7 +36,8 @@ void draw_ride_links(Canvas& c,const HudState& s) {
         const float line=y+79+i*77;
         const bool selected=i==links.cursor;
         const auto tone=selected?ice:white;
-        const char* mode=r.kind==RideLinks::Trial?"计时":r.kind==RideLinks::Road?"探索":"闪送";
+        const char* mode=r.kind==RideLinks::Trial?"计时":r.kind==RideLinks::Road?"探索":
+                         r.kind==RideLinks::Destination?"停靠":"闪送";
         c.box(x+14,line,w-28,69,selected?garage_selected:garage_slate,9);
         c.text(x+30,line+29,16,mode,selected?ice:dim,Face::Bold);
         c.text(x+79,line+29,18,r.name,white,Face::Bold,0,w-132);
@@ -44,7 +45,7 @@ void draw_ride_links(Canvas& c,const HudState& s) {
         c.chevron(x+w-34,line+35,1,tone);
         c.hit(Action::PickRideLink,i,x+14,line,w-28,69);
     }
-    c.text(x+21,y+h-16,14,s.input.touch_ui?"点选查看详情，发车前还可调整":
+    c.text(x+21,y+h-16,14,s.input.touch_ui?(links.at_stop?"点选预览，再决定去哪里":"点选查看详情，发车前还可调整"):
            s.input.controller?"上下选择    A 查看    B 返回":"↑ ↓ 选择    Enter 查看    Esc 返回",dim,Face::Body,0,w-42);
 }
 

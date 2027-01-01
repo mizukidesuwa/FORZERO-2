@@ -79,6 +79,7 @@ public:
                  double dt, bool collision)
         : rider(r), traffic(traffic), rivals(rivals), peers(peers), query(query), params(params),
           time(time), now_ms(now_ms), dt(dt), collision(collision) {
+        rider.traffic.sidewalk_load=false;
         if (traffic) {
             rider.traffic.bind(traffic->generation());
             traffic->advance_free(time-dt,rider,query);
@@ -91,6 +92,35 @@ public:
         rider.drafting = false;
         rider.draft_charge = rider.draft_burst = 0;
         return {};
+    }
+
+    double rolling_resistance(double drive) override {
+        auto& meters=rider.traffic.roadside_meters;
+        if (!traffic || !collision || !traffic->density()) {
+            meters=0;
+            return 0;
+        }
+        const auto& surface=params.surface_physics;
+        const double speed=std::abs(rider.speed);
+        if ((!rider.paved && !query.sidewalk_at(rider.position.x,rider.position.z)) ||
+            (rider.has_terrain_contact && rider.terrain_contact.over_deck) ||
+            !traffic->following_roadside(rider.position,rider.heading,query)) {
+            // A momentary weave across the edge cannot buy a fresh grace
+            // distance. Back on a road there is no extra force, even then.
+            meters=std::max(0.,meters-std::max(2.,speed)*dt);
+            return 0;
+        }
+        const double full=surface.shoulder_cut_full_meters;
+        meters=std::min(full,meters+speed*dt);
+        const double use=ramp_range(meters,surface.shoulder_grace_distance,full);
+        // Keep low-speed access and short evasive moves. Weight the extra
+        // load by drive effort so a boost cannot turn a footway into a lane.
+        // Carrying speed in from the road must also cost speed. Fade the
+        // coasting part out under braking instead of doubling full braking.
+        const double coast=(3.+4.*ramp_range(speed,6.,13.))*(1.-clamp(rider.brake,0.,1.));
+        const double load=use*ramp_range(speed,3.5,7.)*(drive+coast);
+        rider.traffic.sidewalk_load=load>0;
+        return load;
     }
 
     bool consume_drive_block() override {

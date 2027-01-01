@@ -978,7 +978,14 @@ void draw_city_map(Canvas& c, const HudState& s) {
     }
     if (map.selected >= 0) {
         const auto& l = map.labels[map.selected];
-        pin(v.pixel(M::at(l)), l.kind, true);
+        const auto anchor=v.pixel(M::at(l));
+        const auto goal=l.has_stop()?at(l.stop_x,l.stop_z):anchor;
+        if (l.has_stop() && std::hypot(goal.x-anchor.x,goal.y-anchor.y)>16) {
+            segment(anchor,goal,4,ink);
+            segment(anchor,goal,1.5f,ice);
+            c.box(anchor.x-3,anchor.y-3,6,6,ice,3);
+        }
+        pin(goal, l.kind, true);
         visible.insert(visible.begin(), map.selected);
     }
     std::vector<std::string_view> drawn;
@@ -1066,15 +1073,20 @@ void draw_city_map(Canvas& c, const HudState& s) {
     c.text(edge + spacing + 9, v.bottom - 18, 13, fmt("%.0f 米", step), white, Face::Bold);
     c.box(c.w - edge - 51, v.bottom - 39, 56, 31, ink);
     c.text(c.w - edge, v.bottom - 18, 14, fmt("%.1fx", map.zoom), white, Face::Bold, 1);
-    const bool nav = s.events.can_navigate && (map.can_route() || map.destination);
+    const bool nav = s.events.can_navigate && (map.can_route() || map.cancel_selected());
     const bool linked = s.events.links && s.events.can_navigate;
     const bool nearby = linked && s.events.links->near_rider;
     const float room = c.w - edge * 2 - (compact ? 0 : linked && nav ? 382 : linked || nav ? 249 : 125);
     if (map.selected >= 0) {
         const auto& l = map.labels[map.selected];
         c.text(edge, v.bottom + 35, 21, l.name, white, Face::Bold, 0, room);
-        auto msg = string(l.category.empty() ? std::string_view(kinds[l.kind]) : l.category) +
-                   fmt("    距你 %.0f 米", std::hypot(s.ride.position.x - l.x, s.ride.position.z - l.z));
+        const auto target=l.target();
+        const auto type=l.access==CityLabel::Outside?"室外停靠点":
+                        l.access==CityLabel::Roadside?"附近路边":
+                        l.access==CityLabel::Service?"可互动的停靠点":
+                        l.category.empty()?std::string_view(kinds[l.kind]):l.category;
+        auto msg = l.access==CityLabel::NoStop ? string("暂无停靠点，可在路上手动选点") :
+                   string(type)+fmt("    直线 %.0f 米", std::hypot(s.ride.position.x-target.x,s.ride.position.z-target.z));
         c.text(edge, v.bottom + 61, 15, msg, colors[l.kind], Face::Bold, 0, room);
         c.hit(command, M::Focus, edge, v.bottom + 4, room, compact ? 64.f : 78.f);
     } else if (s.events.can_navigate && (map.pin || map.destination)) {
@@ -1084,8 +1096,9 @@ void draw_city_map(Canvas& c, const HudState& s) {
                        std::hypot(s.ride.position.x - point.x, s.ride.position.z - point.y), point.x, point.y);
         c.text(edge, v.bottom + 61, 15, msg, ice, Face::Bold, 0, room);
     } else if(nearby) {
-        c.text(edge,v.bottom+35,20,"附近  "+s.events.links->title,white,Face::Bold,0,room);
-        c.text(edge,v.bottom+61,14,s.input.controller?"A 定位地点    X 选地点    Start 导航":
+        const bool here=s.events.links->at_stop;
+        c.text(edge,v.bottom+35,20,(here?"已停靠  ":"附近  ")+s.events.links->title,white,Face::Bold,0,room);
+        c.text(edge,v.bottom+61,14,here?"查看附近路段和下一处停靠点":s.input.controller?"A 定位地点    X 选地点    Start 导航":
                s.input.touch_ui?"轻点导航，长按地点查看玩法":"单击导航，长按地点查看玩法    X 探索",dim,Face::Body,0,room);
     } else {
         c.text(edge, v.bottom + 34, 17, s.events.can_navigate && !s.input.controller ? "轻点导航，长按查看详情" : "选择地点查看距离", white,
@@ -1103,7 +1116,7 @@ void draw_city_map(Canvas& c, const HudState& s) {
     if(linked) {
         const float bw=compact && nav?std::min(125.f,c.w-2*edge-248):125;
         const float left=compact?(nav?edge+125:edge):c.w-edge-(nav?372:247);
-        city_button(c,left,controls,bw,bw<88?"玩法":nearby?"附近玩法":"地点玩法",
+        city_button(c,left,controls,bw,s.events.links->at_stop?"下一站":bw<88?"玩法":nearby?"附近玩法":"地点玩法",
                     Action::ShowRideLinks,0,false,bw<110 || s.input.touch_ui?"":s.input.controller?"A":"J");
     }
     if (nav) {

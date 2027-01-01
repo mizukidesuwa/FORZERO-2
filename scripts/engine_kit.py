@@ -17,7 +17,7 @@ from storage_policy import is_local, write_keep
 from third_party_licenses import extract_fdlibm_v8_notice
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.2.0"  # Candidate C++ source interface, independent of game releases.
+VERSION = "0.2.1"  # Candidate C++ source interface, independent of game releases.
 
 # Review every addition. No file globs, git worktree export or recursive copy.
 MODULES = {

@@ -70,7 +70,8 @@ void TireEffectsState::step(double dt, const Rider& rider, WorldQuery& world, bo
 
     // Tire effect rates (exact port of FORZERO-6 tire-effects.js:19-35)
     const double speed = std::abs(rider.speed);
-    const bool loose = (rider.surface_kind == "gravel" || rider.surface_kind == "grass");
+    const bool loose = rider.surface_kind == "gravel" ||
+                       (rider.surface_kind == "grass" && !world.sidewalk_at(rider.position.x,rider.position.z));
     const bool wet = is_rain || in_puddle;
     const double slip = rider.slip;
     const double decel = rider.brake_deceleration;

@@ -1,5 +1,5 @@
 import { TAU } from '../../../core/math.js';
-import { campusGeometry as style } from '../../../data/campus-survey.js';
+import { campusGeometry as style, courtPlatform } from '../../../data/campus-survey.js';
 import { emitRailFence } from '../../assets/index.js';
 import { masonry, pavement, scenery } from '../../geometry.js';
 
@@ -101,21 +101,111 @@ function pitch(site,{box}) {
   box([0,.056,0],[w,.015,.22],chalk);
 }
 
-function courts(site,a,footprint) {
-  const {p,box}=a, {w,depth}=site;
-  const across=Math.max(1,Math.floor(w/19)), rows=Math.max(1,Math.floor(depth/31));
-  for(let i=0;i<across;i++) for(let j=0;j<rows;j++) {
-    const x=(i+.5)*w/across-w/2,z=(j+.5)*depth/rows-depth/2;
-    box([x,.026,z],[16,.05,29],i%2?'#4a868f':'#b97051');
+// Court dimensions are local metres. The same transform places the markings,
+// supports and collision footprints, including on rotated parcels.
+const chalk='#f7efd9', steel='#266260', clay='#b35d4a', green='#478677';
+function courtFrame(a,x,z,rotate) {
+  const coord=(u,v)=>rotate?[x+v,z-u]:[x+u,z+v];
+  const turn=rotate?TAU/4:0;
+  function point(u,h,v) {
+    const [px,pz]=coord(u,v);
+    return a.p(px,h,pz);
+  }
+  function part(u,y,v,w,h,d,color,solid=false) {
+    const [px,pz]=coord(u,v);
+    a.box([px,y,pz],[w,h,d],color,turn);
+    if(solid)a.solid(px,pz,w,d,y+h/2,turn);
+  }
+  // One upward-facing quad per stripe, with no hidden sides or undersides.
+  function paint(u,v,w,d,color=chalk,y=.069) {
+    const l=u-w/2,r=u+w/2,t=v-d/2,b=v+d/2;
+    masonry.quad(point(l,y,t),point(l,y,b),point(r,y,b),point(r,y,t),color);
+  }
+  function outline(w,d) {
     for(const s of [-1,1]) {
-      box([x+7.3*s,.061,z],[.12,.012,28],'#fef3d6');
-      box([x,.061,z+14*s],[14.7,.012,.12],'#fef3d6');
-      box([x,.064,z+11*s],[4.4,.01,5.6],'#528683');
-      box([x,1.72,z+13.86*s],[.18,3.4,.18],'#4f706c');
-      box([x,3.4,z+13.7*s],[1.8,1.01,.14],'#e2d8be');
-      a.solid(x,z+13.86*s,.2,.2,3.5);
+      paint(s*w/2,0,.095,d);
+      paint(0,s*d/2,w,.095);
     }
   }
+  function arc(v,r,start,end,n) {
+    const at=(t,width)=>point(Math.cos(t)*width,.069,v+Math.sin(t)*width);
+    for(let i=0;i<n;i++) {
+      const t=start+(end-start)*i/n,next=start+(end-start)*(i+1)/n;
+      masonry.quad(at(t,r-.05),at(next,r-.05),at(next,r+.05),at(t,r+.05),chalk);
+    }
+  }
+  return {point,part,paint,outline,arc};
+}
+
+function basketball({point,part,paint,outline,arc}) {
+  paint(0,0,15,28,green,.053);
+  outline(15,28);
+  paint(0,0,15,.095);
+  arc(0,1.8,0,TAU,20);
+  for(const s of [-1,1]) {
+    paint(0,s*11.1,4.9,5.8,clay,.06);
+    for(const side of [-1,1]) {
+      paint(side*2.45,s*11.1,.095,5.8);
+      paint(side*6.6,s*12.55,.095,2.9);
+    }
+    paint(0,s*8.2,4.9,.095);
+    const half=s<0?0:TAU/2;
+    arc(s*8.2,1.8,half,half+TAU/2,10);
+    arc(s*12.425,6.75,half+.2,half+TAU/2-.2,20);
+    part(0,1.68,15.15*s,.32,3.36,.44,steel,true);
+    part(0,.72,15.15*s,.39,1.44,.5,'#275458');
+    masonry.tube(point(0,2.28,15.15*s),point(0,3.26,13.75*s),.11,.087,steel,4,false);
+    part(0,3.27,14*s,.24,.22,2.42,steel);
+    part(0,3.51,12.8*s,1.82,1.05,.12,'#c1d7d4');
+    part(0,3,12.8*s,1.85,.09,.16,steel);
+    for(const side of [-1,1])
+      masonry.tube(point(0,3.28,14*s),point(.7*side,3.86,12.86*s),.047,.047,steel,4,false);
+    part(0,3.34,12.72*s,.64,.5,.055,steel);
+    part(0,3.34,12.68*s,.52,.38,.04,chalk);
+    const rim=i=>point(.245*Math.cos(i*TAU/8),3.1,s*12.425+.245*Math.sin(i*TAU/8));
+    for(let k=0;k<8;k++) {
+      masonry.tube(rim(k),rim(k+1),.036,.036,'#d7532f',4,false);
+      if(k%2===0)masonry.tube(rim(k),point(.14*Math.cos(k*TAU/8),2.72,
+        s*12.425+.14*Math.sin(k*TAU/8)),.024,.016,chalk,3,false);
+    }
+  }
+}
+
+function netCourt({point,part,paint,outline},volley) {
+  const d=volley?18:23.77,w=volley?9:10.97,span=w+1.8,top=volley?2.43:1.04;
+  if(volley)paint(0,0,15,25,green,.05);
+  paint(0,0,w,d,volley?'#ca8158':'#46799b',.053);
+  outline(w,d);
+  for(const s of [-1,1]) {
+    if(!volley)paint(4.115*s,0,.095,d);
+    paint(0,(volley?3:6.4)*s,volley?w:8.23,.095);
+    part(s*span/2,top*.5,0,.14,top+.15,.14,steel);
+  }
+  if(!volley)paint(0,0,.095,12.8);
+  // Keep the silhouette of the tape without a fine shimmering mesh.
+  part(0,top,0,span,.09,.08,chalk,true);
+  const left=-span/2,right=span/2;
+  const [x,,z]=point(left,0,0),[u,,v]=point(right,0,0);
+  for(let j=0;j<6;j++) {
+    const y=top-.06-.15*j;
+    masonry.quad(point(left,y,0),point(left,y-.086,0),point(right,y-.086,0),point(right,y,0),
+      '#375c60',[(z-v)/span,0,(u-x)/span]);
+  }
+}
+
+function courts(site,a,footprint) {
+  const {p}=a, {w,depth}=site;
+  const {pitchX,pitchZ,u:x,v:z,rx,rz}=courtPlatform(site);
+  const {sport,across,rows,rotate=false}=site.play;
+  courtFrame(a,x,z,false).paint(0,0,rx*2,rz*2,sport==='tennis'?green:clay,.046);
+  for(let i=0;i<across;i++) for(let j=0;j<rows;j++) {
+    const u=(i+.5-across/2)*pitchX,v=(j+.5-rows/2)*pitchZ;
+    const frame=courtFrame(a,x+(rotate?v:u),z+(rotate?-u:v),rotate);
+    if(sport==='tennis')netCourt(frame,false);
+    else if(sport==='basketball-volleyball' && i>=across-2)netCourt(frame,true);
+    else basketball(frame);
+  }
+  if(site.play.fenced===false)return;
   const corner=(u,v)=>{const [x,,z]=p(u,0,v);return [x,z];};
   for(const s of [-1,1]) {
     emitRailFence({from:corner(s*w/2,-depth/2),to:corner(s*w/2,depth/2),gap:6},{scenery,footprint});

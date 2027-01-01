@@ -1,6 +1,6 @@
 # 独立引擎源码候选包
 
-候选源码接口版本为 **0.2.0**，用于本地无窗口复建和复用评审。当前项目游戏版本、文件格式、网络及回放版本仍各自管理。候选包保留现行 `LICENSE` 全文和 Required Notice，尚未决定对外发行或新授权。
+候选源码接口版本为 **0.2.1**，用于本地无窗口复建和复用评审。当前项目游戏版本、文件格式、网络及回放版本仍各自管理。候选包保留现行 `LICENSE` 全文和 Required Notice，尚未决定对外发行或新授权。
 
 ## 构建与调用
 
@@ -27,7 +27,7 @@ ctest --test-dir build-terrain --output-on-failure --no-tests=error
 ctest --test-dir build-core --output-on-failure --no-tests=error
 ```
 
-本候选包也可通过 `add_subdirectory` 纳入 CMake 消费方，链接 `forzero::core`、`forzero::terrain` 或 `forzero::motion`。后两个目标只在对应扩展启用时存在，motion 依赖 terrain，terrain 依赖 core。默认构建检查和示例，消费方可设 `BUILD_TESTING=OFF` 及 `FORZERO_KIT_BUILD_EXAMPLE=OFF`。C++ 端通过 `#include "engine/kit_version.hpp"` 和 `static_assert(forzero::engine_kit::compatible(0, 2, 0));` 检查期待的完整源码接口版本。候选阶段不承诺 C++ 二进制 ABI、跨版本快照、游戏存档或地图格式兼容，版本变动后需按新接口复建。
+本候选包也可通过 `add_subdirectory` 纳入 CMake 消费方，链接 `forzero::core`、`forzero::terrain` 或 `forzero::motion`。后两个目标只在对应扩展启用时存在，motion 依赖 terrain，terrain 依赖 core。默认构建检查和示例，消费方可设 `BUILD_TESTING=OFF` 及 `FORZERO_KIT_BUILD_EXAMPLE=OFF`。C++ 端通过 `#include "engine/kit_version.hpp"` 和 `static_assert(forzero::engine_kit::compatible(0, 2, 1));` 检查期待的完整源码接口版本。候选阶段不承诺 C++ 二进制 ABI、跨版本快照、游戏存档或地图格式兼容，版本变动后需按新接口复建。
 
 ## 输入、输出与状态所有权
 
@@ -41,6 +41,8 @@ ctest --test-dir build-core --output-on-failure --no-tests=error
 | 接触与轻物件 | `sim/planar_contact.hpp`、`sim/swept_box.hpp`、`sim/rigid_contact.hpp`、`sim/light_body.hpp`、`sim/breakable.hpp`，输入质量、惯量、形状、速度、接触点等，求解冲量和分离，处理可释放关节 | 调用者持有物体及更新次序，游戏交通和路侧物件接入；`light::marker()` 是源码中的程序化物理碰撞原语 |
 | terrain | `TerrainContactStepInput`、`TerrainSettings` 接收支撑高度、材质回调和前一拍状态，`step_terrain_contact` 返回双轴接地及历史 | 调用者持有快照，游戏骑手和运动扩展使用 |
 | motion | `integrate_rider` 接收 `RiderMotion`、`DriveInput`、`RoadQuery`、固定步长、参数、天气和可选 `MotionContacts`，就地推进运动并返回前一位置 | 调用者拥有运动快照、世界及接触回调，游戏在固定步入口安排接触次序、赛局、交通、回放 |
+
+运动扩展在每个有轮胎支撑的物理步调用一次可选的 `MotionContacts::rolling_resistance(drive)`。输入为当前可用的驱动加速度，返回额外滚动阻力对应的非负减速度，单位均为米每二次方秒。默认返回零。调用方持有累计距离和接触历史，运动扩展负责将阻力并入当前物理步。游戏的 `RideContacts` 使用此接口处理沿人行道持续骑行。旧派生类无需实现新方法，接入方需重新编译。
 
 骑行时由运动扩展的 `rider_sections` 根据车型和模拟姿态计算上部中心偏移与半径。调用方可以实现 `RoadQuery::section_normal`，输入前后两步的世界坐标、地面高度、半径及桥面标志，返回实体外法线。未提供高处碰撞数据时默认无命中。原有车轮、路面和障碍查询签名不变。游戏的地图查询、车流及对手接触复用同一姿态，皮肤和回放属于游戏层。更新后重新编译消费方。
 

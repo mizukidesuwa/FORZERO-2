@@ -98,6 +98,31 @@ int main() try {
         !(coast.position.x > 1.9 && coast.position.x < 2.1) || coast.position.z != 0 ||
         !std::isfinite(coast.grip_load)) throw std::runtime_error("coast integration");
 
+    struct Resistance final : MotionContacts {
+        double load=0;
+        int steps=0;
+        DraftEffect draft(bool) override { return {}; }
+        double rolling_resistance(double) override { ++steps; return load; }
+        bool consume_drive_block() override { return false; }
+        Vec2 displacement(Vec2 d,bool) override { return d; }
+        void blocked() override {}
+        bool enabled() const override { return false; }
+        Correction resolve(Vec2 p,const PathTest&) override { return {p}; }
+        bool consume_landing() override { return false; }
+    } resistance;
+    auto roll=[&](double load) {
+        auto test=coast;
+        resistance.load=load;
+        resistance.steps=0;
+        for (int i=0;i<60;++i)
+            integrate_rider(test,{},dt,false,i*dt,i*dt*1000,{},RideMode::Standard,true,road,params,&resistance);
+        if (resistance.steps!=60) throw std::runtime_error("ground load sampling");
+        return test.speed;
+    };
+    const double free_roll=roll(0);
+    if (roll(-1)!=free_roll || std::abs(free_roll-roll(2)-1)>1e-8 || roll(12)!=0)
+        throw std::runtime_error("ground load: expected deceleration without reversal");
+
     struct Rail : Road {
         std::optional<Vec2> section_normal(const Vec3&,const Vec3& to,double,double radius,bool) const override {
             if (radius>0 && to.x+radius>.35 && to.z+radius>.58 && to.y>1.1) return Vec2{-1,0};

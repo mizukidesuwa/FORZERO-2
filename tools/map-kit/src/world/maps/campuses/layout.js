@@ -1,12 +1,13 @@
 // @ts-check
 import { CITY_ASPHALT, ROAD_Y, clamp } from '../../../core/math.js';
-import { campusGeometry, speedBumpStyle as bump } from '../../../data/campus-survey.js';
+import { campusGeometry, courtPlatform, speedBumpStyle as bump } from '../../../data/campus-survey.js';
 import { along, courseFrame, joinTrack, makeCourse, pointDistance, streetGapSquared, travelTable } from '../../geometry.js';
 import { underpass } from './underpass.js';
 import { campusGateStations } from './checkpoints.js';
 import { trailCourse, upland } from './upland.js';
 import { seedRoadNetwork } from '../../road-network.js';
 import { indexStreets, streetCell } from '../../spatial-grid.js';
+import { localFrame } from '../../assets/local-model.js';
 
 /** @typedef {import('../../../data/campus-survey.js').Survey} Survey */
 /** @typedef {ReturnType<typeof campusLayout>} CampusLayout */
@@ -34,6 +35,10 @@ export function campusLayout(survey) {
       const [x,z] = nodes[id];
       return [x,ROAD_Y,z];
     });
+    if (spec.garden) {
+      if (points.length!==2 || spec.kind!=='path') throw Error('River garden needs one walking approach');
+      points.splice(1,0,...spec.garden.via.map(([x,z])=>[x,ROAD_Y,z]));
+    }
     return { ...spec, path:travelTable(points,spec.half) };
   });
   const speedBumps=survey.speedBumps?lines.filter(({kind,path})=>
@@ -79,10 +84,28 @@ export function campusLayout(survey) {
   function paved(x,z,extra=0) {
     return streets.get(streetCell(x,z))?.some(s => streetGapSquared(s,x,z)<=(s.path.width+extra)**2) ?? false;
   }
+  const platforms=survey.lots.filter(l=>l.play).map(courtPlatform);
+  const gardens=lines.flatMap(({garden,path,nodes:keys})=>{
+    if(!garden) return [];
+    const [x,z]=nodes[keys[1]], {yaw,board:[left,right,back,front]}=garden;
+    const {p}=localFrame({x,z,yaw});
+    const corners=[[left,back],[left,front],[right,front],[right,back]].map(([u,d])=>{
+      const [a,,b]=p(u,0,d);
+      return [a,b];
+    });
+    const c=Math.cos(yaw),s=Math.sin(yaw);
+    /** @param {number} a @param {number} b */
+    const contains=(a,b,pad=0)=>{
+      const u=(a-x)*c-(b-z)*s, d=(a-x)*s+(b-z)*c;
+      return u>=left-pad && u<=right+pad && d>=back-pad && d<=front+pad;
+    };
+    return [{...garden,x,z,path,corners,contains}];
+  });
   /** @param {number} x @param {number} z */
   function plaza(x,z) {
     return survey.courts.some(c => Math.abs(x-c.x)<=c.rx && Math.abs(z-c.z)<=c.rz &&
-      (c.form!=='ring'||((x-c.x)/c.rx)**2+((z-c.z)/c.rz)**2<=1));
+      (c.form!=='ring'||((x-c.x)/c.rx)**2+((z-c.z)/c.rz)**2<=1)) ||
+      platforms.some(p=>p.contains(x,z)) || gardens.some(g=>g.contains(x,z));
   }
   /** @param {number} x @param {number} z */
   function wet(x,z) {
@@ -178,11 +201,11 @@ export function campusLayout(survey) {
     if(x!==undefined&&z!==undefined) for(const t of tunnels) if(t.deck(x,z)!==null) return t.across(f);
     return Math.abs(f[0])>Math.abs(f[2]);
   }
-  const roadNames=Object.fromEntries(lines.flatMap(line=>line.nodes.map(id=>[id,line.name])));
+  const roadNames=Object.fromEntries(lines.flatMap(line=>line.nodes.slice(line.garden?1:0).map(id=>[id,line.name])));
   const network={...graph,roadNames,elevated,deckAligned,deckAt,approach:{gateInset:12,rollIn:5.2},
     gateStations:campusGateStations,
     gateHalfWidth:(/** @type {{path:typeof paths[number]}} */ edge)=>Math.min(campusGeometry.gateHalf,edge.path.width-.22)};
-  return {survey,lines,paths,speedBumps,speedBumpAt:speedBumps.length?speedBumpAt:undefined,paved,plaza,wet,deckAt,nearest,coveredByStreet,graph:network,...terrain,tunnels,elevation};
+  return {survey,lines,paths,speedBumps,speedBumpAt:speedBumps.length?speedBumpAt:undefined,paved,plaza,platforms,gardens,wet,deckAt,nearest,coveredByStreet,graph:network,...terrain,tunnels,elevation};
 }
 
 /** @param {RoadGraph} graph @param {string[]} ids */

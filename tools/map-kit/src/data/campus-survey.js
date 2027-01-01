@@ -50,8 +50,30 @@ export const campusTraffic=Object.freeze({
 });
 
 /** @typedef {[number,number]} Pair */
-/** @typedef {{name:string,half:number,nodes:string[],kind:'street'|'path'|'bridge'|'city'|'deck'|'tunnel'}} CampusRoad */
-/** @typedef {{zone:string,name:string,form:string,x:number,z:number,w:number,depth:number,floors:number,yaw:number}} CampusLot */
+/** @typedef {{name:string,caption:string,via:Pair[],yaw:number,groves:[number,number,number,number][],board:[number,number,number,number]}} RiverGarden */
+/** @typedef {{name:string,half:number,nodes:string[],kind:'street'|'path'|'bridge'|'city'|'deck'|'tunnel',garden?:RiverGarden}} CampusRoad */
+/** @typedef {{sport:'basketball'|'tennis'|'basketball-volleyball',across:number,rows:number,rotate?:boolean,offset?:[number,number],fenced?:boolean}} CourtLayout */
+/** @typedef {{zone:string,name:string,form:string,x:number,z:number,w:number,depth:number,floors:number,yaw:number,play?:CourtLayout}} CampusLot */
+
+/** One painted platform per parcel. Share its extent between the mesh,
+ * survey surface queries and native paved triangles.
+ * @param {CampusLot} site */
+export function courtPlatform(site) {
+  if(!site.play)throw new Error('Missing court layout: '+site.name);
+  const {across,rows,rotate=false,offset:[u,v]=[0,0]}=site.play;
+  const w=site.w-2*Math.abs(u)-2,d=site.depth-2*Math.abs(v)-2;
+  const pitchX=Math.min(20,(rotate?d:w)/across),pitchZ=Math.min(36,(rotate?w:d)/rows);
+  if(!(across>0 && rows>0 && pitchX>=18 && pitchZ>=32))throw new Error('Court layout exceeds parcel: '+site.name);
+  const rx=(rotate?pitchZ*rows:pitchX*across)*.5,rz=(rotate?pitchX*across:pitchZ*rows)*.5;
+  const c=Math.cos(site.yaw),s=Math.sin(site.yaw);
+  const x=site.x+u*c+v*s,z=site.z-u*s+v*c;
+  /** @param {number} dx @param {number} dz */
+  const corner=(dx,dz)=>[x+c*dx+s*dz,z-s*dx+c*dz];
+  const corners=[corner(-rx,-rz),corner(-rx,rz),corner(rx,rz),corner(rx,-rz)];
+  /** @param {number} px @param {number} pz */
+  const contains=(px,pz)=>Math.abs((px-x)*c-(pz-z)*s)<=rx && Math.abs((px-x)*s+(pz-z)*c)<=rz;
+  return {pitchX,pitchZ,u,v,rx,rz,corners,contains};
+}
 /** @typedef {{id:string,name:string,description:string,nodes:string[],stops:[string,string][]}} CampusRoute */
 /** @typedef {{id:string,name:string,description:string,points:Pair[],heights:number[],gates:[number,string][]}} CampusTrail */
 /** @typedef {ReturnType<typeof createSurvey>} Survey */
@@ -116,13 +138,16 @@ export function createSurvey(u0, v0, scale, northing=v=>v) {
       nodes[key] = point(u,v);
       return key;
     });
-    roads.push({name,half,kind,nodes:ids});
+    /** @type {CampusRoad} */
+    const road={name,half,kind,nodes:ids};
+    roads.push(road);
+    return road;
   }
-  /** @param {string} zone @param {string} name @param {string} form @param {number} u @param {number} v @param {number} width @param {number} depth @param {number} floors @param {number} [yaw] */
-  function lot(zone,name,form,u,v,width,depth,floors,yaw = 0) {
+  /** @param {string} zone @param {string} name @param {string} form @param {number} u @param {number} v @param {number} width @param {number} depth @param {number} floors @param {number} [yaw] @param {CourtLayout} [play] */
+  function lot(zone,name,form,u,v,width,depth,floors,yaw = 0,play) {
     const [x,z] = point(u,v);
     if (form==='pool') lake([u-width/2,v-depth/2],[u+width/2,v-depth/2],[u+width/2,v+depth/2],[u-width/2,v+depth/2]);
-    lots.push({zone,name,form,x,z,w:width*scale,depth:depth*scale,floors,yaw});
+    lots.push({zone,name,form,x,z,w:width*scale,depth:depth*scale,floors,yaw,play});
   }
   /** @param {...Pair} outline */
   function lake(...outline) {

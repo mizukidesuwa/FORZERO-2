@@ -534,11 +534,17 @@ void check_record_path_lengths() {
             RouteStore store((test.relative?leaf:root).string());
             const auto path=fs::absolute(store.record_path(route,BudgetClass::Cap400,"day",VehicleId::Bike,1));
             if(test.length) require(path.native().size()==std::size_t(test.length+66),"Record filename length changed");
-            require(path.filename()=="london@p08_network-1798194318825983_400_day_traffic1.json","Record filename changed");
+            require(path.filename()=="london@p08_network-1798194318825983_400_day_flowv2_1.json","Record filename changed");
+            require(fs::path(store.record_path(route,BudgetClass::Cap400,"day",VehicleId::Bike)).filename()==
+                    "london@p08_network-1798194318825983_400_day.json","Traffic-free record filename changed");
             auto previous=route;
             previous.map_revision="bloomsbury-p6";
             require(fs::path(store.record_path(previous,BudgetClass::Cap400,"day",VehicleId::Bike,1)).filename()==
-                    "bloomsbury_network-1798194318825983_400_day_traffic1.json","Old PB path reused");
+                    "bloomsbury_network-1798194318825983_400_day_flowv2_1.json","Old PB path reused");
+            const auto old=path.parent_path()/"london@p08_network-1798194318825983_400_day_traffic1.json";
+            require(RouteStore::save_record_file(record,old.string()) &&
+                    !store.load_best(route,BudgetClass::Cap400,"day",VehicleId::Bike,1),
+                    "A legacy traffic PB is competing under different driving rules");
             require(store.save_best(route,record,BudgetClass::Cap400,"day",VehicleId::Bike,1),"Cannot save record at path boundary");
             const auto loaded=store.load_best(route,BudgetClass::Cap400,"day",VehicleId::Bike,1);
             require(loaded && loaded->time_ms==record.time_ms && loaded->route_id==route.id,"Cannot reload record at path boundary");
@@ -562,6 +568,9 @@ void check_record_path_lengths() {
             require(store.save_best(route,improved,BudgetClass::Cap400,"day",VehicleId::Bike,1),"Cannot replace long-path PB");
             const auto replaced=store.load_best(route,BudgetClass::Cap400,"day",VehicleId::Bike,1);
             require(replaced && replaced->time_ms==4000,"Replacement PB was not persisted");
+            const auto retained=RouteStore::load_record_file(old.string());
+            require(retained && retained->time_ms==record.time_ms,"Legacy traffic PB overwritten");
+            remove_sample(old);
             auto pending=path;
             pending+=".tmp";
             require(!fs::exists(extended(pending)),"Temporary PB sibling not removed after rename");

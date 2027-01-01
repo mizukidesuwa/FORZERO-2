@@ -50,6 +50,7 @@
 #include "app/verify_performance.hpp"
 #include "app/map_switch.hpp"
 #include "app/verify_pin.hpp"
+#include "app/verify_outdoor.hpp"
 #include "app/verify_story.hpp"
 #include "render/street_markers.hpp"
 #include "world/city_map_input.hpp"
@@ -161,6 +162,7 @@ int main(int argc, char** argv) {
         BikeLabCheck lab_check;
         PhoneCheck phone_check;
         PinCheck pin_check;
+        OutdoorCheck outdoor_check;
         StoryCheck story_check;
 #ifdef SDL_PLATFORM_IOS
         constexpr bool generation_caution=true;
@@ -187,6 +189,7 @@ int main(int argc, char** argv) {
         PlayerProfile profile;
         const ProfileFile profile_file(interactive_profile ? profile_path : "", profile);
         if (task==Check::TrafficRace) profile.traffic=startup.check_density;
+        if (task==Check::Outdoor) profile.traffic=3;
         if (verify_friends) {
             std::ifstream scenario(fs::path(capture_dir)/"scenario.txt");
             std::string name;
@@ -498,6 +501,10 @@ int main(int argc, char** argv) {
 
         Rider rider;
         spawn_rider_on_map(rider, camera, params, *world, startup.preset_name, active_parts_ref(), driving_tuning, active_vehicle);
+        if (task==Check::Outdoor) {
+            outdoor_check.setup(*world,rider,params,verification.source());
+            camera.reset();
+        }
         if (startup.script_start) {
             const auto [x,z,heading] = *startup.script_start;
             if (!world->in_bounds(x,z)) throw std::runtime_error("--script-start outside map");
@@ -665,7 +672,7 @@ int main(int argc, char** argv) {
             if (world->campus()!="whut") throw std::runtime_error("Use --map=whut for the phone and arcade demo");
             for (auto& v:map_venues(world->campus())) {
                 Vec3 p{v.x,world->ride_elevation(v.x,v.z)+kRoadY,v.z};
-                if (v.arcade==(phone_check.arcade || startup.try_arcade) && !v.items.empty() && events.bus.nearby(p)<0 && nearby_venue("whut",p,0)==&v) {
+                if (v.arcade==(phone_check.arcade || startup.try_arcade) && !v.items.empty() && events.bus.nearby(p)<0 && nearby_venue(*world,p,0)==&v) {
                     relocate_rider(rider,p,0,params);
                     camera.reset();
                     placed=true;
@@ -737,6 +744,7 @@ int main(int argc, char** argv) {
             // Keep the preview, retries, ghosts and leaderboard on the same resolved density.
             const bool fixed=racing && journey.budget.active();
             const bool repeatable=startup.capture_traffic || verify_street || startup.fixed_test || startup.perf_traffic ||
+                task==Check::Outdoor ||
                 (perf.trace && !scripted_inputs.empty() && !startup.trace_camera);
             traffic_ticks=0;
             free_traffic_offset=0;
@@ -1757,7 +1765,8 @@ int main(int argc, char** argv) {
                     if(events.links.selection!=-1) events.links={};
                     return;
                 }
-                events.links.update(*world,events.city,events.survey,prep.exploration,events.progress,prep.courses,rider.position);
+                events.links.update(*world,events.city,events.survey,prep.exploration,events.progress,prep.courses,
+                                    rider.position,std::hypot(rider.speed,rider.lateral_speed));
             };
             auto chapter_lock=[&](A target)->std::string_view {
                 if(target==A::Controls || target==A::Graphics || target==A::Sounds || target==A::Guide) return {};
@@ -2509,7 +2518,7 @@ int main(int argc, char** argv) {
                         refresh_route_list();
                         journey_screen(Journey::Challenge);
                     } else if (action==A::Venue) {
-                        if (journey.venues.enter(world->campus(),rider.position,rider.speed))
+                        if (journey.venues.enter(*world,rider.position,rider.speed))
                             journey_screen(Journey::Shop);
                     } else {
                         journey.phone.open(action==A::Story);
@@ -2895,7 +2904,14 @@ int main(int argc, char** argv) {
                     if(!links.open || index<0 || index>=links.count) break;
                     const auto& row=links.rows[index];
                     links.open=false;
-                    if(row.kind==RideLinks::Road) {
+                    if(row.kind==RideLinks::Destination) {
+                        auto& city=events.city;
+                        city.set_filter(0);
+                        city.selected=row.index;
+                        city.last_tap_ns=0;
+                        city.command(CityMap::Focus);
+                        nav.invalidate();
+                    } else if(row.kind==RideLinks::Road) {
                         auto& survey=events.survey;
                         survey.open(events.city,prep.exploration,events.progress,rider.position);
                         survey.apply(events.city,prep.exploration,ExplorationMap::All,false);
@@ -2963,13 +2979,14 @@ int main(int argc, char** argv) {
                     break;
                 case A::CityMapCommand:
                     if (index==CityMap::Navigate) {
-                        if (!free_ride() || (!events.city.can_route() && !events.city.destination)) break;
+                        if (!free_ride() || (!events.city.can_route() && !events.city.cancel_selected())) break;
                         journey.returning=false;
                         events.city.command(index,world.get());
                         events.navigation.stop();
                         if (events.city.destination) {
                             if (prep.available) prep.load_editor(*world,rider.position);
-                            events.navigation.guide_to(rider,*world,events.network(prep),*events.city.destination);
+                            events.navigation.guide_to(rider,*world,events.network(prep),*events.city.destination,
+                                                       events.city.guiding_stop());
                             audio.play(SoundSlot::Ping);
                         }
                         close_for_action();
@@ -3782,6 +3799,9 @@ int main(int argc, char** argv) {
                 case Check::Pin:
                     advance(pin_check,nav,events,win_w,win_h,capture_dir,elapsed_ms);
                     break;
+                case Check::Outdoor:
+                    advance(outdoor_check,nav,events,journey,traffic,rider,win_w,win_h,capture_dir,elapsed_ms);
+                    break;
                 case Check::Handset:
                     phone_check.handset(nav,journey,world->campus(),maps_open,win_w,win_h,capture_dir,elapsed_ms);
                     active_check=&phone_check;
@@ -4477,8 +4497,8 @@ int main(int argc, char** argv) {
                 if (!modal() && (sc==SDL_SCANCODE_Y || sc==SDL_SCANCODE_M)) { activate(A::CityMapOpen,sc==SDL_SCANCODE_M?-1:0); continue; }
                 if (free_ride() && !modal() && (sc==SDL_SCANCODE_E ||
                     (pad && ev.gbutton.button==SDL_GAMEPAD_BUTTON_SOUTH && (events.bus.nearby(rider.position)>=0 ||
-                        nearby_venue(world->campus(),rider.position,rider.speed))))) {
-                    if (events.bus.nearby(rider.position)<0 && nearby_venue(world->campus(),rider.position,rider.speed))
+                        nearby_venue(*world,rider.position,rider.speed))))) {
+                    if (events.bus.nearby(rider.position)<0 && nearby_venue(*world,rider.position,rider.speed))
                         activate(A::Venue);
                     else activate(A::BusCommand,BusRide::Action);
                     continue;
@@ -5154,12 +5174,17 @@ int main(int argc, char** argv) {
                         }
                         if (free_ride() && events.city.destination &&
                             !(events.road.target(events.city,prep.exploration) && local_discovery())) {
-                            if (events.city.arrived(rider.position,rider.speed)) {
-                                show_toast("已到达"+events.city.destination_name,2,true);
+                            if (events.city.arrived(*world,rider.position,std::hypot(rider.speed,rider.lateral_speed))) {
+                                const auto& city=events.city;
+                                const bool stop=city.guiding_stop();
+                                const bool edge=stop && city.labels[city.destination_index].access==CityLabel::Roadside;
+                                show_toast("已到达"+city.destination_name+(edge?"附近":"")+
+                                           (stop && local_discovery()?"    打开地图选下一站":""),stop?3:2,true);
                                 audio.play(SoundSlot::Ping);
-                                events.city.clear_destination();
+                                events.city.complete_destination();
                                 events.navigation.stop();
-                            } else events.navigation.guide_to(rider,*world,events.network(prep),*events.city.destination);
+                            } else events.navigation.guide_to(rider,*world,events.network(prep),*events.city.destination,
+                                                              events.city.guiding_stop());
                         }
                         if (story.playing() && (story.running() || free_ride()) &&
                             story.step(params.clock.physics_step,rider.position,rider.speed,rider.heading)) show_story();
@@ -5456,6 +5481,7 @@ int main(int argc, char** argv) {
                     hs.ride.loading_target = !target?"临时地图":target->preview?target->title:short_map_label(target->id);
                 }
                 hs.ride.speed_kmh = std::hypot(rider.speed, rider.lateral_speed) * 3.6;
+                hs.ride.sidewalk_load = rider.traffic.sidewalk_load;
                 hs.ride.trip_km = rider.travel / 1000.;
                 hs.ride.energy01 = rider.energy;
                 hs.ride.sprinting = rider.sprinting;
@@ -5730,7 +5756,8 @@ int main(int argc, char** argv) {
             if (frame.playback) {
                 if (frame.playback->target())
                     markers.append(traffic_draws,*world,shown.position,frame.playback->target(),false,frame.actors_time);
-            } else markers.append(traffic_draws,*world,rider.position,destination,free_ride(),frame.actors_time,guided_road);
+            } else markers.append(traffic_draws,*world,rider.position,destination,free_ride(),frame.actors_time,
+                                  guided_road || (free_ride() && events.city.guiding_stop()));
             if (verify_street && !traffic_draws.empty()) ++traffic_frames;
             if (!world->preview() && frame.sky)
                 markers.egrets.append(traffic_draws,world->campus(),world->map_revision(),cam,*frame.sky,frame.birds_time);

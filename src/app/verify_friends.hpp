@@ -104,7 +104,7 @@ struct FriendsCheck : RideUiCheck {
         case 1:
             if (!host) {
                 clipboard=read("invite.txt");
-                if (!clipboard.starts_with(speed?"FZ2-C3 127.0.0.1:":"FZ2-3 127.0.0.1:") || clipboard.find('#')+9!=clipboard.size()) return;
+                if (!clipboard.starts_with(speed?"FZ2-C4 127.0.0.1:":"FZ2-4 127.0.0.1:") || clipboard.find('#')+9!=clipboard.size()) return;
             }
             if (!pick(host?"prepare-host":"preview-invite")) return;
             shot(host?"01-network":"01-preview");
@@ -185,7 +185,7 @@ struct FriendsCheck : RideUiCheck {
                 return;
             }
             if (host && custom) clipboard="371-419";
-            if (host && speed && !room.invite().starts_with("FZ2-C3 ")) {
+            if (host && speed && !room.invite().starts_with("FZ2-C4 ")) {
                 pick("speed");
                 return;
             }
@@ -293,7 +293,7 @@ struct FriendsCheck : RideUiCheck {
         case 4:
             expect(room.active());
             if (host) {
-                expect(clipboard==room.invite() && clipboard.starts_with(speed?"FZ2-C3 127.0.0.1:":"FZ2-3 127.0.0.1:"));
+                expect(clipboard==room.invite() && clipboard.starts_with(speed?"FZ2-C4 127.0.0.1:":"FZ2-4 127.0.0.1:"));
                 write("invite.txt");
             }
             if (!pick("ready")) return;

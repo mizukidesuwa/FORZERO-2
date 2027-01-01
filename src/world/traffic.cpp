@@ -2,6 +2,8 @@
 #include "world/map_traffic.hpp"
 #include "world/traffic_flow.hpp"
 #include "world/traffic_sites.hpp"
+#include "world/cell_index.hpp"
+#include "sim/world_query.hpp"
 #include "core/json.hpp"
 
 #include <array>
@@ -191,6 +193,74 @@ std::optional<TrafficPose> traffic_position(const TrafficActor& a, double time, 
         f={c*f.x-s*f.z, f.y, s*f.x+c*f.z};
     }
     return pose;
+}
+
+// Reuse the existing 24 m path bounds. Only motor routes actually assigned
+// to the ride contribute. Snapshots share the immutable shortlist.
+struct TrafficSystem::Roadside {
+    static constexpr double reach=5.0;
+    static int cell(double v) { return int(std::floor(v/32.)); }
+    struct Block {
+        const TrafficPath* path;
+        std::size_t index,first,last;
+    };
+    std::vector<Block> blocks;
+    CellIndex cells;
+};
+
+void TrafficSystem::index_roadside() {
+    auto roads=std::make_shared<Roadside>();
+    std::vector<const TrafficPath*> seen;
+    for (const auto& actor:actors_) {
+        const auto* path=actor.path.get();
+        if (!path || actor.role==TrafficActor::Cone || actor.kind=="bike" ||
+            actor.kind=="shared" || actor.kind=="ebike" ||
+            std::find(seen.begin(),seen.end(),path)!=seen.end()) continue;
+        seen.push_back(path);
+        const auto& rows=path->rows;
+        std::size_t first=1,last=1;
+        for (std::size_t i=0;i<path->bounds.size();++i) {
+            while (first+1<rows.size() && rows[first].distance<i*TrafficPath::block) ++first;
+            while (last+1<rows.size() && rows[last].distance<(i+1)*TrafficPath::block) ++last;
+            roads->blocks.push_back({path,i,first,last});
+        }
+    }
+    if (roads->blocks.empty()) return;
+    roads->cells.build(roads->blocks.size(),[&](auto i) {
+        const auto& b=roads->blocks[i];
+        const auto& box=b.path->bounds[b.index];
+        const double r=b.path->width+Roadside::reach;
+        return CellIndex::Bounds{Roadside::cell(box.left-r),Roadside::cell(box.right+r),
+                                 Roadside::cell(box.top-r),Roadside::cell(box.bottom+r)};
+    });
+    roadside_=std::move(roads);
+}
+
+bool TrafficSystem::following_roadside(Vec3 p,double heading,WorldQuery& world) const {
+    if (!roadside_) return false;
+    const auto ids=roadside_->cells.at(CellIndex::key(Roadside::cell(p.x),Roadside::cell(p.z)));
+    if (ids.empty() || !world.outside_carriageway(p.x,p.z)) return false;
+    const double c=std::cos(heading),s=std::sin(heading);
+    for (auto id:ids) {
+        const auto& block=roadside_->blocks[id];
+        const auto& path=*block.path;
+        const auto& box=path.bounds[block.index];
+        const double r=path.width+Roadside::reach;
+        if (p.x<box.left-r || p.x>box.right+r || p.z<box.top-r || p.z>box.bottom+r) continue;
+        for (auto i=block.first;i<=block.last;++i) {
+            const auto& a=path.rows[i-1].point;
+            const auto& b=path.rows[i].point;
+            const double dx=b.x-a.x,dz=b.z-a.z,l2=dx*dx+dz*dz;
+            const double along=(p.x-a.x)*dx+(p.z-a.z)*dz,dot=c*dx+s*dz;
+            if (l2<1e-8 || along<0 || along>l2 || dot*dot<.5*l2) continue;
+            const double side=(p.x-a.x)*dz-(p.z-a.z)*dx;
+            if (side*side>r*r*l2 || side*side<path.width*path.width*l2) continue;
+            const double t=along/l2,len=std::sqrt(l2);
+            const double y=world.road_elevation(a.x+t*dx,a.z+t*dz,{dx/len,0,dz/len});
+            if (std::abs(p.y-y)<1.05) return true;
+        }
+    }
+    return false;
 }
 
 void TrafficSystem::enable_contacts() {
@@ -767,6 +837,7 @@ void TrafficSystem::load(const std::string& directory, const std::string& map_id
     }
     pitch_ = json.bool_or("pitch", false);
     scene_ = scene;
+    roadside_.reset();
     calendar_.reset();
     responses_.reset();
     flow_.reset();
@@ -850,6 +921,7 @@ void TrafficSystem::form_race(int density, Vec3 spawn, double heading, std::uint
         selected.push_back(std::move(a));
     }
     actors_ = std::move(selected);
+    index_roadside();
     enable_contacts();
     flow_->nearby.reserve(actors_.size());
 }
@@ -864,6 +936,7 @@ void TrafficSystem::reset(const std::string& mode, Vec3 spawn, bool racing, doub
     actors_.clear();
     ++generation_;
     density_=0;
+    roadside_.reset();
     if (!scene_ || mode == "off") return;
     int tier = mode == "rush" ? 2 : mode == "standard" ? 1 : 0;
     if (tide < 0 || mode == "auto") {
@@ -887,7 +960,7 @@ void TrafficSystem::reset(const std::string& mode, Vec3 spawn, bool racing, doub
         Stream local(seed + ":line:" + std::to_string(index++));
         commute(actors_, line, racing ? rnd : local, tier, racing, spawn, countdown, heading);
     }
-    if (racing) return;
+    if (racing) { index_roadside(); return; }
     for (auto& a : actors_) {
         a.grace = true;
         if (!a.loop && !a.fade) {
@@ -917,6 +990,7 @@ void TrafficSystem::reset(const std::string& mode, Vec3 spawn, bool racing, doub
             a.motion->headway=1.25;
         }
     }
+    index_roadside();
     enable_contacts();
     for (auto& a : actors_) {
         auto p = traffic_position(a, free_clock);

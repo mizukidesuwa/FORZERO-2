@@ -14,7 +14,7 @@ ctest --test-dir build/scratch/engine-alone --output-on-failure
 
 ## 独立 GPU 扩展
 
-[GPU 静态库](../src/gpu/CMakeLists.txt) 单独使用 C++20 和 SDL3。可把整个 `src/gpu` 目录复制到消费项目中，调用 `add_subdirectory(gpu)` 后链接 `forzero::gpu`。独立桌面测试还需 Ninja、glslc、可用的桌面 GPU 和 SDL3 运行库。无窗口内核和现有 0.2.0 源码候选包均不引入 SDL。
+[GPU 静态库](../src/gpu/CMakeLists.txt) 单独使用 C++20 和 SDL3。可把整个 `src/gpu` 目录复制到消费项目中，调用 `add_subdirectory(gpu)` 后链接 `forzero::gpu`。独立桌面测试还需 Ninja、glslc、可用的桌面 GPU 和 SDL3 运行库。无窗口内核和现有 0.2.1 源码候选包均不引入 SDL。
 
 ~~~powershell
 python -B -X utf8 scripts/verify_gpu.py

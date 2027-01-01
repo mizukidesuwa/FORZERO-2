@@ -27,7 +27,7 @@ struct RenderChoice {
     GraphicsMode quality=GraphicsMode::Clear;
     int scale=100;
     GraphicsDetail custom{};
-    bool air_motes=true;
+    bool air_motes=GraphicsSettings{}.air_motes;
     bool sky_lighting=false, surface_response=false;
     bool temporal=false, motion_filter=false;
     bool transfer_lighting=false;

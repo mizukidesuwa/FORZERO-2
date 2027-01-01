@@ -175,6 +175,48 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
     const auto sites=roadside_landmarks(world.campus(),world.map_revision());
     Vec3 rider{};
     auto update=[&]{links.update(world,city,survey,roads,progress,prep.courses,rider);};
+    int outdoor=0,onward=0,entrances=0;
+    for (int i=0;i<int(city.labels.size());++i) {
+        const auto& lot=city.labels[i];
+        if (!lot.has_stop()) continue;
+        city.selected=i;
+        city.command(CityMap::Navigate,&world);
+        rider=lot.target(&world);
+        check(city.arrived(world,rider,0),"expected an outdoor arrival");
+        city.complete_destination();
+        city.open(world,rider);
+        update();
+        check(links.selection==i && links.at_stop && links.near_rider && links.title==lot.name &&
+              links.count>0 && links.count<=int(links.rows.size()) && !city.destination && city.selected<0,
+              "no onward choice or wrong outdoor stop");
+        ++outdoor;
+        bool next=false,entry=false;
+        for (int j=0;j<links.count;++j) {
+            const auto& row=links.rows[j];
+            if (row.kind==RideLinks::Destination) {
+                const auto& p=city.labels[row.index];
+                const auto distance=RideLinks::nearby(rider,p.target(&world));
+                check(!next && p.name!=lot.name && p.access!=CityLabel::NoStop &&
+                      distance>=75 && distance<=650,"invalid onward stop");
+                next=true;
+                ++onward;
+            } else if (row.kind==RideLinks::Road) {
+                const auto& section=roads.sections().at(row.index);
+                check(!entry && RideLinks::nearby(rider,section.gates.front().pos)<220,
+                      "repeated or distant entrance");
+                entry=true;
+                ++entrances;
+            }
+        }
+        check(next && entry==!roads.sections().empty(),"missing destination or incorrect road availability");
+        links.update(world,city,survey,roads,progress,prep.courses,rider,3);
+        check(!links.at_stop,"passing a stop opened departure actions");
+    }
+    if (outdoor) std::cout<<world.campus()<<" stops="<<outdoor<<" onward="<<onward<<" entrances="<<entrances<<'\n';
+    rider={};
+    links={};
+    city={};
+    city.open(world,rider);
     for(int i=0;i<int(city.labels.size());++i) {
         const auto& point=city.labels[i];
         if(point.kind!=CityLabel::Viewpoint) continue;

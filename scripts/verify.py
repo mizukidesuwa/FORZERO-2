@@ -219,6 +219,17 @@ def run(suites,build=False,visible=False):
         game("trail","p5-trail")
         game("playback","playback",london,size=portrait)
     if "maps" in suites:
+        for label, site, vehicle, name, size in (
+            ("outdoor-whut", "whut", "bike", "鉴湖篮球场", (1280, 720)),
+            ("outdoor-service", "whut", "bike", "飞马广场", (1280, 720)),
+            ("outdoor-gdut", "gdut", "trail", "教学一号楼", portrait),
+            ("outdoor-zzu", "zzu", "bike", "柳园 17 号楼", (896, 414)),
+        ):
+            source = report.folder / (label + ".txt")
+            source.write_text(name, encoding="utf8")
+            extra = ["--simulate-cutout"] if size[0] <= 896 else []
+            game(label, "outdoor="+source.as_posix(), "--map="+site, "--vehicle="+vehicle,
+                 "--time=12:00", *extra, size=size)
         game("collision","collision","--external-model=assets/external/dam-roadblock.glb")
         game("framing","framing",size=(1600,900),validate=framing_captures)
         game("scenery","scenery")

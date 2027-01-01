@@ -98,6 +98,8 @@ struct TrafficRegion {
 };
 struct TrafficContact {
     TrafficRegion region;
+    double roadside_meters = 0;
+    bool sidewalk_load = false;
     int pair_peak=0, saturated=0, exchanges=0, object_hits=0;
     WorkState work;
     light::State objects;
@@ -246,6 +248,7 @@ class TrafficSystem {
     int density() const { return density_; } // 0 off, 1 sparse, 2 standard, 3 rush
     bool pitch() const { return pitch_; }
     std::uint64_t generation() const { return generation_; }
+    bool following_roadside(Vec3 position, double heading, WorldQuery&) const;
     void step_objects(Rider&, double x, double z, double time, WorldQuery&, const SimParams&, bool collide,
                       NearTraffic* near_cars=nullptr) const;
     void resolve(Rider&, double& x, double& z, double time, WorldQuery&, const SimParams&,
@@ -253,6 +256,9 @@ class TrafficSystem {
 
   private:
     struct Scene;
+    struct Roadside;
+    std::shared_ptr<const Roadside> roadside_;
+    void index_roadside();
     void enable_contacts();
     std::shared_ptr<TrafficResponses> responses_;
     std::shared_ptr<const Scene> scene_;

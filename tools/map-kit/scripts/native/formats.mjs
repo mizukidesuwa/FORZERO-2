@@ -269,9 +269,14 @@ export function encodeWorld(w, preview = false) {
   // 3. Roads
   out.u32(w.roads.length);
   for (const rd of w.roads) {
-    out.u8(rd.mode); // 0=catmull_rom, 1=polyline
+    // Fixed-size road header. A street with explicit sidewalk margins
+    // uses the centimetre field for those margins, never for a cliff.
+    const walk = rd.sidewalkCm ?? 0;
+    if (!Number.isInteger(walk) || walk < 0 || walk > 500 ||
+        (walk && (rd.mode !== 1 || rd.cliffMarginCm))) throw new Error('Invalid sidewalk margin');
+    out.u8(walk ? 3 : rd.mode); // 0=spline, 1=street, 2=footpath, 3=street with sidewalks
     out.u8(surfaceCode(rd.surface));
-    out.u16(rd.cliffMarginCm ?? 0);
+    out.u16(walk || rd.cliffMarginCm || 0);
     out.f64(rd.halfWidth);
     out.u32(rd.points.length);
     const pb = Buffer.alloc(rd.points.length * 16);

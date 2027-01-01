@@ -46,7 +46,7 @@ bool CheckRequest::parse(std::string_view arg) {
         {"first-ride",C::FirstRide,ProfileUi}, {"return-ride",C::ReturnRide,ProfileUi},
         {"route",C::Route,Ui}, {"traffic-stop",C::TrafficStop,Ui}, {"traffic-race",C::TrafficRace,Ui},
         {"hazard",C::Hazard,Ui}, {"light",C::Light,Ui},
-        {"controller",C::Controller,Ui}, {"pin",C::Pin,Ui}, {"courses",C::Courses,Ui},
+        {"controller",C::Controller,Ui}, {"pin",C::Pin,Ui}, {"outdoor",C::Outdoor,Ui}, {"courses",C::Courses,Ui},
         {"designed",C::Designed,Ui}, {"story",C::Story,ProfileUi}, {"phone",C::Phone,ProfileUi},
         {"story-economy",C::StoryEconomy,ProfileUi},
         {"handset",C::Handset,ProfileUi},
@@ -67,9 +67,16 @@ bool CheckRequest::parse(std::string_view arg) {
     for (const auto& spec : checks) {
         if (spec.name!=name) continue;
         if (spec.task==C::Route || spec.task==C::Reopen || spec.task==C::ReturnRide ||
-            spec.task==C::Library || spec.task==C::Light) {
+            spec.task==C::Library || spec.task==C::Light || spec.task==C::Outdoor) {
             if (eq==arg.npos || eq+1==arg.size()) throw std::runtime_error("Missing verification source");
             source_=arg.substr(eq+1);
+            if (spec.task==C::Outdoor) {
+                // The Windows process code page need not support the
+                // caption. Read the UTF-8 name from the test workspace.
+                std::ifstream input(source_);
+                if (!std::getline(input,source_) || source_.empty() || source_.size()>256)
+                    throw std::runtime_error("Expected a UTF-8 outdoor destination file");
+            }
         } else if (eq!=arg.npos) throw std::runtime_error("Unexpected verification value");
         task_=spec.task;
         mode_=spec.mode;

@@ -1,6 +1,7 @@
 // node tools/city-map/export.mjs [--check]
 // London and Yuehai survey © OpenStreetMap contributors, ODbL.
 import { londonBus, londonStops, flagRadius } from './london.mjs';
+import { campusApproaches } from './approaches.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -63,7 +64,7 @@ for (const {id,mapRevision} of mapDefinitions()) {
   const bounds = [84,92,100,108].map(i => world.readDoubleLE(i));
   const provider = getCampusProvider(id), plan = provider.getCampusPlan?.();
   const labels = [], roads = new Map();
-  function add(kind,name,x,z,key='',radius=0,category='') {
+  function add(kind,name,x,z,key='',radius=0,category='',approach=null) {
     if (!name) return;
     name=name.replace(/\s*·\s*/gu,' ');
     assert.ok(Number.isFinite(x) && Number.isFinite(z), id + ' ' + name);
@@ -74,8 +75,11 @@ for (const {id,mapRevision} of mapDefinitions()) {
       if (list.some(([u,v])=>Math.hypot(x-u,z-v)<120)) return;
       list.push([x,z]);
     }
-    const extra=radius||category?', '+(radius ? ROAD_Y+provider.rideElevation(x,z) : 0)+', '+radius+', '+q(category):'';
-    labels.push('    {CityLabel::'+kind+', '+q(key)+', '+q(name)+', '+x+', '+z+extra+'},');
+    const height=radius ? ROAD_Y+provider.rideElevation(approach?.x??x,approach?.z??z) : 0;
+    const extra=radius||category?', '+height+', '+radius+', '+q(category):'';
+    const stop=approach ? ', CityLabel::'+approach.access+
+      (radius?', '+approach.x+', '+approach.z:'') : '';
+    labels.push('    {CityLabel::'+kind+', '+q(key)+', '+q(name)+', '+x+', '+z+extra+stop+'},');
   }
   for (const s of provider.shuttle?.stops ?? provider.travelStops ?? [])
     add('Station',s.name,s.x,s.z,s.id,provider.shuttle?liyuan.radius:9,provider.shuttle?'荔园小巴':'旅行车站');
@@ -93,10 +97,24 @@ for (const {id,mapRevision} of mapDefinitions()) {
   if (plan) {
     for (const [name,u,v] of plan.labels) add('Place',name,...plan.point(u,v));
     for (const line of plan.roads) {
+      if (line.garden) {
+        const key=line.nodes.at(-1);
+        add('Viewpoint',line.garden.name,...plan.nodes[key],'view-'+key,7.8,line.garden.caption);
+        continue;
+      }
       const m=Math.floor(line.nodes.length/2), a=plan.nodes[line.nodes[m-1]], b=plan.nodes[line.nodes[m]];
       add('Road',line.name,(a[0]+b[0])/2,(a[1]+b[1])/2);
     }
-    for (const lot of plan.lots) if(lot.form!=='station') add('Place',lot.name,lot.x,lot.z,'',0,'建筑');
+    const lots=plan.lots.filter(lot=>lot.name && lot.form!=='station');
+    if (lots.length) {
+      const find=campusApproaches(id,provider,mapVenuesFor(id)), report=[];
+      for (const lot of lots) {
+        const p=find(lot);
+        add('Place',lot.name,lot.x,lot.z,'',p?(p.radius??3.2):0,'建筑',p??{access:'NoStop'});
+        report.push({name:lot.name,form:lot.form,x:lot.x,z:lot.z,approach:p??null});
+      }
+      await output('build/city-map/'+id+'-approaches.json',q(report));
+    }
   }
   if (id==='shunde') for (const [x,z,name] of [
     [-104,58,'桂海芳丛'],[-28,175,'青云湖'],[153,186,'伏波桥'],[...parkTower,'青云塔'],[...parkPavilion,'湖心亭'],

@@ -76,6 +76,7 @@ link('生活西区中路',4,'street','westIn',['westClub',95,181],['westDining',
 link('西区北门路',3.5,'street','wNorth',['w9',232,140],'westCentre',['w4',232,226]);
 link('西区宿舍路',3.5,'path',['westL',44,140],['westM',95,140],['w10',171,140],'w9');
 link('西区西街',3,'path','westM','westClub');
+
 link('西区生活路',3,'path','w10','westDining',['w17',171,226],'w4');
 
 lake([548,438],[561,438],[564,456],[577,468],[603,491],[619,509],[630,499],[628,479],[639,472],
@@ -149,8 +150,8 @@ lot('G07','田径场','track',411,334,43,77,1);
 lot('G07','西田径场','track',511,518,41,78,1);
 lot('G07','足球场','ball',225,377,50,66,1,Math.PI/2);
 lot('G07','游泳馆','pool',336,360,34,26,1);
-lot('G07','网球场','courts',359,394,66,27,1);
-lot('G07','篮球场','courts',499,450,40,20,1);
+lot('G07','网球场','courts',359,394,66,27,1,0,{sport:'tennis',across:3,rows:4,rotate:true});
+lot('G07','篮球场','courts',499,450,40,20,1,0,{sport:'basketball',across:4,rows:1});
 lot('G06','艺术中心','studio',730,611,19,14,3);
 lot('G06','第四饭堂','dining',492,307,48,16,3);
 for(let k=0;k<6;k++) {
@@ -163,6 +164,24 @@ link('西区南路',3,'path','westDining',['diningPath',159,199],['westPath',159
 link('东区东西步道',3,'path','dormW',['eastCourt',518,163],['eastGreen',566,163],'eastDining');
 link('正门广场东路',3.6,'path','gateSide',['gateFront',720,648]);
 link('体育中心支路',3.6,'path','gym',['gymEast',375,343],['gymCourt',376,370],['courtEast',408,382],'tennis');
+
+// The park between Guoyi East Road and Guangong Road 2 has one approach
+// from the middle ring. Bends are survey geometry, not extra junctions.
+// GS2 and the July 2026 walk-through are listed in campus-plan/SURVEY.md.
+const bank=link('南二路公园步道',2.5,'path','park',['nanerBank',314,198]);
+bank.garden={
+  name:'南二路公园',caption:'沿林荫步道到南亭西街涌边的长廊',
+  via:[[352,247],[352,242],[350,237],[345,232],[338,228],[326,223],[320,220],
+    [316,217],[313,213],[312,208],[313,203]].map(([u,v])=>gdut.point(u,v)),
+  // Terrace in local metres, long edge parallel to the existing water.
+  yaw:-Math.atan(35/(97*1.44)),board:[-10.6,7,-25,16],
+  // Grove centres in plan coordinates, radii in metres. Leave the
+  // south-east lawn, entrance sightline and the creek banks open.
+  groves:[[308,239,35,30],[338,240,26,24],[368,241,32,25],[399,242,26,25],
+    [356,219,57,27],[331,207,25,34],[319,179,14,30],[378,185,66,41],
+    [408,165,19,47],[369,156,28,24],[312,150,21,29],[388,120,43,50]],
+};
+
 
 // GS2 and GS8. The wooded slope south of the activity centre is much
 // lower than Houshan. The game line links the sports path to Ring Road.
@@ -189,4 +208,4 @@ route('cricket','板球场折线','从西区食堂外出校，经中环西路折
   [['westCentre','第二饭堂'],['westJoin','生活西区'],['cricket','板球场西北门'],['stadium','体育馆'],['bend','网球场'],['fields','田径场'],['culture','文化活动中心'],['central','图书馆北广场']]);
 route('outer-ring','大学城双环','走中环西路上层，沿环校东路接外环西路回到南门。',
   'westJoin park eastJoin rampW rampE midGate metro eastRd outerEast outerB outerA south',
-  [['westJoin','中环西路'],['park','主题公园'],['rampW','上跨西坡'],['rampE','上跨东坡'],['metro','大学城南站'],['eastRd','东门路口'],['outerEast','外环东弯'],['outerA','工学馆南侧'],['south','大学城南门']]);
+  [['westJoin','中环西路'],['park','南二路公园'],['rampW','上跨西坡'],['rampE','上跨东坡'],['metro','大学城南站'],['eastRd','东门路口'],['outerEast','外环东弯'],['outerA','工学馆南侧'],['south','大学城南门']]);

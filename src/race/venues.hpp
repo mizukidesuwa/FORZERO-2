@@ -10,6 +10,7 @@
 
 namespace forzero {
 class Phone;
+class MapWorldQuery;
 
 struct VenueItem {
     std::string_view id, name, reply;
@@ -25,7 +26,7 @@ struct Venue {
     bool arcade;
 };
 std::span<const Venue> map_venues(std::string_view campus);
-const Venue* nearby_venue(std::string_view campus, Vec3 pos, double speed);
+const Venue* nearby_venue(const MapWorldQuery& world, Vec3 pos, double speed);
 std::string venue_amount(std::string_view campus, double price);
 
 struct VenuePurchase {
@@ -61,8 +62,8 @@ public:
                        const Phone& phone) const;
     std::size_t count(std::string_view campus, const VenueLedger* story = nullptr) const;
     std::size_t count(std::string_view campus, const Phone& phone) const;
-    std::string prompt(std::string_view campus, Vec3 pos, double speed) const;
-    bool enter(std::string_view campus, Vec3 pos, double speed);
+    std::string prompt(const MapWorldQuery& world, Vec3 pos, double speed) const;
+    bool enter(const MapWorldQuery& world, Vec3 pos, double speed);
     void play_arcade(bool replay);
     std::string_view id() const { return active ? active->id : std::string_view{}; }
     JourneyPage page(double minute, const VenueLedger* story = nullptr) const;

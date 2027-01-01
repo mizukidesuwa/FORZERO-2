@@ -1,5 +1,6 @@
 #include "race/venues.hpp"
 #include "race/phone.hpp"
+#include "world/city_map.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,15 +28,20 @@ std::span<const Venue> map_venues(std::string_view campus) {
     return {};
 }
 
-const Venue* nearby_venue(std::string_view campus, Vec3 pos, double speed) {
+const Venue* nearby_venue(const MapWorldQuery& world, Vec3 pos, double speed) {
     if (!(std::abs(speed) <= stop_speed)) return nullptr;
     double best = std::numeric_limits<double>::infinity();
     const Venue* result = nullptr;
-    for (const auto& v : map_venues(campus)) {
+    for (const auto& v : map_venues(world.campus())) {
+        if (std::abs(pos.x-v.x)>v.radius || std::abs(pos.z-v.z)>v.radius) continue;
         const double distance = std::hypot(pos.x - v.x, pos.z - v.z);
-        if (distance <= v.radius && distance < best) {
+        if (distance>v.radius || distance>=best) continue;
+        // A service can be used only at the same outdoor entrance as its map pin.
+        for (const auto& pin : city_labels(world)) {
+            if (pin.kind!=CityLabel::Venue || pin.id!=v.id || !pin.at_stop(world,pos,speed)) continue;
             result = &v;
             best = distance;
+            break;
         }
     }
     return result;
@@ -120,7 +126,7 @@ JourneyPage VenueSession::places(std::string_view campus, Vec3 pos, bool can_nav
         out.phone.offer={std::string(item->name),price_tag(campus,item->price),std::string(shop->name),card.coffee};
         break;
     }
-    if (tab.purchases.empty()) out.body = "靠近路边标识，停稳后即可进入。";
+    if (tab.purchases.empty()) out.body = "在路边标识旁停稳，即可查看可用服务。";
     const auto& items = tab.purchases;
     for (std::size_t i = 0; i < std::min<std::size_t>(items.size(), 8); ++i) {
         const auto& p = items[items.size() - 1 - i];
@@ -142,16 +148,16 @@ JourneyPage VenueSession::places(std::string_view campus, Vec3 pos, bool can_nav
     return out;
 }
 
-std::string VenueSession::prompt(std::string_view campus, Vec3 pos, double speed) const {
-    const auto* v = nearby_venue(campus, pos, speed);
+std::string VenueSession::prompt(const MapWorldQuery& world, Vec3 pos, double speed) const {
+    const auto* v = nearby_venue(world, pos, speed);
     if (!v) return {};
     if (v->arcade) return "打滴蜡DX";
-    return (campus == "bloomsbury" ? "停靠 " : "进入 ") + std::string(v->name);
+    return "停靠 " + std::string(v->name);
 }
 
-bool VenueSession::enter(std::string_view campus, Vec3 pos, double speed) {
+bool VenueSession::enter(const MapWorldQuery& world, Vec3 pos, double speed) {
     close();
-    active = nearby_venue(campus, pos, speed);
+    active = nearby_venue(world, pos, speed);
     if (active && active->arcade) replay = next_take;
     return active != nullptr;
 }

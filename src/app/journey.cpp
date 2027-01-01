@@ -110,7 +110,7 @@ void Journey::decorate(HudState& s, const MapWorldQuery& world, const Rider& r, 
     if (!s.events.can_navigate) return;
     s.journey.phone_available = true;
     s.journey.unread = phone.unread() + story.unread();
-    if (e.bus.nearby(r.position) < 0) s.journey.venue_prompt = venues.prompt(world.campus(), r.position, r.speed);
+    if (e.bus.nearby(r.position) < 0) s.journey.venue_prompt = venues.prompt(world, r.position, r.speed);
     if (story.playing()) {
         s.journey.story_hint = story.hint();
         if (auto p = story.target(); p && !s.events.navigation) s.events.marker = p;

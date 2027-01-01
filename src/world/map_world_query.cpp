@@ -455,8 +455,12 @@ void MapWorldQuery::load_fzwq_binary(
     const std::uint32_t road_count = read_count(16);
     for (std::uint32_t i = 0; i < road_count; ++i) {
         const std::uint8_t mode = r.read<std::uint8_t>();
+        if (mode>3) throw std::runtime_error("FZWQ unsupported road geometry");
         const std::uint8_t surface_code = r.read<std::uint8_t>();
-        const auto cliff_margin = r.read<std::uint16_t>() * .01;
+        const auto margin_cm = r.read<std::uint16_t>();
+        if (mode==3 && (!margin_cm || margin_cm>500)) throw std::runtime_error("FZWQ invalid sidewalk margin");
+        const double cliff_margin = mode==3 ? 0 : margin_cm*.01;
+        const float sidewalk = mode==3 ? float(margin_cm*.01) : 0;
         const double half_width = r.read<double>();
         const std::uint32_t pt_count = read_count(16);
         std::vector<std::pair<double, double>> nodes;
@@ -507,7 +511,7 @@ void MapWorldQuery::load_fzwq_binary(
                 const double bx = nodes[row].first, bz = nodes[row].second;
                 const double sdx = bx - ax, sdz = bz - az;
                 const double ratio = 1.0 / std::max(1e-6, sdx * sdx + sdz * sdz);
-                road_segments_.push_back({ax, az, sdx, sdz, ratio, half_width, half_width_sq, surface, cliff_margin});
+                road_segments_.push_back({ax, az, sdx, sdz, ratio, half_width, half_width_sq, surface, cliff_margin, mode==2, sidewalk});
             }
         }
     }
@@ -894,9 +898,10 @@ std::optional<double> MapWorldQuery::flyover_at(double x, double z) {
     return std::nullopt;
 }
 
-bool MapWorldQuery::on_road(double x, double z, double extra,bool all_surfaces) const {
+bool MapWorldQuery::on_road(double x, double z, double extra,bool all_surfaces,bool include_footpaths) const {
     for (std::size_t idx : road_grid_.at(street_cell(x,z))) {
         const auto& seg = road_segments_[idx];
+        if (!include_footpaths && seg.footpath) continue;
         if (!all_surfaces && seg.surface != "paved") continue;
         const double dx = x - seg.x;
         const double dz = z - seg.z;
@@ -905,6 +910,20 @@ bool MapWorldQuery::on_road(double x, double z, double extra,bool all_surfaces) 
         const double rz = dz - seg.dz * t;
         const double w = seg.half_width + extra;
         if (rx * rx + rz * rz <= w * w) return true;
+    }
+    return false;
+}
+
+bool MapWorldQuery::sidewalk_at(double x,double z) const {
+    // Keep the existing tyre material and query radius. The visible strip
+    // between road and grass is only needed for traffic and tyre effects.
+    for (auto id:road_grid_.at(street_cell(x,z))) {
+        const auto& s=road_segments_[id];
+        if (!s.sidewalk) continue;
+        const double dx=x-s.x,dz=z-s.z;
+        const double t=clamp((dx*s.dx+dz*s.dz)*s.ratio,0.,1.);
+        const double u=dx-t*s.dx,v=dz-t*s.dz,d2=u*u+v*v,w=s.half_width+s.sidewalk;
+        if (d2>s.half_width_sq && d2<=w*w) return outside_carriageway(x,z);
     }
     return false;
 }

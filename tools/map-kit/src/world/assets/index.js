@@ -2,7 +2,7 @@
 
 export { ellipseSections, loftRings, appendModel } from './sections.js';
 export { localFrame, localModel, faceNormal } from './local-model.js';
-export { emitAzaleaBed, emitSedgeBank, emitWoodlandFloor, emitDeciduous, emitFloweringTree, emitReedClump, emitPalm, emitLowTree, emitMountainTree, emitPlaneTree, emitGatePalm } from './trees.js';
+export { emitAzaleaBed, emitSedgeBank, emitWoodlandFloor, emitDeciduous, emitFloweringTree, emitReedClump, emitPalm, emitLowTree, emitMountainTree, emitPlaneTree, emitStreetCrown, emitGatePalm } from './trees.js';
 export { emitBoundaryRail, emitRailFence, emitStoneRail, emitIronGateRail, emitLowHedgeBorder, emitPlantedMedian, emitSlopedCourtRail } from './rail-fence.js';
 export { emitBarrier } from './barriers.js';
 export { emitQuarryBlock } from './quarry-block.js';

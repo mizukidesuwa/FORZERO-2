@@ -282,7 +282,10 @@ void touch_dashboard(Canvas& c, const HudState& s) {
     const float dial = right - left - 36 * u;
     c.text(left, pad + 30 * u, 31 * u, fmt(minimal ? "%.0f" : "%.1f", std::abs(s.ride.speed_kmh)), white, Face::Sport, 0,
            dial);
-    c.text(right, pad + (gear ? 15 : 28) * u, (gear ? 11 : 13) * u, "km/h", dim, Face::Bold, 1, 34 * u);
+    if (s.ride.sidewalk_load)
+        c.text(right, pad + (gear ? 15 : 28) * u, 11 * u, "人行道", warning, Face::Bold, 1, 34 * u);
+    else
+        c.text(right, pad + (gear ? 15 : 28) * u, (gear ? 11 : 13) * u, "km/h", dim, Face::Bold, 1, 34 * u);
     if (gear)
         c.text(right, pad + 30 * u, 14 * u, s.ride.drive_available ? fmt("%d 挡", s.ride.gear + 1) : "滑行", white,
                Face::Bold, 1, 34 * u);
@@ -469,8 +472,8 @@ void draw_instruments(Canvas& c, const HudState& s) {
     dial_panel(c, pad, y, w, h);
     c.text(left - 2, y + meter - 10, meter * .91f, fmt("%.1f", std::abs(s.ride.speed_kmh)), white, Face::Sport, 0,
            right - left - 47);
-    // Three angled marks tie the speed unit to the orange menu glyph.
-    for (int i = 0; i < 3; ++i) {
+    if (s.ride.sidewalk_load) c.text(right,y+meter-32,14,"人行道",warning,Face::Bold,1,44);
+    else for (int i = 0; i < 3; ++i) {
         const float x = right - 27 + i * 9.f;
         c.stroke(x, y + meter - 33, x + 5, y + meter - 43, 5, i == 2 ? accent : blend_tint(dial_top, accent, .28f + i * .24f));
     }

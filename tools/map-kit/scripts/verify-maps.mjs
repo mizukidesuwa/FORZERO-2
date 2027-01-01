@@ -6,6 +6,8 @@ import { Shape } from '../src/core/shape.js';
 import { setActiveCampus } from '../src/core/state.js';
 import { installHarbor } from './fixtures/harbor-map.mjs';
 import { shundeLakeStyle } from '../src/data/map-assets.js';
+import { campusGeometry, courtPlatform } from '../src/data/campus-survey.js';
+import { localFrame } from '../src/world/assets/local-model.js';
 import { colleges, houseNames, universityFurniture } from '../src/data/bloomsbury-university.js';
 import { guihaiWalk, orchidIsland } from '../src/world/maps/shunde/layout.js';
 import { summitCenter } from '../src/world/maps/shunde/overlook.js';
@@ -18,7 +20,7 @@ import { makeSeedCourse } from './lib/route-probes.mjs';
 import { createWorldQuery } from '../src/world/query.js';
 import { getCampusProvider } from '../src/world/registry.js';
 import { buildRidingScene, coursesByCampus } from '../src/world/scene-builder.js';
-import { courseFrame, offsetVertex, scenery, street, water } from '../src/world/geometry.js';
+import { courseFrame, offsetVertex, scenery, street, treeSites, water } from '../src/world/geometry.js';
 
 const fixture = new URL('./fixtures/map-regression.json', import.meta.url);
 const selected = process.argv.slice(2);
@@ -41,10 +43,39 @@ function courseSnapshot(event) {
   };
 }
 
+function checkPlayingSurfaces(provider,query) {
+  const layout=provider?.getRejoinLayout?.();
+  if (!layout?.platforms) return;
+  for (const site of layout.survey.lots) {
+    if (site.form==='ball') assert.match(site.name,/足球/);
+    if (site.form!=='courts') continue;
+    const {contains,rx,rz,u,v,pitchX,pitchZ}=courtPlatform(site);
+    const {across,rows,sport,rotate}=site.play;
+    const {p}=localFrame(site);
+    const label=site.name;
+    assert.equal(sport,label.includes('网球')?'tennis':label.includes('排球')?'basketball-volleyball':'basketball',label);
+    assert.ok(!treeSites.some(t=>contains(t.x,t.z)),label+' trunk on court');
+    for(let i=0;i<=Math.ceil(rx);i++)for(let j=0;j<=Math.ceil(rz);j++) {
+      const [x,,z]=p(u-rx+2*rx*i/Math.ceil(rx),0,v-rz+2*rz*j/Math.ceil(rz));
+      assert.ok(!layout.paved(x,z,campusGeometry.walk),label+' crosses a road or footway');
+    }
+    for(let i=0;i<across;i++)for(let j=0;j<rows;j++) {
+      const a=(i+.5-across/2)*pitchX,b=(j+.5-rows/2)*pitchZ;
+      const net=sport==='tennis' || (sport==='basketball-volleyball' && i>=across-2);
+      for (const offset of [4,-4,...net?[0]:[-15.15,15.15]]) {
+        const [x,,z]=p(u+(rotate?b+offset:a),0,v+(rotate?-a:b+offset));
+        assert.equal(query.surfaceKindAt(x,z,true),'paved',label+' ground');
+        assert.equal(query.safeToRide(x,z,true,true),Math.abs(offset)===4,label+' net, support or playing area');
+      }
+    }
+  }
+}
+
 function mapSnapshot(campus) {
   setActiveCampus(campus);
   buildRidingScene(campus);
   const query = createWorldQuery(campus);
+  checkPlayingSurfaces(getCampusProvider(campus),query);
   if (campus === 'bloomsbury') {
     const provider = getCampusProvider(campus);
     const ids = new Set(provider.getBuildings().map(({block}) => block.id));

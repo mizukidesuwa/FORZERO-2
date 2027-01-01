@@ -35,10 +35,13 @@ void catalog() {
                 return l.kind == CityLabel::Venue && l.id == v.id && l.name == v.name && l.radius == v.radius &&
                        l.x == v.x && l.z == v.z && l.category == v.category;
             }), v.name);
-            Vec3 pos{v.x, 0, v.z};
+            Vec3 pos{v.x, world.ride_elevation(v.x,v.z)+kRoadY, v.z};
             check(session.places(campus, pos, true).rows.at(0).id == v.id, "nearest venue");
-            check(!session.enter(campus, pos, -1.151), "speed");
-            check(!session.prompt(campus, pos, -1.15).empty() && session.enter(campus, pos, 1.15), "enter");
+            check(!session.enter(world, pos, -1.151), "speed");
+            const Vec3 above{pos.x,pos.y+1.1,pos.z};
+            check(!nearby_venue(world,above,0) && session.prompt(world,above,0).empty() &&
+                  !session.enter(world,above,0),"service from another floor");
+            check(!session.prompt(world, pos, -1.15).empty() && session.enter(world, pos, 1.15), "enter");
             check(session.id() == v.id, v.id);
             for (const auto& item : v.items) {
                 ++count;
@@ -62,19 +65,20 @@ void catalog() {
     }
     check(total == 50 && count == 92 && session.count("whut") == 53, "catalog coverage");
     check(venue_amount("bloomsbury", 3.5) == "£3.50" && venue_amount("whut", 4) == "¥4", "currency");
-    check(!session.enter("gdut", {}, 0), "unavailable campus");
-    check(!session.enter("whut", {-774,0,90.51}, 0) &&
-          session.enter("whut", {-774,0,90.5}, 0), "trigger radius");
+    MapWorldQuery whut("assets/maps/whut/world.fzwq");
+    check(!session.enter(MapWorldQuery("assets/maps/gdut/world.fzwq"), {}, 0), "unavailable campus");
+    check(!session.enter(whut, {-774,0,90.51}, 0) &&
+          session.enter(whut, {-774,0,90.5}, 0), "trigger radius");
     check(session.page(869.9).rows.at(0).id == "reganmian" &&
           session.page(870).rows.at(0).id == "lotus-soup", "time preference");
     minute = 1000;
     session.choose("reganmian", minute);
     check(session.count("whut") == 54 && minute == 1000, "out-of-period meal");
-    check(session.enter("whut", {-1260,0,1119}, 0) && session.arcade_replay(), "repeat take");
+    check(session.enter(whut, {-1260,0,1119}, 0) && session.arcade_replay(), "repeat take");
     session.close();
-    check(session.enter("whut", {-1260,0,1119}, 0) && session.arcade_replay(), "cancelled repeat");
+    check(session.enter(whut, {-1260,0,1119}, 0) && session.arcade_replay(), "cancelled repeat");
     check(session.choose("skip", minute) == VenueAction::ArcadeFinished &&
-          session.enter("whut", {-1260,0,1119}, 0) && !session.arcade_replay(), "toggle take");
+          session.enter(whut, {-1260,0,1119}, 0) && !session.arcade_replay(), "toggle take");
 }
 
 void performance() {
@@ -105,14 +109,15 @@ void performance() {
 }
 
 void story() {
+    MapWorldQuery whut("assets/maps/whut/world.fzwq");
     VenueSession session;
     VenueLedger diary;
     double minute = 1375;
-    check(session.enter("whut", {-478,0,186}, 0), "library");
+    check(session.enter(whut, {-478,0,186}, 0), "library");
     session.choose("library-coffee", minute, &diary);
     check(minute == 1380 && diary.total() == 12 && diary.purchases.front().minute == 1375, "lights out");
     check(session.choose("study", minute, &diary) == VenueAction::Library, "study action");
-    check(session.enter("whut", {-853,0,70}, 0), "dorm");
+    check(session.enter(whut, {-853,0,70}, 0), "dorm");
     session.choose("dorm-water", minute, &diary);
     check(session.choose("sleep", minute, &diary) == VenueAction::Sleep && minute == 1380, "recap");
     check(session.count("whut") == 0 && !session.places("whut", {}, true, &diary).rows.at(0).enabled, "isolation");
@@ -140,11 +145,12 @@ void story() {
 }
 
 void phone_integration() {
+    MapWorldQuery whut("assets/maps/whut/world.fzwq");
     Phone phone;
     VenueSession session;
 
     // Free-ride purchase stays in free tab and never dirties story.
-    check(session.enter("whut", {-478, 0, 186}, 0), "free library enter");
+    check(session.enter(whut, {-478, 0, 186}, 0), "free library enter");
     auto free_res = session.choose("library-coffee", phone, 860);
     check(free_res.action == VenueAction::Stay && free_res.purchased && !free_res.story_dirty &&
           !free_res.open_dialogue && session.count("whut", phone) == 1 && phone.spending_total() == 0,
@@ -159,7 +165,7 @@ void phone_integration() {
     check(phone.select("start") == "start" && phone.active(), "start story");
     const double start_min = phone.exact_minute();
     check(session.count("whut", phone) == 0, "story tab isolated from free tab");
-    check(session.enter("whut", {-478, 0, 186}, 0), "story library enter");
+    check(session.enter(whut, {-478, 0, 186}, 0), "story library enter");
     check(!session.page(phone).rows.empty(), "story library page");
     auto coffee = session.choose("library-coffee", phone);
     check(coffee.action == VenueAction::Stay && coffee.purchased && coffee.story_dirty &&
@@ -187,7 +193,7 @@ void phone_integration() {
           "story arcade tick finish");
 
     // Dorm sleep routes directly into recap dialogue and advances to 23:00.
-    check(session.enter("whut", {-853, 0, 70}, 0), "story dorm enter");
+    check(session.enter(whut, {-853, 0, 70}, 0), "story dorm enter");
     auto sleep = session.choose("sleep", phone);
     check(sleep.action == VenueAction::Sleep && sleep.story_dirty && sleep.open_dialogue &&
           phone.minute() == 1380 && phone.page("whut", 0, 0).title == "今日小结",

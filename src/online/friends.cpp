@@ -67,8 +67,8 @@ struct Endpoint {
     }
     bool parse(string s) {
         while (!s.empty() && (s.back()=='\r' || s.back()=='\n' || s.back()==' ')) s.pop_back();
-        speed=s.starts_with("FZ2-C3 ");
-        if ((!speed && !s.starts_with("FZ2-3 ")) || s.size()>64) return false;
+        speed=s.starts_with("FZ2-C4 ");
+        if ((!speed && !s.starts_with("FZ2-4 ")) || s.size()>64) return false;
         const std::size_t first=speed?7:6;
         auto split=s.find(':',first), hash=s.find('#',split);
         if (split==s.npos || hash==s.npos || hash+9!=s.size()) return false;
@@ -80,7 +80,7 @@ struct Endpoint {
             && set(s.substr(first,split-first),p);
     }
     string text() const {
-        return (speed?"FZ2-C3 ":"FZ2-3 ")+ip+":"+to_string(port)+"#"+code;
+        return (speed?"FZ2-C4 ":"FZ2-4 ")+ip+":"+to_string(port)+"#"+code;
     }
 };
 
@@ -963,7 +963,7 @@ struct FriendsRoom::Impl {
     }
     std::optional<Endpoint> parse_invite(string message) {
         if(message.empty()) { notice="剪贴板为空，请先复制完整邀请"; return {}; }
-        if (message.starts_with("FZ2-") && !message.starts_with("FZ2-C3 ") && !message.starts_with("FZ2-3 ")) {
+        if (message.starts_with("FZ2-") && !message.starts_with("FZ2-C4 ") && !message.starts_with("FZ2-4 ")) {
             notice="联机协议版本不支持，请与房主更新到同一版本";
             return {};
         }
@@ -984,7 +984,7 @@ struct FriendsRoom::Impl {
         auto conn=transport_->dial(endpoint.ip,endpoint.port);
         if (!conn) return false;
         auto peer=std::make_unique<Link>(std::move(conn),true,now());
-        peer->queue((endpoint.speed?"HELLO-C3 ":"HELLO6 ")+endpoint.code+" "+ctx.world.campus()+" "+ctx.world.map_revision()+" "+
+        peer->queue((endpoint.speed?"HELLO-C4 ":"HELLO7 ")+endpoint.code+" "+ctx.world.campus()+" "+ctx.world.map_revision()+" "+
             (me<0?"-":tickets[me]));
         // Version zero is outside race versions. PACK2 requires a map library.
         if(library) peer->queue("CAPS 0 PACK2");
@@ -1344,7 +1344,7 @@ struct FriendsRoom::Impl {
                 peer.flush();
                 return false;
             };
-            if (op!=(endpoint.speed?"HELLO-C3":"HELLO6")) return reject("RULES");
+            if (op!=(endpoint.speed?"HELLO-C4":"HELLO7")) return reject("RULES");
             if (!(in>>key>>map>>rev>>ticket) || !end(in) || key!=endpoint.code) return false;
             // An in-flight host swap has no stable map to advertise until loaded().
             if(receiving || !destination.empty()) return ticket=="-" ? reject("SWAPPING") : false; // Retry a known seat after the swap.

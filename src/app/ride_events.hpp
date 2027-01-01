@@ -67,6 +67,11 @@ struct RideEvents {
             s.events.marker=city.destination;
             s.events.destination_name=city.destination_name;
             s.events.navigation=&navigation.guide();
+            if (city.guiding_stop() && s.events.navigation->distance<=20 &&
+                s.events.navigation->line.size()==2) {
+                s.events.guide_status="靠边停稳";
+                if (s.events.navigation->distance<=city.destination_radius) s.events.guide_hint="请停车";
+            }
             if(city.entry_target && road.index>=0) {
                 if(!road.path.line.empty()) s.events.navigation=&road.path;
                 if(!road.status.empty()) s.events.destination_name=road.arrows.name;

@@ -325,7 +325,9 @@ static void verify_calendar(TrafficSystem& traffic,const std::string& id,const s
         ++counts[std::size_t(i.model)];
         const auto p=i.position;
         require(std::hypot(i.source.x-p.x,i.source.z-p.z)<=18,id+" too far from entrance");
-        require(world.clear_of_roads(p.x,p.z,2.6) && !nearby_venue(id,p,0),id+" obstructed approach");
+        const auto venues=map_venues(id);
+        require(world.clear_of_roads(p.x,p.z,2.6) && std::none_of(venues.begin(),venues.end(),
+            [&](const Venue& v){ return std::hypot(p.x-v.x,p.z-v.z)<=v.radius; }),id+" obstructed approach");
         for (const auto& j:set.instances) if (&i!=&j)
             require(std::hypot(p.x-j.position.x,p.z-j.position.z)>2.6,id+" overlapping compositions");
     }

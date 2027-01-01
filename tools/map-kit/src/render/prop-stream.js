@@ -3,13 +3,13 @@ import { Shape } from '../core/shape.js';
 import { releaseStaging } from './mesh-resources.js';
 
 /** Project the actual outer branches onto eight support directions. Retain
- * the source colour, height and normal at every support. This envelope is
- * only used beyond the old end of visibility of Wuhan's avenue trees.
- * @param {Shape} tree */
-function canopyEnvelope(tree) {
+ * the source colour, height and normal at every support. Crowns on static
+ * stems must not acquire a second trunk in the distant silhouette.
+ * @param {Shape} tree @param {boolean} crownOnly */
+function canopyEnvelope(tree, crownOnly) {
   const out = new Shape(), v = tree.vertices;
   const trunk = [v[6],v[7],v[8]];
-  out.tube([0,-.14,0],[0,6.2,0],.41,.24,trunk,4,false);
+  if (!crownOnly) out.tube([0,-.14,0],[0,6.2,0],.41,.24,trunk,4,false);
   /** @param {number} x @param {number} y @param {number} z */
   function support(x,y,z) {
     let best = -Infinity, at = 0;
@@ -65,7 +65,7 @@ function splitCanopy(tree,base,indices,first) {
 /** Lay out each prototype once, then write directly to upload precision.
  * The synchronous upload consumes only the packed copies, never a shared
  * placement or an editable source.
- * @param {{shape:Prototype,avenue?:boolean}[]} entries @param {(s:PropGeometry)=>Owner} make */
+ * @param {{shape:Prototype,avenue?:boolean,isFoliage?:boolean}[]} entries @param {(s:PropGeometry)=>Owner} make */
 export function uploadPropGeometry(entries,make) {
   /** @type {Map<Prototype,{mesh:Range,envelope:Shape|null}>} */
   const prototypes=new Map();
@@ -77,12 +77,12 @@ export function uploadPropGeometry(entries,make) {
     elements+=count;
     return {offset,count};
   }
-  const meshes=entries.map(({shape,avenue})=>{
+  const meshes=entries.map(({shape,avenue,isFoliage})=>{
     const existing=prototypes.get(shape);
     if(existing) return existing.mesh;
     /** @type {Range} */
     const mesh=reserve(shape);
-    const envelope=avenue ? canopyEnvelope(shape) : null;
+    const envelope=avenue ? canopyEnvelope(shape,!!isFoliage) : null;
     if(envelope) {
       if(shape.lodEllipsoids?.length) elements+=mesh.count;
       mesh.far=reserve(envelope);

@@ -158,7 +158,7 @@ export function plantAvenues(layout,solids,layoutBounds,lintels) {
     }
   }
   for(const line of layout.lines) {
-    if(line.kind==='deck'||line.kind==='bridge'||line.kind==='tunnel') continue;
+    if(line.garden||line.kind==='deck'||line.kind==='bridge'||line.kind==='tunnel') continue;
     const {path}=line;
     const featured=wuhan ? campusEdges.whut.boulevards.includes(line.name) : south ? ['知行大道','工学一号馆前场','工学馆东路','环校南路','挑战路'].includes(line.name)
       : ['天健大道','厚德大道','湖滨路','培英路','毓秀路','核心教学区'].includes(line.name);
@@ -197,7 +197,13 @@ export function plantAvenues(layout,solids,layoutBounds,lintels) {
           for(const beam of lintels) {
             if(closeToBlock(x,z,beam,height*.72))canopyCeiling=Math.min(canopyCeiling,beam.height-.22);
           }
-          emitMountainTree({x,y:0,z,height,roadside,habitat,compactBranches:true,canopyClearance,canopyCeiling},{scenery,foliage});
+          emitMountainTree({x,y:0,z,height,roadside,habitat,compactBranches:true,canopyClearance,canopyCeiling},{
+            scenery,foliage,
+            // Keep species-specific banks and trimmed trees under lintels.
+            streetCrown:habitat==='grove' && !Number.isFinite(canopyCeiling) ?
+              ([px,py,pz],angle)=>transitSites.push({mode:'crown',x:px,y:py,z:pz,yaw:-angle,
+                index:(i+(side>0?1:0))%3+(roadside?0:3),scale:height/8,accent:site.accent}) : undefined,
+          });
           treeSites.push({x,z,r:size*1.93,color:i%3});
         }
         indexSolid(campusFootprint(x,z,.5,.5));

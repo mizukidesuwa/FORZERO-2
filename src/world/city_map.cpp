@@ -41,6 +41,7 @@ std::span<const CityLabel> city_labels(const MapWorldQuery& world) {
 void CityMap::open(const MapWorldQuery& world, Vec3 position) {
     const auto items = city_labels(world);
     CityMap fresh;
+    if (items.data()==labels.data()) fresh.last_stop=last_stop;
     if (items.data() == labels.data() && destination) {
         fresh.destination = destination;
         fresh.destination_name = destination_name;
@@ -77,15 +78,43 @@ CityMap::View CityMap::canvas_view(float w, float h) const {
     return {w, h, top, bottom, std::max(.0001f,scale) * zoom, center, left};
 }
 
-bool CityMap::arrived(Vec3 position, double speed) const {
+bool CityMap::at_stop(const MapWorldQuery& world,int index,Vec3 position,double speed) const {
+    return index>=0 && index<int(labels.size()) && labels[index].at_stop(world,position,speed);
+}
+
+bool CityLabel::at_stop(const MapWorldQuery& world,Vec3 position,double speed) const {
+    if (!offers_stop() || !(std::abs(speed)<=venue_stop_speed)) return false;
+    const auto p=target();
+    const double distance=std::hypot(position.x-p.x,position.z-p.z);
+    if (!(std::abs(position.y-p.y)<1.05 && distance<=radius)) return false;
+    // A nearby wall or tree can separate the rider from a stop. Reuse
+    // the same short sightline for navigation and the local map actions.
+    const int n=std::max(1,int(std::ceil(distance/.25)));
+    for (int i=0;i<=n;++i) {
+        const double f=double(i)/n;
+        const double x=std::lerp(position.x,p.x,f), z=std::lerp(position.z,p.z,f);
+        if (world.is_camera_blocked(x,z,.16,std::lerp(position.y,p.y,f)+.45) ||
+            world.is_tree_blocked(x,z,.2)) return false;
+    }
+    return true;
+}
+
+bool CityMap::arrived(const MapWorldQuery& world, Vec3 position, double speed) const {
     if (!destination || !(std::abs(speed) <= venue_stop_speed &&
         std::hypot(position.x-destination->x, position.z-destination->z) <= destination_radius)) return false;
     const auto vertical = std::abs(position.y-destination->y);
     if (entry_target) return vertical < 1.05;
     if (destination_index < 0) return true;
-    const auto kind = labels[destination_index].kind;
+    const auto& label = labels[destination_index];
+    if (label.offers_stop()) return at_stop(world,destination_index,position,speed);
+    const auto kind = label.kind;
     if (kind == CityLabel::Viewpoint) return vertical < 1.05;
     return kind != CityLabel::Landmark || vertical < 3;
+}
+
+void CityMap::complete_destination() {
+    last_stop=guiding_stop() ? destination_index : -1;
+    clear_destination();
 }
 
 void CityMap::clear_destination() {
@@ -105,7 +134,7 @@ bool CityMap::visible(const CityLabel& l) const {
 }
 
 bool CityMap::ready_to_navigate(std::uint64_t now) {
-    if (exploring || popup!=Popup::None) return false;
+    if (exploring || popup!=Popup::None || !can_route()) return false;
     if ((!pin && !(route_selection && selected>=0 && !cancel_selected())) || !fingers.empty() || !last_tap_ns || now < last_tap_ns || now-last_tap_ns < double_tap_ns)
         return false;
     last_tap_ns = 0;
@@ -145,9 +174,8 @@ void CityMap::command(int index, MapWorldQuery* world) {
         else if (can_route()) {
             entry_target=false;
             const auto* l = selected >= 0 ? &labels[selected] : nullptr;
-            const double x = l ? l->x : pin->x, z = l ? l->z : pin->y;
-            const double y = l && l->radius > 0 ? l->y : (world ? world->ride_elevation(x,z) : 0) + kRoadY;
-            destination = Vec3{x,y,z};
+            destination = l ? l->target(world) :
+                Vec3{pin->x,(world ? world->ride_elevation(pin->x,pin->y) : 0)+kRoadY,pin->y};
             destination_name = l ? l->name : "地图标记";
             destination_radius = l && l->radius > 0 ? l->radius : 7.8;
             destination_index = selected;

@@ -25,6 +25,10 @@ public:
     virtual RideStart default_start() const { return {}; }
     virtual Vec3 course_ground(bool flyover, const Vec3& spawn) = 0;
     virtual std::string course_surface_kind(bool flyover, const Vec3& pos) = 0;
+    // True only if the map can exclude a carriageway, including side
+    // streets and unpaved crossings. Walking paths do not count as roads.
+    virtual bool outside_carriageway(double, double) const { return false; }
+    virtual bool sidewalk_at(double, double) const { return false; }
 };
 
 struct PuddleSite {

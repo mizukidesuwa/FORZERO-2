@@ -203,6 +203,7 @@ struct HudRide {
     double grip_load = 0.0;
     bool has_front_load = false;
     double speed_kmh = 0.0;
+    bool sidewalk_load = false;
     double trip_km = 0.0;
     double energy01 = 1.0;
     bool sprinting = false;

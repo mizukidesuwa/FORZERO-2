@@ -1,7 +1,7 @@
 // @ts-check
 import { TAU, WATER_Y, cross, normalize, randomSource, subtract } from '../core/math.js';
 import { campusEdges } from '../data/campus-survey.js';
-import { emitCampusStreetLife,emitTransitBay } from '../world/assets/index.js';
+import { emitCampusStreetLife, emitStreetCrown, emitTransitBay } from '../world/assets/index.js';
 import { along, courseFrame, transitSites } from '../world/geometry.js';
 import { getCampusProvider } from '../world/registry.js';
 import { Shape } from '../core/shape.js';
@@ -22,36 +22,38 @@ const CELL_SIZE = 96;
 function streetEntries() {
   /** @type {Map<string,Shape>} */
   const shapes=new Map();
-  /** @type {Map<string,{far:boolean,avenue:boolean,shape:Shape, raw:number[], bounds:PropBounds}>} */
+  /** @type {Map<string,{far:boolean,avenue:boolean,leaves:boolean,shape:Shape, raw:number[], bounds:PropBounds}>} */
   const groups=new Map();
   for(const {mode,index,x,z,yaw,accent,scale=1,y=0} of transitSites) {
     const life=['tower','plane','rack','shelter','notice','locker','seat','parterre'].includes(mode);
-    const variation=['tower','skyline','plane','rack'].includes(mode)?index%3:0;
+    const leaves=mode==='crown', avenue=leaves||mode==='plane';
+    const variation=leaves?index:['tower','skyline','plane','rack'].includes(mode)?index%3:0;
     const key=mode+variation;
     let shape=shapes.get(key);
     if(!shape) {
       shape=new Shape();
       if (mode==='plane') Object.assign(shape,{lodEllipsoids:[]});
-      if(life)emitCampusStreetLife({mode,index:variation},{scenery:shape});
+      if(leaves)emitStreetCrown({index:variation},{scenery:shape});
+      else if(life)emitCampusStreetLife({mode,index:variation},{scenery:shape});
       else emitTransitBay({x:0,z:0,yaw:0,index:variation,mode,accent},{scenery:shape});
       shapes.set(key,shape);
     }
     const cell=key+':'+Math.floor(x/campusEdges.cell)+':'+Math.floor(z/campusEdges.cell);
     let group=groups.get(cell);
     if(!group) {
-      group={shape,far:mode==='tower'||mode==='skyline'||mode==='plane'||mode==='shops',avenue:mode==='plane',raw:[],
-        bounds:{low:[x,0,z],high:[x,mode==='tower'?76:mode==='skyline'?50:mode==='plane'?23:7,z]}};
+      group={shape,leaves,far:mode==='tower'||mode==='skyline'||avenue||mode==='shops',avenue,raw:[],
+        bounds:{low:[x,0,z],high:[x,mode==='tower'?76:mode==='skyline'?50:avenue?23:7,z]}};
       groups.set(cell,group);
     }
     group.raw.push(x,y,z,scale,-yaw,0,1,group.far ? 5 : 2);
     const {low,high}=group.bounds;
-    high[1]=Math.max(high[1],y+(mode==='plane'?14*scale:0));
-    const r=mode==='tower'?22:mode==='skyline'?18:mode==='plane'?9*scale:mode==='shops'?13:7;
+    high[1]=Math.max(high[1],y+(avenue?14*scale:0));
+    const r=mode==='tower'?22:mode==='skyline'?18:avenue?9*scale:mode==='shops'?13:7;
     low[0]=Math.min(low[0],x-r);low[2]=Math.min(low[2],z-r);
     high[0]=Math.max(high[0],x+r);high[2]=Math.max(high[2],z+r);
   }
-  return Array.from(groups.values(),({shape,raw,bounds,far,avenue})=>({shape,bounds,avenue,
-    kind:far?/** @type {const} */('tower'):/** @type {const} */('street'),castsShadow:true,isFoliage:false,instances:new Float32Array(raw)}));
+  return Array.from(groups.values(),({shape,raw,bounds,far,avenue,leaves})=>({shape,bounds,avenue,
+    kind:far?/** @type {const} */('tower'):/** @type {const} */('street'),castsShadow:true,isFoliage:leaves,instances:new Float32Array(raw)}));
 }
 
 /** @type {Record<PropKind, number>} */

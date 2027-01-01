@@ -690,7 +690,24 @@ void ActivitySession::navigate(const Rider& rider, MapWorldQuery& world, const W
     update_guide(rider,world,g,position(target_));
 }
 
-void ActivitySession::guide_to(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* g, Vec3 goal) {
+// Near a roadside stop the remaining centreline can already be behind the
+// rider. Only shorten it over a clear, continuous ground-level approach.
+static bool clear_approach(MapWorldQuery& world,Vec3 from,Vec3 goal,double distance) {
+    if (distance>20 || std::abs(goal.y-from.y)>=1.05) return false;
+    const int n=std::max(1,int(std::ceil(distance/.45)));
+    for (int i=0;i<=n;++i) {
+        const double t=double(i)/n;
+        const double x=std::lerp(from.x,goal.x,t),z=std::lerp(from.z,goal.z,t);
+        if (std::abs(world.ride_elevation(x,z)+kRoadY-std::lerp(from.y,goal.y,t))>.3 ||
+            !world.safe_to_ride(x,z,false,true) || world.is_tree_blocked(x,z,.42) ||
+            world.is_camera_blocked(x,z,.42,std::lerp(from.y,goal.y,t)+.45) ||
+            world.surface_kind_at(x,z,false,false)!="paved") return false;
+    }
+    return true;
+}
+
+void ActivitySession::guide_to(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* g, Vec3 goal,
+                               bool roadside_stop) {
     if (active()) return;
     if (g && !g->matches(world)) g = nullptr;
     if (campus_ != world.campus() || revision_ != world.map_revision() || network_ != (g != nullptr)) {
@@ -698,6 +715,19 @@ void ActivitySession::guide_to(const Rider& rider, MapWorldQuery& world, const W
         campus_ = world.campus();
         revision_ = world.map_revision();
         bind_network(g,world.features());
+    }
+    const auto pos=rider.position;
+    if (roadside_stop && network_ && clear_approach(world,pos,goal,distance_xz(pos,goal))) {
+        // Rejoin the normal planner immediately after missing the stop.
+        last_plan_.reset();
+        if (!goal_ || goal.x!=goal_->x || goal.z!=goal_->z || goal.y!=goal_->y) destination_.reset();
+        goal_=goal;
+        guide_.line.assign({pos,goal});
+        guide_.distance=distance_xz(pos,goal);
+        guide_.heading=std::atan2(goal.z-pos.z,goal.x-pos.x);
+        guide_.turn=guide_.turn_distance=0;
+        guide_.turn_now=false;
+        return;
     }
     update_guide(rider,world,g,goal);
 }

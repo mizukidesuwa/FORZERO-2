@@ -62,6 +62,7 @@ export const recipes={
   emitDilaLights:()=>[{t:3,pose:arcadePose(3,false)}],
   emitGraniteValveHouse:()=>[pose],
   emitPlaneTree:()=>[{index:1}],
+  emitStreetCrown:()=>[{index:1}],
   emitAzaleaBed:()=>[{...plant,flowering:true}],
   emitSedgeBank:()=>[plant],
   emitWoodlandFloor:()=>[plant],

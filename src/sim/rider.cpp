@@ -285,8 +285,8 @@ Vec3 integrate_rider(
     const double overspeed_term = std::max(0.0, std::abs(rider.speed) - 12.0);
     const double glue_drag = bike.magic_grip == rear_tyre.magic_grip ? (bike.magic_grip ? tr.glue_rolling : 1.0)
                                                                     : (tr.glue_rolling + 1.0) * 0.5;
-    const double drag = rolling_drag * glue_drag * rider.contact_rolling +
-                        tr.road_drag * overspeed_term * overspeed_term + engine_drag;
+    const double base_drag = rolling_drag * glue_drag * rider.contact_rolling +
+                             tr.road_drag * overspeed_term * overspeed_term + engine_drag;
     const double grass_slowdown = (!paved && !gravel && rider.speed > limit)
         ? bike.grass_slowdown * grass_factor * grass_slowdown_scale(params, rider.speed, rider.offroad_dist)
         : 0.0;
@@ -352,8 +352,11 @@ Vec3 integrate_rider(
     // contact patch permits. Excess torque spins the tyre, not the bike.
     const double drive = std::min(force * std::sqrt(projection),
         mix(force, std::min({force, rear_limit * projection, along_grip}), steep));
-    const double rolling = drag * projection;
     const double thrust = (input.brake && !input.gas) || rider.speed > limit ? 0.0 : drive;
+    const double extra_drag = contacts && grounded && !bottomed
+        ? std::max(0.0, contacts->rolling_resistance(thrust)) : 0.0;
+    const double drag = base_drag + extra_drag;
+    const double rolling = drag * projection;
     const double free_accel = thrust - hill_acceleration;
     if (bottomed) {
         // The frame is touching terrain but neither wheel can transmit torque.
@@ -380,7 +383,8 @@ Vec3 integrate_rider(
         } else if (paved && rider.speed > limit && grade < 0.0) {
             rider.speed = std::max(limit, rider.speed + dt * free_force);
         } else if (rider.speed > limit) {
-            rider.speed = std::max(limit, rider.speed - dt * (paved ? sp.paved_overspeed_slowdown : (gravel ? gravel_slowdown : grass_slowdown)));
+            const double slowdown = paved ? sp.paved_overspeed_slowdown : (gravel ? gravel_slowdown : grass_slowdown);
+            rider.speed = std::max(limit, rider.speed - dt * (slowdown + extra_drag));
         } else if (grade != 0.0) {
             rider.speed = std::min(limit, integrate_rolling(rider.speed, free_accel, drag, dt));
         } else if (force > drag) {

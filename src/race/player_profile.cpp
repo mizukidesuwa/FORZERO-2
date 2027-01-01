@@ -424,7 +424,7 @@ bool load_player_profile(const std::string& path, PlayerProfile& out, ProfileFor
         p.graphics.load(root.number_or("quality",0),root.number_or("renderScale",100),root.number_or("fpsLimit",0));
         p.graphics.show_fps=root.bool_or("showFps",false);
         p.graphics.developer=root.bool_or("developerHud",false);
-        p.graphics.air_motes=root.bool_or("airMotes",true);
+        p.graphics.air_motes=root.bool_or("airMotes",GraphicsSettings{}.air_motes);
         p.graphics.sky_lighting=root.bool_or("skyLighting",false);
         p.graphics.surface_response=root.bool_or("surfaceResponse",false);
         p.graphics.temporal=root.bool_or("temporal",false);

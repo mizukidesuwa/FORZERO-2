@@ -171,7 +171,7 @@ void check_outings() {
     later.step(.65,0,0,false);
     require(later.greet() && later.summary().find("又碰上")!=string::npos,"second meeting");
     VenueSession canteen;
-    require(canteen.enter("whut",later.pos,0),"dinner venue");
+    require(canteen.enter(MapWorldQuery("assets/maps/whut/world.fzwq"),later.pos,0),"dinner venue");
     canteen.choose("reganmian",later.minute,&later.ledger);
     later.agenda();
     require(later.summary().find("吃了晚饭")!=string::npos && later.ledger.total()==6,"actual dinner receipt");

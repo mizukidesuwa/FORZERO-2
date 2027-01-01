@@ -1,4 +1,7 @@
 #include "core/json.hpp"
+#include "race/venues.hpp"
+#include "sim/bike_build.hpp"
+#include "sim/rider.hpp"
 #include "render/hud_overlay.hpp"
 #include "world/city_map.hpp"
 #if __has_include(<SDL3/SDL.h>)
@@ -174,7 +177,7 @@ void test_pin(MapWorldQuery& world,int w,int h) {
     check(map.destination && map.destination_index==-1 && map.destination->x==point.x && map.destination->z==point.y &&
           std::abs(map.destination->y-world.ride_elevation(point.x,point.y)-kRoadY)<1e-6,"unprojection and height");
     auto goal=*map.destination;
-    check(map.arrived(goal,1.15) && !map.arrived(goal,1.16),"coordinate arrival");
+    check(map.arrived(world,goal,1.15) && !map.arrived(world,goal,1.16),"coordinate arrival");
     map.open(world,{});
     check(map.cancel_selected() && map.destination->x==point.x,"resume map pin");
     map.tap(view,pixel,22,100);
@@ -220,6 +223,181 @@ void test_pin(MapWorldQuery& world,int w,int h) {
 #endif
 }
 
+// Find a short straight approach starting on an actual road. Drive the
+// same stock vehicle and collision solver as free ride, then brake to rest.
+int checked_stops=0,checked_lots=0,nearby_traffic=0,missed=0;
+
+// Independently check the advertised point against the actual scheduled
+// footprints. A successful approach at a lucky instant is insufficient.
+int occupied_stops(MapWorldQuery& world,const CityMap& map,TrafficSystem traffic,unsigned seed,int minute) {
+    traffic.reset("rush",world.default_start().spawn,false,0,"course",3,seed,-1,"day",0,minute);
+    std::vector<const CityLabel*> stops;
+    for (const auto& l:map.labels) if (l.has_stop()) stops.push_back(&l);
+    std::set<const CityLabel*> blocked;
+    for (int sample=0;sample<1200;++sample) {
+        const double time=30+sample*.1;
+        for (const auto& car:traffic.actors()) {
+            const auto p=traffic_position(car,time);
+            if (!p || p->opacity<std::max(.7,car.collision_opacity)) continue;
+            const auto& f=p->forward;
+            for (const auto* l:stops) {
+                const double x=l->stop_x-p->point.x, z=l->stop_z-p->point.z;
+                if (x*x+z*z>100) continue;
+                const double reach=std::max(0.,std::abs(f.x*x+f.z*z)-car.half_l);
+                const double side=std::max(0.,std::abs(f.x*z-f.z*x)-car.half_w);
+                if (reach*reach+side*side<.52*.52 && std::abs(l->y-traffic_elevation(world,*p))<1.05 &&
+                    blocked.insert(l).second)
+                    std::cerr<<world.campus()<<" occupied "<<l->name<<" by "<<car.kind<<" at minute "<<minute
+                             <<" at "<<time<<"s gap="<<std::hypot(reach,side)<<'\n';
+            }
+        }
+    }
+    return int(blocked.size());
+}
+
+bool ride_to_stop(MapWorldQuery& world,const CityMap& map,VehicleId vehicle,TrafficSystem* traffic=nullptr) {
+    static const auto params=load_sim_params("assets/physics/ride.json");
+    const auto& p=*map.destination;
+    struct Run { double distance, x, z; };
+    std::vector<Run> runs;
+    for (const auto& road:map.roads) {
+        const double u=road.end_x-road.x, v=road.end_z-road.z;
+        const double span=std::hypot(u,v);
+        if (span<1) continue;
+        const double t=clamp(((p.x-road.x)*u+(p.z-road.z)*v)/span,0.,span);
+        const double x=road.x+t*u/span,z=road.z+t*v/span;
+        if (std::hypot(x-p.x,z-p.z)>24) continue;
+        for (double d : {-12.,12.,-8.,8.,0.}) {
+            const double along=clamp(t+d,0.,span);
+            const double a=road.x+along*u/span,b=road.z+along*v/span;
+            const double distance=std::hypot(a-p.x,b-p.z);
+            // A rider already on the shoulder can continue parallel to
+            // the road instead of cutting diagonally across a moving lane.
+            if (std::abs(along-t)>=7 && std::hypot(x-p.x,z-p.z)<10)
+                runs.push_back({std::abs(along-t),a+p.x-x,b+p.z-z});
+            if (distance>=7. && distance<=26.) runs.push_back({distance,a,b});
+        }
+    }
+    std::sort(runs.begin(),runs.end(),[](auto a,auto b){return std::abs(a.distance-12)<std::abs(b.distance-12);});
+    const auto& weather=params.weather_for("day");
+    std::string collision;
+    for (const auto& run:runs) {
+        const Vec3 from{run.x,world.ride_elevation(run.x,run.z)+kRoadY,run.z};
+        if (std::abs(from.y-p.y)>.5 || world.surface_kind_at(run.x,run.z,true,false)!="paved" ||
+            !world.safe_to_ride(run.x,run.z,true,false) || world.flyover_at(run.x,run.z)) continue;
+        const double angle=std::atan2(p.z-run.z,p.x-run.x);
+        auto rider=make_vehicle_rider(vehicle,build_vehicle_tuning(vehicle,{}),world);
+        relocate_rider(rider,from,angle,params);
+        if (traffic) {
+            traffic->reset("rush",from,false,angle,"course",3,1234,3,"day",0,720);
+            check(traffic->density()==3 && !traffic->actors().empty(),"missing approach traffic");
+        }
+        bool braking=false;
+        int stopped=0;
+        for (int tick=0;tick*params.clock.physics_step<10;++tick) {
+            const auto before=rider.position;
+            const double dist=std::hypot(before.x-p.x,before.z-p.z);
+            braking|=dist<1.75;
+            DriveInput input;
+            input.gas=!braking && rider.speed<3.4;
+            input.brake=braking;
+            // Test normal traffic after its spawn grace. Do not remove
+            // vehicles, skip collisions or accept a shove as an arrival.
+            const double time=(traffic?30.:0.)+tick*params.clock.physics_step;
+            move_cyclist(rider,input,params.clock.physics_step,false,time,time*1000,weather,
+                         RideMode::Standard,true,world,params,traffic);
+            if (rider.traffic.touched() || rider.traffic.constraint.id>=0) {
+                const int id=rider.traffic.constraint.id;
+                collision=" at "+std::to_string(time)+"s, "+std::to_string(dist)+"m from stop, "+
+                          ((id>=0 && id<int(traffic->actors().size())) ? traffic->actors()[id].kind : "obstruction");
+                break;
+            }
+            if (std::hypot(rider.position.x-before.x,rider.position.z-before.z)>.5) break;
+            if (braking && std::abs(rider.speed)<.08 && map.arrived(world,rider.position,rider.speed)) {
+                if (!traffic) return true;
+                if (++stopped*params.clock.physics_step<2) continue;
+                for (const auto& actor:traffic->actors()) {
+                    const auto pose=traffic_position(actor,time,&rider.position);
+                    if (pose && pose->opacity>.7 && actor.role!=TrafficActor::Cone &&
+                        std::hypot(pose->point.x-rider.position.x,pose->point.z-rider.position.z)<30) {
+                        ++nearby_traffic;
+                        break;
+                    }
+                }
+                return true;
+            }
+            if (stopped || (tick*params.clock.physics_step>2 && std::abs(rider.speed)<.04)) break;
+        }
+    }
+    if (!collision.empty()) std::cerr<<collision;
+    return false;
+}
+
+void test_stops(MapWorldQuery& world) {
+    CityMap map;
+    map.open(world,{});
+    TrafficSystem traffic;
+    int lots=0,stops=0,services=0,rides=0,live=0;
+    bool tested_wall=false;
+    for (const auto& label : map.labels) {
+        if (label.category!="建筑") continue;
+        if (!lots) traffic.load("assets/traffic",world.campus());
+        const auto name=std::string(label.name);
+        ++lots;
+        check(label.kind==CityLabel::Place && label.access!=CityLabel::Direct,"missing stop metadata "+name);
+        map.selected=int(&label-map.labels.data());
+        if (label.access==CityLabel::NoStop) {
+            check(!map.can_route(),"routable lot without an approach "+name);
+            map.command(CityMap::Navigate,&world);
+            check(!map.destination,"navigation inside an unverified lot "+name);
+            continue;
+        }
+        map.command(CityMap::Navigate,&world);
+        check(map.destination && map.destination_name==name && map.destination_radius>0 &&
+              map.destination_radius<=3.2,"invalid outdoor destination "+name);
+        const auto p=*map.destination;
+        check(p.x==label.stop_x && p.z==label.stop_z && world.safe_to_ride(p.x,p.z,true,false) &&
+              !world.is_tree_blocked(p.x,p.z,.42) && !world.is_camera_blocked(p.x,p.z,.42,p.y+.45) &&
+              std::abs(p.y-world.ride_elevation(p.x,p.z)-kRoadY)<1e-6,"blocked stopping place "+name);
+        check(map.arrived(world,p,1.15) && !map.arrived(world,p,1.16) &&
+              !map.arrived(world,{p.x,p.y+1.06,p.z},0) && !map.arrived(world,{p.x,p.y-1.06,p.z},0) &&
+              !map.arrived(world,{p.x+map.destination_radius+.001,p.y,p.z},0),"outdoor arrival limits "+name);
+        if (label.access==CityLabel::Service) {
+            const auto* v=nearby_venue(world,p,0);
+            check(v && v->name==label.name && v->radius>=map.destination_radius,"wrong venue "+name);
+            ++services;
+        } else {
+            check(world.surface_kind_at(p.x,p.z,true,false)=="paved" && !world.flyover_at(p.x,p.z),
+                  "expected ground-level pavement "+name);
+        }
+        const Vec3 opposite{p.x+2,p.y,p.z};
+        if (!tested_wall && map.arrived(world,opposite,0)) {
+            world.add_obstacle_footprint(p.x+1,p.z,.09,4,0,p.y+2);
+            check(!map.arrived(world,opposite,0),"arrival through barrier "+name);
+            world.clear_dynamic_obstacles();
+            check(map.arrived(world,opposite,0),"barrier persisted "+name);
+            tested_wall=true;
+        }
+        for (const auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
+            if (ride_to_stop(world,map,vehicle)) ++rides;
+            else std::cerr<<context<<" no straight approach "<<name<<" "<<vehicle_id_name(vehicle)<<'\n';
+            if (ride_to_stop(world,map,vehicle,&traffic)) ++live;
+            else std::cerr<<" "<<context<<" no clear stop in traffic "<<name<<" "<<vehicle_id_name(vehicle)<<'\n';
+        }
+        map.clear_destination();
+        ++stops;
+    }
+    if (!lots) return;
+    checked_stops+=stops;
+    checked_lots+=lots;
+    check(tested_wall,"no barrier test");
+    std::cout<<context<<" outdoor stops "<<stops<<"/"<<lots<<", services "<<services
+             <<", traffic off "<<rides<<", rush "<<live<<'\n';
+    missed+=stops*4-rides-live;
+    for (auto [seed,minute]:{std::pair{1234u,720},std::pair{83u,475},std::pair{979u,1050}})
+        missed+=occupied_stops(world,map,traffic,seed,minute);
+}
+
 void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, int& roads) {
     CityMap map;
     map.open(world,{});
@@ -256,16 +434,24 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
             auto p = *map.destination;
             check(std::abs(p.y-world.ride_elevation(p.x,p.z)-kRoadY)<1e-6 || l.kind==CityLabel::Landmark,
                   "entrance elevation");
-            check(map.arrived(p,1.15) && !map.arrived(p,1.16),"stop speed");
+            check(map.arrived(world,p,1.15) && !map.arrived(world,p,1.16),"stop speed "+std::string(l.name));
+            if (l.kind==CityLabel::Venue) {
+                check(map.guiding_stop() && !map.arrived(world,{p.x,p.y+1.1,p.z},0),
+                      "venue on another level "+std::string(l.name));
+                map.complete_destination();
+                check(map.last_stop==map.selected && map.at_stop(world,map.last_stop,p,0),
+                      "venue lost after arrival "+std::string(l.name));
+                map.command(CityMap::Navigate);
+            }
             if (l.kind==CityLabel::Viewpoint) {
                 ++viewpoints;
                 check(!l.category.empty() && !l.id.empty() && !map.visible(l),"scenic overview");
                 check(world.safe_to_ride(l.x,l.z,true,true) && !world.is_tree_blocked(l.x,l.z,.4) &&
                       world.surface_kind_at(l.x,l.z,true,false)=="paved","scenic approach "+std::string(l.name));
-                check(!map.arrived({p.x,p.y+1.1,p.z},0),"scenery on another deck");
+                check(!map.arrived(world,{p.x,p.y+1.1,p.z},0),"scenery on another deck");
             }
             p.x += l.radius+.001;
-            check(!map.arrived(p,0),"outside radius");
+            check(!map.arrived(world,p,0),"outside radius");
             map.command(CityMap::Navigate);
             check(!map.destination && map.destination_name.empty(),"cancel destination");
         }
@@ -373,9 +559,13 @@ int main() try {
         context=id;
         MapWorldQuery world("assets/maps/"+id+"/world.fzwq");
         test_map(world,landmarks,venues,stations,roads);
+        test_stops(world);
         test_bus(world,bus);
     }
     check(landmarks==101 && venues==50 && stations==24+3 && roads==766,"label coverage");
+    check(checked_lots==414 && checked_stops==391 && nearby_traffic>0,"missing outdoor destination coverage");
+    check(!missed,"outdoor stop approach coverage");
+    std::cout<<"[PASS] traffic within 30 m at "<<nearby_traffic<<" stops across both vehicles\n";
     check(trips==54+6,"trip coverage");
     check(viewpoints>=8,"viewpoint coverage");
     std::cout<<"8 maps, 3 viewport sizes, "<<viewpoints<<" viewpoints, "<<landmarks<<" landmarks, "<<venues<<" venues, "<<stations

@@ -596,7 +596,7 @@ async function exportMap(mapId, rig) {
       terrainRows: rowCount,
       spawns,
       heights,
-      roads: bData.survey.lines.map(([, , half, pts]) => ({ mode: 1, surface: 'paved', halfWidth: half, points: pts })),
+      roads: bData.survey.lines.map(([, kind, half, pts]) => ({ mode: kind === 'path' ? 2 : 1, surface: 'paved', halfWidth: half, points: pts })),
       waterBoxes: [],
       waterPolys: [],
       waterIslands: [],
@@ -658,7 +658,7 @@ async function exportMap(mapId, rig) {
       terrainRows: yTerrainGrid.rows,
       spawns,
       heights: Array.from(yTerrainGrid.heights),
-      roads: yData.survey.lines.map(([, , half, pts]) => ({ mode: 1, surface: 'paved', halfWidth: half, points: pts })),
+      roads: yData.survey.lines.map(([, kind, half, pts]) => ({ mode: kind === 'path' ? 2 : 1, surface: 'paved', halfWidth: half, points: pts })),
       waterBoxes: [],
       waterPolys: yData.survey.lakes.map(ring => ringBounds(ring)),
       waterIslands: yData.survey.islands.map(ring => ringBounds(ring)),
@@ -879,7 +879,8 @@ async function exportMap(mapId, rig) {
     for (const line of layout.lines) {
       if (line.kind === 'deck') continue;
       roads.push({
-        mode: 1,
+        mode: line.kind === 'path' ? 2 : 1,
+        sidewalkCm: ['path','bridge','tunnel'].includes(line.kind) ? 0 : Math.round(campusGeometry.walk * 100),
         surface: 'paved',
         halfWidth: line.half,
         points: line.path.rows.map(r => [r.p[0], r.p[2]]),
@@ -898,6 +899,9 @@ async function exportMap(mapId, rig) {
     for (const c of plan.courts) {
       if (c.form === 'ring') pavedTris.push(...ellipseToTris(c.x, c.z, c.rx, c.rz, 16));
       else pavedTris.push(...rectToTris(c.x, c.z, c.rx, c.rz));
+    }
+    for (const {corners:[a,b,c,d]} of [...layout.platforms,...layout.gardens]) {
+      pavedTris.push([...a,...b,...c],[...a,...c,...d]);
     }
 
     const waterPolys = [...plan.lakes, ...(layout.stream.length ? [layout.stream] : [])].map(ring => ringBounds(ring));

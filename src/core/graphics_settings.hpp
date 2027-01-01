@@ -48,7 +48,7 @@ struct GraphicsSettings {
     int scale=100;
     int fps=0;
     GraphicsDetail custom{};
-    bool show_fps=false, developer=false, air_motes=true;
+    bool show_fps=false, developer=false, air_motes=false;
     bool sky_lighting=false, surface_response=false;
     bool temporal=false, motion_filter=false, place_dressing=false;
     bool transfer_lighting=false;

@@ -2378,7 +2378,7 @@ FrameGpuStats GpuRenderer::render_frame(const RenderFrameInput& input) {
                 prop_main_spans.push_back({pi, false, first, kept});
                 stats.prop_instances_drawn += kept;
             }
-            // Main pass (far canopy envelope for Wuhan avenue trees)
+            // Main pass (far canopy envelope for instanced trees and crowns)
             if (proto.is_avenue && proto.far_vb && proto.far_ib) {
                 first = static_cast<std::uint32_t>(prop_upload.size());
                 kept = 0;

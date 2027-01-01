@@ -16,7 +16,7 @@ KIT = Path("tools/map-kit")
 STEPS = ["export-maps", "roadside/export", "traffic/export", "city-map/export",
          "official-courses/export", "route-workshop/export", "rivals/export",
          "activities/export", "venues/export", "export-vehicles"]
-SUPPORT = ["bake-content.mjs", "city-map/london.mjs", "official-courses/designed.mjs",
+SUPPORT = ["bake-content.mjs", "city-map/london.mjs", "city-map/approaches.mjs", "official-courses/designed.mjs",
            "traffic/compile-stations.mjs", "traffic/stations.mjs", "traffic/egret.mjs",
            "venues/marquee.json",
            *["roadside/"+name+".mjs" for name in

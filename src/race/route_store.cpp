@@ -538,7 +538,9 @@ std::string RouteStore::record_path(const CustomRoute& route, BudgetClass budget
                         : std::string(route.reversed ? "_rev" : "") +
                               (route.laps > 1 ? "_" + std::to_string(route.laps) + "lap" : "")) +
         vtag + budget_class_name(budget) + "_" + weather +
-        (density ? "_traffic" + std::to_string(density) : "") + ".json";
+        // Old traffic PBs do not say how far the rider travelled on a
+        // footway. Keep those files untouched, with no added path length.
+        (density ? "_flowv2_" + std::to_string(density) : "") + ".json";
     return (fs::path(save_root_) / "records" / fname).string();
 }
 

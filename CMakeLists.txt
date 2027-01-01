@@ -293,6 +293,7 @@ if(BUILD_TESTING)
 add_executable(forzero_free_traffic_check src/tools/free_traffic_check.cpp)
 target_link_libraries(forzero_free_traffic_check PRIVATE forzero_sim)
 add_test(NAME free_traffic COMMAND forzero_free_traffic_check)
+set_tests_properties(free_traffic PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_executable(forzero_support_motion_check src/tools/support_motion_check.cpp)
 target_include_directories(forzero_support_motion_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

@@ -15,7 +15,17 @@ struct CityLabel {
     double x, z;
     double y = 0, radius = 0;
     std::string_view category = {};
+    // x,z anchor the caption. Only surveyed lots have a distinct stop.
+    enum Access { Direct, Outside, Roadside, Service, NoStop } access = Direct;
+    double stop_x = 0, stop_z = 0;
     bool has_pin() const { return kind <= Landmark || kind == Viewpoint; }
+    bool has_stop() const { return access!=Direct && access!=NoStop; }
+    bool offers_stop() const { return has_stop() || kind==Venue; }
+    bool at_stop(const MapWorldQuery& world,Vec3 position,double speed) const;
+    Vec3 target(MapWorldQuery* world = nullptr) const {
+        if (has_stop()) return {stop_x,y,stop_z};
+        return {x,radius>0 ? y : (world ? world->ride_elevation(x,z) : 0)+kRoadY,z};
+    }
 };
 std::span<const CityLabel> city_labels(const MapWorldQuery&);
 
@@ -65,9 +75,16 @@ struct CityMap {
     std::string destination_name;
     double destination_radius = 0;
     int destination_index = -1;
+    int last_stop = -1;
 
-    bool arrived(Vec3 position, double speed) const;
-    bool can_route() const { return selected >= 0 || pin.has_value(); }
+    bool guiding_stop() const {
+        return destination && !entry_target && destination_index>=0 && destination_index<int(labels.size()) &&
+               labels[destination_index].offers_stop();
+    }
+    bool arrived(const MapWorldQuery&, Vec3 position, double speed) const;
+    bool at_stop(const MapWorldQuery&, int index, Vec3 position, double speed) const;
+    void complete_destination();
+    bool can_route() const { return selected>=0 ? labels[selected].access!=CityLabel::NoStop : pin.has_value(); }
     bool cancel_selected() const { return destination && !pin && (selected < 0 || selected == destination_index); }
     bool ready_to_navigate(std::uint64_t now);
     void clear_destination();

@@ -97,7 +97,8 @@ public:
     const CourierGuide& guide() const { return guide_; }
     // Idle sessions may guide a free rider to an arbitrary point without
     // starting a timed delivery or changing the player's discovery progress.
-    void guide_to(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* network, Vec3 goal);
+    void guide_to(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* network, Vec3 goal,
+                  bool roadside_stop=false);
 
 private:
     ActivityPhase phase_ = ActivityPhase::Idle;

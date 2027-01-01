@@ -192,16 +192,16 @@ public:
                 return;
             }
             if(auto_motes_step==1) {
-                if(saved.graphics.mode!=GraphicsMode::Auto || saved.graphics.air_motes ||
-                   active_render.air_motes || active_render.quality!=auto_before.quality ||
+                if(saved.graphics.mode!=GraphicsMode::Auto || !saved.graphics.air_motes ||
+                   !active_render.air_motes || active_render.quality!=auto_before.quality ||
                    active_render.scale!=auto_before.scale || active_render.custom!=auto_before.custom)
-                    throw std::runtime_error("AirMotes off reset auto graphics state");
+                    throw std::runtime_error("AirMotes on reset auto graphics state");
                 tap(UiAction::AirMotes);
                 auto_motes_step=2;
                 return;
             }
             if(saved.graphics!=GraphicsSettings{} || active_render!=auto_before)
-                throw std::runtime_error("AirMotes on did not preserve auto graphics state");
+                throw std::runtime_error("AirMotes off did not preserve auto graphics state");
             tap(UiAction::Quality);
             break;
         }
@@ -324,7 +324,7 @@ public:
             expected.custom.fxaa=FxaaQuality::High;
             expected.custom.volume=false;
             expected.show_fps=expected.developer=true;
-            expected.air_motes=false;
+            expected.air_motes=true;
             expected.sky_lighting=expected.surface_response=true;
             expected.motion_filter=expected.place_dressing=true;
             expected.temporal=renderer.temporal_available();

@@ -164,6 +164,9 @@ struct MotionContacts {
     };
     virtual ~MotionContacts() = default;
     virtual DraftEffect draft(bool eligible) = 0;
+    // Optional extra ground resistance (m/s²). The adapter owns any history.
+    // Called once per supported step with available drive acceleration.
+    virtual double rolling_resistance(double /*drive*/) { return 0; }
     virtual bool consume_drive_block() = 0;
     virtual Vec2 displacement(Vec2 delta, bool grounded) = 0;
     virtual void blocked() = 0;

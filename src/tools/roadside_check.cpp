@@ -22,13 +22,14 @@ struct ExpectedMap {
     const char* id;
     const char* revision;
     std::size_t sites, faces, layers, instances, avenue_trees;
+    std::size_t crowns = 0;
 };
 
 constexpr ExpectedMap maps[] = {
     {"shunde", "2.6.6", 10, 18, 9, 58, 0},
     {"shunde2", "2.6.6fork-b7", 10, 11, 8, 1660, 0},
-    {"gdut", "gdut-1", 12, 53, 34, 7031, 0},
-    {"zzu", "zzu-1", 14, 46, 27, 9239, 0},
+    {"gdut", "gdut-1", 12, 53, 34, 9086, 0, 2055},
+    {"zzu", "zzu-1", 14, 46, 27, 12082, 0, 2843},
     {"whut", "whut-1", 12, 107, 84, 16797, 4213},
     {"yuehai", "yuehai-p6", 23, 148, 131, 15660, 0},
     {"bloomsbury", "bloomsbury-p8", 12, 1143, 143, 736, 0},
@@ -71,7 +72,7 @@ void check_group(const SignGroupData& group) {
 }
 
 void check_props(const PropPack& pack, const ExpectedMap& map, MapWorldQuery& world) {
-    std::size_t instances = 0, trees = 0;
+    std::size_t instances = 0, trees = 0, crowns = 0;
     auto geometry = [](const auto& vertices, const auto& indices) {
         require(!vertices.empty() && !indices.empty() && indices.size() % 3 == 0, "incomplete prop mesh");
         require(std::all_of(vertices.begin(), vertices.end(), [](float f){ return std::isfinite(f); }),
@@ -81,10 +82,19 @@ void check_props(const PropPack& pack, const ExpectedMap& map, MapWorldQuery& wo
     for (const auto& p : pack.prototypes) {
         geometry(p.vertices, p.indices);
         const bool avenue = (p.flags & PropPrototypeData::kFlagIsAvenue) != 0;
-        double stem=0;
+        const bool crown = avenue && (p.flags & PropPrototypeData::kFlagIsFoliage);
+        double stem=0, lowest=1e9;
         if (avenue) {
             geometry(p.far_vertices, p.far_indices);
             require(p.far_indices.size() < p.indices.size(), "missing simplified canopy");
+        }
+        if (crown) {
+            crowns += p.instances.size();
+            for (const auto* vertices : {&p.vertices,&p.far_vertices})
+                for (size_t v=0;v<vertices->size();v+=11)
+                    lowest=std::min(lowest,double((*vertices)[v+1]));
+            require(lowest>3,"duplicate trunk below instanced crown");
+        } else if (avenue) {
             trees += p.instances.size();
             // Measure the actual lower rings, excluding the crown and forks.
             for (size_t v=0;v<p.vertices.size();v+=11)
@@ -96,7 +106,10 @@ void check_props(const PropPack& pack, const ExpectedMap& map, MapWorldQuery& wo
             require(std::isfinite(inst.x) && std::isfinite(inst.y) && std::isfinite(inst.z) &&
                     std::isfinite(inst.yaw) && inst.scale > 0 && inst.tint > 0, "invalid prop transform");
             require(!avenue || inst.flag == 5, "incorrect avenue culling");
-            if (avenue) {
+            if (crown) {
+                require(world.is_tree_blocked(inst.x,inst.z,0),"crown fork beyond its static stem");
+                require(inst.scale*lowest+inst.y>2.5,"low crown obstructs a rider");
+            } else if (avenue) {
                 const double r=stem*inst.scale;
                 require(world.is_tree_blocked(inst.x+r-.005,inst.z,0),"avenue collider smaller than rendered trunk");
                 require(!world.safe_to_ride(inst.x,inst.z+r-.005,false,true),"avenue trunk is rideable");
@@ -107,7 +120,8 @@ void check_props(const PropPack& pack, const ExpectedMap& map, MapWorldQuery& wo
         }
         instances += p.instances.size();
     }
-    require(instances == map.instances && trees == map.avenue_trees, "wrong roadside instance counts");
+    require(instances == map.instances && trees == map.avenue_trees && crowns == map.crowns,
+            "wrong roadside instance counts");
 }
 
 void check_spray(MapWorldQuery& world) {

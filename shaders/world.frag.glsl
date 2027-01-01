@@ -688,9 +688,6 @@ void main() {
 
     vec4 field = vec4(0.0, 0.0, 0.5, 0.5);
 #ifndef MIRROR_PASS
-    float asphalt = 0.5;
-    float roadFootprint = 0.0;
-
     if (matId == 1) {
         field = terrainFieldAt(vWorld.xz);
         if (n.y > 0.60) {
@@ -705,23 +702,6 @@ void main() {
                 relief *= mix(1.,.21,surfaceMix);
             }
             n = normalize(n + vec3(field.x * relief, 0.0, field.y * relief));
-        }
-    } else if (matId == 2) {
-        vec2 footprint = fwidth(vWorld.xz);
-        roadFootprint = max(footprint.x, footprint.y);
-        // Keep the authored road normal. Fine random bumps and albedo
-        // speckles shimmer at riding speed, especially on reflective asphalt.
-        asphalt = noise(vWorld.xz * 0.55);
-        float rippleWeight = 1.0 - smoothstep(0.024, 0.084, roadFootprint);
-        if (uLightMeta.y > 0.01 && rippleWeight > 0.0) {
-            float wetFilm = smoothstep(0.42, 0.72, asphalt * 0.6 + noise(vWorld.xz * 1.6) * 0.4)
-                          * uLightMeta.y * wetness * rippleWeight;
-            vec2 rc = floor(vWorld.xz * 2.8);
-            vec2 rl = fract(vWorld.xz * 2.8) - 0.5;
-            float rp = fract(timeSec * 1.65 + hash(rc));
-            float rd = length(rl);
-            float ring = sin((rd - rp * 0.45) * 44.0) * exp(-rd * 9.0) * (1.0 - rp) * wetFilm;
-            n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.28 * wetFilm) + vec3(rl.x * ring * 0.16, 0.0, rl.y * ring * 0.16));
         }
     }
 
@@ -880,51 +860,44 @@ void main() {
                 float canopy = max(0.0, -cover);
                 color *= 1.0 - vec3(0.55, 0.44, 0.31) * canopy;
                 if (cover > 0.0) {
-                    float roughEdge = 0.32 * (noise(vWorld.xz * 1.86) - 0.5) * (1.0-smoothstep(26.,86.,dist));
-                    float compacted = smoothstep(0.09, 0.83, cover + roughEdge);
-                    color = mix(color,vec3(0.196,0.146,0.091)*(0.74+0.43*field.w+roughEdge),compacted*.89);
+                    float compacted = smoothstep(0.09, 0.83, cover);
+                    color = mix(color,vec3(0.196,0.146,0.091)*(0.74+0.43*field.w),compacted*.89);
                 }
             }
         }
     } else if (matId == 2) {
-        // Follow the authored road UVs for wear, drainage and lane markings.
+        // Continuous cross-section in road space. Keep the authored normal
+        // on wet roads too so reflections stay stable as the rider moves.
+        vec2 footprint = fwidth(vWorld.xz);
+        float roadFootprint = max(footprint.x, footprint.y);
         float du = clamp(fwidth(vUv.x), 0.0025, 0.06);
         float dv = clamp(fwidth(vUv.y), 0.02, 0.35);
         float isEarth = smoothstep(0.02, 0.10, baseColor.r - baseColor.b);
-        // Preserve slow wear and drainage variation on paved roads. Dirt
-        // tracks retain their larger patches. The mean dry colour is unchanged.
-        float variation = mix(.18, 1., isEarth);
-        float cloud = .5 + (asphalt - .5) * variation;
-        float trackN = .5 + (noise(vWorld.xz * 1.4) - .5) * variation;
-        color *= mix(0.8025, 0.9425, isEarth) + 0.090 * cloud + 0.035 * trackN;
+        color *= mix(0.865, 1.005, isEarth);
         if (daylight > .001) {
             float roadMask = (1.0 - isEarth) * (1.0 - smoothstep(0.51, 0.72, baseColor.r));
             vec3 pavement = toLinear(baseColor) * vec3(0.707,0.662,0.676);
             color = mix(color,pavement,roadMask*daylight);
             color *= mix(vec3(1.0), vec3(0.68, 0.69, 0.77), isEarth * daylight);
         }
-        color *= 1.0 + .052*(cloud-.5) + .044*(trackN-.5);
         bool markedPaved = vUv.y > 1.0001;
         bool hasRoadUv = markedPaved || vUv.y < -0.5;
         float absU = abs(vUv.x);
         float trackOffset = (absU - 0.42) / 0.18;
         float trackBand = exp(-trackOffset * trackOffset);
         if (hasRoadUv) {
-            float roadEdge = smoothstep(0.89, 1.01, absU + 0.045 * (trackN - 0.5));
-            float wheelPath = trackBand * (0.58 + 0.72 * cloud);
+            float roadEdge = smoothstep(0.89, 1.01, absU);
+            float wheelPath = trackBand * 0.94;
             color *= 1.0 - wheelPath * mix(0.105, 0.235, isEarth);
             float dryPaved = (1.0 - isEarth) * (1.0 - wetness);
             if (dryPaved > 0.001) {
-                float dryFade = 1.0 - smoothstep(0.035, 0.12, roadFootprint);
                 float broadFade = 1.0 - smoothstep(0.06, 0.24, roadFootprint);
-                float wearBreak = (cloud - 0.5) * 0.048 + (trackN - 0.5) * 0.036 * dryFade;
-                float wearLift = (wheelPath * 0.024 - trackBand * wearBreak) * broadFade;
-                float crown = (1.0 - smoothstep(0.0, 0.25, absU)) * (0.055 + 0.024 * (cloud - 0.5)) * broadFade;
-                float verge = smoothstep(0.62, 0.88, absU + 0.035 * (trackN - 0.5) * dryFade) * (1.0 - roadEdge) * broadFade;
-                float vergeDust = verge * (0.058 + 0.022 * (trackN - 0.5) * dryFade);
+                float wearLift = wheelPath * 0.024 * broadFade;
+                float crown = (1.0 - smoothstep(0.0, 0.25, absU)) * 0.055 * broadFade;
+                float verge = smoothstep(0.62, 0.88, absU) * (1.0 - roadEdge) * broadFade;
                 vec3 dryTint = mix(vec3(1.0), vec3(0.980, 0.994, 1.018), trackBand * 0.75 * broadFade);
                 dryTint *= mix(vec3(1.0), vec3(1.032, 1.012, 0.962), verge * 0.80);
-                color *= (1.0 + (wearLift + crown + vergeDust) * dryPaved) * mix(vec3(1.0), dryTint, dryPaved);
+                color *= (1.0 + (wearLift + crown + 0.058 * verge) * dryPaved) * mix(vec3(1.0), dryTint, dryPaved);
             }
             vec3 shoulder = mix(vec3(0.212, 0.17, 0.115), color * 1.18, isEarth);
             color = mix(color, shoulder, roadEdge * 0.57);
@@ -937,8 +910,7 @@ void main() {
         if (wetness > 0.01) {
             float shoulder = hasRoadUv ? smoothstep(0.60, 0.95, absU) : 0.0;
             float wetTrack = hasRoadUv ? (0.30 + 0.38 * trackBand + 0.24 * shoulder) : 0.53;
-            float dampVar = .93 + .08*cloud;
-            color *= mix(1.0, mix(0.46, 0.72, isEarth) * dampVar, wetness);
+            color *= mix(1.0, mix(0.46, 0.72, isEarth) * 0.97, wetness);
             rough = mix(0.74, mix(0.24, 0.62, isEarth), wetness * (0.35 + 0.65 * wetTrack));
             f0 = mix(0.025, 0.048, (1.0 - isEarth) * wetness);
             allowSpec = isEarth < 0.5;
@@ -1000,20 +972,14 @@ void main() {
             color = mix(color, vec3(0.76, 0.72, 0.58) * wear * dampStripe, centerMask * 0.90);
         }
     } else if (matId == 10) {
-        // Exact FORZERO-6 tiled pavement shader (shaders.js:642-653)
+        // Preserve staggered paving and filter the joints into the distance.
         vec2 tiles = vec2(vWorld.x * 2.22 + floor(vWorld.z * 3.32) * 0.5, vWorld.z * 3.32);
         vec2 grout = min(fract(tiles), 1.0 - fract(tiles));
         vec2 tileFootprint = fwidth(vWorld.xz) * vec2(2.22, 3.32);
         float aa = max(tileFootprint.x, tileFootprint.y);
         float joints = 1.0 - smoothstep(0.008, 0.04 + aa * 0.45, min(grout.x, grout.y));
-        float tileSeed = hash(floor(tiles));
-        float tileTemp = fract(tileSeed * 7.31) - 0.5;
         float jointFade = 1.0 - smoothstep(0.13, 0.68, aa);
-        float varFade = 1.0 - smoothstep(0.08, 0.34, aa);
-        float varAmp = mix(0.09, 0.115, surfaceMix) * mix(1.0, 0.72, wetness);
-        float variation = varAmp * (tileSeed - 0.5) * varFade;
-        vec3 tileTint = vec3(1.0) + vec3(0.055, 0.010, -0.060) * (tileTemp * surfaceMix * varFade * mix(1.0, 0.65, wetness));
-        color *= (1.02 + variation - 0.23 * joints * jointFade) * tileTint;
+        color *= 1.02 - 0.23 * joints * jointFade;
         if (wetness > 0.01) color *= mix(1.0, 0.68, wetness);
 #ifdef LABEL_PASS
     } else if (matId == 11) {

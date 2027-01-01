@@ -97,6 +97,8 @@ public:
     std::optional<MapSpawnPoint> road_recovery(Vec3 from);
 
     bool rival_paved(double x, double z, double margin) const { return is_paved(x,z,-margin); }
+    bool outside_carriageway(double x,double z) const override { return !on_road(x,z,0,true,false); }
+    bool sidewalk_at(double x,double z) const override;
     bool clear_of_roads(double x,double z,double margin) const {
         return margin>=0 && margin<=7.5 && !on_road(x,z,margin,true);
     }
@@ -140,6 +142,8 @@ private:
         double half_width_sq = 0.0;
         std::string surface;
         double cliff_margin = 0;
+        bool footpath = false;
+        float sidewalk = 0;
     };
 
     struct Bridge {
@@ -325,7 +329,7 @@ private:
 
     double height_at_grid(int col, int row) const;
     double ride_elevation_inside(double x, double z) const;
-    bool on_road(double x,double z,double extra,bool all_surfaces) const;
+    bool on_road(double x,double z,double extra,bool all_surfaces,bool include_footpaths=true) const;
     bool is_paved(double x, double z, double extra) const { return on_road(x,z,extra,false); }
     bool on_plaza(double x, double z) const;
     bool submerged(double x, double z) const;

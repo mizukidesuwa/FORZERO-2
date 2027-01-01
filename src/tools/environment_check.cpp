@@ -63,7 +63,7 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
     GraphicsSettings settings;
     settings.load(95,0,-4);
     check(settings==GraphicsSettings{},"invalid graphics settings did not fall back");
-    check(settings.air_motes,"default graphics did not enable air motes");
+    check(!settings.air_motes && !RenderChoice{}.air_motes,"air motes must be opt-in");
     AutoGraphics automatic;
     auto drive=[](AutoGraphics& a,double seconds,double interval,bool active=true) {
         for(double t=0;t<seconds;t+=interval) a.sample(interval,.005,1./60.,active);
@@ -120,11 +120,11 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
     check(toggled.choice()==control.choice(),"identical auto controllers diverged before toggle");
 
     toggle_air_motes(toggled_settings,toggled);
-    check(toggled_settings.mode==GraphicsMode::Auto && !toggled_settings.air_motes &&
-          !toggled.choice().air_motes && control.choice().air_motes,
+    check(toggled_settings.mode==GraphicsMode::Auto && toggled_settings.air_motes &&
+          toggled.choice().air_motes && !control.choice().air_motes,
           "air motes toggle did not flip only preference and active flag");
     check(same_except_air_motes(toggled.choice(),control.choice()),
-          "turning air motes off altered auto graphics state or budget");
+          "turning air motes on altered auto graphics state or budget");
 
     std::vector<int> toggled_changes, control_changes;
     auto prev_t=toggled.choice(), prev_c=control.choice();
@@ -133,7 +133,7 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
         toggled.sample(interval,work,1./60.,true);
         control.sample(interval,work,1./60.,true);
         const auto cur_t=toggled.choice(), cur_c=control.choice();
-        check(cur_t.air_motes==expect_motes && cur_c.air_motes,"air motes flag drifted during sampling");
+        check(cur_t.air_motes==expect_motes && !cur_c.air_motes,"air motes flag drifted during sampling");
         check(same_except_air_motes(cur_t,cur_c),
               "air motes toggle caused auto graphics trajectory to diverge");
         if(cur_t.quality!=prev_t.quality || cur_t.scale!=prev_t.scale) toggled_changes.push_back(frame);
@@ -142,18 +142,18 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
         prev_c=cur_c;
         ++frame;
     };
-    for(int i=0;i<240;++i) step_pair(1./30.,1./30.,false);
+    for(int i=0;i<240;++i) step_pair(1./30.,1./30.,true);
     check(!control_changes.empty() && toggled_changes==control_changes,
-          "continued-pressure tier transition timing changed after turning air motes off");
+          "continued-pressure tier transition timing changed after turning air motes on");
 
-    const auto off_pressure_changes=control_changes.size();
-    for(int i=0;i<300;++i) step_pair(1./60.,.005,false);
+    const auto pressure_changes=control_changes.size();
+    for(int i=0;i<300;++i) step_pair(1./60.,.005,true);
     toggle_air_motes(toggled_settings,toggled);
-    check(toggled_settings.air_motes && toggled.choice()==control.choice(),
-          "turning air motes back on diverged from control during recovery");
+    check(!toggled_settings.air_motes && toggled.choice()==control.choice(),
+          "turning air motes back off diverged from control during recovery");
     prev_t=toggled.choice();
-    for(int i=0;i<6000;++i) step_pair(1./60.,.005,true);
-    check(control_changes.size()>off_pressure_changes && toggled_changes==control_changes,
+    for(int i=0;i<6000;++i) step_pair(1./60.,.005,false);
+    check(control_changes.size()>pressure_changes && toggled_changes==control_changes,
           "recovery transition timing changed after toggling air motes");
     check(toggled.choice()==start && control.choice()==start,
           "auto graphics did not fully recover after air motes toggles");
@@ -164,11 +164,11 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
         AutoGraphics fixed(manual);
         drive(fixed,15,.04);
         toggle_air_motes(manual,fixed);
-        check(!manual.air_motes && fixed.choice()==RenderChoice{mode,85,{},false},
-              "manual tier changed unexpectedly when disabling air motes");
+        check(manual.air_motes && fixed.choice()==RenderChoice{mode,85,{},true},
+              "manual tier changed unexpectedly when enabling air motes");
         drive(fixed,15,.04);
         toggle_air_motes(manual,fixed);
-        check(manual.air_motes && fixed.choice()==RenderChoice{mode,85,{},true},
+        check(!manual.air_motes && fixed.choice()==RenderChoice{mode,85,{},false},
               "manual tier changed unexpectedly when restoring air motes");
     }
 
@@ -178,19 +178,19 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
     AutoGraphics custom_ctrl(custom);
     toggle_air_motes(custom,custom_ctrl);
     drive(custom_ctrl,15,.04);
-    check(!custom.air_motes &&
-          custom_ctrl.choice()==RenderChoice{GraphicsMode::Custom,85,custom.custom,false},
-          "custom preset changed unexpectedly when disabling air motes");
-    toggle_air_motes(custom,custom_ctrl);
     check(custom.air_motes &&
           custom_ctrl.choice()==RenderChoice{GraphicsMode::Custom,85,custom.custom,true},
+          "custom preset changed unexpectedly when enabling air motes");
+    toggle_air_motes(custom,custom_ctrl);
+    check(!custom.air_motes &&
+          custom_ctrl.choice()==RenderChoice{GraphicsMode::Custom,85,custom.custom,false},
           "custom preset changed unexpectedly when restoring air motes");
 
-    // Reset defaults restores Auto 100% with air motes enabled.
+    // Reset defaults restores Auto 100% with air motes disabled.
     GraphicsSettings reset{};
     AutoGraphics reset_ctrl(reset);
-    check(reset.mode==GraphicsMode::Auto && reset.scale==100 && reset.fps==0 && reset.air_motes &&
-          reset_ctrl.choice()==start,"reset defaults did not restore air motes and auto mode");
+    check(reset.mode==GraphicsMode::Auto && reset.scale==100 && reset.fps==0 && !reset.air_motes &&
+          reset_ctrl.choice()==start,"reset did not restore default air motes and auto mode");
 
     // Persistence round-trip for both states.
     struct TempFile {
@@ -253,6 +253,7 @@ void graphics(const SimParams& params, MapWorldQuery& map) {
     auto rider_off=rider_on;
     TireEffectsState spray_on, spray_off;
     GraphicsSettings spray_settings{};
+    spray_settings.air_motes=true;
     AutoGraphics spray_ctrl(spray_settings);
     for(int i=0;i<20;++i) spray_on.step(params.clock.physics_step,rider_on,map,true,false);
     toggle_air_motes(spray_settings,spray_ctrl);

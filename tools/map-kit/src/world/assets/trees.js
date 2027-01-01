@@ -135,12 +135,88 @@ function avenueCrown(mesh, [x,y,z], width, rise, yaw, leaf, sides) {
   }
 }
 
+/** A sloping fan of leaves with a broad, uneven rim. The inner portion
+ * meets the bough, while the tip curves up towards the light.
+ * @param {import('../../core/shape.js').Shape} mesh @param {number[]} centre
+ * @param {number} w @param {number} h @param {number} depth
+ * @param {number} yaw @param {string} leaf */
+function leafFan(mesh, [x,y,z], w, h, depth, yaw, leaf) {
+  const c=Math.cos(yaw), s=Math.sin(yaw);
+  /** @param {number} u @param {number} v @param {number} t */
+  const p=(u,v,t)=>[x+c*w*u-s*depth*t,y+v*h,z+s*w*u+c*depth*t];
+  const foot=mesh.vertex(p(-.18,-.85,-.05),[0,-1,0],tint(leaf,.8));
+  const peak=mesh.vertex(p(.14,1,.1),[0,1,0],tint(leaf,1.13));
+  const count=7;
+  for (let i=0;i<count;i++) {
+    const a=i*TAU/count, b=a+.17;
+    const u=Math.cos(a), v=Math.sin(a), r=1+.11*Math.sin(3*a+yaw)+.045*Math.cos(4*a);
+    const slope=.18*u-.13*v+.13*Math.sin(3*a+yaw);
+    mesh.vertex(p(u*r,slope-.32,v*r),[.98*Math.cos(yaw+a),-.2,.98*Math.sin(yaw+a)],tint(leaf,.86+.04*u));
+    mesh.vertex(p(.04+Math.cos(b)*r*.78,slope+.47,Math.sin(b)*r*.79),
+      [.78*Math.cos(yaw+b),.63,.78*Math.sin(yaw+b)],tint(leaf,1.02+.05*u));
+    const l=foot+2+i*2, n=foot+2+(i+1)%count*2;
+    mesh.indices.push(foot,l,n, l,l+1,n, n,l+1,n+1, peak,n+1,l+1);
+  }
+}
+
+/** Branches above the surveyed stem. The fork is at 43% of the reference
+ * height (8 m) and the lowest leaves stay above the trimmed street line.
+ * @param {{index:number}} spec @param {{scenery:import('../../core/shape.js').Shape}} sinks */
+export function emitStreetCrown({index:variant},{scenery:mesh}) {
+  const index=variant%3, slim=variant>=3;
+  const colors = [
+    ['#507849','#62874c','#86a051'],
+    ['#416f51','#517f4f','#779654'],
+    ['#587b49','#759347','#97ae5d'],
+  ][index];
+  const bark=slim?'#756750':['#746047','#635544','#77654c'][index];
+  const fork=[0,3.44,0], elbow=[[.36,4.6,.1],[-.34,4.26,.22],[.1,4.78,-.16]][index];
+  const top=[[.88,7.67,.76],[-.73,7.42,1.12],[.71,8.37,-.59]][index];
+  /** @param {number[]} a @param {number[]} b @param {number} r @param {number} tip */
+  function limb(a,b,r,tip) {
+    if(slim) {r*=.48;tip*=.48;}
+    const len=Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
+    mesh.tube(lerpPoint(a,b,-.75*r/len),lerpPoint(a,b,1+.75*tip/len),r,tip,bark,4,false);
+  }
+  limb(fork,elbow,.226,.188);
+  limb(elbow,top,.19,.075);
+  const width=[2.79,2.99,2.52][index]*(slim ? .88 : 1);
+  leafFan(mesh,top,width,1.62,width*.89,.52*index,colors[1]);
+  leafFan(mesh,add(top,[-.77,1.04,.39]),width*.68,.98,width*.61,1.45+index,colors[2]);
+  // The elbows are visible from the saddle. Each carries a high sunlit
+  // shoulder and a flatter, lower fan that reaches beyond its neighbour.
+  const arms=[
+    [[.04,2.59,5.87],[2.34,2.35,6.51],[4.27,2.83,6.21]],
+    [[.53,2.43,6.31],[2.83,2.79,5.93],[4.49,2.64,6.83]],
+    [[.17,1.96,6.74],[1.93,2.55,6.23],[3.86,2.37,5.98]],
+  ][index];
+  for (const [i,[a,r,h]] of arms.entries()) {
+    const c=Math.cos(a),s=Math.sin(a);
+    /** @param {number} u @param {number} y @param {number} v */
+    const at=(u,y,v)=>[(c*u-s*v)*(slim ? .82 : 1),y,(s*u+c*v)*(slim ? .82 : 1)];
+    const start=lerpPoint(fork,elbow,[.14,.52,.83][i]);
+    const knee=at(r*.58,Math.max(4.57,start[1]+.72),.31);
+    const outer=at(r+.94,h-.61,-.42);
+    const inner=at(r-.32,h+.29,.14);
+    const lower=lerpPoint(knee,start,.26),upper=lerpPoint(knee,inner,.23);
+    limb(start,lower,.161,.125);
+    limb(lower,upper,.125,.103);
+    limb(upper,inner,.105,.046);
+    const join=lerpPoint(lower,upper,.54);
+    limb(join,outer,.088,.033);
+    leafFan(mesh,inner,2.17,1.33,2.03,a+.74,colors[1]);
+    leafFan(mesh,outer,1.76,.88,1.64,a-.58,colors[0]);
+    leafFan(mesh,at(r+.42,h+.38,.78),1.57,.97,1.43,a+1.32,colors[i===1?2:1]);
+  }
+}
+
 /**
  * Emit a lightweight hillside tree silhouette with optional LOD trunk detail.
  * @param {{ x: number, y: number, z: number, height: number, roadside?: boolean, compactBranches?: boolean, canopyClearance?: number, canopyCeiling?: number, withTrunk?: boolean, habitat?: 'grove' | 'ridge' | 'bank' }} spec
- * @param {{ scenery: Pick<PropScenerySink, 'tube'>, foliage: CrownMesh, trunkFootprint?: TreeTrunkSink }} sinks
+ * @param {{ scenery: Pick<PropScenerySink, 'tube'>, foliage: CrownMesh, trunkFootprint?: TreeTrunkSink,
+ *   streetCrown?:(p:number[],yaw:number)=>void }} sinks
  */
-export function emitMountainTree({ x, y, z, height, roadside = false, compactBranches = false, canopyClearance = 0, canopyCeiling = Infinity, withTrunk = true, habitat }, { scenery, foliage, trunkFootprint }) {
+export function emitMountainTree({ x, y, z, height, roadside = false, compactBranches = false, canopyClearance = 0, canopyCeiling = Infinity, withTrunk = true, habitat }, { scenery, foliage, trunkFootprint, streetCrown }) {
   // Keep each stand related, with individual changes in height and lean.
   const stand = habitat ? Math.sin(x * .069 + z * .047) + .8 * Math.cos(z * .115 - x * .038) : 0;
   if (!roadside || !withTrunk || height < 1.6) {
@@ -155,7 +231,8 @@ export function emitMountainTree({ x, y, z, height, roadside = false, compactBra
       const high = Math.min(canopyCeiling,h*(1.13+.09*Math.sin(3*yaw)));
       const width = Math.min(h*(.41+.062*Math.cos(2*yaw)),(high-low)*.98);
       const leaf = stand > .38 ? '#789449' : stand < -.83 ? '#4b7956' : '#5d8648';
-      avenueCrown(foliage,[x,y+(low+high)/2,z],width,(high-low)/2,yaw,leaf,width<3?4:5);
+      if(streetCrown) streetCrown([x,y,z],yaw);
+      else avenueCrown(foliage,[x,y+(low+high)/2,z],width,(high-low)/2,yaw,leaf,width<3?4:5);
     } else if (habitat && foliage.vertex && foliage.indices) {
       // Two staggered whorls. The high pine skirt and low, spreading broadleaf
       // canopy use the same twelve vertices, with individual lean and colour.
@@ -190,7 +267,7 @@ export function emitMountainTree({ x, y, z, height, roadside = false, compactBra
       const root = [x, y - .13, z], top = [x, y + Math.min(height * .73, canopyCeiling - .25), z], radius = .15;
       scenery.tube(root, top, radius, .07, '#756750', habitat && !roadside ? 3 : 4, false);
       trunkFootprint?.(root, top, radius);
-      if (compactBranches && canopyClearance) for (const side of [-1,1]) {
+      if (compactBranches && canopyClearance && !streetCrown) for (const side of [-1,1]) {
         const a = x + z + side*1.36, span = (top[1]-y-canopyClearance)*(.57+.06*side);
         const start = [x,y+canopyClearance-.85+side*.18,z];
         const tip = [x+span*Math.cos(a),top[1]-.19,z+span*Math.sin(a)];
@@ -213,6 +290,10 @@ export function emitMountainTree({ x, y, z, height, roadside = false, compactBra
   const root = point(0, -.026, 0), fork = point(.035, .43, -.018), radius = height * .045;
   scenery.tube(root, fork, radius, height * .030, bark, 5, false);
   trunkFootprint?.(root, fork, radius);
+  if (streetCrown) {
+    streetCrown([fork[0],y,fork[2]],yaw);
+    return;
+  }
   // Full-size hillside broadleaves. Keep the measured trunk intact, bend
   // the leader above it and let the lower limb sweep out before turning up.
   if (!habitat && !compactBranches && !canopyClearance) {
@@ -402,26 +483,30 @@ export function emitPlaneTree({index},{scenery:mesh}) {
    * @param {number[]} a @param {number[]} b @param {number} r @param {number} tip */
   function limb(a,b,r,tip) {
     const overlap=.72/Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
-    mesh.tube(lerpPoint(a,b,-r*overlap),lerpPoint(a,b,1+tip*overlap),r,tip,wood,r>.22?6:r>.12?5:4,false);
+    mesh.tube(lerpPoint(a,b,-r*overlap),lerpPoint(a,b,1+tip*overlap),r,tip,wood,r>.22?5:r>.09?4:3,false);
   }
   if(fork!==stem)limb(stem,fork,.254,.24);
   limb(fork,leader,.235,.183);
   limb(leader,peak,.185,.06);
-  mesh.ellipsoid(peak,[3.74,2.94,3.28],leaf[2],7,4,-.12,index);
+  mesh.ellipsoid(peak,[3.98,2.39,3.47],leaf[1],6,3,-.12,index);
+  mesh.ellipsoid(add(peak,[.98,1.59,-.6]),[2.55,1.34,2.34],leaf[2],5,3,.16,index);
+  mesh.ellipsoid(add(peak,[-1.92,.84,1.22]),[2.38,1.36,2.12],leaf[2],5,3,-.22,index);
 
-  /** Round the knee before the outer limbs open into two sprays.
+  /** Hide the upper joint in the lower spray and leave the fork exposed.
    * @param {number[]} root @param {number[]} knee @param {number[]} bend
    * @param {number[]} tip @param {number[]} side @param {number} spread */
   function bough(root,knee,bend,tip,side,spread) {
-    const lower=lerpPoint(knee,root,.28),upper=lerpPoint(knee,bend,.28);
-    limb(root,lower,.183,.164);
-    limb(lower,upper,.165,.146);
-    limb(upper,bend,.147,.118);
+    limb(root,knee,.183,.158);
+    limb(knee,bend,.158,.118);
     limb(bend,tip,.12,.045);
     limb(bend,side,.088,.033);
     const yaw=Math.atan2(tip[2]-side[2],side[0]-tip[0]);
-    mesh.ellipsoid(tip,[spread,2.18,spread*.88],leaf[0],7,4,-.27,yaw);
-    mesh.ellipsoid(side,[2.12,1.43,1.75],leaf[1],6,3,.19,yaw);
+    const outward=Math.atan2(tip[2],tip[0]);
+    const dx=Math.cos(outward),dz=Math.sin(outward);
+    mesh.ellipsoid(tip,[spread*1.15,1.96,spread],leaf[0],6,3,-.27,yaw);
+    mesh.ellipsoid(add(side,[dx*.12,.36,dz*.12]),[2.52,1.67,2.13],leaf[1],5,3,.19,yaw);
+    mesh.ellipsoid(add(tip,[dx*1.51-dz*.8,1.05,dz*1.51+dx*.8]),
+      [spread*.8,1.42,spread*.71],leaf[2],5,3,.12,-outward);
   }
   if(index===0) {
     // Low, sweeping limbs with more weight on one side.

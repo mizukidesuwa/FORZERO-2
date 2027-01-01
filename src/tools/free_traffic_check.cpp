@@ -1,9 +1,11 @@
 #include "sim/rider.hpp"
+#include "sim/bike_build.hpp"
 #include "world/map_traffic.hpp"
 #include "world/map_world_query.hpp"
 #include "world/traffic_flow.hpp"
 #include "world/work_barrier.hpp"
 
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -33,6 +35,7 @@ struct Road final : WorldQuery {
     bool water_hazard_at(double,double,std::optional<double>) override {return false;}
     bool cliff_hazard_at(double,double,double,std::optional<double>) override {return false;}
     bool safe_to_ride(double,double z,bool,bool) override {return shoulder!=Wall || z>=0;}
+    bool outside_carriageway(double x,double z) const override {return std::abs(z)>4 && std::abs(x-300)>5;}
 };
 
 struct Start {
@@ -80,6 +83,99 @@ TrafficSystem fixture(double width,std::initializer_list<Start> starts,bool loca
         a.start=900+s.x;
     }
     return t;
+}
+
+void roadside_access(Road& road) {
+    const auto params=load_sim_params("assets/physics/ride.json");
+    const double dt=params.clock.physics_step;
+    const auto& weather=params.weather_for("day");
+    auto traffic=fixture(4,{{-400,5,-2}});
+    const Vec3 start{0,kRoadY,5};
+    require(traffic.following_roadside(start,0,road) &&
+            traffic.following_roadside({0,kRoadY,-5},-kTau/2,road),"two-sided roadside");
+    require(!traffic.following_roadside({300,kRoadY,5},0,road) &&
+            !traffic.following_roadside({0,kRoadY,3.99},0,road) &&
+            !traffic.following_roadside({0,kRoadY,12},0,road) &&
+            !traffic.following_roadside({0,4,5},0,road) &&
+            !traffic.following_roadside(start,kTau/4,road),"crossing, lane, courtyard or other level");
+    auto off=traffic;
+    off.reset("off",start,false);
+    require(!off.following_roadside(start,0,road) &&
+            !fixture(4,{{100,3,0,.3}}).following_roadside(start,0,road),"off or bicycle-only route");
+    for (auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
+        auto step=[&](Rider& rider,TrafficSystem& flow,int tick,DriveInput in) {
+            move_cyclist(rider,in,dt,false,tick*dt,tick*dt*1000,weather,RideMode::Standard,true,road,params,&flow);
+        };
+        const auto bike=build_vehicle_tuning(vehicle,{});
+        DriveInput gas;
+        gas.gas=gas.sprint=true;
+        // Approach at speed on the road and steer across the edge. Use
+        // normal throttle and steering for the entire manoeuvre.
+        for (bool weave:{false,true}) {
+            const double initial=vehicle==VehicleId::Bike?12.:22.;
+            auto fast=make_vehicle_rider(vehicle,bike,road,{{0,kRoadY,2.8},0,initial});
+            auto flow=fixture(4,{{-400,5,-2}});
+            int loaded=0,returns=0,entered=-1;
+            double peak=0.,entry_speed=0.,last_walk_speed=0.;
+            bool outside=false;
+            for (int tick=0;tick<hz*10;++tick) {
+                const double target=weave && tick>=hz*3 ? 4.4+.95*std::sin(tick*dt*3.) : 5.4;
+                const double desired=std::clamp((target-fast.position.z)*1.8/std::max(4.,fast.speed),-.22,.22);
+                auto in=gas;
+                in.steering=std::clamp(3.8*(desired-fast.heading)-.55*fast.yaw_rate,-1.,1.);
+                step(fast,flow,tick,in);
+                require(!fast.traffic.touched() && std::isfinite(fast.speed),"unexpected roadside collision");
+                peak=std::max(peak,fast.position.z);
+                if (outside && fast.position.z<4.) ++returns;
+                outside=fast.position.z>4.;
+                if (outside && entered<0) { entered=tick; entry_speed=fast.speed; }
+                if (fast.traffic.sidewalk_load) { ++loaded; last_walk_speed=fast.speed; }
+            }
+            std::cout<<"moving entry "<<initial<<" weave="<<weave<<" entry="<<entry_speed
+                     <<" peak="<<peak<<" returns="<<returns<<" steps="<<loaded
+                     <<" last="<<last_walk_speed<<" end="<<fast.speed<<'\n';
+            require(entered>=0 && entered<hz*2 && entry_speed>initial*.8 && peak>5 && peak<7 &&
+                    loaded>hz*3 && last_walk_speed<7 && (!weave || returns>=2),
+                    "fast lane change or repeated footway crossing bypasses traffic");
+        }
+        for (double angle:{0.,-kTau/4}) {
+            auto rider=make_vehicle_rider(vehicle,bike,road,{start,angle,8});
+            auto reference=rider;
+            for (int tick=0;tick<40;++tick) {
+                step(rider,traffic,tick,gas);
+                step(reference,off,tick,gas);
+                require(rider.speed==reference.speed && rider.position.x==reference.position.x &&
+                        rider.position.z==reference.position.z,"short dodge or crossing slowed down");
+            }
+        }
+        auto rider=make_vehicle_rider(vehicle,bike,road,{start,0,2});
+        auto ref=rider;
+        for (int tick=0;tick<1200;++tick) {
+            step(rider,traffic,tick,gas);
+            step(ref,off,tick,gas);
+        }
+        require(rider.speed>3 && rider.speed<7 && ref.position.x>rider.position.x*1.5 &&
+                rider.traffic.roadside_meters>7 && !rider.traffic.touched(),"sustained boosted sidewalk ride");
+        // The first supported step back on the carriageway must get the
+        // full response, even with a saturated sidewalk history.
+        auto back=rider;
+        back.position.z=3;
+        auto back_ref=back;
+        const double old_speed=back.speed;
+        for (int tick=1200;tick<1440;++tick) {
+            step(back,traffic,tick,gas);
+            step(back_ref,off,tick,gas);
+            require(back.speed==back_ref.speed,"drag carried onto road");
+        }
+        require(back.speed>old_speed+2 && back.traffic.roadside_meters==0,"failed to recover on road");
+        DriveInput brake;
+        brake.brake=true;
+        for (int tick=1440;tick<1680;++tick) step(rider,traffic,tick,brake);
+        require(std::abs(rider.speed)<.05,"cannot stop at sidewalk");
+        relocate_rider(rider,start,0,params);
+        require(rider.traffic.roadside_meters==0,"roadside history after relocation");
+    }
+    std::cout<<"[PASS] two vehicles, boosted footway, access, crossing, recovery and stop\n";
 }
 
 // Move one sleeping marker from the shoulder to the lane, beyond its
@@ -604,6 +700,7 @@ int main(int argc,char** argv) try {
     queue(road);
     work_zone(road);
     if (braking) return 0;
+    roadside_access(road);
     shared_flow(road);
     banked_contact(road);
     shared_impact(road);
