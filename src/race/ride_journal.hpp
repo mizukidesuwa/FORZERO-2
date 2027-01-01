@@ -3,6 +3,8 @@
 #include <array>
 #include <filesystem>
 #include <map>
+#include <optional>
+#include <string_view>
 
 namespace forzero {
 
@@ -35,7 +37,7 @@ struct RideJournal {
         double average() const { return seconds>0 ? meters*3.6/seconds : 0; }
     };
     struct Place {
-        std::string title, date;
+        std::string title, date, next_road;
         int found=0, total=0, stage=0;
         bool local=false;
         Stats riding;
@@ -52,6 +54,12 @@ struct RideJournal {
     static Stats sum(const std::array<Stats,3>& totals);
     bool open(const std::filesystem::path& root);
     bool flush();
+    // Empty means no selection. No value means this journal is read-only.
+    std::optional<std::string_view> next_road() const {
+        if (!place_ || blocked_ || path_.empty()) return {};
+        return place_->next_road;
+    }
+    bool remember_road(std::string id);
     bool protected_file() const { return blocked_; }
     bool failed() const { return failed_; }
     bool due() const { return unsaved_seconds_>=30; }

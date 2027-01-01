@@ -9,6 +9,7 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -1212,9 +1213,17 @@ void playback_chart(Canvas& c, const HudState& s, float top, float bottom) {
     const auto& player = *s.journey.playback;
     const auto& data = player.data();
     c.rect(0, 0, c.w, c.h, {.043f, .082f, .139f, 1});
-    auto lo = data.main.frames.front().position, hi = lo;
+    const auto& marks=player.draft().marks;
+    const bool preview=player.draft().preview && marks.size()>=2;
+    auto visible=[&](const PlaybackTrack& track) {
+        std::span<const PlaybackFrame> frames(track.frames);
+        if (preview && &track==&data.main)
+            return frames.subspan(marks.front(),marks.back()-marks.front()+1);
+        return frames;
+    };
+    auto lo = visible(data.main).front().position, hi = lo;
     auto bounds = [&](const PlaybackTrack& track) {
-        for (const auto& f : track.frames) {
+        for (const auto& f : visible(track)) {
             lo.x = std::min(lo.x, f.position.x);
             hi.x = std::max(hi.x, f.position.x);
             lo.z = std::min(lo.z, f.position.z);
@@ -1240,12 +1249,13 @@ void playback_chart(Canvas& c, const HudState& s, float top, float bottom) {
                        float(clamp(1.7 + scale * 1.8, 2., 8.)), {.21f, .31f, .43f, 1});
     }
     auto trace = [&](const PlaybackTrack& t, Color color) {
-        for (std::size_t i = 1; i < t.frames.size(); ++i) {
-            const auto& a = t.frames[i - 1].position;
-            const auto& b = t.frames[i].position;
-            if (t.frames[i].disconnected) continue;
+        const auto frames=visible(t);
+        for (std::size_t i = 1; i < frames.size(); ++i) {
+            const auto& a = frames[i - 1].position;
+            const auto& b = frames[i].position;
+            if (frames[i].disconnected) continue;
             auto tint = color;
-            if (t.frames[i].ms > player.time_ms()) tint.a = .46f;
+            if (!preview && frames[i].ms > player.time_ms()) tint.a = .46f;
             c.line(x(a.x), y(a.z), x(b.x), y(b.z), 3, tint);
         }
     };
@@ -1253,7 +1263,7 @@ void playback_chart(Canvas& c, const HudState& s, float top, float bottom) {
     const Color pale{.89f, .75f, 1, .75f};
     for (const auto& peer : data.peers) trace(peer.track, &peer.track == &player.comparison() ? warning : pale);
     trace(data.main, ice);
-    for (double split : data.main.splits) {
+    if (!preview) for (double split : data.main.splits) {
         const auto p = data.main.at(split).position;
         c.box(x(p.x) - 5, y(p.z) - 5, 10, 10, white, 5);
         c.box(x(p.x) - 3, y(p.z) - 3, 6, 6, ink, 3);
@@ -1269,7 +1279,17 @@ void playback_chart(Canvas& c, const HudState& s, float top, float bottom) {
     for (const auto& peer : data.peers)
         if (&peer.track != &player.comparison() && peer.track.covers(player.time_ms())) pin(peer.track, pale, false);
     if (player.ghost()) pin(player.comparison(), warning, player.switched());
-    pin(data.main, ice, !player.switched());
+    if (!preview) pin(data.main, ice, !player.switched());
+    for (std::size_t i=0;i<marks.size();++i) {
+        const auto& f=data.main.frames[marks[i]];
+        const float px=x(f.position.x),py=y(f.position.z);
+        const float dx=float(std::cos(f.heading)),dy=float(std::sin(f.heading));
+        const auto color=i?accent:ice;
+        c.stroke(px-10*dy,py+10*dx,px+10*dy,py-10*dx,6,ink);
+        c.stroke(px-10*dy,py+10*dx,px+10*dy,py-10*dx,3,color);
+        c.box(px-14,py-30,28,18,ink,4);
+        c.text(px,py-16,13,i?std::to_string(i):"起",color,Face::Bold,.5f,26);
+    }
     c.rect(0, 0, c.w, top - 10, {.043f, .082f, .139f, 1});
     c.rect(0, bottom + 10, c.w, c.h - bottom - 10, {.043f, .082f, .139f, 1});
     c.text(24, bottom - 2, 14, fmt("%.0f m", tick / scale), dim);
@@ -1461,14 +1481,40 @@ void draw_playback(Canvas& c, const HudState& s) {
     const bool narrow = c.w < 610;
     const float width = std::min(800.f, c.w - 24), x = (c.w - width) * .5f, l = x + 16, inner = width - 32;
     const float y = c.h - 146;
-    if (p.map()) playback_chart(c, s, 98, y - 18);
+    const auto& draft=p.draft();
+    const bool editing=!draft.marks.empty();
+    const bool tools=s.journey.playback_route && (editing || !p.playing());
+    if (p.map()) playback_chart(c, s, tools?158:98, y - 18);
     c.box(x, 12, width, 78, ink, 15);
     c.text(l, 44, 20, route_title(rec.title), white, Face::Bold, 0, inner - 94);
     c.text(l + inner - (s.input.touch_ui ? 0 : 44), 43, 16, "退出", ice, Face::Bold, 1);
     if(!s.input.touch_ui) keycap(c,l+inner,37,s.input.controller?"B":"Esc",ice);
     c.hit(Action::PlaybackCommand, int(P::Exit), x + width - 96, 12, 96, 49);
     auto status = p.map() ? "走线" : p.roadside() ? "路边" : "跟车";
-    if (p.comparing()) {
+    if (tools && (editing || !draft.note.empty())) {
+        using A=PlaybackRouteAction;
+        const int n=int(draft.marks.size());
+        const auto text=!draft.note.empty()?draft.note:draft.preview?
+            fmt("起点 + %d 道门，另存后保留原回放",n-1):
+            n==1?"已选起点，向后拖动时间条设置终点":
+            fmt("起点 + %d 道门，最后一道是终点",n-1);
+        c.text(l,72,15,text,ice,Face::Bold,0,inner);
+        if (editing) {
+            const float stride=(width+6)/(draft.preview?2:4);
+            auto tool=[&](int i,A action,const char* label,bool primary=false){
+                race_button(c,Action::PlaybackRoute,int(action),x+i*stride,98,stride-6,46,label,primary,ice);
+            };
+            if (draft.preview) {
+                tool(0,A::Continue,"继续调整");
+                tool(1,A::Save,"确认另存",true);
+            } else {
+                tool(0,A::Mark,"再设一门",true);
+                tool(1,A::Undo,"撤回");
+                tool(2,A::Preview,"预览");
+                tool(3,A::Cancel,"取消设门");
+            }
+        }
+    } else if (p.comparing()) {
         auto ref = rec.peer.empty() ? "原最佳" : p.peer_name();
         const double speed = rec.main.at(p.time_ms()).speed, other = p.comparison().at(p.time_ms()).speed;
         c.text(l, 72, 15, "本次", ice, Face::Bold);
@@ -1482,6 +1528,8 @@ void draw_playback(Canvas& c, const HudState& s) {
         c.text(l + inner, 72, 15, fmt("%.1f km/h", p.rider().speed * 3.6), white, Face::Bold, 1);
     }
 
+    if (tools && !editing)
+        race_button(c,Action::PlaybackRoute,int(PlaybackRouteAction::Mark),x,98,164,46,"从这里设起点",false,ice);
     c.box(x, y, width, 134, ink, 15);
     c.text(l, y + 28, 16, format_race_time(p.time_ms()), white, Face::Bold);
     c.text(l + inner, y + 28, 16, format_race_time(p.duration_ms()), dim, Face::Bold, 1);
@@ -1493,11 +1541,25 @@ void draw_playback(Canvas& c, const HudState& s) {
                                                              : fmt("  第 %d 段", int(reached) + 1 - int(marks.front() == 0));
     else
         message = p.playing() ? "播放中" : p.time_ms() >= p.duration_ms() ? "播放结束" : "已暂停";
-    c.text(c.w / 2, y + 28, 15, message, ice, Face::Bold, .5f, inner - 168);
+    const auto cuts=p.manual_cuts();
+    if (!cuts.empty()) message=fmt("%d 处断点",int(cuts.size()));
+    c.text(c.w / 2, y + 28, 15, message, cuts.empty()?ice:warning, Face::Bold, .5f, inner - 168);
     const float bar = y + 53, pos = l + float(inner * p.time_ms() / p.duration_ms());
     c.rect(l, bar - 2, inner, 4, hair);
     c.rect(l, bar - 2, pos - l, 4, ice);
     for (double t : marks) c.rect(l + float(inner * t / p.duration_ms()) - 1, bar - 5, 2, 10, white);
+    for (auto i:draft.marks) {
+        const float at=l+float(inner*rec.main.frames[i].ms/p.duration_ms());
+        c.rect(at-2,bar-8,4,16,accent);
+    }
+    float previous_cut=l-8;
+    for (double t:cuts) {
+        const float at=l+float(inner*t/p.duration_ms());
+        if (at-previous_cut<7) continue;
+        c.rect(at-3,bar-3,6,6,ink);
+        c.stroke(at-3,bar+9,at+3,bar-9,3,warning);
+        previous_cut=at;
+    }
     c.box(pos - 7, bar - 7, 14, 14, white, 7);
     c.hit(Action::PlaybackSeek, 0, l, bar - 20, inner, 40);
     const int count = p.comparing() ? 7 : 6;

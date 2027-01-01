@@ -171,9 +171,22 @@ bool RideJournal::load() {
             m.stage=number(v.at("stage")); m.found=number(v.at("found")); m.total=number(v.at("total"));
             validate(m.stage<=4 && m.found<=m.total && m.title.size()<2048);
             m.riding=read_stats(v.at("riding"));
+            if (const auto* entry=v.find("nextRoad")) {
+                m.next_road=entry->as_string();
+                validate(!m.next_road.empty() && m.next_road.size()<2048);
+            }
         }
         return true;
     } catch(const std::exception&) { return false; }
+}
+bool RideJournal::remember_road(std::string id) {
+    if (!next_road() || id.size()>=2048) return false;
+    if (id==place_->next_road) return true;
+    id.swap(place_->next_road);
+    dirty_=true;
+    if (flush()) return true;
+    id.swap(place_->next_road);
+    return false;
 }
 bool RideJournal::flush() {
     if(blocked_) return false;
@@ -185,10 +198,13 @@ bool RideJournal::flush() {
         J::Array riding;
         for(const auto& s:lifetime) riding.push_back(stats(s));
         for(const auto& [id,date]:earned) honors.set(id,J::make_string(date));
-        for(const auto& [id,m]:maps)
-            places.set(id,J::make_object({{"title",J::make_string(m.title)},{"local",J::make_bool(m.local)},
+        for(const auto& [id,m]:maps) {
+            auto place=J::make_object({{"title",J::make_string(m.title)},{"local",J::make_bool(m.local)},
                 {"date",J::make_string(m.date)},{"stage",J::make_number(m.stage)},{"found",J::make_number(m.found)},
-                {"total",J::make_number(m.total)},{"riding",stats(m.riding)}}));
+                {"total",J::make_number(m.total)},{"riding",stats(m.riding)}});
+            if (!m.next_road.empty()) place.set("nextRoad",J::make_string(m.next_road));
+            places.set(id,std::move(place));
+        }
         auto data=to_json_string(J::make_object({{"schema",J::make_string("forzero-ride-journal-v1")},
             {"notices",J::make_bool(notices)},{"honors",std::move(honors)},{"maps",std::move(places)},
             {"riding",J::make_array(std::move(riding))}}));

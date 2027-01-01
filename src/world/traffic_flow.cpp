@@ -590,6 +590,11 @@ void TrafficSystem::advance(double seconds, const Rider& rider, WorldQuery& worl
     }
 }
 
+bool TrafficSystem::has_full_race_history() const {
+    if (free_ || calendar_ || (flow_ && flow_->changes>max_changes)) return false;
+    return !responses_ || (!responses_->truncated && responses_->objects.empty() && responses_->works.empty());
+}
+
 // The optional P1 tail carries relative poses and velocities in 1e-5 SI
 // units. Old plans keep their exact bytes. No imported sample drives the
 // rider. A mismatched traffic asset disables the overlay.

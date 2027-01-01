@@ -45,18 +45,19 @@ bool CheckRequest::parse(std::string_view arg) {
         {"p5-trail",C::Trail,Standalone}, {"framing",C::Framing,Standalone}, {"ride-ui",C::Ride,Ui},
         {"first-ride",C::FirstRide,ProfileUi}, {"return-ride",C::ReturnRide,ProfileUi},
         {"route",C::Route,Ui}, {"traffic-stop",C::TrafficStop,Ui}, {"traffic-race",C::TrafficRace,Ui},
-        {"hazard",C::Hazard,Ui}, {"light",C::Light,Ui},
-        {"controller",C::Controller,Ui}, {"pin",C::Pin,Ui}, {"outdoor",C::Outdoor,Ui}, {"courses",C::Courses,Ui},
+        {"hazard",C::Hazard,Ui}, {"gate-recovery",C::GateRecovery,Ui}, {"light",C::Light,Ui},
+        {"controller",C::Controller,Ui}, {"pin",C::Pin,Ui}, {"outdoor",C::Outdoor,Ui}, {"nearby",C::Nearby,ProfileUi}, {"building",C::Building,Ui}, {"building-scene",C::BuildingScene,ProfileUi}, {"courses",C::Courses,Ui},
         {"designed",C::Designed,Ui}, {"story",C::Story,ProfileUi}, {"phone",C::Phone,ProfileUi},
         {"story-economy",C::StoryEconomy,ProfileUi},
         {"handset",C::Handset,ProfileUi},
         {"arcade",C::Arcade,ProfileUi}, {"storage",C::Storage,ProfileUi}, {"library",C::Library,ProfileUi}, {"scenery",C::Scenery,ProfileUi},
         {"environment",C::Environment,ProfileUi}, {"assembly",C::Assembly,ProfileUi}, {"trail-assembly",C::TrailAssembly,ProfileUi},
         {"bike-lab",C::BikeLab,ProfileUi}, {"trail-lab",C::TrailLab,ProfileUi}, {"style",C::Style,ProfileUi},
-        {"skin",C::Skin,ProfileUi}, {"playback",C::Playback,ProfileUi}, {"host",C::Host,ProfileUi},
+        {"skin",C::Skin,ProfileUi}, {"playback",C::Playback,ProfileUi}, {"replay-route",C::ReplayRoute,ProfileUi}, {"host",C::Host,ProfileUi},
         {"guest",C::Guest,ProfileUi}, {"budget",C::Budget,ProfileUi}, {"events",C::Events,ProfileUi},
         {"explore",C::Explore,ProfileUi}, {"chase",C::Chase,ProfileUi}, {"team",C::Team,ProfileUi}, {"bus",C::Bus,ProfileUi},
-        {"delivery",C::Delivery,ProfileUi}, {"delivery-road",C::DeliveryRoad,ProfileUi}, {"workshop",C::Workshop,ProfileUi},
+        {"delivery",C::Delivery,ProfileUi}, {"delivery-road",C::DeliveryRoad,ProfileUi},
+        {"road-links",C::RoadLinks,ProfileUi}, {"workshop",C::Workshop,ProfileUi},
         {"workshop-reopen",C::Reopen,ProfileUi},
     };
     if(name=="map-dialog" && eq==arg.npos) {
@@ -67,7 +68,7 @@ bool CheckRequest::parse(std::string_view arg) {
     for (const auto& spec : checks) {
         if (spec.name!=name) continue;
         if (spec.task==C::Route || spec.task==C::Reopen || spec.task==C::ReturnRide ||
-            spec.task==C::Library || spec.task==C::Light || spec.task==C::Outdoor) {
+            spec.task==C::Library || spec.task==C::Light || spec.task==C::Outdoor || ((spec.task==C::Delivery || spec.task==C::Chase) && eq!=arg.npos)) {
             if (eq==arg.npos || eq+1==arg.size()) throw std::runtime_error("Missing verification source");
             source_=arg.substr(eq+1);
             if (spec.task==C::Outdoor) {

@@ -43,6 +43,8 @@ void check_result_sections() {
     // gate 0 to 1. Replacing a PB on the final step cannot erase this.
     check(edit.personal && edit.suggested(history,run)==1 && edit.difference(run,1)==500 &&
           edit.difference(run,2)==50 && edit.difference(run,3)==-150,"individual split selection");
+    edit.review(run);
+    check(edit.slowest_gate==1,"result banner compared cumulative times");
     CustomRoute route;
     route.starts_before_gate=true;
     route.gate_names={"A","B","C","D"};
@@ -52,10 +54,16 @@ void check_result_sections() {
     check(!edit.split_delta_ms && edit.selected_split.empty(),"manual trim still claims exact gates");
     edit.reset_course(nullptr,&reference);
     gates();
-    check(!edit.personal && edit.suggested(history,run)==2,"official reference fallback");
+    edit.review(run);
+    check(!edit.personal && edit.slowest_gate==2 && edit.suggested(history,run)==2,"official reference fallback");
+    RunRecord faster=run;
+    faster.splits_ms={1000,3500,5300,8550.001};
+    edit.review(faster);
+    check(edit.slowest_gate<0,"sub-millisecond noise shown as a loss");
     edit.reset_course(nullptr,nullptr);
     gates();
-    check(!edit.difference(run,1) && edit.suggested(history,run)==3,"no reference fallback");
+    edit.review(run);
+    check(edit.slowest_gate<0 && !edit.difference(run,1) && edit.suggested(history,run)==3,"no reference fallback");
     for(int i=1201;i<=2100;++i)
         history.record_pre_step(i,i/120.,i*1000./120,rider,{},"timed");
     check(!history.has_ride_segment() && edit.has_result_section(history) && edit.suggested(history,run)==3,
@@ -69,6 +77,12 @@ void check_result_sections() {
         rider.travel=i*.08;
         history.record_pre_step(i,i/120.,i*1000./120,rider,{},"after recovery");
     }
+    edit.replay_segments=true;
+    edit.reset_course(nullptr,&reference);
+    check(!edit.replay_segments,"new result inherited previous replay selection");
+    gates();
+    edit.review(run);
+    check(edit.slowest_gate==2 && !edit.range(history,edit.slowest_gate),"expired interval must remain review-only");
     check(edit.suggested(history,run)<0,"expired section or insufficient lead-in suggested");
 }
 

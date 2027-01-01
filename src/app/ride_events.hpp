@@ -28,6 +28,38 @@ struct RideEvents {
     bool explore_from_map=false;
     bool panel = false, map_open = false, strong = false;
     int pack_difficulty = 0;
+    // Workshop references require a route solve. Reuse it until this choice
+    // changes. Re-evaluate the personal time independently of the geometry.
+    struct TeamPreview {
+        std::string campus,revision,id,code;
+        int laps=1;
+        bool reverse=false;
+        VehicleId vehicle=VehicleId::Bike;
+        std::optional<double> gold;
+        RivalPace pace;
+        bool matches(const CustomRoute& r,VehicleId v) const {
+            return r.id==id && r.campus==campus && r.map_revision==revision && r.route_code==code &&
+                r.laps==laps && r.reversed==reverse && v==vehicle;
+        }
+    };
+    std::optional<TeamPreview> pack_preview;
+    void preview_team(const RacePrep& prep,MapWorldQuery& world,VehicleId vehicle,int level,
+                      const std::vector<RouteLibraryEntry>& entries,int cursor) {
+        if (!panel || tab!=0 || level!=3 || cursor<0 || cursor>=int(entries.size())) {
+            pack_preview.reset();
+            return;
+        }
+        const auto& entry=entries[cursor];
+        const auto& r=entry.route;
+        if (!pack_preview || !pack_preview->matches(r,vehicle)) {
+            pack_preview=TeamPreview{r.campus,r.map_revision,r.id,r.route_code,r.laps,r.reversed,vehicle,{},{}};
+            if (const auto* c=prep.official(r);c && r.package_distances.empty())
+                pack_preview->gold=c->targets(vehicle).gold_ms;
+            else if (!r.package_distances.empty() || r.waypoints.size()>=2)
+                pack_preview->gold=workshop_gold_ms(r,world,vehicle);
+        }
+        if (pack_preview->gold) pack_preview->pace=rival_pace(*pack_preview->gold,level,entry.pb_ms.value_or(0));
+    }
     int tab = 0, site = 0;
     ActivitySaveSession progress_file;
     int discoveries = 0;
@@ -48,6 +80,42 @@ struct RideEvents {
     }
     static const WorkshopNetwork* network(const RacePrep& prep) {
         return prep.editor ? &prep.editor->network : nullptr;
+    }
+    // The map pauses local delivery. Calculate up to three estimates once
+    // on opening it and keep previews independent of the live guide.
+    void list_orders(MapWorldQuery& world, const WorkshopNetwork* graph, const Rider& rider) {
+        links={};
+        links.title="先送哪一单";
+        ActivitySession preview;
+        for (auto* site:session.orders()) {
+            const Vec3 goal{site->x,site->y,site->z};
+            preview.guide_to(rider,world,graph,goal);
+            const auto& guide=preview.guide();
+            const auto direct=std::hypot(goal.x-rider.position.x,goal.z-rider.position.z);
+            std::string note="直线 "+std::to_string(std::lround(direct))+" 米";
+            if(!guide.line.empty())
+                note="沿路约 "+std::to_string(std::lround(guide.distance))+" 米    "+note;
+            if(site==session.target()) links.cursor=links.size();
+            links.rows.push_back({RideLinks::Priority,links.size(),std::string(site->name),std::move(note)});
+        }
+    }
+    bool at_selected_stop(const MapWorldQuery& world, Vec3 pos) const {
+        const auto stops=roadside_landmarks(world.campus(),world.map_revision());
+        return site>0 && site<=int(stops.size()) && at_courier_stop(pos,stops[site-1]);
+    }
+    int next_stop(std::span<const RoadsideLandmark> stops, Vec3 pos) const {
+        const int n=int(stops.size());
+        for(int offset=0;offset<n;++offset) {
+            const int i=(site+offset)%n;
+            if(!at_courier_stop(pos,stops[i])) return i+1;
+        }
+        return 0;
+    }
+    void choose_next_stop(const MapWorldQuery& world, Vec3 pos) {
+        session.stop();
+        panel=true;
+        tab=2;
+        if(const int next=next_stop(roadside_landmarks(world.campus(),world.map_revision()),pos)) site=next;
     }
     void cycle(const std::vector<RouteLibraryEntry>& entries, int& cursor, int step, const MapWorldQuery& world) {
         if (tab==2) {
@@ -95,13 +163,20 @@ struct RideEvents {
         if (panel) {
             if (tab==2) {
                 s.events.title="连续接单";
-                s.events.note="同时接三单，沿途补单";
                 const auto stops=roadside_landmarks(world.campus(),world.map_revision());
+                s.events.note=stops.empty()?"本图没有送达点":stops.size()==1?"本站送达后，离站再接":
+                              stops.size()==2?"最多同时接两单，沿途补单":"最多同时接三单，沿途补单";
                 if(stops.empty()) s.events.unavailable="本图暂无可送达的地点";
+                else if(!next_stop(stops,player.position)) s.events.unavailable="请先骑出送达范围再接单";
                 if (site>0 && site<=int(stops.size())) {
                     const auto& p=stops[site-1];
                     s.events.title=p.name;
-                    s.events.note="指定地点，直线距离 "+std::to_string(int(std::hypot(p.x-player.position.x,p.z-player.position.z)))+" 米";
+                    if(at_courier_stop(player.position,p)) {
+                        s.events.note="你已在本站";
+                        s.events.choose_next_stop=s.events.unavailable.empty();
+                    } else {
+                        s.events.note="指定地点，直线距离 "+std::to_string(int(std::hypot(p.x-player.position.x,p.z-player.position.z)))+" 米";
+                    }
                 }
             } else if (cursor>=0 && cursor<int(entries.size())) {
                 const auto& route=entries[cursor].route;
@@ -109,6 +184,11 @@ struct RideEvents {
                 s.events.note=std::string(player.vehicle==VehicleId::Bike?"自行车":"摩托车")+
                     (route.reversed?"    反向":"    正向")+"    "+std::to_string(route.laps)+" 圈";
                 wins(route,profile.team_difficulty);
+                if (!tab && pack_preview && pack_preview->gold) {
+                    s.events.pace_ms=pack_preview->pace.ms;
+                    s.events.pace_personal=pack_preview->pace.from_personal;
+                    s.events.pace_has_record=entries[cursor].pb_ms.value_or(0)>0;
+                }
                 if(tab==3 && !route.starts_before_gate) s.events.unavailable="此路线没有起跑门，请另选固定或工坊路线";
                 else if(tab<2 && !route.official && route.waypoints.size()<2)
                     s.events.unavailable="此路线缺少配速轨迹，请另选固定或工坊路线";
@@ -117,6 +197,7 @@ struct RideEvents {
         if (!panel && trial.team() && !pack.poses().empty()) {
             s.events.team=true;
             s.events.team_size=int(pack.poses().size());
+            if (trial.phase()==TrialPhase::Finished) s.events.gate_ranks=pack.gate_ranks();
             s.events.team_rank=pack.rank(player,trial.next_gate(),trial.phase()==TrialPhase::Finished,trial.elapsed_ms());
             s.events.wake=player.draft_charge;
             s.events.burst=player.draft_burst;

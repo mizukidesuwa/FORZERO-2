@@ -14,6 +14,7 @@
 namespace forzero {
 
 enum class WeatherKind;
+enum class PlaybackRouteAction { Mark, Undo, Preview, Continue, Save, Cancel };
 enum class PlaybackCommand { Toggle, Previous, Next, Rate, Switch, Map, Camera, Exit };
 
 // Presentation samples never feed back into physics or leaderboard records.
@@ -98,12 +99,26 @@ public:
     void finish_chase(int round,int hunter,int me,const std::array<int,4>& results,const std::string& caption={});
     bool begin_manual();
     bool end_manual();
+    void cut_manual() { if (manual_ && recording_==Kind::Manual) manual_cut_=true; }
     bool manual() const { return manual_; }
     bool open_result();
+    bool has_timed_result() const { return result_=="timed"; }
+    bool has_pursuit_result() const { return result_=="pursuit"; }
     const auto& target() const { return target_; }
     JourneyPage menu(bool allow_manual=false) const;
     bool open(const std::string& id);
-    void stop() { current_=nullptr; playing_=false; }
+    void stop() { current_=nullptr; playing_=false; draft_={}; manual_cuts_.clear(); }
+    // Only saved local free rides qualify. Never create a replay, result or
+    // vehicle state from these visual samples. Each marker is a user's pick.
+    bool can_mark_route() const;
+    void edit_route(PlaybackRouteAction,MapWorldQuery&);
+    struct Draft {
+        std::vector<std::size_t> marks;
+        bool preview=false;
+        std::string note;
+    };
+    const Draft& draft() const { return draft_; }
+    std::span<const double> manual_cuts() const { return manual_cuts_; }
     bool active() const { return current_!=nullptr; }
     void update(double dt);
     void seek(double fraction);
@@ -146,13 +161,15 @@ private:
     std::set<std::string> protected_,unsaved_,versioned_;
     std::string result_,manual_file_;
     std::vector<std::string> rides_;
-    bool manual_=false;
+    bool manual_=false,manual_cut_=false;
     std::optional<Vec3> target_;
     std::optional<SkySample> shown_sky_;
     PlaybackRecord timed_, delivery_, courier_, pursuit_, manual_ride_, attempt_;
     std::array<PlaybackRecord,5> chases_;
     PlaybackFrame tail_{};
     std::vector<PlaybackRecord> imported_;
+    Draft draft_;
+    std::vector<double> manual_cuts_;
     Kind recording_=Kind::None;
     double last_ms_=0, interval_=112;
     bool terminal_=false;

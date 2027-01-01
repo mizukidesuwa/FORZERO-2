@@ -166,6 +166,97 @@ void off_road(Exploration& map,MapWorldQuery& world) {
     check(!Exploration::follows(world,preview,*section),"associated route detouring between stations");
 }
 
+void recommendations(MapWorldQuery& world,const RacePrep& prep,const ActivityProgress& progress,bool scan) {
+    const auto& data=prep.exploration;
+    const auto graph=prep.exploration_network.get();
+    CityMap city;
+    city.open(world,{});
+    ExplorationMap survey;
+    Rider rider;
+    const auto& sections=data.sections();
+    const int n=int(sections.size());
+    int changed=0,comparable=0,outside=0,samples=0;
+    double largest=0,elapsed=0,peak=0;
+    std::string example;
+    for (int i=0;i<std::max(1,n);i+=scan?1:std::max(1,n/5)) {
+        if (n) {
+            const auto& gates=sections[i].gates;
+            rider.position=gates[gates.size()/2].pos;
+        }
+        const auto t=std::chrono::steady_clock::now();
+        survey.open(city,data,progress,rider,world,graph);
+        const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count();
+        elapsed+=ms;
+        peak=std::max(peak,ms);
+        ++samples;
+        std::vector<int> candidates;
+        for (int j=0;j<n;++j) {
+            const auto& row=survey.items[j];
+            if (row.discovered || int(candidates.size())>=ExplorationMap::candidate_limit) {
+                check(!row.road_distance,"planned beyond nearby budget");
+                continue;
+            }
+            candidates.push_back(j);
+            ActivitySession actual;
+            const auto goal=sections[row.index].gates.front().pos;
+            actual.guide_to(rider,world,graph,goal);
+            const auto& guide=actual.guide();
+            check(guide.line.empty()?!row.road_distance:
+                row.road_distance && std::abs(*row.road_distance-guide.distance)<.001,"preview differs from guide");
+        }
+        if (candidates.empty()) {
+            check(survey.filter==ExplorationMap::All && survey.nearby.empty() && !survey.by_road,"stale recommendations");
+            survey.close(city);
+            continue;
+        }
+        check(survey.filter==ExplorationMap::Nearby && survey.matches.size()==std::min(size_t(3),candidates.size()),
+              "nearby count");
+        const auto dist=[&](int j){return survey.items[j].road_distance;};
+        const bool complete=std::all_of(candidates.begin(),candidates.end(),[&](int j){return bool(dist(j));});
+        check(complete==survey.by_road,"mixed direct and routed ranking");
+        if (complete) {
+            ++comparable;
+            const int original=candidates.front(),selected=survey.matches.front();
+            const double saved=*dist(original)-*dist(selected);
+            changed+=saved>1;
+            outside+=std::find(candidates.begin(),candidates.begin()+survey.matches.size(),selected)==
+                     candidates.begin()+survey.matches.size();
+            if (saved>largest) {
+                largest=saved;
+                example=std::to_string(i)+" "+sections[survey.items[original].index].name+" "+
+                    std::to_string(*dist(original))+" -> "+sections[survey.items[selected].index].name+
+                    " "+std::to_string(*dist(selected));
+            }
+        }
+        for (int id:survey.matches) {
+            const auto first=std::min_element(candidates.begin(),candidates.end(),[&](int a,int b){
+                return complete ? *dist(a)<*dist(b) : a<b;
+            });
+            check(*first==id,"wrong entrance ranking or direction");
+            candidates.erase(first);
+        }
+        const auto before=survey.matches;
+        if (!i) {
+            const int selected=survey.choice();
+            survey.close(city);
+            survey.open(city,data,progress,rider,world,graph,sections[selected].id);
+            check(survey.can_remember && survey.remembered==selected,"bookmark changed direction");
+            survey.show(city,data,survey.remembered);
+            check(survey.choice()==selected && !city.destination,"bookmark started navigation");
+            survey.close(city);
+            survey.open(city,data,progress,rider,world,graph,"nonexistent-section");
+            check(survey.remembered<0,"guessed bookmark on a missing road");
+        }
+        survey.apply(city,data,ExplorationMap::All);
+        for(int j=0;j<n;++j) check(survey.matches[j]==j,"changed all sections order");
+        survey.apply(city,data,ExplorationMap::Nearby);
+        check(before==survey.matches && !city.destination,"lost preview on filter or changed destination");
+        survey.close(city);
+    }
+    std::cout<<"nearby "<<world.campus()<<" samples="<<samples<<" routed="<<comparable<<" saved>1m="<<changed
+             <<" outside3="<<outside<<" max="<<largest<<" mean_ms="<<elapsed/samples<<" peak_ms="<<peak<<" "<<example<<'\n';
+}
+
 void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgress& progress) {
     CityMap city;
     city.open(world,{});
@@ -187,11 +278,11 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
         city.open(world,rider);
         update();
         check(links.selection==i && links.at_stop && links.near_rider && links.title==lot.name &&
-              links.count>0 && links.count<=int(links.rows.size()) && !city.destination && city.selected<0,
+              links.size()>0 && links.size()<=int(links.rows.size()) && !city.destination && city.selected<0,
               "no onward choice or wrong outdoor stop");
         ++outdoor;
         bool next=false,entry=false;
-        for (int j=0;j<links.count;++j) {
+        for (int j=0;j<links.size();++j) {
             const auto& row=links.rows[j];
             if (row.kind==RideLinks::Destination) {
                 const auto& p=city.labels[row.index];
@@ -222,7 +313,7 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
         if(point.kind!=CityLabel::Viewpoint) continue;
         city.selected=i;
         update();
-        const auto choices=links.count;
+        const auto choices=links.size();
         for(int k=0;k<choices;++k) {
             const auto& row=links.rows[k];
             const Vec3 p{point.x,point.y,point.z};
@@ -240,26 +331,26 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
         city.selected=-1;
         rider={point.x,point.y,point.z};
         update();
-        check(!choices || (links.near_rider && links.count && !city.destination && city.selected<0),
+        check(!choices || (links.near_rider && links.size() && !city.destination && city.selected<0),
               "lost onward ride after arriving at scenery");
-        std::cout<<"scenic "<<point.id<<" choices="<<choices<<" on arrival="<<links.count<<'\n';
+        std::cout<<"scenic "<<point.id<<" choices="<<choices<<" on arrival="<<links.size()<<'\n';
         city.destination=rider;
         update();
-        check(!links.count,"scenery over active navigation");
+        check(!links.size(),"scenery over active navigation");
         city.destination.reset();
         rider.y+=4;
         update();
-        check(!links.count || city.labels[links.selection].kind!=CityLabel::Viewpoint,"scenery on another deck");
+        check(!links.size() || city.labels[links.selection].kind!=CityLabel::Viewpoint,"scenery on another deck");
     }
     rider={};
-    int landmarks=0,deliveries=0,entries=0,along=0,nearby=0;
+    int landmarks=0,deliveries=0,entries=0,along=0,nearby=0,shared=0,paged=0;
     for(int i=0;i<int(city.labels.size());++i) {
         const auto& point=city.labels[i];
         if(point.kind!=CityLabel::Landmark) continue;
         ++landmarks;
         city.selected=i;
         update();
-        for(int k=0;k<links.count;++k) {
+        for(int k=0;k<links.size();++k) {
             const auto& row=links.rows[k];
             if(row.kind==RideLinks::Delivery) {
                 check(row.index>=0 && row.index<int(sites.size()) && sites[row.index].id==point.id,"wrong delivery site");
@@ -283,29 +374,31 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
         city.selected=-1;
         rider={p.x,p.y,p.z};
         update();
-        check(links.near_rider && links.count && links.title==p.name && city.selected<0 && !city.destination,
+        check(links.near_rider && links.size() && links.title==p.name && city.selected<0 && !city.destination,
               "missing nearby place or unexpected map selection");
         rider.y+=4;
         update();
-        check(!links.count,"nearby activity on a different deck");
+        check(!links.size(),"nearby activity on a different deck");
         rider.y=p.y;
         city.destination=rider;
         update();
-        check(!links.count,"nearby suggestion over active navigation");
+        check(!links.size(),"nearby suggestion over active navigation");
         city.destination.reset();
     }
     city.pin=city.center;
     update();
-    check(!links.open && !links.count,"unrelated map pin got activities");
+    check(!links.open && !links.size(),"unrelated map pin got activities");
     city.pin.reset();
-    survey.open(city,roads,progress,{});
+    survey.open(city,roads,progress,{},world,prep.exploration_network.get());
     survey.apply(city,roads,ExplorationMap::All);
     for(int i=0;i<int(survey.items.size());++i) {
         survey.focus(city,roads,i);
         update();
         const auto& s=roads.sections().at(survey.choice());
         bool found=false;
-        for(int k=0;k<links.count;++k) {
+        double previous_length=0;
+        std::vector<int> matches;
+        for(int k=0;k<links.size();++k) {
             const auto& row=links.rows[k];
             if(row.kind==RideLinks::Delivery) {
                 check(row.index>=0 && row.index<int(sites.size()),"bad roadside destination");
@@ -313,8 +406,12 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
                 check(std::any_of(s.gates.begin(),s.gates.end(),[&](const auto& g){
                     return RideLinks::nearby({site.x,site.y,site.z},g.pos)<24;}),"unrelated destination");
             } else {
-                check(!found && row.kind==RideLinks::Trial,"duplicate road preview");
+                check(row.kind==RideLinks::Trial && std::find(matches.begin(),matches.end(),row.index)==matches.end(),
+                      "duplicate road preview");
                 const auto& c=prep.courses.at(row.index);
+                check(c.route.length_m>=previous_length,"road previews not shortest first");
+                previous_length=c.route.length_m;
+                matches.push_back(row.index);
                 check(c.laps==1 && Exploration::follows(world,c.route,s),"wrong course for road");
                 if(!found && !along) {
                     auto stale=c.route;
@@ -329,12 +426,79 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
             }
         }
         check(found || s.course_id.empty(),"missing fixed course");
+        int expected=0;
+        for(const auto& c:prep.courses)
+            if(c.laps==1 && Exploration::follows(world,c.route,s)) ++expected;
+        check(expected==int(matches.size()),"omitted a same-direction route");
+        if(matches.size()>1) ++shared;
+        if(links.pages()>1) {
+            ++paged;
+            links.open=true;
+            for(int page=1;page<links.pages();++page) {
+                links.turn_page(1);
+                check(links.page()==page && links.cursor<links.size(),"invalid route page");
+            }
+            links.turn_page(1);
+            check(links.page()==links.pages()-1,"last page overflow");
+            while(links.page()) links.turn_page(-1);
+            check(!links.cursor && !city.destination,"preview moved map destination");
+            links.open=false;
+        }
     }
     if(roads.sections().empty()) {
         update();
-        check(!links.count,"empty exploration got road activities");
+        check(!links.size(),"empty exploration got road activities");
     } else if(!prep.courses.empty()) check(along>0,"no associated courses");
-    std::cout<<"place links: delivery="<<deliveries<<" trial="<<nearby<<" entrances="<<entries<<" shared="<<along<<'\n';
+    std::cout<<"place links: delivery="<<deliveries<<" trial="<<nearby<<" entrances="<<entries<<" matches="<<along<<" shared="<<shared<<" paged="<<paged<<'\n';
+}
+
+bool missed_gate(MapWorldQuery& world,const CustomRoute& route,const SimParams& params) {
+    check(route.starts_before_gate && route.gates.size()>1,"expected a run-up");
+    TimeTrialSession trial;
+    trial.start_route(route,BudgetClass::Open,"day",{},0,false,true);
+    Rider r;
+    auto move=[&](const RouteGate& gate,double from,double to,double side,double rise) {
+        auto point=[&](double distance) {
+            Vec3 p=gate.pos;
+            p.x+=gate.forward.x*distance+gate.side.x*side;
+            p.z+=gate.forward.z*distance+gate.side.z*side;
+            p.y=world.ride_elevation(p.x,p.z)+kRoadY+rise;
+            return p;
+        };
+        r.position=point(to);
+        return trial.step(point(from),r,world,params.clock.step_ms).gate_crossed;
+    };
+    const auto& g=route.gates.front();
+    check(!move(g,1,.5,0,g.rise) && !move(g,.5,1,0,g.rise) &&
+          !move(g,-.1,.1,g.half_width+6,g.rise) && trial.gate_miss()==GateMiss::None,"nearby turn or bypass");
+    check(!move(g,.1,-.1,0,g.rise) && trial.gate_miss()==GateMiss::Reversed && trial.next_gate()==0,"reverse miss");
+    for (int tick=0;tick<510;++tick) trial.step(r.position,r,world,params.clock.step_ms);
+    check(trial.gate_miss()==GateMiss::None,"stale warning");
+    check(!move(g,-.1,.1,g.half_width+1.9,g.rise) && trial.gate_miss()==GateMiss::Outside,"wide miss");
+    const auto before=trial.elapsed_ms();
+    check(move(g,-.1,.1,0,g.rise) && trial.next_gate()==1 && trial.gate_miss()==GateMiss::None &&
+          std::abs(trial.elapsed_ms()-before-params.clock.step_ms)<1.e-6,"legal pass changed time or retained hint");
+    trial.retry(BudgetClass::Open,"day",{},0);
+    check(!move(g,.1,-.1,0,g.rise) && trial.gate_miss()==GateMiss::Reversed,"retry reverse");
+    trial.retry(BudgetClass::Open,"day",{},0);
+    check(trial.gate_miss()==GateMiss::None,"retry did not clear hint");
+    for (const auto& gate:route.gates) {
+        const auto deck=world.flyover_at(gate.pos.x,gate.pos.z);
+        if (gate.rise<2 || !deck) continue;
+        auto pair=route;
+        pair.gates={gate,gate};
+        pair.gates.back().rise=0;
+        trial.start_route(pair,BudgetClass::Open,"day",{},0,false,true);
+        check(!move(gate,-.1,.1,0,0) && trial.gate_miss()==GateMiss::NeedUpper,"rode beneath bridge");
+        check(move(gate,-.1,.1,0,gate.rise) && trial.gate_miss()==GateMiss::None,"bridge pass");
+        check(!move(gate,-.1,.1,0,gate.rise) && trial.gate_miss()==GateMiss::NeedLower,"rode over ground gate");
+        const auto at=trial.elapsed_ms();
+        check(trial.return_to_track(r,world,params) && trial.gate_miss()==GateMiss::None &&
+              trial.next_gate()==1 && trial.elapsed_ms()==at+2000,"rejoin retained hint or changed penalty");
+        std::cout<<"[PASS] wrong levels, manual recovery and 2 s penalty "<<route.id<<'\n';
+        return true;
+    }
+    return false;
 }
 
 void challenge(MapWorldQuery& world,const CustomRoute& route,ActivityProgress& p,
@@ -369,7 +533,17 @@ void challenge(MapWorldQuery& world,const CustomRoute& route,ActivityProgress& p
     };
     trial.step({},rider,world,1000./120);
     check(!cross(route.gates[1],10),"skipped gates accepted");
-    for (const auto& g:route.gates) check(cross(g,1),"slow gate");
+    rider.lateral_speed=2./3.6;
+    check(std::hypot(9.9/3.6,rider.lateral_speed)*3.6>10,"side-slip fixture");
+    for (const auto& g:route.gates) check(cross(g,9.9/3.6),"slow gate");
+    rider.lateral_speed=0;
+    check(trial.speed_result()->first_slow_from==1 &&
+          speed_caption(*trial.speed_result(),VehicleId::Bike).find("1→2")!=std::string::npos &&
+          speed_caption(*trial.speed_result(),VehicleId::Bike).find("9.9")!=std::string::npos,
+          "forward speed or first slow interval lost");
+    check(speed_progress({},VehicleId::Trail,19.99/3.6,true).find("19.9  目标 20")!=std::string::npos &&
+          speed_progress({},VehicleId::Bike,31.48/3.6,true).find("31.5")!=std::string::npos,
+          "speed precision or motorcycle threshold");
     check(trial.speed_result()->verdict==SpeedVerdict::Slow && trial.phase()==TrialPhase::Finished,
           "slow ride lost its time");
     if (!blocked_pb.empty())
@@ -378,12 +552,18 @@ void challenge(MapWorldQuery& world,const CustomRoute& route,ActivityProgress& p
               "failed PB save lost the real result or its ghost");
     const auto first=trial.speed_result()->attempt;
     trial.retry(BudgetClass::Open,"day",{},1);
-    check(trial.speed_result()->attempt!=first && trial.speed_result()->metrics.gates==0,"stale attempt");
+    check(trial.speed_result()->attempt!=first && trial.speed_result()->metrics.gates==0 &&
+          !trial.speed_result()->first_slow_from &&
+          speed_progress(*trial.speed_result(),VehicleId::Bike,9.99/3.6,true).find("9.9  目标 10")!=std::string::npos,
+          "stale attempt or speed rounded up to threshold");
     trial.step({},rider,world,1000./120);
     for (const auto& g:route.gates) check(cross(g,10),"fast gate");
     auto result=*trial.speed_result();
     check(result.verdict==SpeedVerdict::Passed && collect_speed(p,result,false) &&
           !collect_speed(p,result,false),"duplicate credit");
+    check(speed_caption(result,VehicleId::Bike,true).find("不计成就")!=std::string::npos &&
+          speed_caption(result,VehicleId::Bike,false).find("保速达成")!=std::string::npos,
+          "unranked and ranked speed finishes must differ");
     ++result.rules;
     check(!collect_speed(p,result,true),"unsupported rule");
     trial.enter_free_ride();
@@ -465,7 +645,9 @@ void archive(const fs::path& root,ActivityProgress progress) {
           !corrupt.flush(empty) && fs::file_size(file)==1,"corrupt save");
 }
 }
-int main() try {
+int main(int argc,char** argv) try {
+    const bool scan=argc==2 && std::string_view(argv[1])=="--nearby";
+    check(argc==1 || scan,"usage: forzero_exploration_check [--nearby]");
     const auto stamp=std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     const auto root=fs::path("build/scratch/explore-check")/stamp;
     check(fs::create_directories(root),"scratch isolation");
@@ -478,11 +660,13 @@ int main() try {
         std::cout<<id<<" sections="<<prep.exploration.sections().size()<<std::endl;
         ActivityProgress p;
         ride(prep.exploration,p);
+        recommendations(world,prep,p,scan);
         place_links(world,prep,p);
         if(id=="tai-tam-tuk") {
             for(bool reversed:{false,true}) {
                 const auto* bridge=find_official_course(prep.courses,"pumping-station-flyover",reversed,1);
                 check(bridge,"missing bridge fixture");
+                check(missed_gate(world,bridge->route,params),"missing multi-level gate");
                 int covered=0;
                 const auto& roads=prep.exploration.sections();
                 for(std::size_t i=0;i<roads.size();++i) {
@@ -496,6 +680,7 @@ int main() try {
         }
         if (id=="whut") {
             off_road(prep.exploration,world);
+            missed_gate(world,prep.courses.front().route,params);
             awards=p;
             challenge(world,prep.courses.front().route,awards,root/"blocked-pb");
             for (const auto& course:prep.courses) if (course.laps>1) {
@@ -506,6 +691,7 @@ int main() try {
             prep.exploration.prepare(world,nullptr,{});
             check(prep.exploration.status()==segments::Status::Missing && prep.exploration.sections().empty(),
                   "missing data");
+            recommendations(world,prep,p,scan);
             place_links(world,prep,p);
         }
     }
@@ -522,8 +708,10 @@ int main() try {
         std::cout<<world.campus()<<" sections="<<prep.exploration.sections().size()<<std::endl;
         ActivityProgress p;
         ride(prep.exploration,p);
+        recommendations(world,prep,p,scan);
         place_links(world,prep,p);
         const auto& route=prep.courses.front().route;
+        missed_gate(world,route,params);
         check(speed_section(route,VehicleId::Bike).find(local->hash)!=std::string::npos &&
               p.discovered.begin()->first.find(local->hash)!=std::string::npos,"local revision content identity");
         challenge(world,prep.courses.front().route,awards);

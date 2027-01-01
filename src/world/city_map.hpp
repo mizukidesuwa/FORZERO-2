@@ -18,6 +18,7 @@ struct CityLabel {
     // x,z anchor the caption. Only surveyed lots have a distinct stop.
     enum Access { Direct, Outside, Roadside, Service, NoStop } access = Direct;
     double stop_x = 0, stop_z = 0;
+    bool building() const { return kind == Place && category == "建筑"; }
     bool has_pin() const { return kind <= Landmark || kind == Viewpoint; }
     bool has_stop() const { return access!=Direct && access!=NoStop; }
     bool offers_stop() const { return has_stop() || kind==Venue; }
@@ -81,10 +82,17 @@ struct CityMap {
         return destination && !entry_target && destination_index>=0 && destination_index<int(labels.size()) &&
                labels[destination_index].offers_stop();
     }
-    bool arrived(const MapWorldQuery&, Vec3 position, double speed) const;
+    bool arrived(MapWorldQuery&, Vec3 position, double speed) const;
     bool at_stop(const MapWorldQuery&, int index, Vec3 position, double speed) const;
     void complete_destination();
     bool can_route() const { return selected>=0 ? labels[selected].access!=CityLabel::NoStop : pin.has_value(); }
+    // A building caption marks the lot. Only the approach and stop belong to the route.
+    std::optional<Vec3> building_approach;
+    int unavailable_building = -1;
+    // Called after a local scene adds collision geometry. A true result
+    // invalidates the current guide, even if no alternate stop exists.
+    bool refresh_building(MapWorldQuery& world);
+    bool arrived(Vec3 p,double speed,MapWorldQuery& world) const { return arrived(world,p,speed); }
     bool cancel_selected() const { return destination && !pin && (selected < 0 || selected == destination_index); }
     bool ready_to_navigate(std::uint64_t now);
     void clear_destination();

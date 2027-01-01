@@ -311,6 +311,11 @@ bool ActivitySession::start_chase(MapWorldQuery& world, const OfficialCourse& co
     return true;
 }
 
+void ActivitySession::break_lock(ChaseReview::Reason reason) {
+    if (lock_ms_>0) review_.last_break=ChaseReview::Break{elapsed_ms_,lock_ms_,reason};
+    lock_ms_=0;
+}
+
 ActivityEvent ActivitySession::step_chase(double ms, Vec3 hunter, MapWorldQuery& world, ActivityProgress& progress,
                                            const WorkshopNetwork* network) {
     ActivityEvent event;
@@ -339,10 +344,18 @@ ActivityEvent ActivitySession::step_chase(double ms, Vec3 hunter, MapWorldQuery&
         if (visible_) {
             const auto* mark = nearest_roadside_landmark(roadside_landmarks(campus_, revision_), p.x, p.z);
             ping_ = ChasePing{p, runner_->heading, 0, mark ? mark->name : std::string_view{}};
+            review_.sight_ms=elapsed_ms_;
+            review_.landmark=ping_->landmark;
         }
     }
     const bool close = visible_ && distance_ <= (strong_ ? 3 : 3.5);
-    lock_ms_ = close ? lock_ms_ + ms : 0;
+    if (close) lock_ms_+=ms;
+    else if (lock_ms_>0) {
+        using Why=ChaseReview::Reason;
+        if (!runner_ || visible_ || distance_>(strong_?23:28)) break_lock(Why::Distance);
+        else if (std::abs(runner_->position.y-hunter.y)>1.6) break_lock(Why::Height);
+        else break_lock(Why::Obstructed);
+    }
     const bool caught = close && (distance_ <= .85 || lock_ms_ >= 650);
     if (!caught && runner_ && runner_ms_ < limit_ms_) return event;
     phase_ = caught ? Phase::Caught : Phase::Escaped;
@@ -533,6 +546,7 @@ bool TimeTrialSession::recover_pose(Rider& rider,MapWorldQuery& world,const SimP
     rider.last_road_surface=rider.surface_kind=world.surface_kind_at(p.x,p.z,true,p.y-world.ride_elevation(p.x,p.z)>.4);
     rider.paved=rider.surface_kind=="paved";
     if (racing) {
+        missed_=GateMiss::None;
         if (speed_) speed_->interrupt();
         elapsed_ms_+=2000;
         record_sample(elapsed_ms_,rider,world);
@@ -549,21 +563,25 @@ bool ActivitySession::rejoin(Rider& rider, MapWorldQuery& world) {
     rider.position = safe;
     rider.heading = heading;
     rider.speed = rider.yaw_rate = rider.throttle = rider.brake = 0;
-    lock_ms_ = 0;
+    break_lock(ChaseReview::Reason::Rejoin);
     elapsed_ms_ += 2000;
     if (ping_) ping_->age_ms += 2000;
     return true;
 }
 
+bool at_courier_stop(Vec3 pos, const RoadsideLandmark& site) {
+    return std::abs(pos.y-site.y) < 3 && distance_xz(pos, position(&site)) <= 7.8;
+}
+
 // race/courier.js. Pick a fresh order from the remaining sites after each
 // delivery. Avoid short hops when possible and bias toward unvisited stops.
-void ActivitySession::replenish(Vec3 pos, const ActivityProgress& progress, Site exclude) {
+void ActivitySession::replenish(Vec3 pos, const ActivityProgress& progress) {
     const auto sites = roadside_landmarks(campus_, revision_);
     const auto discovered = progress.discovered.find(destination(campus_,revision_));
     while (orders_.size() < 3) {
         std::vector<Site> pool, distant, unseen;
         for (const auto& site : sites) {
-            if (&site == exclude || std::find(orders_.begin(), orders_.end(), &site) != orders_.end()) continue;
+            if (at_courier_stop(pos, site) || std::find(orders_.begin(), orders_.end(), &site) != orders_.end()) continue;
             pool.push_back(&site);
             if (distance_xz(pos, position(&site)) >= 90) distant.push_back(&site);
         }
@@ -581,21 +599,37 @@ void ActivitySession::replenish(Vec3 pos, const ActivityProgress& progress, Site
 double ActivitySession::allowance(const Rider& rider) const {
     const double cruise = std::max(3.6, rider.bike.road_speed * .65);
     const double detour = features_.long_detours() ? 2.1 : 1.75;
-    const double climb = std::max(0., target_->y - rider.position.y);
-    const double distance = std::sqrt(distance_sq(rider.position, position(target_)));
+    // Choosing a distant order must never grant extra time, even if the
+    // rider happens to deliver a different order first.
+    const auto* automatic = priority_ ? nearest_order(rider.position) : target_;
+    const double climb = std::max(0., automatic->y - rider.position.y);
+    const double distance = std::sqrt(distance_sq(rider.position, position(automatic)));
     return std::ceil(std::max(18., distance / cruise * (detour - std::min(.15, deliveries_ * .015)) + climb * .55 + 12));
 }
 
 bool ActivitySession::start_courier(MapWorldQuery& world, const Rider& rider, const ActivityProgress& progress,
                                     const WorkshopNetwork* network, std::string_view target_id, std::string_view event_seed) {
+    return begin_courier(world, rider, progress, network, target_id, event_seed, false);
+}
+
+bool ActivitySession::start_story_courier(MapWorldQuery& world, const Rider& rider, const ActivityProgress& progress,
+                                          const WorkshopNetwork* network, std::string_view target_id) {
+    return !target_id.empty() && begin_courier(world, rider, progress, network, target_id, {}, true);
+}
+
+bool ActivitySession::begin_courier(MapWorldQuery& world, const Rider& rider, const ActivityProgress& progress,
+                                    const WorkshopNetwork* network, std::string_view target_id,
+                                    std::string_view event_seed, bool story) {
     if (running() || (network && !network->matches(world))) return false;
     const auto sites = roadside_landmarks(world.campus(), world.map_revision());
     if (sites.empty()) return false;
     Site requested = nullptr;
     if (!target_id.empty()) {
         for (const auto& site : sites) if (target_id == site.id) requested = &site;
-        if (!requested) return false;
-    }
+        if (!requested || (!story && at_courier_stop(rider.position, *requested))) return false;
+    } else if (std::all_of(sites.begin(), sites.end(), [&](const auto& site) {
+        return at_courier_stop(rider.position, site);
+    })) return false;
     stop();
     campus_ = world.campus();
     revision_ = world.map_revision();
@@ -608,7 +642,8 @@ bool ActivitySession::start_courier(MapWorldQuery& world, const Rider& rider, co
     for (unsigned char c : seed) rng_ = (rng_ ^ c) * 16777619u;
     fixed_ = requested != nullptr;
     if (fixed_) orders_.push_back(requested);
-    else replenish(pos, progress, nullptr);
+    else replenish(pos, progress);
+    must_leave_stop_ = story && at_courier_stop(pos, *requested);
     phase_ = Phase::Delivering;
     collisions_ = rider.traffic.impacts + rider.rival_impacts;
     navigate(rider, world, network);
@@ -632,9 +667,9 @@ ActivityEvent ActivitySession::step_courier(double dt, const Rider& rider, MapWo
         }
     }
     const auto pos = rider.position;
-    const auto arrived = std::find_if(orders_.begin(), orders_.end(), [&](Site site) {
-        return distance_xz(pos, position(site)) <= 7.8 && std::abs(pos.y-site->y) < 3;
-    });
+    const auto here = [&](Site site) { return at_courier_stop(pos, *site); };
+    if (must_leave_stop_ && !here(target_)) must_leave_stop_ = false;
+    const auto arrived = must_leave_stop_ ? orders_.end() : std::find_if(orders_.begin(), orders_.end(), here);
     // The source awards an arrival even on the last step of the timer.
     if (arrived != orders_.end()) {
         const auto delivered = *arrived;
@@ -644,8 +679,10 @@ ActivityEvent ActivitySession::step_courier(double dt, const Rider& rider, MapWo
         increment(progress.total_deliveries);
         progress.best_streak = std::max(progress.best_streak, deliveries_);
         if (!features_.ephemeral_stops()) progress.discovered[destination(campus_,revision_)].insert(std::string(delivered->id));
-        orders_.erase(arrived);
-        if (!fixed_) replenish(pos, progress, delivered);
+        // Overlapping delivery areas on player maps still count as one arrival.
+        if (priority_ && here(priority_)) priority_=nullptr;
+        std::erase_if(orders_, here);
+        if (!fixed_) replenish(pos, progress);
         if (!orders_.empty()) {
             navigate(rider, world, network);
             remaining_ = std::max(remaining_ + 6., allowance(rider));
@@ -659,8 +696,9 @@ ActivityEvent ActivitySession::step_courier(double dt, const Rider& rider, MapWo
         return event;
     }
     event.finished = true;
+    must_leave_stop_ = false;
     orders_.clear();
-    target_ = nullptr;
+    target_ = priority_ = nullptr;
     guide_ = {};
     remaining_ = 0;
     return event;
@@ -680,13 +718,23 @@ ActivityEvent ActivitySession::step(double dt_sec, const Rider& rider, MapWorldQ
 }
 
 
-// world/road-guidance.js createPointRoadPlanner and data/navigation.js.
-// Project on the road in 3D, then try all four combinations of endpoint legs.
-void ActivitySession::navigate(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* g) {
-    const Vec3 pos = rider.position;
-    target_ = *std::min_element(orders_.begin(), orders_.end(), [&](Site a, Site b) {
+const RoadsideLandmark* ActivitySession::nearest_order(Vec3 pos) const {
+    return *std::min_element(orders_.begin(), orders_.end(), [&](Site a, Site b) {
         return distance_sq(pos, position(a)) < distance_sq(pos, position(b));
     });
+}
+
+bool ActivitySession::prioritize(std::size_t index, const Rider& rider, MapWorldQuery& world,
+                                 const WorkshopNetwork* graph) {
+    if (!can_prioritize() || index>=orders_.size() || campus_!=world.campus() ||
+        revision_!=world.map_revision() || (network_ && (!graph || !graph->matches(world)))) return false;
+    priority_=priority_==orders_[index] ? nullptr : orders_[index];
+    navigate(rider,world,graph);
+    return true;
+}
+
+void ActivitySession::navigate(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* g) {
+    target_=priority_ ? priority_ : nearest_order(rider.position);
     update_guide(rider,world,g,position(target_));
 }
 
@@ -707,7 +755,7 @@ static bool clear_approach(MapWorldQuery& world,Vec3 from,Vec3 goal,double dista
 }
 
 void ActivitySession::guide_to(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* g, Vec3 goal,
-                               bool roadside_stop) {
+                               std::optional<Vec3> approach, bool roadside_stop) {
     if (active()) return;
     if (g && !g->matches(world)) g = nullptr;
     if (campus_ != world.campus() || revision_ != world.map_revision() || network_ != (g != nullptr)) {
@@ -715,6 +763,11 @@ void ActivitySession::guide_to(const Rider& rider, MapWorldQuery& world, const W
         campus_ = world.campus();
         revision_ = world.map_revision();
         bind_network(g,world.features());
+    }
+    if (approach.has_value()!=approach_.has_value() ||
+        (approach && (distance_sq(*approach,*approach_)>0 || approach->y!=approach_->y))) {
+        approach_=approach;
+        goal_.reset();
     }
     const auto pos=rider.position;
     if (roadside_stop && network_ && clear_approach(world,pos,goal,distance_xz(pos,goal))) {
@@ -732,6 +785,7 @@ void ActivitySession::guide_to(const Rider& rider, MapWorldQuery& world, const W
     update_guide(rider,world,g,goal);
 }
 
+// Project onto the road in 3D, then try all four combinations of endpoint legs.
 void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* g, Vec3 goal) {
     constexpr double advance_m = 3, turn_now_m = 12;
     const Vec3 pos = rider.position;
@@ -743,6 +797,18 @@ void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, con
     }
     const double direct = distance_xz(pos, goal);
     auto& line = guide_.line;
+    // On a long final leg, projecting onto the street graph again would
+    // send a rider who already left the road back to the same junction.
+    if (approach_ && (line.size()!=2 || !last_plan_ || distance_xz(pos,*last_plan_)>28)) {
+        const auto a=*approach_;
+        const double dx=goal.x-a.x, dz=goal.z-a.z, length2=dx*dx+dz*dz;
+        const double t=length2>0 ? ((pos.x-a.x)*dx+(pos.z-a.z)*dz)/length2 : 0;
+        if (t>=0 && t<=1 && std::hypot(pos.x-a.x-t*dx,pos.z-a.z-t*dz)<advance_m &&
+            std::abs(pos.y-world.ride_elevation(pos.x,pos.z)-kRoadY)<1.05) {
+            line.assign({pos,goal});
+            last_plan_=pos;
+        }
+    }
     if (network_ && (!last_plan_ || distance_xz(pos, *last_plan_) > 28)) {
         last_plan_ = pos;
         auto snap = [&](Vec3 at) -> std::optional<Snap> {
@@ -772,7 +838,9 @@ void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, con
             }
             return result;
         };
-        if (!destination_) destination_ = snap(goal);
+        // Project the road exit, not the building. The nearest road to a
+        // facade may be on the other side of a wall.
+        if (!destination_) destination_ = snap(approach_.value_or(goal));
         const auto end = destination_, start = snap(pos);
         struct Leg { Index edge; double a,b; };
         std::vector<Leg> legs;
@@ -808,6 +876,10 @@ void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, con
                     const auto p = g->edge_point(leg.edge,leg.a+(leg.b-leg.a)*i/count);
                     if (distance_xz(p,line.back()) > advance_m) line.push_back(p);
                 }
+            }
+            if (approach_ && distance_xz(*approach_,goal)>.01) {
+                if (line.size()>1 && distance_xz(line.back(),*approach_)<advance_m) line.pop_back();
+                line.push_back(*approach_);
             }
             line.push_back(goal);
         }

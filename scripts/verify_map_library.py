@@ -17,6 +17,7 @@ def fixtures(dest):
     def save(name,/,size=0,**patch):
         data=json.dumps(dict(deck,**patch),ensure_ascii=False,separators=(",",":")).encode()
         (dest/f"{name}.json").write_bytes(data.ljust(size))
+    save("single-stop",courierSites=deck["courierSites"][:1])
     save("next",mapRevision="A..b")
     save("long",id="m"*48,mapRevision="R"*64)
     save("reserved",id="whut")
@@ -57,11 +58,13 @@ def main():
     fixtures(dest)
     report.run("bundle","node",kit/"native/build-importer.mjs","--check")
     report.run("library",checker,"--library",dest)
+    report.game("one-stop","delivery="+(dest/"single-stop.json").as_posix(),size=(414,896))
     quarry=dest/"quarry.json"
     report.run("large-fixture","node",kit/"verify-capacity.mjs","--fixture",quarry)
     report.run("rooms",BUILD/"forzero_friends_check.exe","--room-maps",dest,quarry)
     verify_highland(report)
-    for name in ["cycle-crossing","deck","straight","harbor","riverworks","tai-tam-tuk"]:
+    examples=["cycle-crossing","deck","straight","harbor","riverworks","tai-tam-tuk"]
+    for name in examples:
         report.run(name,checker,"--compile",dest/(name+".json"),report.folder/name)
     if report.game("install","library="+(dest/"cycle-crossing.json").as_posix()):
         profile=next((report.folder/"install/profiles").glob("verify-*"))
@@ -72,6 +75,8 @@ def main():
         edited=report.folder/"edited.json"
         if report.run("editor","node",kit/"verify-map-author-editor.mjs",exchange/"FORZERO-map-editor.html",edited):
             report.run("edited",checker,"--compile",edited,report.folder/"edited")
+    report.run("draft-maps",BUILD/"forzero_playback_check.exe","--draft-maps",
+               *(report.folder/name/"world.fzwq" for name in [*examples,"edited"]))
     code=report.result()
     if code==0: rotate(report.folder,series="map-library")
     return code

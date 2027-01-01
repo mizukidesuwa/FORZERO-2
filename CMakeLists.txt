@@ -186,6 +186,7 @@ add_library(forzero_sim STATIC
     src/race/profile_archive.cpp
     src/race/ride_journal.cpp
     src/race/practice_session.cpp
+    src/race/section_comparison.cpp
     src/render/gltf_loader.cpp
     src/world/scenery.cpp
     src/world/scenery_models.cpp

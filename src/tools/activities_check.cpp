@@ -1,6 +1,8 @@
 #include "race/activities.hpp"
 #include "race/playback.hpp"
+#include "world/map_library.hpp"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -69,8 +71,55 @@ void settlement(MapWorldQuery& world, const OfficialCourse& course, const Worksh
     check(playback.open_result() && playback.data().finish=="已逃脱" && playback.comparing(),
           id+" pursuit replay lost runner or outcome");
     near(playback.duration_ms(),s.elapsed_ms(),id+" pursuit duration");
+    check(s.chase_review() && !s.chase_review()->sight_ms && !s.chase_review()->last_break,
+          id+" no sighting should be inferred from replay");
     check(event.finished && event.save && s.phase()==Phase::Escaped && progress.wins==2 && progress.attempts==3,
           id + " escape");
+}
+
+void pursuit_replay() {
+    // The return road passes two metres from the stationary hunter. The
+    // target leaves lock range before the final sighting, then escapes.
+    const auto stamp=std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    MapLibrary library(std::filesystem::path("build/scratch/explore-check")/stamp);
+    library.load();
+    const auto map=library.prepare("tools/activities/pursuit-pass.json");
+    check(library.install(map) && !map->courses.empty(),"pass-by course");
+    std::vector<MapDescriptor> catalog;
+    library.publish(catalog);
+    MapWorldQuery world(map->desc.world_path);
+    const auto& course=map->courses.front();
+    Rider hunter;
+    hunter.position=course.route.start_pos;
+    ActivitySession session;
+    ActivityProgress progress;
+    check(session.start_chase(world,course,VehicleId::Bike,true,42,"day",progress,nullptr),"pass-by start");
+    TimeTrialSession trial;
+    Playback playback;
+    playback.bind("",world);
+    double sight=0,lost=0;
+    for (int tick=0;session.running() && tick<120*60;++tick) {
+        const double lock=session.lock_ms();
+        session.step(dt,hunter,world,progress,nullptr);
+        if (session.visible_runner()) sight=session.elapsed_ms();
+        if (lock && !session.lock_ms()) lost=session.elapsed_ms();
+        playback.record(dt,hunter,tick*dt,tick*dt,trial,session,world);
+    }
+    const auto* review=session.chase_review();
+    check(session.phase()==Phase::Escaped && review && review->sight_ms==sight && review->last_break &&
+          review->last_break->at_ms==lost && review->last_break->reason==ChaseReview::Reason::Distance &&
+          lost>0 && lost<sight && sight<session.elapsed_ms(),"expected two distinct pursuit moments");
+    for (double at:{lost,sight}) {
+        check(playback.has_pursuit_result() && playback.open_result(),"missing pursuit replay");
+        playback.seek(at/playback.duration_ms());
+        near(playback.time_ms(),at,"pursuit time");
+        check(!playback.playing() && playback.comparing(),"moment should open paused");
+        playback.stop();
+    }
+    std::cout<<"[PASS] pursuit held "<<review->last_break->held_ms<<" ms, lost "<<lost<<" ms, sight "<<sight
+             <<" ms, finish "<<session.elapsed_ms()<<" ms\n";
+    session.stop();
+    check(!session.chase_review(),"review survived leaving result");
 }
 
 void contact_and_save(MapWorldQuery& world, const OfficialCourse& course) {
@@ -109,8 +158,27 @@ void contact_and_save(MapWorldQuery& world, const OfficialCourse& course) {
     step(.1);
     check(s.visible_runner() && !s.lock_ms() && !s.ping(), "strong lock radius");
     rider.position.x = pos.x + 2;
-    check(!step(.649).finished && s.lock_ms()==649, "lock before threshold");
+    check(!step(.649).finished && s.lock_ms()==649 && !s.chase_review(), "lock before threshold");
+    const auto held=s;
+    auto verify_break=[&](ActivitySession copy,Rider hunter,ChaseReview::Reason reason) {
+        ActivityProgress ignored;
+        const double sight=copy.elapsed_ms();
+        copy.step(.01,hunter,world,ignored,nullptr);
+        check(!copy.lock_ms() && !copy.chase_review(),"review leaked while live");
+        hunter.position.y+=100;
+        for (int n=0;copy.running() && n<60;++n) copy.step(10,hunter,world,ignored,nullptr);
+        const auto* review=copy.chase_review();
+        check(review && review->sight_ms && review->last_break && review->last_break->reason==reason &&
+              review->last_break->held_ms==649 && copy.phase()==Phase::Escaped,"lost lock details");
+        near(review->last_break->at_ms,sight+10,"first step without lock");
+        near(*review->sight_ms,sight+(reason==ChaseReview::Reason::Distance?10:0),"last visible sample");
+    };
+    auto gap=rider;gap.position.x+=2;
+    verify_break(held,gap,ChaseReview::Reason::Distance);
+    gap=rider;gap.position.y+=1.61;
+    verify_break(held,gap,ChaseReview::Reason::Height);
     world.add_obstacle_footprint(pos.x+1,pos.z,1.5,2,0,pos.y+4);
+    verify_break(held,rider,ChaseReview::Reason::Obstructed);
     step(.01);
     check(!s.visible_runner() && s.ping() && !s.lock_ms(), "building occlusion breaks lock");
     world.clear_dynamic_obstacles();
@@ -125,6 +193,10 @@ void contact_and_save(MapWorldQuery& world, const OfficialCourse& course) {
     rider.position = pos;
     rider.position.x += 2;
     check(!step(.649).finished && step(.001).finished && s.phase()==Phase::Caught, "continuous lock");
+    const auto* review=s.chase_review();
+    check(review && review->last_break && review->last_break->reason==ChaseReview::Reason::Rejoin &&
+          review->last_break->held_ms==100 && review->last_break->at_ms==before &&
+          review->sight_ms==s.elapsed_ms(),"rejoin must mark the break before adding its penalty");
     progress.discovered[world.campus()].insert(std::string(roadside_landmarks(world.campus()).front().id));
     progress.total_deliveries = 5;
     progress.best_streak = 3;
@@ -261,6 +333,61 @@ void check_guidance(MapWorldQuery& world, const WorkshopNetwork* network, const 
     }
 }
 
+void courier_reentry(MapWorldQuery& world, const WorkshopNetwork* network) {
+    const auto id = world.campus();
+    const auto& site = roadside_landmarks(id,world.map_revision()).front();
+    Rider rider;
+    rider.position = at(&site);
+    ActivityProgress progress;
+    ActivitySession session;
+    auto step = [&] { return session.step(dt,rider,world,progress,network); };
+    auto fixed = [&] { return session.start_courier(world,rider,progress,network,site.id); };
+    check(!fixed() && !step().save && !session.active() && progress==ActivityProgress{},id+" reject initial self-order");
+    rider.position.x += 8;
+    check(fixed(),id+" outside order");
+    rider.position = at(&site);
+    check(step().delivered && progress.total_deliveries==1,id+" first arrival");
+    const auto saved = progress;
+    for (int retry=0; retry<3; ++retry)
+        check(!fixed() && session.phase()==Phase::Delivered && !step().save && progress==saved,id+" retry in place");
+    session.stop();
+    check(!fixed() && !step().save && progress==saved,id+" stop and restart");
+    const auto path = "build/activities-check/"+id+"-courier.json";
+    check(progress.save(path),id+" save first order");
+    progress = {};
+    check(progress.load(path) && progress==saved && !fixed() && !step().save && progress==saved,id+" reload in place");
+    rider.position.x += 8;
+    check(fixed(),id+" legitimate return order");
+    rider.position = at(&site);
+    check(step().delivered && !step().save && progress.total_deliveries==2 && progress.best_streak==1,
+          id+" count return once");
+    check(session.start_courier(world,rider,progress,network) && !session.orders().empty(),id+" continuous order");
+    for (const auto* stop : session.orders())
+        check(!at_courier_stop(rider.position,*stop),id+" exclude current stop");
+    check(!step().delivered && progress.total_deliveries==2,id+" no stationary continuous delivery");
+    rider.position = at(session.target());
+    check(step().delivered && !step().delivered && progress.total_deliveries==3,id+" replenish outside arrival");
+    session.stop();
+
+    ActivityProgress story;
+    rider.position = at(&site);
+    check(!session.start_story_courier(world,rider,story,network,{}),id+" no random story fallback");
+    check(session.start_story_courier(world,rider,story,network,site.id) && session.target()==&site &&
+          session.must_leave_stop(),id+" story retains assigned stop");
+    auto story_step = [&] { return session.step(dt,rider,world,story,network); };
+    check(!story_step().save && session.must_leave_stop() && story==ActivityProgress{},id+" stationary story order");
+    rider.position.x += 8;
+    check(!story_step().save && !session.must_leave_stop(),id+" arm story after departure");
+    rider.position = at(&site);
+    check(story_step().delivered && !story_step().save && story.total_deliveries==1 && progress.total_deliveries==3,
+          id+" story return and isolation");
+    rider.position.y += 3;
+    check(session.start_story_courier(world,rider,story,network,site.id) && !session.must_leave_stop() &&
+          !story_step().delivered,id+" story starts on other deck");
+    rider.position = at(&site);
+    check(story_step().delivered && story.total_deliveries==2,id+" story from other deck");
+}
+
 void compare(MapWorldQuery& world, const OfficialCourse& course, const WorkshopNetwork* network, const JsonValue& row) {
     const auto id = world.campus();
     Rider rider;
@@ -353,13 +480,82 @@ void compare(MapWorldQuery& world, const OfficialCourse& course, const WorkshopN
     check(timeout.finished && !timeout.save && s.phase() == Phase::Timeout && !s.target(), id + " timeout");
 }
 
+void courier_priority(MapWorldQuery& world,const WorkshopNetwork* graph) {
+    ActivitySession automatic,manual;
+    ActivityProgress a,b;
+    auto rider=make_cyclist(world);
+    const auto id=world.campus();
+    check(automatic.start_courier(world,rider,a,graph) && manual.start_courier(world,rider,b,graph) &&
+          manual.can_prioritize() && automatic.orders()==manual.orders(),id+" comparable courier run");
+    const auto* normal=automatic.target();
+    const auto index=std::size_t(normal==manual.orders()[0]);
+    const auto* chosen=manual.orders().at(index);
+    const auto timer=manual.remaining_sec();
+    auto pick=[&](std::size_t i){return manual.prioritize(i,rider,world,graph);};
+    check(!pick(manual.orders().size()) && pick(index) && manual.target()==chosen &&
+          manual.priority()==chosen && manual.remaining_sec()==timer && b==a,id+" pick without reward");
+    check(pick(index) && !manual.priority() && manual.target()==normal && pick(index),id+" restore automatic");
+    manual.step(dt,rider,world,b,graph);
+    automatic.step(dt,rider,world,a,graph);
+    check(manual.target()==chosen && automatic.target()==normal,id+" priority did not stick");
+    rider.position=at(normal);
+    check(manual.step(dt,rider,world,b,graph).delivered && automatic.step(dt,rider,world,a,graph).delivered &&
+          manual.priority()==chosen && manual.target()==chosen && a==b && manual.orders()==automatic.orders() &&
+          manual.remaining_sec()==automatic.remaining_sec(),id+" incidental delivery or free time");
+    rider.position=at(chosen);
+    check(manual.step(dt,rider,world,b,graph).delivered && automatic.step(dt,rider,world,a,graph).delivered &&
+          !manual.priority() && manual.target()==automatic.target() && a==b &&
+          manual.remaining_sec()==automatic.remaining_sec(),id+" delivered priority did not clear");
+    check(pick(0),id+" prioritize again");
+    manual.stop();
+    check(!manual.priority() && !pick(0) && manual.start_courier(world,rider,b,graph,normal->id) &&
+          !pick(0) && manual.target()==normal,id+" priority leak into fixed delivery");
+}
+
+// Optional report, only when requested. Use normal order generation and the
+// in-game planner. A guide without a road path is not a riding distance.
+void survey_orders(MapWorldQuery& world,const WorkshopNetwork* graph) {
+    const auto sites=roadside_landmarks(world.campus(),world.map_revision());
+    auto rider=make_cyclist(world);
+    for (const auto& from:sites) {
+        rider.position=at(&from);
+        for(int seed=0;seed<4;++seed) {
+            ActivitySession task,preview;
+            if(!task.start_courier(world,rider,{},graph,{},std::to_string(seed))) continue;
+            const auto begin=std::chrono::steady_clock::now();
+            double shortest=INFINITY,normal=INFINITY;
+            std::string_view nearest;
+            bool complete=true;
+            for(const auto* site:task.orders()) {
+                preview.guide_to(rider,world,graph,at(site));
+                const auto& guide=preview.guide();
+                if(guide.line.empty()) {complete=false;break;}
+                if(guide.distance<shortest) {
+                    shortest=guide.distance;
+                    nearest=site->id;
+                }
+                if(task.target()==site) normal=guide.distance;
+            }
+            const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+            const auto* goal=task.target();
+            const double direct=std::hypot(goal->x-from.x,goal->z-from.z);
+            std::cout<<world.campus()<<'\t'<<from.id<<'\t'<<seed<<'\t'<<goal->id<<'\t'<<direct<<'\t'
+                     <<(complete?normal:-1)<<'\t'<<(complete?nearest:"-")<<'\t'<<(complete?shortest:-1)
+                     <<'\t'<<task.remaining_sec()<<'\t'<<ms<<'\n';
+        }
+    }
+}
 } // namespace
 
-int main() try {
+int main(int argc,char** argv) try {
+    const bool survey=argc==2 && std::string_view(argv[1])=="--order-routes";
+    check(argc==1 || survey,"usage: forzero_activities_check [--order-routes]");
+    if(survey) std::cout<<"map\tfrom\tseed\tauto\tdirect_m\tauto_m\tshortest\tshortest_m\tlimit_s\tplan_ms\n";
     const auto fixture = parse_json_file("tools/activities/reference.json");
     const auto rejoin = parse_json_file("tools/activities/rejoin.json");
     const auto guides = parse_json_file("tools/activities/guides.json");
     check(fixture.as_array().size()==8, "expected eight maps");
+    if (!survey) pursuit_replay();
     for (const auto& row : fixture.as_array()) {
         const std::string path = "assets/maps/" + row.at("campus").as_string() + "/";
         MapWorldQuery world(path + "world.fzwq");
@@ -368,8 +564,14 @@ int main() try {
         check(course!=nullptr, path + " fixture course");
         std::optional<WorkshopNetwork> network;
         if (std::filesystem::exists(path+"workshop.json")) network.emplace(parse_json_file(path+"workshop.json"));
+        if(survey) {
+            survey_orders(world,network ? &*network : nullptr);
+            continue;
+        }
         compare(world,*course,network ? &*network : nullptr,row);
         settlement(world,*course,network ? &*network : nullptr);
+        courier_reentry(world,network ? &*network : nullptr);
+        courier_priority(world,network ? &*network : nullptr);
         for (const auto& data : rejoin.as_array())
             if (data.at("id").as_string()==world.campus()) recover(world,*course,network ? &*network : nullptr,data);
         if (world.campus()=="shunde") contact_and_save(world,*course);
@@ -377,8 +579,9 @@ int main() try {
         if (world.campus()=="whut") check_final_straight(world,network.value());
         check_guidance(world,network ? &*network : nullptr,guides);
     }
+    if(survey) return 0;
     check(recoveries == 104 && samples == 80 && legs == 32 && instructions == 404, "fixture coverage");
-    std::cout << "8 maps, " << samples << " chase poses, " << legs << " courier legs, " << recoveries
+    std::cout << "8 maps with courier retry, reload, return and story checks, " << samples << " chase poses, " << legs << " courier legs, " << recoveries
               << " rejoin poses, " << instructions << " navigation updates. Max errors in metres: " << max_position_error << " position, "
               << max_guide_error << " navigation, " << max_rejoin_error << " rejoin\n";
     return 0;

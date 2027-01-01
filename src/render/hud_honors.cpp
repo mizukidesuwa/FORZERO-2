@@ -168,7 +168,7 @@ void draw_honors(Canvas& c,const HudState& s) {
     c.text(panel_x+18,content+25,15,item.progress,dim,Face::Body,0,inner);
     c.box(panel_x+18,content+37,inner,4,garage_slate,2);
     if(item.ratio>0) c.box(panel_x+18,content+37,std::max(2.f,inner*item.ratio),4,tone(item.kind),2);
-    if(wide) c.text(mid,bottom-98,14,item.kind==J::Count?"按方向分别记录，探索只在自由骑行生效":
+    if(wide) c.text(mid,bottom-98,14,item.kind==J::Count?"自由骑行和单机竞速共用探索进度":
         item.kind>=J::Solo1?"不同地图、路线、方向、圈数和车型分别记录":"收藏纪念章，无需领取",dim,Face::Body,.5f,inner);
     const auto go=item.visit==Action::Explore?"查看探索地图":item.visit==Action::Maps?
         (item.target.empty()?"此修订未安装":"查看旅行目的地"):item.visit==Action::Routes?"前往赛事中心":
@@ -226,7 +226,9 @@ void draw_ride_log(Canvas& c,const HudState& s) {
             c.text(x+w-14,cy-4,18,fmt("%.2f km",map.riding.meters*.001),ice,Face::Bold,1,115);
             const auto at=key.find('@');
             const auto revision=at==std::string::npos?std::string{}:"    "+key.substr(at+1,key.find('#')-at-1);
-            c.text(x+14,cy+18,14,std::string(kind)+(key==journal.current?"    当前地图":"")+revision,dim,Face::Body,0,w-136);
+            const std::string label=map.next_road.empty()?"":"已标入口    ";
+            c.text(x+14,cy+18,14,label+kind+(key==journal.current?"    当前地图":"")+revision,
+                   label.empty()?dim:ice,Face::Body,0,w-136);
             c.text(x+w-14,cy+18,14,duration(map.riding.seconds),dim,Face::Body,1,109);
         }
         if(data.log_pages()>1) {

@@ -6,14 +6,14 @@
 
 namespace forzero {
 struct AssemblyCheck : RideUiCheck {
-    int stage=0, fitted_tick=0;
+    int stage=0, fitted_tick=0, selection=0;
     BudgetClass initial_budget=BudgetClass::Open;
     DrivingTuning custom{};
     void advance(const RideNavigation& nav,const GarageState& g,const PlayerProfile& profile,
                  BudgetClass budget,const std::string& path,int ticks,int w,int h,const std::string& dir,
-                 const Rider& rider,const PracticeSession& practice,double elapsed) {
+                 const Rider& rider,const PracticeSession& practice,const DrivingTuning& riding,double elapsed) {
         using G=GarageState;
-        auto require=[&](bool ok){if(!ok)throw std::runtime_error("Assembly failed at stage "+std::to_string(stage));};
+        auto require=[&](bool ok){if(!ok)throw std::runtime_error("Assembly failed at stage "+std::to_string(stage)+" selection "+std::to_string(selection));};
         auto choose=[&](int code){click(nav,UiAction::GarageCommand,true,w,h,code);};
         auto shot=[&](const char* name){
             if(!dir.empty())capture=(std::filesystem::path(dir)/(std::string(name)+".bmp")).string();
@@ -88,9 +88,53 @@ struct AssemblyCheck : RideUiCheck {
         case 37: click(nav,UiAction::ShiftCog,true,w,h,1);break;
         case 38:
             require(profile.tuning.assembly->engaged==25 && rider.bike.drive_ratio==45./25);
+            key(SDL_SCANCODE_W,true);
             shot("05-ride");break;
         case 39: if(ticks-fitted_tick<240)return;key(SDL_SCANCODE_PERIOD);break;
-        case 40: if(ticks-fitted_tick<480)return;require(practice.has_ride_segment() && profile.tuning==custom && rider.bike.drive_ratio==45./21);key(SDL_SCANCODE_TAB);break;
+        case 40: {
+            if(ticks-fitted_tick<480)return;
+            if (selection<=6) require(profile.tuning==custom);
+            auto gear=[&](int teeth) {
+                require(riding.assembly && riding.assembly->engaged==teeth && rider.bike.drive_ratio==45./teeth);
+            };
+            switch(selection) {
+            case 0:
+                require(practice.has_ride_segment());
+                gear(21);
+                key(SDL_SCANCODE_F3);break;
+            case 1: click(nav,UiAction::SectionStart,true,w,h);break;
+            case 2:
+                if(practice.phase()==PracticePhase::LeadInReplay)return;
+                require(practice.phase()==PracticePhase::Active && practice.anchored_takeover_tick() &&
+                        practice.anchored_takeover_tick()->engaged==25);
+                gear(25);shot("05a-early-gear");break;
+            case 3: key(SDL_SCANCODE_PERIOD);break;
+            case 4: gear(21);click(nav,UiAction::ShiftCog,true,w,h,1);break;
+            case 5: gear(25);click(nav,UiAction::Leave,true,w,h);break;
+            case 6:
+                require(practice.phase()==PracticePhase::Off);
+                gear(21);
+                key(SDL_SCANCODE_Z);break;
+            case 7:
+                if (practice.phase()==PracticePhase::LeadInReplay) return;
+                require(practice.phase()==PracticePhase::Off && profile.tuning.assembly->engaged==25);
+                gear(25);
+                shot("05b-rewind-gear");break;
+            case 8:
+                key(SDL_SCANCODE_PERIOD);
+                key(SDL_SCANCODE_W,true);
+                break;
+            default:
+                require(profile.tuning==custom);
+                gear(21);
+                if (practice.history_ticks()<480) return;
+                key(SDL_SCANCODE_TAB);
+                ++stage;
+                return;
+            }
+            ++selection;
+            return;
+        }
         case 41: choose(G::toggle_parts);break;
         case 42: choose(G::stock);break;
         case 43: require(profile.tuning.is_neutral());choose(G::library_page);break;
@@ -100,7 +144,7 @@ struct AssemblyCheck : RideUiCheck {
             if(practice.phase()!=PracticePhase::Active)return;
             require(profile.tuning==custom && rider.bike.drive_ratio==45./21);
             passed=true;
-            std::cout<<"[PASS] assembly: empty frame, draft, reload, mixed wheels and brakes, cassette, shift, stock, section takeover\\n";
+            std::cout<<"[PASS] assembly: empty frame, draft, reload, mixed wheels and brakes, cassette, shift, local takeover gear, rewind, stock, garage retry\n";
             break;
         }
         ++stage;

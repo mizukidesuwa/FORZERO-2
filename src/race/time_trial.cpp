@@ -146,6 +146,37 @@ std::optional<double> crosses_gate(
     return std::nullopt;
 }
 
+namespace {
+// Called only after the actual timing check rejected this step. A rider
+// merely looking away from the gate or turning alongside it is not a miss.
+GateMiss explain_miss(const RouteGate& gate,const Vec3& prev,const Vec3& now,
+                      double margin,bool network,MapWorldQuery& world) {
+    const double limit=gate.half_width+margin;
+    const double near=limit+2.5;
+    const double dx=now.x-gate.pos.x,dz=now.z-gate.pos.z;
+    if (dx*dx+dz*dz>near*near) return GateMiss::None;
+    const auto a=dot3(sub3(prev,gate.pos),gate.forward), b=dot3(sub3(now,gate.pos),gate.forward);
+    if ((a>0)==(b>0) || std::abs(b-a)<1e-12) return GateMiss::None;
+    const auto hit=lerp3(prev,now,-a/(b-a));
+    const auto side=std::abs(dot3(sub3(hit,gate.pos),gate.side));
+    if (side>limit+2.) return GateMiss::None;
+    const double ground=world.ride_elevation(hit.x,hit.z)+kRoadY;
+    const double offset=hit.y-ground-gate.rise;
+    if (std::abs(offset)>.95) {
+        // A jump or a steep cross slope alone is not evidence of a second road.
+        const auto deck=world.flyover_at(hit.x,hit.z);
+        if (network && deck && side<=limit) {
+            if (gate.rise>.4 && offset<0 && std::abs(hit.y-ground)<.95) return GateMiss::NeedUpper;
+            if (gate.rise<=.4 && offset>0 && std::abs(hit.y-*deck)<.95) return GateMiss::NeedLower;
+        }
+        return GateMiss::None;
+    }
+    if (a>0 && side<=limit) return GateMiss::Reversed;
+    if (b>0 && side>limit) return GateMiss::Outside;
+    return GateMiss::None;
+}
+} // namespace
+
 GhostSample make_ghost_sample(double t_ms, const GhostPose& pose, MapWorldQuery& world) {
     const auto& pos = pose.position;
     const double y_rel = pos.y - world.ride_elevation(pos.x, pos.z);
@@ -407,6 +438,7 @@ void TimeTrialSession::begin_attempt(int countdown_ticks) {
     elapsed_ms_ = 0.0;
     next_sample_ms_ = 0.0;
     sample_interval_ms_ = kSampleIntervalMs;
+    missed_=GateMiss::None;
     next_gate_ = route_.first_timed_gate();
     splits_ms_.clear();
     if (next_gate_ == 1) splits_ms_.push_back(0.0);
@@ -482,7 +514,14 @@ TrialStepEvent TimeTrialSession::step(
             if (std::hypot(rider.position.x-gate.pos.x,rider.position.z-gate.pos.z) > gate.half_width+margin+.35 ||
                 (deck && !world.flyover_at(hit.x,hit.z)) || std::abs(hit.y-gate_y) > .95) cross.reset();
         }
-        if (cross.has_value()) {
+        if (!cross) {
+            const auto reason=explain_miss(gate,prev_pos,rider.position,margin,route_.starts_before_gate,world);
+            if (reason!=GateMiss::None) {
+                missed_=reason;
+                miss_until_ms_=elapsed_ms_+4200;
+            }
+        } else {
+            missed_=GateMiss::None;
             const double hit_ms = prev_ms + step_ms * (*cross);
             ev.gate_crossed = true;
             ev.gate_index = next_gate_;

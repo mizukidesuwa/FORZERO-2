@@ -176,8 +176,8 @@
         "43fff1c7f72d035736487976d6784f65bec93c668e107feb65806f45eb8b7d60"
       ],
       "assets/maps/gdut/props.fzpr": [
-        601592,
-        "2de08d44fa80fdc0dc3640e0fd9a058c9b7a3fe5c1422eecffc3e09568033797"
+        605304,
+        "1fb9279bfcc776af70ebb98d94a0a5920dc79653b5e560375a36eb7bca5348aa"
       ],
       "assets/maps/gdut/rejoin.fzsp": [
         11938,
@@ -188,8 +188,8 @@
         "051756cc5d3b78eeff1bccc99d6653909104619799731144689eb7f8195e2420"
       ],
       "assets/maps/gdut/scene.fzmesh": [
-        29403936,
-        "7772f414e626969b9693c7d981a7d37a5ef004b6af86b6530adf0ceb928c1b46"
+        29566628,
+        "fdb27a91414e8b15ba8fe171d2746591537abbf0632d31998592e6f2e7997f43"
       ],
       "assets/maps/gdut/signs.fzsg": [
         7332556,
@@ -200,11 +200,11 @@
         "25b4f8d21b2c528303099cd85763cdc02422b76ef79bf0c7ee402c24214be123"
       ],
       "assets/maps/gdut/world.fzwq": [
-        235544,
-        "4a53cc231a1f7bba44dde591c8bc790c1a7ad3bf0755ecf501789709ce4a8ade"
+        235864,
+        "af6f9318ed31532584142614efde5c533e675ae30ea337187d977fe3069d2771"
       ]
     },
-    "sha256": "3eac9b87baa317a0d27ab909e11c3df3be7109c9941ef2a60a34ad4b58fc766a"
+    "sha256": "f20016e52c5f27b01a89bc841e78180960edcbc95424537623e1daf6083eb9b2"
   },
   "references": {
     "files": {

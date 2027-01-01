@@ -467,8 +467,7 @@ std::string StoryWorkshop::choose(const std::string& id) {
             else if (id=="schedule") screen_=Schedule;
             else if (id.starts_with("mail:")) {
                 letter_=id.substr(5);
-                const auto thread=val(notification(letter_),"conversation");
-                timeline_.mark_read([&](const career::Event& e){return val(notification(e.id),"conversation")==thread;});
+                timeline_.mark_read([&](const career::Event& e){return e.id==letter_;});
                 screen_=Letter;
             } else if (id=="next") {
                 const auto& n=current();

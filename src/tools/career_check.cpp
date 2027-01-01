@@ -135,6 +135,46 @@ void exercise(const fs::path& root) {
     }
     check(!session.activate_retry(),"late retry");
     {
+        const auto copy=root/"gate_review";
+        fs::create_directories(copy/"challenges");
+        const auto file=copy/"challenges/archive-v2.json";
+        fs::copy_file(archive,file);
+        BudgetChallenges review;
+        review.load(copy.string());
+        auto has_comparison=[&] {
+            const auto page=review.page(ctx);
+            return std::any_of(page.rows.begin(),page.rows.end(),[](const auto& r){return r.id.starts_with("rank:");});
+        };
+        check(!has_comparison(),"compared own best with itself");
+        auto other=record;
+        auto snapshot=other.at("snapshot");
+        snapshot.set("participantId",J::make_string("other-rider"));
+        other.set("snapshot",snapshot);
+        auto times=other.at("splitsMs");
+        for (size_t i=0;i<times.arr_val.size();++i)
+            times.arr_val[i]=J::make_number(run.splits_ms[i]+(i==0?3000:i==1?1000:-1000));
+        other.set("splitsMs",times);
+        other.set("timeMs",times.arr_val.back());
+        put(copy/"peer.json",other);
+        review.select("import",ctx,copy/"peer.json");
+        check(has_comparison(),"missing comparison after import");
+        const bool overtaken=times.arr_val.size()>2;
+        const auto before=to_json_string(parse_json_file(file.string()));
+        review.select(overtaken?"rank:0":"rank:1",ctx);
+        const auto page=review.page(ctx);
+        check(page.title=="逐门对照" && page.rows.size()==times.arr_val.size()+1 &&
+              page.rows[0].title.ends_with("快 3.000 秒") && page.rows[1].title.ends_with("慢 2.000 秒") &&
+              page.rows[1].detail=="累计领先 1.000 秒" &&
+              (!overtaken || page.rows[2].detail=="累计落后 1.000 秒    被反超"),"segment vs cumulative gap");
+        check(review.back() && !review.back() && review.page(ctx).title=="友人对战" &&
+              to_json_string(parse_json_file(file.string()))==before,"review changed archive or back stack");
+        review.select("issue",ctx);
+        check(!has_comparison(),"cross-ticket comparison");
+        review.select("rank:0",ctx);
+        check(review.page(ctx).title=="友人对战","stale comparison");
+        std::cout<<"[PASS] offline comparison, "<<times.arr_val.size()<<" gates, +3/-2 seconds, one second ahead\n";
+    }
+    {
         const auto local=root/"unlimited", remote=root/"other";
         BudgetChallenges host,guest;
         host.load(local.string());
@@ -260,6 +300,8 @@ void exercise(const fs::path& root) {
     check(rows()==2,"different attempt");
     auto board=peer.page(ctx);
     check(std::count_if(board.rows.begin(),board.rows.end(),[](const auto& r){return r.title.starts_with("第 1 名");})==2,"shared place");
+    check(std::none_of(board.rows.begin(),board.rows.end(),[](const auto& r){return r.id.starts_with("rank:");}),
+          "two imported rows cannot stand in for a local best");
     for(bool old_schema : {false,true}) {
         auto incompatible=issued;
         incompatible.set("challengeId",J::make_string("other-id"));

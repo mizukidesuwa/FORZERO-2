@@ -47,11 +47,23 @@ struct ChasePing {
     double heading = 0, age_ms = 0;
     std::string_view landmark;
 };
+// Elapsed pursuit time, including rejoin penalties. Retained only until
+// the settled attempt is dismissed. Never infer sightings from replay poses.
+struct ChaseReview {
+    enum class Reason { Distance, Obstructed, Height, Rejoin };
+    struct Break { double at_ms, held_ms; Reason reason; };
+    std::optional<double> sight_ms;
+    std::string_view landmark;
+    std::optional<Break> last_break;
+};
 struct CourierGuide {
     std::vector<Vec3> line;
     double distance = 0, heading = 0, turn = 0, turn_distance = 0;
     bool turn_now = false;
 };
+
+// Eligibility and arrival use the same horizontal and vertical limits.
+bool at_courier_stop(Vec3 position, const RoadsideLandmark& site);
 
 class ActivitySession {
 public:
@@ -68,6 +80,11 @@ public:
     bool start_courier(MapWorldQuery& world, const Rider& rider, const ActivityProgress& progress,
                        const WorkshopNetwork* network, std::string_view target_id = {},
                        std::string_view event_seed = {});
+    // A story cannot substitute a different destination. Starting inside the
+    // requested stop requires leaving it before the first valid arrival.
+    bool start_story_courier(MapWorldQuery& world, const Rider& rider, const ActivityProgress& progress,
+                             const WorkshopNetwork* network, std::string_view target_id);
+    bool must_leave_stop() const { return must_leave_stop_; }
     ActivityEvent step(double dt_sec, const Rider& rider, MapWorldQuery& world,
                        ActivityProgress& progress, const WorkshopNetwork* network);
     bool rejoin(Rider& rider, MapWorldQuery& world);
@@ -89,16 +106,24 @@ public:
     // For the settled replay only. Live pursuit still uses visible_runner().
     const auto& replay_runner() const { return runner_; }
     std::optional<ChasePing> ping() const;
+    const ChaseReview* chase_review() const {
+        return phase_==ActivityPhase::Caught || phase_==ActivityPhase::Escaped ? &review_ : nullptr;
+    }
     const RoadsideLandmark* target() const { return target_; }
     const auto& orders() const { return orders_; }
     bool fixed_target() const { return fixed_; }
+    bool can_prioritize() const { return running() && !chase() && !fixed_ && orders_.size()>1; }
+    const RoadsideLandmark* priority() const { return priority_; }
+    // Select the same order again to resume automatic guidance.
+    bool prioritize(std::size_t index, const Rider&, MapWorldQuery&, const WorkshopNetwork*);
     int deliveries() const { return deliveries_; }
     double remaining_sec() const { return remaining_; }
     const CourierGuide& guide() const { return guide_; }
     // Idle sessions may guide a free rider to an arbitrary point without
     // starting a timed delivery or changing the player's discovery progress.
+    // If supplied, approach is the verified road exit for the final off-road leg.
     void guide_to(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* network, Vec3 goal,
-                  bool roadside_stop=false);
+                  std::optional<Vec3> approach = {}, bool roadside_stop = false);
 
 private:
     ActivityPhase phase_ = ActivityPhase::Idle;
@@ -119,20 +144,26 @@ private:
     std::optional<RunRecord> reference_;
     std::optional<GhostPose> runner_;
     std::optional<ChasePing> ping_;
+    ChaseReview review_;
+    void break_lock(ChaseReview::Reason reason);
     bool pick_edge(const WorkshopNetwork&, std::size_t node, Vec3 hunter);
     void advance(double ms, Vec3 hunter, MapWorldQuery& world, const WorkshopNetwork*);
     ActivityEvent step_chase(double ms, Vec3 hunter, MapWorldQuery&, ActivityProgress&, const WorkshopNetwork*);
 
     std::vector<const RoadsideLandmark*> orders_;
     const RoadsideLandmark* target_ = nullptr;
-    bool fixed_ = false;
+    const RoadsideLandmark* priority_ = nullptr;
+    const RoadsideLandmark* nearest_order(Vec3) const;
+    bool fixed_ = false, must_leave_stop_ = false;
     int deliveries_ = 0, collisions_ = 0;
     double remaining_ = 0, cooldown_ = 0;
     CourierGuide guide_;
-    std::optional<Vec3> last_plan_, goal_;
+    std::optional<Vec3> last_plan_, goal_, approach_;
     struct Snap { std::size_t edge; double at; };
     std::optional<Snap> destination_;
-    void replenish(Vec3 pos, const ActivityProgress&, const RoadsideLandmark* exclude);
+    bool begin_courier(MapWorldQuery&, const Rider&, const ActivityProgress&, const WorkshopNetwork*,
+                       std::string_view target_id, std::string_view event_seed, bool story);
+    void replenish(Vec3 pos, const ActivityProgress&);
     double allowance(const Rider&) const;
     void navigate(const Rider&, MapWorldQuery&, const WorkshopNetwork*);
     void update_guide(const Rider&, MapWorldQuery&, const WorkshopNetwork*, Vec3 goal);

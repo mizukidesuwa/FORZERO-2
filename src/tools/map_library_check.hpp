@@ -93,7 +93,9 @@ inline void check_library(const std::filesystem::path& fixtures) {
                RouteStore::resolve_route_code(r.route_code,world,base->courses).has_value(),"route code");
         for(auto vehicle:{VehicleId::Bike,VehicleId::Trail}) {
             RivalRace rivals;
-            expect(rivals.start(r,world,vehicle,2,1),"rival grid");
+            const auto reference=workshop_gold_ms(r,world,vehicle);
+            expect(reference && rivals.start(r,world,vehicle,2,1) &&
+                   rivals.pace_basis()==rival_pace(*reference,1,0),"rival grid and package pace");
             rider.position=r.start_pos;
             for(int i=0;i<300;++i) rivals.step(rider,world,1./120,0);
             expect(!rivals.poses().empty() && rivals.poses()[0].progress>0,"rival movement");

@@ -194,16 +194,54 @@ void playable_sample() {
     StoryWorkshop run;
     lib.open(run);
     check(!offered(run,"choice:lake") && offered(run,"choice:solo"),"early meeting");
+    auto check_inbox=[&](int weather,int invite) {
+        const auto page=run.page();
+        auto badge=[&](const string& id) {
+            for (const auto& row:page.rows) if (row.id==id) return row.badge;
+            throw std::runtime_error("missing message "+id);
+        };
+        check(run.unread()==weather+invite && badge("mail:weather")==weather && badge("mail:invite")==invite,
+              "unread count or per-message badges");
+    };
     run.step(3,{},0);
     pick(run,"inbox");
+    check_inbox(1,1);
+    pick(run,"mail:weather");
+    check(run.page().body=="雨停了。" && run.back(),"weather preview");
+    check_inbox(0,1);
+    run.pause();
+    lib.open(run);
+    pick(run,"inbox");
+    check_inbox(0,1);
     pick(run,"mail:invite");
+    check(!run.unread(),"opened invitation still unread");
     pick(run,"reply:join");
+    run.pause();
+    lib.open(run);
+    pick(run,"inbox");
+    check_inbox(0,0);
+    pick(run,"mail:invite");
+    check(!offered(run,"reply:join") && run.page().body.find("一起走")!=string::npos &&
+          run.back() && run.back(),"answered invitation after restart");
     pick(run,"choice:lake");
     pick(run,"next");
     check(lib.progress().at("node").as_string()=="end","meeting ending");
     lib.open(run,true);
-    run.step(13,{},0);
-    check(!offered(run,"choice:lake"),"expired invitation");
+    run.step(3,{},0);
+    pick(run,"inbox");
+    pick(run,"mail:weather");
+    check(run.back() && run.back(),"return from weather");
+    run.step(10,{},0);
+    run.pause();
+    lib.open(run,true);
+    pick(run,"inbox");
+    check_inbox(0,1);
+    pick(run,"mail:invite");
+    check(!run.unread() && !offered(run,"reply:join") && run.page().body.find("已过期")!=string::npos,
+          "unopened invitation at expiry");
+    run.choose("reply:join");
+    check(run.back() && run.back() && !offered(run,"choice:lake") &&
+          !lib.progress(true).at("facts").has("team"),"stale reply to expired invitation");
     pick(run,"choice:solo");
     check(lib.progress(true).at("node").as_string()=="end","solo ending");
 }
@@ -248,7 +286,7 @@ void independent_story() {
     check(!offered(run,"reply:no"),"conditional reply");
     run.choose("reply:no");
     pick(run,"reply:ask:yes");
-    check(offered(run,"choice:ride") && !run.unread(),"stay did not unlock option");
+    check(offered(run,"choice:ride") && run.unread()==1,"reply should leave the forecast unread");
     run.pause();
     lib.open(run);
     pick(run,"inbox");

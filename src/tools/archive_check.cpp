@@ -111,6 +111,24 @@ int main() try {
               RideJournal::speed_count(rides,true,1)==1 && RideJournal::speed_count(rides,true)==5,
               "history, riders, routes, versions and categories");
     }
+    {
+        RideJournal marker;
+        const auto blocked=work.path/"no-journal-here";
+        check(marker.open(blocked),"open journal without a directory");
+        marker.visit("port@1#a","Harbor",true);
+        std::ofstream(blocked)<<"keep";
+        check(!marker.remember_road("r/1") && marker.failed() && marker.next_road()=="" && read(blocked)=="keep",
+              "failed write left a phantom bookmark");
+        const auto local=work.path/"local-journal";
+        check(marker.open(local),"local journal");
+        marker.visit("port@1#a","Harbor",true);
+        check(marker.remember_road("r/1"),"local marker");
+        marker.visit("port@1#b","Harbor",true);
+        check(marker.next_road()=="" && marker.remember_road("r/2"),"another package hash reused the marker");
+        check(marker.open(local),"reload local markers");
+        marker.visit("port@1#a","Harbor",true);
+        check(marker.next_road()=="r/1","original local bookmark lost");
+    }
     check(journal.open(root),"journal start");
     journal.visit("test@1","Test map",false);
     journal.ride(RideJournal::Ride,4,1,4,1);
@@ -122,7 +140,17 @@ int main() try {
     journal.finish(true,false);
     journal.change_notices();
     check(journal.flush(),"save journal");
+    {
+        RideJournal original;
+        check(original.open(root) && !original.next_road(),"unselected journal");
+        original.visit("test@1","Test map",false);
+        check(original.next_road() && original.next_road()->empty() &&
+              read(root/RideJournal::filename).find("nextRoad")==std::string::npos,"legacy journal");
+    }
+    check(journal.remember_road("east/r/1") && journal.next_road()=="east/r/1" &&
+          !journal.remember_road(std::string(2048,'x')) && journal.next_road()=="east/r/1","bookmark bounds");
     journal.visit("test@2","New revision",false);
+    check(journal.next_road() && journal.next_road()->empty(),"bookmark from different revision");
     check(journal.flush(),"save again");
     check(RideJournal::stage(0,0)==0 && RideJournal::stage(1,8)==1 && RideJournal::stage(2,8)==2 &&
           RideJournal::stage(4,8)==3 && RideJournal::stage(9,10)==4,"exploration stages");
@@ -170,6 +198,13 @@ int main() try {
     check(copy.open(clone) && !copy.notices && copy.earned.size()==3 && !copy.earned.at("gold").empty() &&
           copy.earned.at("delivery").empty() && copy.maps.size()==2 && copy.maps.at("test@1").riding.meters==12 &&
           RideJournal::sum(copy.lifetime).seconds==2.5 && RideJournal::sum(copy.session).meters==0,"restored honors and totals");
+    copy.visit("test@1","Test map",false);
+    check(copy.next_road()=="east/r/1" && copy.remember_road("east/f/1"),"archive bookmark and change direction");
+    check(copy.open(clone),"reopen bookmark");
+    copy.visit("test@1","Test map",false);
+    check(copy.next_road()=="east/f/1" && copy.remember_road({}) && copy.open(clone),"clear bookmark");
+    copy.visit("test@1","Test map",false);
+    check(copy.next_road() && copy.next_road()->empty(),"bookmark restored after clear");
     check(load_player_profile((clone/"profile.json").string(),restored) && restored.graphics==p.graphics &&
         restored.loadouts==p.loadouts && restored.tuning.assembly==p.tuning.assembly &&
         restored.map_poses.at("bloomsbury").position.z==91.5,"restored garage/settings");
@@ -199,6 +234,17 @@ int main() try {
     must_fail(broken);
     fs::resize_file(file,fs::file_size(file)/2);
     must_fail(file);
+    {
+        const auto path=fresh/RideJournal::filename;
+        std::string bad=read(root/RideJournal::filename);
+        const std::string road=R"("east/r/1")";
+        bad.replace(bad.find(road),road.size(),"42");
+        std::ofstream(path,std::ios::binary)<<bad;
+        check(read(path)==bad,"invalid bookmark fixture bytes");
+        check(!copy.open(fresh) && copy.protected_file(),"accepted number as road id");
+        check(!copy.remember_road("test") && !copy.flush(),"wrote a protected marker");
+        check(read(path)==bad,"damaged bookmark changed");
+    }
     for(const char* data:{"not json",R"({"schema":"forzero-ride-journal-v2"})"}) {
         auto path=fresh/RideJournal::filename;
         std::ofstream(path)<<data;

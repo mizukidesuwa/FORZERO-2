@@ -56,9 +56,11 @@ VISUAL_FLAGS=("--quality=standard","--sky-lighting","--surface-response","--tran
 
 def check_directions_evidence(name, report, args=()):
     portraits={"exploration-portrait":"03-collection.bmp","return-ride":"06-compare.bmp",
-               "delivery-road":"03-kept.bmp"}
-    if name in portraits or name=="first-ride":
-        path=report/portraits.get(name,"18-choices.bmp")
+               "delivery-road":"03-kept.bmp","nearby":"04-approach.bmp",
+               "replay-route":"03-preview.bmp","gate-recovery":"03-corrected.bmp","pursuit-pass":"02b-lock.bmp"}
+    landscapes={"first-ride":"18-choices.bmp","team-trail":"04-team-replay.bmp"}
+    if name in portraits or name in landscapes:
+        path=report/(portraits[name] if name in portraits else landscapes[name])
         with path.open("rb") as image:
             header=image.read(26)
         if header[:2]!=b"BM":
@@ -172,7 +174,7 @@ def emulator(report:Path):
                         creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
                     deadline=time.monotonic()+180
                     while time.monotonic()<deadline:
-                        if child.poll() is not None: raise RuntimeError(f"AVD exited, see {report}/boot.log")
+                        if child.poll() is not None: raise RuntimeError(f"AVD exited ({child.returncode}), see {report}/boot.log")
                         if adb("shell","getprop","sys.boot_completed",device=True,check=False)==b"1":
                             ours=adb("shell","getprop","ro.boot.qemu.avd_name",device=True)==b"FORZERO"
                             if ours: break
@@ -299,6 +301,13 @@ def main(full,seconds,directions=False,apk=APK,rides=False):
                         raise RuntimeError("Missing isolated first ride profile")
                     args=("--verify-return-ride="+first_profile,)
                     row["args"]=args
+                if name=="pursuit-pass":
+                    device.private("mkdir -p "+device.path)
+                    fixture=(ROOT/"tools/activities/pursuit-pass.json").read_text(encoding="utf-8")
+                    device.put("pursuit-pass.json",fixture)
+                    source=device.private("pwd").decode().strip()+"/"+device.path+"/pursuit-pass.json"
+                    args=("--verify-chase="+source,)
+                    row["args"]=args
                 rotation="0" if portrait else "1"
                 device.shell("wm user-rotation lock "+rotation)
                 # The launcher may force portrait until SDL takes focus.
@@ -325,6 +334,11 @@ def main(full,seconds,directions=False,apk=APK,rides=False):
             check_case("return-ride",portrait=True)
             check_case("delivery-road","--verify-delivery-road","--map=bloomsbury",portrait=True)
             check_case("pin-portrait","--verify-pin","--map=bloomsbury",portrait=True)
+            check_case("nearby","--verify-nearby","--map=gdut",portrait=True)
+            check_case("gate-recovery","--verify-gate-recovery","--map=bloomsbury",portrait=True)
+            check_case("replay-route","--verify-replay-route","--map=bloomsbury",portrait=True)
+            check_case("team-trail","--verify-team","--map=bloomsbury","--vehicle=trail")
+            check_case("pursuit-pass",portrait=True)
         if not (directions or rides) or full:
             check_case("landscape","--verify-ride-ui")
             check_case("portrait","--verify-ride-ui",portrait=True)
@@ -381,7 +395,7 @@ if __name__=="__main__":
     parser.add_argument("--prepare",action="store_true",help="Download Windows emulator, platform tools and the API 34 image")
     parser.add_argument("--full",action="store_true")
     parser.add_argument("--directions",action="store_true",help="Only exploration, speed rooms and combined graphics checks")
-    parser.add_argument("--rides",action="store_true",help="First ride, return, courier discovery and guided road")
+    parser.add_argument("--rides",action="store_true",help="First ride, return, courier, exploration and race review")
     parser.add_argument("--apk",type=Path,default=APK,help="APK to install in the disposable emulator")
     parser.add_argument("--endurance-seconds",type=int,default=0)
     args=parser.parse_args()

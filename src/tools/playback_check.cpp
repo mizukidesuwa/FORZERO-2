@@ -5,6 +5,7 @@
 #include "engine/view_history.hpp"
 #include "race/route_store.hpp"
 #include "world/map_library.hpp"
+#include "world/official_maps.hpp"
 #include "sim/bike_build.hpp"
 #include "render/camera.hpp"
 #include "render/ride_pose.hpp"
@@ -194,6 +195,8 @@ void check_manual(MapWorldQuery& world,Playback& player,const fs::path& dir) {
     near(player.rider().position.x,30,"manual midpoint");
     near(player.rider().fall_roll,.7,"fall roll");
     near(player.rider().crash_time,.3,"recovery");
+    player.edit_route(PlaybackRouteAction::Mark,world);
+    check(player.draft().marks.empty() && !player.draft().note.empty(),"crashed rider became a gate");
     player.command(PlaybackCommand::Camera);
     player.seek(.55);
     for(double aspect:{.58,1.6}) {
@@ -205,6 +208,95 @@ void check_manual(MapWorldQuery& world,Playback& player,const fs::path& dir) {
     player.seek(1);
     near(player.rider().position.x,72,"exact last sample");
     player.stop();
+}
+
+void check_route_draft(MapWorldQuery& world,const fs::path& root) {
+    using A=PlaybackRouteAction;
+    TimeTrialSession trial;
+    ActivitySession event;
+    Playback p;
+    p.bind(root.string(),world);
+    Rider rider;
+    rider.speed=10;
+    Vec3 origin;
+    bool found=false;
+    for (auto& spawn:world.spawns()) {
+        for (int turn=0;turn<16 && !found;++turn) {
+            rider.heading=spawn.heading+turn*std::acos(-1.)/8;
+            found=true;
+            for (int i=0;i<=40;++i) {
+                double x=spawn.x+i*std::cos(rider.heading),z=spawn.z+i*std::sin(rider.heading);
+                if (!world.safe_to_ride(x,z,true,false) || world.flyover_at(x,z)) { found=false;break; }
+            }
+        }
+        if (found) {origin={spawn.x,0,spawn.z};break;}
+    }
+    check(found,"no straight for playback route test");
+    auto record=[&](bool jump,bool reset=false) {
+        check(p.begin_manual(),"record for workshop");
+        for (int i=0;i<=480;++i) {
+            double dist=jump?(i<240?0.:40.):i/12.;
+            double x=origin.x+dist*std::cos(rider.heading),z=origin.z+dist*std::sin(rider.heading);
+            rider.position={x,world.ride_elevation(x,z)+kRoadY,z};
+            rider.travel=dist;
+            if (reset && i==241) p.cut_manual();
+            p.record(1./120,rider,i/120.,0,trial,event,world);
+        }
+        check(p.end_manual(),"save for workshop");
+        for (auto& row:p.menu().rows) if (row.id.starts_with("ride-")) {
+            check(p.open(row.id) && p.can_mark_route(),"open recording in workshop");
+            return p.share_path(row.id);
+        }
+        throw std::runtime_error("missing recording");
+    };
+    auto mark=[&](double fraction,size_t n,bool rejected=false) {
+        p.seek(fraction);
+        p.edit_route(A::Mark,world);
+        check(!p.playing() && p.draft().marks.size()==n && p.draft().note.empty()!=rejected,
+              "gate validation at "+std::to_string(fraction)+" "+p.draft().note);
+    };
+    record(true);
+    mark(0,1);mark(1,1,true);
+    check(p.draft().note.find("断点")!=std::string::npos,"jump crossed a gate");
+    p.stop();
+    const auto rejoined=record(false,true);
+    p.bind(root.string(),world);
+    const auto replay=read_playback(rejoined);
+    check(p.open(replay.kind) && p.manual_cuts().size()==1,"rejoin playback reload");
+    mark(0,1);mark(1,1,true);
+    check(p.draft().note.find("断点")!=std::string::npos,"short reset crossed a gate");
+    p.edit_route(A::Cancel,world);
+    mark(.6,1);mark(1,2);
+    p.stop();
+    const auto file=record(false);
+    check(p.manual_cuts().empty(),"rejoin cut leaked to next recording");
+    const auto original=fs::last_write_time(file);
+    mark(0,1);mark(0,1,true);mark(.1,1,true);mark(.5,2);mark(.2,2,true);
+    p.edit_route(A::Save,world);
+    check(!fs::exists(root/"routes"),"unconfirmed course saved");
+    p.edit_route(A::Cancel,world);
+    check(p.draft().marks.empty() && !fs::exists(root/"routes"),"cancelled draft saved");
+    mark(0,1);mark(.5,2);mark(1,3);
+    p.edit_route(A::Preview,world);
+    check(p.map() && p.draft().preview,"no map preview");
+    p.seek(.5);
+    p.edit_route(A::Save,world);
+    check(!p.draft().preview && p.draft().marks.size()==3 && !fs::exists(root/"routes"),
+          "seek from preview left stale confirmation");
+    p.edit_route(A::Preview,world);
+    std::ofstream(root/"routes")<<"blocked";
+    p.edit_route(A::Save,world);
+    check(p.draft().marks.size()==3 && p.draft().preview && p.draft().note.find("失败")!=std::string::npos &&
+          fs::is_regular_file(root/"routes"),"blocked save lost draft");
+    fs::rename(root/"routes",root/"blocker");
+    p.edit_route(A::Save,world);
+    auto route=RouteStore(root.string()).load_route(world.campus(),"custom-1");
+    check(route && route->gates.size()==3 && route->map_revision==world.map_revision() &&
+          p.draft().marks.empty() && fs::last_write_time(file)==original && !fs::exists(root/"records"),
+          "workshop retry or source preservation failed");
+    mark(0,1);
+    p.stop();
+    check(p.draft().marks.empty() && !p.can_mark_route(),"draft survived exit");
 }
 
 CustomRoute straight(MapWorldQuery& world) {
@@ -679,7 +771,7 @@ void delivery(MapWorldQuery& world,Playback& player) {
 }
 } // namespace
 
-int main() try {
+int main(int argc,char** argv) try {
     {
         RidePose pose;
         Rider r;
@@ -802,6 +894,20 @@ int main() try {
         check(recorder.share_path("timed")!=original && read_playback(original).version==version,"legacy overwritten");
         recorder.bind(root.string(),world);
         check(recorder.open("timed") && read_playback(recorder.share_path("timed")).version==4,"new recording displaced");
+        recorder.stop();
+        for (auto id:{"ride-11","ride-12"}) {
+            auto text=legacy.str();
+            const auto at=text.find("\"timed\"");
+            check(at!=std::string::npos,"legacy recording type");
+            text.replace(at+1,5,id);
+            std::ofstream(recorder.share_path(id),std::ios::binary)<<text;
+        }
+        recorder.bind(root.string(),world);
+        for (auto id:{"ride-11","ride-12","ride-11"}) {
+            check(recorder.open(id) && !recorder.can_mark_route() &&
+                  read_playback(recorder.share_path(id)).version==version,"legacy recording not view-only");
+            recorder.stop();
+        }
         check(save_player_profile({},(root/"profile.json").string()),"legacy profile");
         ProfileArchive profiles(root);
         const auto zip=dir/("compat-"+std::to_string(version)+".zip");
@@ -820,6 +926,22 @@ int main() try {
     p.bind(dir.string(),world);
     check_chase(world,p,dir.string());
     check_manual(world,p,dir);
+    if (argc==1) {
+        for (const auto& entry:official_maps) {
+            const std::string id(entry.id);
+            MapWorldQuery course("assets/maps/"+id+"/world.fzwq");
+            check_route_draft(course,dir/"ride-to-route"/id);
+            std::cout<<"[PASS] recording to course "<<id<<std::endl;
+        }
+    } else {
+        check(argc>2 && std::string_view(argv[1])=="--draft-maps","expected --draft-maps and test worlds");
+        for (int i=2;i<argc;++i) {
+            MapWorldQuery course(argv[i]);
+            check(course.preview(),"expected a compiled player map fixture");
+            check_route_draft(course,dir/"ride-to-route"/std::to_string(i));
+            std::cout<<"[PASS] recording to course "<<course.campus()<<"@"<<course.map_revision()<<std::endl;
+        }
+    }
     check_timed(world,p,dir.string(),fixture);
     delivery(world,p);
     p.bind(dir.string(),world);

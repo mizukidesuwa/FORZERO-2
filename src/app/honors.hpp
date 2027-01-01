@@ -26,7 +26,7 @@ struct Honors {
         log_page=0;
         footprints.clear();
         for(const auto& [key,place]:journal.maps)
-            if(place.riding.meters>0) footprints.push_back(key);
+            if(place.riding.meters>0 || !place.next_road.empty()) footprints.push_back(key);
         std::stable_sort(footprints.begin(),footprints.end(),[&](const auto& a,const auto& b) {
             return journal.maps.at(a).riding.meters>journal.maps.at(b).riding.meters;
         });
@@ -54,7 +54,7 @@ struct Honors {
             b.progress=m.total ? "发现 "+std::to_string(m.found)+" 段，共 "+std::to_string(m.total)+" 段    "+
                 exploration_percent(m.found,m.total) : (current?"本图暂无可统计的路段":"进入地图后查看路段");
             constexpr int goals[]{0,25,50,90};
-            b.condition=!m.stage ? "自由骑行，连续通过本图的第一段道路" :
+            b.condition=!m.stage ? "沿箭头连续骑完本图任一路段" :
                 m.stage<4 ? std::string("发现 ")+std::to_string(goals[m.stage])+"% 升为「"+J::titles[m.stage]+"」" :
                 "已达到第四阶段，继续探索可查看完整进度";
             if(id.empty() && !current) b.condition="历史地图或修订，荣誉仍然保留";

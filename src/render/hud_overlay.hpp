@@ -23,6 +23,7 @@ namespace forzero {
 enum class SettingsPage { Root, Bindings, RideTools, Create, Community, Environment, Sizes, Graphics, Storage, Library, Guide, Honors, RideLog,
                           RouteCreation, Works, Controls, Interface, About, Shortcuts };
 struct SectionEditor;
+class SectionComparison;
 class SceneStudio;
 class Playback;
 struct RiderSkin;
@@ -82,12 +83,12 @@ enum class UiAction {
     Controls, ControlsTab, Interface, About, GraphicsTab, GraphicsFocus, GraphicsDecrease, CompareEffect,
     ConfirmChoice, RestoreBinding, SelectMode,
     GuideTopic, GuideVisit, Shortcuts, VersionLink, RideNotices,
-    Skins, Style, Friends, Playback, PlaybackCommand, PlaybackSeek,
+    Skins, Style, Friends, Playback, ChaseMoment, ReplaySegment, PlaybackCommand, PlaybackSeek, PlaybackRoute,
     Phone, Story, Challenges, Venue, JourneyPick, JourneyTurn, JourneyClose, PhoneDesktop, PhoneNotice, HideOffer,
     Activities, EventTab, EventChoice, EventOption, EventStart, EventRecover,
     CityMapOpen, CityMapCommand, CityFilters, CityFilterPick, BusCommand,
-    Explore, ExploreFilter, ExploreSelect, ExploreStep, ExploreGuide, ExploreFold,
-    ShowRideLinks, PickRideLink,
+    Explore, ExploreFilter, ExploreSelect, ExploreStep, ExploreGuide, ExploreFold, ExploreRemember, ExploreRecall,
+    ShowRideLinks, PickRideLink, RideLinksPage,
     Honors, HonorSelect, HonorStep, HonorVisit, HonorNotice, SpeedChallenge, RideLog, LogPage,
     Retry, ReturnToTrack, PerformanceExport,
     Leave,
@@ -115,7 +116,7 @@ enum class UiAction {
     Fullscreen,
     Ghost,
     Rewind,
-    Section, SectionSplit, SectionStart, SectionPlay, SectionTrack, SectionHandle, SectionNudge, Spawn,
+    Section, SectionSplit, SectionStart, SectionCompare, SectionPlay, SectionTrack, SectionHandle, SectionNudge, Spawn,
     Place,
     Undo,
     Start,
@@ -134,7 +135,7 @@ enum class UiAction {
     Laps,
     RouteDelete,
     RouteRename,
-    ResultPage,
+    ResultPage, ResultReference, ResultSegments,
     Reset,
     Unpause
 };
@@ -358,7 +359,7 @@ struct HudGarage {
 };
 
 struct HudRace {
-    std::string speed_result;
+    const SpeedResult* speed_result = nullptr;
     std::string speed_status;
     bool speed_failed=false;
     bool routes_open = false;
@@ -390,6 +391,7 @@ struct HudRace {
     TrialPhase phase = TrialPhase::FreeRide;
     std::string route_name;
     int gate_index = 1;
+    GateMiss gate_miss=GateMiss::None;
     int first_timed_gate = 1;
     int gate_total = 0;
     int discoveries = 0;
@@ -417,7 +419,7 @@ struct HudPractice {
     bool is_section = false;
     bool testing_kit = false;
     int original_cost = 0;
-    int practice_cost = 0;
+    const SectionComparison* comparison = nullptr;
     int result_focus = 0;
     double section_distance = 0.0;
     double lead_in_sec = 0.0;
@@ -446,6 +448,8 @@ struct HudEvents {
     bool can_navigate = false;
     bool record_roads = false;
     bool panel_open = false;
+    bool choose_next_stop = false;
+    bool pursuit_replay = false;
     bool team = false;
     bool team_unranked = false;
     bool strong = false;
@@ -453,7 +457,11 @@ struct HudEvents {
     int team_size = 3;
     int difficulty = 0;
     int team_rank = 0;
+    std::span<const int> gate_ranks{};
+    bool timed_replay=false;
     int team_wins = 0;
+    double pace_ms=0;
+    bool pace_personal=false,pace_has_record=false;
     std::string title;
     std::string note;
     double wake = 0.0;
@@ -463,6 +471,7 @@ struct HudEvents {
 struct HudJourney {
     const JourneyView* view = nullptr;
     const Playback* playback = nullptr;
+    bool playback_route=false;
     const SkinStudio* skin_studio = nullptr;
     const RiderSkin* skin_preview = nullptr;
     const MeshPack* skin_vehicle = nullptr;

@@ -241,6 +241,8 @@ def run(suites,build=False,visible=False):
         game("traffic-stop-trail","traffic-stop","--vehicle=trail",size=portrait)
         game("water","hazard","--map=tai-tam-tuk")
         game("mountain","hazard","--map=shunde")
+        game("gate-recovery","gate-recovery",london,size=portrait)
+        game("replay-route","replay-route",london,size=portrait)
         game("recovery","three-maps","--ride-frames=90")
         from verify_map_memory import summarize as check_tour
         game("revisits","eight-maps","--map-loops=10","--ride-frames=90","--weather=rain",
@@ -277,10 +279,17 @@ def run(suites,build=False,visible=False):
         game("budget","budget",london)
     if "activities" in suites:
         game("exploration","explore",london)
+        game("nearby","nearby","--map=gdut",size=portrait)
+        game("nearby-direct","nearby","--map=tai-tam-tuk")
+        game("road-links","road-links","--map=shunde2",size=portrait)
+        for campus in ("gdut","whut","zzu"):
+            game("building-"+campus,"building","--map="+campus,size=portrait)
+        game("building-scene","building-scene",whut)
         game("events","events",whut)
         game("events-trail","events","--vehicle=trail","--weather=rain",size=(896,414))
         for name in ("team","chase","delivery","delivery-road","pin"):
             game(name,name,london,size=portrait if name=="delivery" else (1280,720))
+        game("pursuit-pass","chase="+(ROOT/"tools/activities/pursuit-pass.json").as_posix(),size=portrait)
         game("pin-portrait","pin",london,size=portrait)
         for site in ("yuehai","whut","bloomsbury"): game("bus-"+site,"bus","--map="+site)
     if "workshops" in suites:

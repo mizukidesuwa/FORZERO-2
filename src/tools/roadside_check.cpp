@@ -28,7 +28,7 @@ struct ExpectedMap {
 constexpr ExpectedMap maps[] = {
     {"shunde", "2.6.6", 10, 18, 9, 58, 0},
     {"shunde2", "2.6.6fork-b7", 10, 11, 8, 1660, 0},
-    {"gdut", "gdut-1", 12, 53, 34, 9086, 0, 2055},
+    {"gdut", "gdut-1", 12, 53, 34, 9202, 0, 2055},
     {"zzu", "zzu-1", 14, 46, 27, 12082, 0, 2843},
     {"whut", "whut-1", 12, 107, 84, 16797, 4213},
     {"yuehai", "yuehai-p6", 23, 148, 131, 15660, 0},

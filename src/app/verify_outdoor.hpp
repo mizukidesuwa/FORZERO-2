@@ -157,7 +157,7 @@ struct OutdoorCheck : RideUiCheck {
             break;
         case 11:
             expect(links.open,"choices");
-            for (int i=0;i<links.count;++i) {
+            for (int i=0;i<links.size();++i) {
                 if (links.rows[i].kind==RideLinks::Road) {
                     road=links.rows[i].index;
                     click(nav,A::PickRideLink,true,w,h,i);
@@ -179,7 +179,7 @@ struct OutdoorCheck : RideUiCheck {
             break;
         case 14:
             expect(links.open,"closed local menu");
-            for (int i=0;i<links.count;++i) {
+            for (int i=0;i<links.size();++i) {
                 if (links.rows[i].kind==RideLinks::Destination) {
                     next=links.rows[i].index;
                     click(nav,A::PickRideLink,true,w,h,i);

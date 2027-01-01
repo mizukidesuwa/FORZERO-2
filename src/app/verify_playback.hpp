@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/journey.hpp"
+#include "race/route_store.hpp"
 #include "app/verify_ride_ui.hpp"
 #include "app/verify_traffic_race.hpp"
 #include "core/path_utf8.hpp"
@@ -222,7 +223,7 @@ struct PlaybackCheck : RideUiCheck {
         case 27: if(!pick("import"))return;break;
         case 28: if(!pick("friend:0"))return;break;
         case 29:
-            check(player.active() && player.comparing() && player.ghost() && trial.last_finish_ms()==finish);
+            check(player.active() && !player.can_mark_route() && player.comparing() && player.ghost() && trial.last_finish_ms()==finish);
             tap(P::Exit);break;
         case 30:
             check(!player.active() && trial.phase()==TrialPhase::FreeRide);
@@ -254,7 +255,7 @@ struct PlaybackCheck : RideUiCheck {
             break;
         }
         case 35:
-            check(player.active() && player.duration_ms()>500 && !player.comparing());
+            check(player.active() && player.can_mark_route() && player.duration_ms()>500 && !player.comparing());
             if (player.time_ms()<450) return;
             check(std::abs(player.rider().lean)>.05);
             shot("11-lean");
@@ -296,6 +297,165 @@ struct PlaybackCheck : RideUiCheck {
             passed=true;
             std::cout<<"[PASS] SDL manual recording, result playback, roadside camera, pause, rate, touch and mouse seek, retry, split, map, rider switch, JSONL drop, export and import\n";
             break;
+        }
+        ++step;
+    }
+};
+
+struct ReplayRouteCheck : RideUiCheck {
+    int step=0;
+    double start=0,rejoin_ms=0;
+    Vec3 parked,before;
+    std::filesystem::path file;
+    std::filesystem::file_time_type recorded;
+    void advance(const RideNavigation& nav,const Journey& j,const TimeTrialSession& trial,
+                 const Rider& rider,bool routes,const std::vector<RouteLibraryEntry>& entries,int cursor,
+                 int w,int h,const std::string& dir,double ms) {
+        using A=UiAction;
+        using P=PlaybackCommand;
+        using R=PlaybackRouteAction;
+        const auto& p=j.playback;
+        const auto& draft=p.draft();
+        auto expect=[&](bool ok) {
+            if (!ok) throw std::runtime_error("Recording to course step "+std::to_string(step)+
+                " travel="+std::to_string(rider.travel)+" marks="+std::to_string(draft.marks.size())+
+                " gate="+std::to_string(trial.next_gate())+" "+draft.note);
+        };
+        auto pick=[&](bool recording) {
+            expect(j.screen==Journey::PlaybackMenu);
+            const auto& rows=j.view.page.rows;
+            auto it=std::find_if(rows.begin(),rows.end(),[&](const auto& row){
+                return recording?row.id=="record":row.id.starts_with("ride-");
+            });
+            expect(it!=rows.end() && it->enabled);
+            int n=int(it-rows.begin());
+            if (j.view.sheets.at(n)!=j.view.sheet) {
+                click(nav,A::JourneyTurn,true,w,h,j.view.sheets.at(n)>j.view.sheet?1:-1);
+                return false;
+            }
+            if (!recording) {
+                file=p.share_path(it->id);
+                recorded=std::filesystem::last_write_time(file);
+            }
+            click(nav,A::JourneyPick,true,w,h,n);
+            return true;
+        };
+        auto tap=[&](P command){click(nav,A::PlaybackCommand,true,w,h,int(command));};
+        auto edit=[&](R action){click(nav,A::PlaybackRoute,true,w,h,int(action));};
+        auto scrub=[&](float fraction) {
+            const auto bar=std::find_if(nav.buttons.begin(),nav.buttons.end(),[](auto& b){return b.action==A::PlaybackSeek;});
+            expect(bar!=nav.buttons.end());
+            const auto x=bar->x+bar->w*fraction,y=bar->y+bar->h*.5f;
+            stick(SDL_EVENT_FINGER_DOWN,x,y);
+            stick(SDL_EVENT_FINGER_UP,x,y);
+        };
+        auto shot=[&](std::string name){
+            if (!dir.empty()) capture=(std::filesystem::path(dir)/(name+".bmp")).string();
+        };
+        capture.clear();
+        expect(ms<35000);
+        switch(step) {
+        case 0: key(SDL_SCANCODE_F2);break;
+        case 1: if (!pick(true)) return;break;
+        case 2:
+            expect(p.manual());
+            start=rider.travel;
+            key(SDL_SCANCODE_W,true);break;
+        case 3:
+            if (!rejoin_ms) {
+                if (rider.travel-start<160) return;
+                before=rider.position;
+                rejoin_ms=ms;
+                key(SDL_SCANCODE_W);
+                key(SDL_SCANCODE_R);
+                return;
+            }
+            if (ms-rejoin_ms<200) return;
+            std::cout<<"[Recording] manual="<<p.manual()<<" speed="<<rider.speed<<" rejoin displacement "
+                     <<std::hypot(before.x-rider.position.x,before.z-rider.position.z)<<" m"<<std::endl;
+            expect(p.manual() && std::hypot(before.x-rider.position.x,before.z-rider.position.z)<18.);
+            key(SDL_SCANCODE_F2);break;
+        case 4: if (!pick(true)) return;break;
+        case 5: if (!pick(false)) return;break;
+        case 6:
+            expect(p.active() && p.can_mark_route() && !p.manual());
+            parked=rider.position;
+            tap(P::Previous);shot("01-paused");break;
+        case 7: expect(!p.playing());edit(R::Mark);break;
+        case 8:
+            expect(draft.marks.size()==1);
+            tap(P::Next);step=80;return;
+        case 80: edit(R::Mark);shot("01a-cut");step=81;return;
+        case 81:
+            expect(draft.marks.size()==1 && draft.note.find("断点")!=std::string::npos);
+            edit(R::Cancel);step=82;return;
+        case 82:
+            expect(draft.marks.empty());
+            scrub(.2f);step=9;return;
+        case 9:
+            expect(std::abs(p.time_ms()/p.duration_ms()-.2)<.01);
+            edit(R::Mark);break;
+        case 10: click(nav,A::PlaybackSeek,false,w,h);break;
+        case 11: edit(R::Mark);shot("02-midpoint");break;
+        case 12: expect(draft.marks.size()==2);scrub(.8f);break;
+        case 13: expect(std::abs(p.time_ms()/p.duration_ms()-.8)<.01);edit(R::Mark);break;
+        case 14: expect(draft.marks.size()==3);edit(R::Preview);break;
+        case 15: expect(draft.preview && p.map());edit(R::Continue);break;
+        case 16: edit(R::Undo);break;
+        case 17: expect(draft.marks.size()==2);edit(R::Mark);break;
+        case 18: edit(R::Preview);shot("03-preview");break;
+        case 19: expect(draft.preview && draft.marks.size()==3);edit(R::Save);shot("04-saved");break;
+        case 20: {
+            auto route=RouteStore(trial.save_root()).load_route("bloomsbury","custom-1");
+            expect(route && route->gates.size()==3 && draft.marks.empty() &&
+                   std::filesystem::last_write_time(file)==recorded && !trial.last_record());
+            tap(P::Exit);break;
+        }
+        case 21:
+            expect(!p.active() && std::hypot(rider.position.x-parked.x,rider.position.z-parked.z)<.6);
+            key(SDL_SCANCODE_L);break;
+        case 22:
+            expect(routes && std::any_of(entries.begin(),entries.end(),[](auto& r){return r.route.id=="custom-1";}));
+            if (entries.at(cursor).route.id!="custom-1") {key(SDL_SCANCODE_DOWN);return;}
+            expect(!entries.at(cursor).pb_ms);
+            shot("05-library");break;
+        case 23: key(SDL_SCANCODE_RETURN);break;
+        case 24:
+            expect(trial.phase()==TrialPhase::Countdown && trial.active_route().id=="custom-1");
+            key(SDL_SCANCODE_W,true);break;
+        case 25:
+            if (trial.next_gate()<2) return;
+            shot("06-through");break;
+        case 26:
+            if (trial.phase()!=TrialPhase::Finished) return;
+            expect(trial.last_record() && trial.last_record()->splits_ms.size()==3 && trial.pb_record() &&
+                   std::filesystem::last_write_time(file)==recorded);
+            shot("07-finish");break;
+        case 27:
+            expect(p.has_timed_result());
+            click(nav,A::ResultSegments,true,w,h);
+            shot("08-segments");break;
+        case 28:
+            click(nav,A::ReplaySegment,true,w,h,1);break;
+        case 29:
+            expect(p.active() && !p.playing() && p.time_ms()==0 && !p.can_mark_route());
+            tap(P::Exit);break;
+        case 30:
+            expect(!p.active() && trial.phase()==TrialPhase::Finished);
+            click(nav,A::ReplaySegment,false,w,h,2);
+            shot("09-replay");break;
+        case 31:
+            expect(p.active() && !p.playing() && std::abs(p.time_ms()-trial.last_record()->splits_ms[1])<.001);
+            tap(P::Exit);break;
+        case 32:
+            click(nav,A::ResultSegments,false,w,h);break;
+        case 33:
+            expect(!p.active() && trial.last_record() && trial.pb_record() &&
+                   std::any_of(nav.buttons.begin(),nav.buttons.end(),[](auto& b){
+                       return b.action==A::SectionSplit && b.index==2;
+                   }));
+            std::cout<<"[PASS] Free ride to new course, start and 2 timed gates, first finish "<<trial.last_finish_ms()<<" ms\n";
+            passed=true;break;
         }
         ++step;
     }

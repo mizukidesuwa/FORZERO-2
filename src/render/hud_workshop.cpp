@@ -349,12 +349,22 @@ void draw_trial_result(Canvas& c, const HudState& s) {
     const int pages = std::max(1, (n - first + 4) / 5);
     const int page = std::clamp(s.race.split_page, 0, pages - 1);
     const bool named = s.race.route_preview && int(s.race.route_preview->gate_names.size()) == n;
-    const bool reference = s.race.medals && int(s.race.medals->splits_ms.size()) == n;
+    const auto* review=s.practice.result_sections;
+    const bool official=s.race.medals && int(s.race.medals->splits_ms.size())==n;
+    const bool personal=review && review->personal && int(review->reference_ms.size())==n;
+    const bool use_best=personal && (!official || !review->official_column);
+    const bool reference=use_best || official;
     const bool wide = c.w >= 768;
     const float w = std::min(c.w - 30, wide ? 670.f : 504.f), x = (c.w - w) * .5f;
     const float pad = wide ? 25.f : 17.f, left = x + pad, right = x + w - pad;
-    const float header = wide ? 154.f : 145.f, pitch = wide ? 35.f : 34.f;
-    const float grid = 35 + pitch * std::min(5, n - first);
+    const int slow=review?review->slowest_gate:-1;
+    const auto loss=slow>0?review->difference(run,slow):std::nullopt;
+    const float review_h=loss?36.f:0.f;
+    const float header = wide ? 154.f : 145.f;
+    const float rows=std::min(5, n-first);
+    const float room=c.h-header-review_h-35-(pages>1?46:0)-(s.race.advice?48:0)-133-26;
+    const float pitch=std::clamp(room/std::max(1.f,rows),27.f,wide?35.f:34.f);
+    const float grid = review_h + 35 + pitch * rows;
     const float height = header + grid + (pages > 1 ? 46 : 0) + (s.race.advice ? 48 : 0) + 133;
     // Reuse part of the existing bottom padding when five splits, page controls
     // and setup advice already fill the shortest supported canvas.
@@ -392,34 +402,73 @@ void draw_trial_result(Canvas& c, const HudState& s) {
     if (s.race.last_finish_delta_ms)
         c.text(info_end, y + (medal.empty() ? 94 : 106), wide ? 20.f : 16.f, format_delta_time(*s.race.last_finish_delta_ms),
                *s.race.last_finish_delta_ms <= 0 ? ice : warning, Face::Bold, 1, wide ? 124.f : 85.f);
-    auto summary = !s.race.speed_result.empty() ? s.race.speed_result
+    auto summary = s.race.speed_result ? speed_caption(*s.race.speed_result,run.vehicle,cost.illegal)
                        : s.journey.isolated ? s.journey.challenge_result
                        : cost.illegal ? "娱乐改装不计榜"
                        : s.events.team ? fmt("本赛道同档胜场 %d", s.events.team_wins)
                        : s.race.pb_ms ? "个人最佳  " + format_race_time(*s.race.pb_ms) : "首次完赛";
     const bool found = s.race.discoveries>0;
     const float summary_w = info_end - left - (found ? 105 : 83);
-    if (ranked && s.race.last_new_pb && s.race.speed_result.empty()) {
+    if (ranked && s.race.last_new_pb && !s.race.speed_result) {
         if(auto gap=medal_gap(*s.race.medals,run.time_ms,summary_w>=289); !gap.empty()) summary=std::move(gap);
     }
     c.text(left, y + header - 18, 16, summary, dim, Face::Body, 0, summary_w);
     c.text(info_end, y + header - 18, 15, found?fmt("新发现 %d 段",s.race.discoveries):fmt("%d 道门", n - first),
            found?ice:dim, Face::Bold, 1, found?99.f:77.f);
 
-    const float top = y + header, span = right - left;
+    const float top = y + header + review_h, span = right - left;
     const float seg = left + span * (reference ? .516f : .63f), sum = reference ? left + span * .766f : right;
     const float name_w = span * (reference ? .26f : .345f);
     const auto ready=[&](int i) {
-        return s.practice.result_sections && s.practice.history &&
-               s.practice.result_sections->range(*s.practice.history,i).has_value();
+        return s.practice.from_result && review && s.practice.history &&
+               review->range(*s.practice.history,i).has_value();
     };
     bool selectable=false;
     for(int i=first+page*5;i<std::min(n,first+(page+1)*5);++i) selectable|=ready(i);
-    c.text(left, top + 23, 14, found?fmt("%d 道门",n-first):"检查门", dim, Face::Bold, 0, name_w);
-    c.text(seg, top + 23, 14, selectable?(wide?"本段用时  点选练习":"分段练习"):"本段用时", dim, Face::Bold, 1,
-           seg-left-name_w-2);
+    const bool solo_replay=review && s.events.timed_replay;
+    const bool switch_segments=solo_replay && (selectable || (loss && ready(slow)));
+    const bool watching=solo_replay && (!switch_segments || review->replay_segments);
+    if(loss) {
+        const bool train=ready(slow) && !watching;
+        const bool watch=!train && solo_replay;
+        const auto gates=slow==first ? string("起点 → 第 1 门") : fmt("第 %d → %d 门",slow-first,slow-first+1);
+        const auto label=gates+(review->personal?"  比最佳局慢 ":"  比参考慢 ")+fmt("%.3f 秒",*loss*.001);
+        const string action=train?"练这段":watch?"看这段":"仅复盘";
+        const float action_w=c.measure(action,14,Face::Bold);
+        c.box(left-7,top-review_h+3,span+14,review_h-4,{.10f,.19f,.20f,1},6);
+        c.text(left+4,top-12,15,label,warning,Face::Bold,0,span-action_w-32);
+        c.text(right-(train || watch?15:4),top-12,14,action,train || watch?ice:dim,Face::Bold,1);
+        if(train || watch) {
+            c.chevron(right-4,top-17,1,ice);
+            c.hit(train?Action::SectionSplit:Action::ReplaySegment,slow,left-7,top-review_h,span+14,review_h);
+        }
+    }
+    const auto ranks=s.events.gate_ranks;
+    const bool team=s.events.team && n>first && int(ranks.size())==n;
+    const bool replay=watching || (team && s.events.timed_replay);
+    c.text(left, top + 23, 14, team?"过门名次":found?fmt("%d 道门",n-first):"检查门", dim, Face::Bold, 0, name_w);
+    if (switch_segments) {
+        const float start=left+name_w;
+        c.box(start,top+3,seg-start,28,{.10f,.25f,.26f,1},6);
+        c.text(seg-14,top+23,14,watching?"分段回看":"分段练习",ice,Face::Bold,1,seg-start-17);
+        c.chevron(seg-5,top+17,1,ice);
+        c.hit(Action::ResultSegments,0,start,top,seg-start+4,33);
+    } else {
+        c.text(seg, top + 23, 14, replay?(wide?"本段用时  点选回看":"分段回看"):
+               selectable?(wide?"本段用时  点选练习":"分段练习"):"本段用时", dim, Face::Bold, 1,
+               seg-left-name_w-2);
+    }
     c.text(sum, top + 23, 14, "累计用时", dim, Face::Bold, 1);
-    if (reference) c.text(right, top + 23, 14, "较参考", dim, Face::Bold, 1);
+    if (reference) {
+        const bool switchable=personal && official;
+        if (switchable) {
+            c.box(sum+4,top+3,right-sum,28,{.10f,.25f,.26f,1},6);
+            c.chevron(right-4,top+17,1,ice);
+            c.hit(Action::ResultReference,0,sum,top,right-sum+7,33);
+        }
+        c.text(right-(switchable?13:0),top+23,14,use_best?"累计较最佳":"累计较参考",
+               switchable?ice:dim,Face::Bold,1,right-sum-(switchable?18:5));
+    }
     c.rect(left, top + 33, span, 1, hair);
     for (int i = first + page * 5; i < std::min(n, first + page * 5 + 5); ++i) {
         const float yy = top + 35 + pitch * ((i - first) % 5);
@@ -432,26 +481,31 @@ void draw_trial_result(Canvas& c, const HudState& s) {
         if (finish) c.box(left - 7, yy + 1, span + 14, pitch - 2, {.093f, .196f, .195f, 1}, 6);
         else if ((i - first) % 5 != 4) c.rect(left, yy + pitch - .5f, span, .7f, hair);
         const float baseline = yy + pitch * .5f + 5;
-        const float index_w = named && !lap_end && !finish && name_w >= 104 ? 29.f : 0.f;
-        if (index_w > 0) c.text(left, baseline, 13, fmt("%02d", i - first + 1), dim, Face::Bold, 0, index_w - 4);
+        const float index_w = team ? 35.f : named && !lap_end && !finish && name_w >= 104 ? 29.f : 0.f;
+        if (team) {
+            const int prev=i>first?ranks[i-1]:0;
+            const auto tone=!prev || !ranks[i] || prev==ranks[i]?dim:ranks[i]<prev?ice:warning;
+            c.text(left,baseline,14,ranks[i]?fmt("%d名",ranks[i]):"—",tone,Face::Bold,0,index_w-4);
+        } else if (index_w > 0) c.text(left, baseline, 13, fmt("%02d", i - first + 1), dim, Face::Bold, 0, index_w - 4);
         c.text(left + index_w, baseline, 16, label, finish ? ice : white, Face::Bold, 0, name_w - index_w);
-        const bool train=ready(i);
-        if(train) {
+        const bool link=ready(i) || replay;
+        if(link) {
             c.box(seg-std::min(106.f,seg-left-name_w-1),yy+4,std::min(110.f,seg-left-name_w+3),pitch-8,
                   {.10f,.25f,.26f,1},6);
             c.chevron(seg-3,baseline-5,1,ice);
-            c.hit(Action::SectionSplit,i,left-7,yy,span+14,pitch);
+            c.hit(replay?Action::ReplaySegment:Action::SectionSplit,i,left-7,yy,span+14,pitch);
         }
-        c.text(seg-(train?13:0), baseline, 16, format_race_time(run.splits_ms[i] - (i ? run.splits_ms[i - 1] : 0.)),
-               train?ice:dim, Face::Body, 1, seg - left - name_w - (train?17:6));
+        c.text(seg-(link?13:0), baseline, 16, format_race_time(run.splits_ms[i] - (i ? run.splits_ms[i - 1] : 0.)),
+               link?ice:dim, Face::Body, 1, seg - left - name_w - (link?17:6));
         c.text(sum, baseline, 16, format_race_time(run.splits_ms[i]), white, Face::Bold, 1, sum - seg - 6);
         if (reference) {
-            const double delta = run.splits_ms[i] - s.race.medals->splits_ms[i];
+            const auto& comparison_ms=use_best?review->reference_ms:s.race.medals->splits_ms;
+            const double delta=run.splits_ms[i]-comparison_ms[i];
             c.text(right, baseline, 15, format_delta_time(delta), delta <= 0 ? ice : warning, Face::Bold, 1, right - sum - 5);
         }
     }
     if (pages > 1) {
-        const float nav = top + grid + 4;
+        const float nav = y + header + grid + 4;
         c.text(c.w * .5f, nav + 26, 14, fmt("第 %d 页，共 %d 页", page + 1, pages), dim, Face::Body, .5f);
         if (page) race_button(c, Action::ResultPage, -1, left, nav, 80, 40, "上一页");
         if (page + 1 < pages) race_button(c, Action::ResultPage, 1, right - 80, nav, 80, 40, "下一页");
@@ -1073,8 +1127,10 @@ void draw_city_map(Canvas& c, const HudState& s) {
     c.text(edge + spacing + 9, v.bottom - 18, 13, fmt("%.0f 米", step), white, Face::Bold);
     c.box(c.w - edge - 51, v.bottom - 39, 56, 31, ink);
     c.text(c.w - edge, v.bottom - 18, 14, fmt("%.1fx", map.zoom), white, Face::Bold, 1);
-    const bool nav = s.events.can_navigate && (map.can_route() || map.cancel_selected());
-    const bool linked = s.events.links && s.events.can_navigate;
+    const bool unavailable = map.selected>=0 && map.unavailable_building==map.selected;
+    const bool nav = s.events.can_navigate && !unavailable && (map.can_route() || map.cancel_selected());
+    const bool orders=s.events.links && s.events.links->orders() && s.events.active && s.events.active->target();
+    const bool linked = orders || (s.events.links && s.events.can_navigate);
     const bool nearby = linked && s.events.links->near_rider;
     const float room = c.w - edge * 2 - (compact ? 0 : linked && nav ? 382 : linked || nav ? 249 : 125);
     if (map.selected >= 0) {
@@ -1085,7 +1141,7 @@ void draw_city_map(Canvas& c, const HudState& s) {
                         l.access==CityLabel::Roadside?"附近路边":
                         l.access==CityLabel::Service?"可互动的停靠点":
                         l.category.empty()?std::string_view(kinds[l.kind]):l.category;
-        auto msg = l.access==CityLabel::NoStop ? string("暂无停靠点，可在路上手动选点") :
+        auto msg = unavailable ? string("未确认楼旁停车点，请点地图空白处") : l.access==CityLabel::NoStop ? string("暂无停靠点，可在路上手动选点") :
                    string(type)+fmt("    直线 %.0f 米", std::hypot(s.ride.position.x-target.x,s.ride.position.z-target.z));
         c.text(edge, v.bottom + 61, 15, msg, colors[l.kind], Face::Bold, 0, room);
         c.hit(command, M::Focus, edge, v.bottom + 4, room, compact ? 64.f : 78.f);
@@ -1095,6 +1151,13 @@ void draw_city_map(Canvas& c, const HudState& s) {
         auto msg = fmt("距你 %.0f 米    坐标 %.0f，%.0f",
                        std::hypot(s.ride.position.x - point.x, s.ride.position.z - point.y), point.x, point.y);
         c.text(edge, v.bottom + 61, 15, msg, ice, Face::Bold, 0, room);
+    } else if(orders) {
+        const auto& activity=*s.events.active;
+        const auto& g=activity.guide();
+        const string prefix=activity.priority()?"优先送达  ":"自动指引  ";
+        c.text(edge,v.bottom+35,19,prefix+string(activity.target()->name),white,Face::Bold,0,room);
+        c.text(edge,v.bottom+61,14,fmt(g.line.empty()?"直线 %.0f 米    剩余 %.1f 秒":"沿路约 %.0f 米    剩余 %.1f 秒",
+               g.distance,activity.remaining_sec()),ice,Face::Body,0,room);
     } else if(nearby) {
         const bool here=s.events.links->at_stop;
         c.text(edge,v.bottom+35,20,(here?"已停靠  ":"附近  ")+s.events.links->title,white,Face::Bold,0,room);
@@ -1116,7 +1179,7 @@ void draw_city_map(Canvas& c, const HudState& s) {
     if(linked) {
         const float bw=compact && nav?std::min(125.f,c.w-2*edge-248):125;
         const float left=compact?(nav?edge+125:edge):c.w-edge-(nav?372:247);
-        city_button(c,left,controls,bw,s.events.links->at_stop?"下一站":bw<88?"玩法":nearby?"附近玩法":"地点玩法",
+        city_button(c,left,controls,bw,orders?"闪送订单":s.events.links->at_stop?"下一站":bw<88?"玩法":nearby?"附近玩法":"地点玩法",
                     Action::ShowRideLinks,0,false,bw<110 || s.input.touch_ui?"":s.input.controller?"A":"J");
     }
     if (nav) {
@@ -1248,8 +1311,10 @@ void draw_activity_panel(Canvas& c, const HudState& s) {
         c.box(l,y+264,inner,55,garage_selected);
         c.text(l+14,y+298,17,"首门至终点",white,Face::Bold);
         c.text(r-14,y+299,21,fmt("至少 %d km/h",speed_target(s.ride.vehicle)),ice,Face::Bold,1,inner-142);
-        c.text(l,y+346,15,"自行车 10 km/h，摩托车 20 km/h，多圈全程保持。",dim,Face::Body,0,inner);
-        c.text(l,y+374,15,s.events.unavailable.empty()?"低于目标或复位会中断保速，计时继续。":s.events.unavailable,
+        const bool unranked=summarize_build(s.ride.vehicle,s.garage.parts,s.garage.budget_class,s.garage.tuning).illegal;
+        c.text(l,y+346,15,unranked?"娱乐改装不计入保速成就和排行榜。":"自行车 10 km/h，摩托车 20 km/h，多圈全程保持。",
+               unranked?warning:dim,Face::Body,0,inner);
+        c.text(l,y+374,15,s.events.unavailable.empty()?"前进速度低于目标或复位会中断保速，计时继续。":s.events.unavailable,
                s.events.unavailable.empty()?white:warning,Face::Body,0,inner);
         race_button(c,Action::EventStart,0,l,y+396,inner,56,"开始保速挑战",s.events.unavailable.empty());
         c.text(c.w/2,y+485,14,s.input.touch_ui?"轻触两侧箭头切换路线":s.input.controller?"左右换活动    上下换路线    A 开始":"左右换活动    上下换路线    Enter 开始",
@@ -1265,17 +1330,33 @@ void draw_activity_panel(Canvas& c, const HudState& s) {
     } else {
         c.text(l, y + 298, 16, fmt("最长连续送达 %d 单", p.best_streak), white, Face::Bold);
     }
-    c.text(l, y + 348, 16,
+    const bool personal=!tab && s.events.difficulty==3 && s.events.unavailable.empty();
+    if (personal) {
+        const auto basis=s.events.pace_personal?"按个人最佳配速  ":
+                         s.events.pace_has_record?"个人最佳未超过精英，沿用精英配速  ":"暂无个人最佳，按精英配速  ";
+        const auto info=s.events.pace_ms>0?basis+format_race_time(s.events.pace_ms):string("配速基准暂不可用");
+        c.text(l,y+341,16,info,ice,Face::Bold,0,inner);
+    }
+    c.text(l, y + (personal?362:348), personal?15:16,
            tab == 0 ? "紧跟前车积累尾流，蓄满后向侧面切出。"
                     : tab == 1 ? "目标先出发三秒，贴近并跟住它。" : "沿导航送到地标，连续接单时碰撞会扣时。",
            white, Face::Body, 0, inner);
-    c.text(l, y + 375, 15,
+    c.text(l, y + (personal?383:375), 15,
            !s.events.unavailable.empty()?s.events.unavailable:tab == 0 ? "车队赛只记胜场，个人计时成绩不变。"
-                    : tab == 1 ? "目标离开视线后，地图会短暂保留线索。" : "连续接单时优先指引最近的一单。",
+                    : tab == 1 ? "目标离开视线后，地图会短暂保留线索。" : "默认按直线距离指引，可在大地图选择优先订单。",
            s.events.unavailable.empty()?dim:warning, Face::Body, 0, inner);
-    race_button(c, Action::EventStart, 0, l, y + 396, inner, 56, tab == 0 ? "参加车队赛" : tab == 1 ? "开始追捕" : "原地接单", s.events.unavailable.empty());
+    if (tab == 2 && !s.events.unavailable.empty()) {
+        c.box(l, y + 396, inner, 56, {.12f, .165f, .196f, 1}, 9);
+        c.text(c.w / 2, y + 430, 16, "暂无可接订单", dim, Face::Bold, .5f, inner);
+    } else {
+        race_button(c, Action::EventStart, 0, l, y + 396, inner, 56,
+                    tab == 0 ? "参加车队赛" : tab == 1 ? "开始追捕" :
+                    s.events.choose_next_stop ? "选择下一站" : "原地接单", s.events.unavailable.empty());
+    }
     c.text(c.w / 2, y + 485, 14,
            s.input.touch_ui ? (tab==2 ? "轻触两侧箭头切换送达地点" : "轻触选项切换设置")
+           : tab==2 && !s.events.unavailable.empty() ? "左右换活动    上下换地点"
+           : tab==2 && s.events.choose_next_stop ? (s.input.controller ? "上下换地点    A 选择下一站" : "上下换地点    Enter 选择下一站")
            : tab==2 ? (s.input.controller ? "左右换活动    上下换地点    A 接单" : "左右换活动    上下换地点    Enter 接单")
            : s.input.controller ? "左右换活动    上下换路线    肩键调整    A 开始"
            : "左右换活动    上下换路线    Q 和 E 调整    Enter 开始",
@@ -1306,13 +1387,18 @@ void draw_event_status(Canvas& c, const HudState& s) {
     } else {
         const auto& g = s.events.navigation ? *s.events.navigation : activity->guide();
         title = s.events.navigation ? s.events.destination_name : activity->target() ? string(activity->target()->name) : "闪送";
+        if (activity && activity->priority()) title="优先  "+title;
         angle = g.heading - s.ride.heading;
         arrow = true;
-        detail = fmt("还剩 %.0f 米", g.distance);
+        detail = fmt(g.line.empty()?"直线 %.0f 米":"沿路约 %.0f 米", g.distance);
         if (!s.events.guide_hint.empty()) detail = s.events.guide_hint;
         else if (g.turn_now) detail += g.turn > 0 ? "    现在右转" : "    现在左转";
         else if (g.turn_distance > 0)
             detail += fmt("    %.0f 米后", std::ceil(g.turn_distance / 5) * 5) + string(g.turn > 0 ? "右转" : "左转");
+    }
+    if (activity && activity->must_leave_stop()) {
+        detail = "请先离开本站，再返回送达";
+        arrow = false;
     }
     const auto status = !s.events.guide_status.empty() ? string(s.events.guide_status) :
                         s.events.navigation ? (s.events.navigation->line.empty() ? "直线指引" : "导航中") :
@@ -1340,10 +1426,12 @@ void draw_event_status(Canvas& c, const HudState& s) {
 
 void draw_event_result(Canvas& c, const HudState& s) {
     const auto& e = *s.events.active;
-    const float w = std::min(c.w - 32, 424.f), x = (c.w - w) / 2, y = (c.h - 290) / 2;
+    const auto* review=e.chase_review();
+    const float extra=review?100.f:0.f;
+    const float w=std::min(c.w-32,424.f),x=(c.w-w)/2,y=(c.h-290-extra)/2;
     const bool won = e.phase() == ActivityPhase::Caught || e.phase() == ActivityPhase::Delivered;
     c.rect(0, 0, c.w, c.h, {0, 0, .02f, .4f});
-    c.box(x, y, w, 290, ink, 12);
+    c.box(x, y, w, 290+extra, ink, 12);
     c.rect(x + 20, y, 70, 4, won ? ice : warning);
     c.text(x + 22, y + 48, 24, e.chase() ? (won ? "追捕成功" : "目标逃脱") : (won ? "已送达" : "配送时间到"),
            won ? ice : warning, Face::Bold);
@@ -1357,12 +1445,39 @@ void draw_event_result(Canvas& c, const HudState& s) {
                         : e.chase() ? (e.new_best() ? "刷新追捕纪录" : fmt("参加 %d 次，成功 %d 次", p.attempts, p.wins))
                                     : fmt("累计送达 %d 单，最长连续 %d 单", p.total_deliveries, p.best_streak),
            dim, Face::Body, 0, w - 42);
+    if (review) {
+        auto moment=[&](int index,string label,std::optional<double> ms) {
+            const float top=y+168+50*index;
+            const bool play=ms && s.events.pursuit_replay;
+            c.box(x+20,top,w-40,46,play?garage_selected:garage_slate,6);
+            c.text(x+32,top+29,15,label,ms?white:dim,Face::Body,0,w-(ms?181:64));
+            if (ms) c.text(x+w-46,top+29,15,format_race_time(*ms),ice,Face::Bold,1,96);
+            if (play) {
+                c.chevron(x+w-32,top+23,1,ice);
+                c.hit(Action::ChaseMoment,index,x+20,top,w-40,46);
+            }
+        };
+        string seen=review->sight_ms?"最后目击":"没有目击目标";
+        if (!review->landmark.empty()) seen+="  "+string(review->landmark)+"附近";
+        moment(0,seen,review->sight_ms);
+        if (auto lost=review->last_break) {
+            using Why=ChaseReview::Reason;
+            const auto reason=lost->reason==Why::Rejoin?"复位":lost->reason==Why::Height?"高度差":
+                              lost->reason==Why::Obstructed?"遮挡":"距离拉开";
+            moment(1,fmt("锁定 %.3f 秒后因%s中断",lost->held_ms*.001,reason),lost->at_ms);
+        } else {
+            const auto status=won?(e.distance()<=.85?"贴近目标，直接抓获":"连续锁定成功"):
+                              e.lock_ms()>0?"已锁定，持续时间不足":"未锁定，需贴近并连续跟住 0.65 秒";
+            moment(1,status,{});
+        }
+    }
     const float span = (w - 32) / 3;
-    race_button(c, Action::Leave, 0, x + 20, y + 189, span - 8, 54, "自由骑行");
-    race_button(c, Action::Playback, 0, x + 20 + span, y + 189, span - 8, 54, "查看回放");
-    race_button(c, Action::Retry, 0, x + 20 + 2 * span, y + 189, span - 8, 54, "再来一次", true);
+    race_button(c, Action::Leave, 0, x + 20, y + extra + 189, span - 8, 54, "自由骑行");
+    race_button(c, Action::Playback, 0, x + 20 + span, y + extra + 189, span - 8, 54, "查看回放");
+    race_button(c, Action::Retry, 0, x + 20 + 2 * span, y + extra + 189, span - 8, 54,
+                e.phase()==ActivityPhase::Delivered ? "选择下一站" : "再来一次", true);
     if (!s.ride.save_notice.empty())
-        c.text(c.w / 2, y + 275, 16, s.ride.save_notice, warning, Face::Bold, .5f, w - 40);
+        c.text(c.w / 2, y + extra + 275, 16, s.ride.save_notice, warning, Face::Bold, .5f, w - 40);
 }
 
 } // namespace forzero::hud

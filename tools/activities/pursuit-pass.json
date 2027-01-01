@@ -1,0 +1,31 @@
+{
+  "format": "forzero-map",
+  "schemaVersion": 1,
+  "assetVersion": 1,
+  "id": "pursuit-pass",
+  "mapRevision": "1",
+  "name": "码头折返",
+  "station": "南侧站点",
+  "bounds": {"minX": -70, "maxX": 130, "minZ": -25, "maxZ": 75},
+  "terrain": {"columns": 2, "rows": 2, "heights": [0, 0, 0, 0], "color": "#839c79"},
+  "spawn": {"point": [5, 0], "heading": 0},
+  "resetPoints": [{"point": [15, 0], "heading": 0}, {"point": [80, 0], "heading": 0}],
+  "roads": [{
+    "id": "return",
+    "halfWidth": 4,
+    "surface": "paved",
+    "points": [[0,0],[80,0],[95,5],[105,18],[105,32],[95,45],[75,49],[60,42],[40,20],[30,4],[26,2],[21,2],[0,2],[-55,2]]
+  }],
+  "courses": [{
+    "id": "quay",
+    "name": "码头折返",
+    "description": "折返时沿起跑点旁经过。",
+    "sections": [{"road": "return", "start": 0.07, "end": 0.95}],
+    "gates": [
+      {"at": 0, "name": "起点", "halfWidth": 3},
+      {"at": 0.5, "name": "北弯", "halfWidth": 3},
+      {"at": 1, "name": "终点", "halfWidth": 3}
+    ]
+  }],
+  "assets": []
+}

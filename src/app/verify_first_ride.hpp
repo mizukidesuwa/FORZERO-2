@@ -2,6 +2,9 @@
 
 #include "app/verify_traffic_race.hpp"
 #include "app/ride_events.hpp"
+#include "app/garage.hpp"
+#include "race/playback.hpp"
+#include "race/section_comparison.hpp"
 #include "race/ride_journal.hpp"
 
 namespace forzero {
@@ -12,7 +15,7 @@ namespace forzero {
 struct FirstRideCheck : RideUiCheck {
     int step=0;
     std::string first_id, next_id;
-    bool saw_split=false;
+    bool saw_split=false,marked=false;
     int section=0,nested=0,around=0,garage_check=0;
     double finish=0;
     std::uint64_t attempt=0;
@@ -44,7 +47,7 @@ struct FirstRideCheck : RideUiCheck {
         const auto& roads=prep.exploration;
         const auto& links=events.links;
         auto link=[&](RideLinks::Kind kind) {
-            for(int i=0;i<links.count;++i)
+            for(int i=0;i<links.size();++i)
                 if(links.rows[i].kind==kind) return i;
             check(false,"missing place link");
             return -1;
@@ -65,6 +68,7 @@ struct FirstRideCheck : RideUiCheck {
             break;
         case 1: key(SDL_SCANCODE_W,true); break;
         case 2:
+            if(rider.travel<.35) check(hint,"startup hint vanished before moving");
             if(rider.travel<4) return;
             check(!hint,"startup hint still active");
             controls.release_gas();
@@ -73,7 +77,7 @@ struct FirstRideCheck : RideUiCheck {
         case 3: key(SDL_SCANCODE_M); shot("02a-nearby"); break;
         case 4:
             check(city && !travel,"local map");
-            check(links.near_rider && links.count && map.selected<0 && !map.destination,
+            check(links.near_rider && links.size() && map.selected<0 && !map.destination,
                   "nearby landmark missing or selected automatically");
             if(around==0) {
                 ++around;
@@ -299,7 +303,7 @@ struct FirstRideCheck : RideUiCheck {
             shot("17-place");
             break;
         case 30:
-            check(map.selected>=0 && links.count==3 && !links.open,"expected connected landmark");
+            check(map.selected>=0 && links.size()==3 && !links.open,"expected connected landmark");
             place=map.selected;
             center=map.center;
             zoom=map.zoom;
@@ -327,6 +331,19 @@ struct FirstRideCheck : RideUiCheck {
             break;
         case 35:
             check(city && map.exploring && events.survey.choice()==road,"wrong directed road");
+            if (!marked) {
+                check(events.survey.can_remember && events.survey.remembered<0,"new journal has a bookmark");
+                marked=true;
+                click(nav,A::ExploreRemember,true,w,h);
+                shot("20a-bookmark");
+                return;
+            }
+            {
+                RideJournal saved;
+                check(events.survey.remembered==road && saved.open(trial.save_root()) &&
+                      saved.maps.at(exploration_identity(prep.draft_key.first,prep.draft_key.second)).next_road==roads.sections().at(road).id,
+                      "wrong direction saved in journal");
+            }
             click(nav,A::ShowRideLinks,true,w,h);
             shot("21-road-choices");
             break;
@@ -401,14 +418,16 @@ struct FirstRideCheck : RideUiCheck {
 // Re-enter with the files from FirstRideCheck in a separate process. The
 // expected course and time come from the saved selection and the original PB.
 struct ReturnRideCheck : RideUiCheck {
-    int step=0,found=0,weather_step=0;
+    int step=0,found=0,weather_step=0,garage_step=-3,bookmark_step=0;
     std::string course;
     double best=0,finish=0,loss=0;
     std::uint64_t attempt=0;
     void advance(const RideNavigation& nav,bool hint,VehicleId vehicle,const RideEvents& events,
                  const RacePrep& prep,const RideJournal& journal,const TimeTrialSession& trial,bool routes,
                  const std::vector<RouteLibraryEntry>& entries,int cursor,const Rider& rider,TrafficRaceCheck& controls,
-                 const SectionEditor& edit,const PracticeSession& practice,int w,int h,const std::string& dir,double ms) {
+                 const SectionEditor& edit,const PracticeSession& practice,const Playback& player,
+                 const DrivingTuning& installed,const DrivingTuning& riding,const SectionComparison& pair,
+                 int w,int h,const std::string& dir,double ms) {
         using A=UiAction;
         capture.clear();
         auto check=[&](bool ok,const char* message) {
@@ -464,6 +483,22 @@ struct ReturnRideCheck : RideUiCheck {
             break;
         case 3:
             check(events.map_open && events.city.exploring && events.survey.found==found,"exploration map");
+            if (const auto id=journal.next_road();id && !id->empty()) {
+                const auto& list=events.survey;
+                check(list.remembered>=0 && prep.exploration.sections().at(list.remembered).id==*id &&
+                      !events.city.destination && trial.phase()==TrialPhase::FreeRide,"bookmark lost or auto-started");
+                if (!bookmark_step && list.choice()==list.remembered) {
+                    ++bookmark_step;
+                    click(nav,A::ExploreStep,true,w,h,1);return;
+                }
+                if (bookmark_step<2) {
+                    check(list.choice()!=list.remembered,"expected another entry");
+                    bookmark_step=2;
+                    click(nav,A::ExploreRecall,true,w,h);shot("02a-recall");return;
+                }
+                check(list.choice()==list.remembered,"recall moved to a different section");
+                std::cout<<"[RETURN] marked section "<<*id<<" preview only\n";
+            }
             key(SDL_SCANCODE_ESCAPE);
             break;
         case 4:
@@ -504,10 +539,39 @@ struct ReturnRideCheck : RideUiCheck {
             finish=trial.last_finish_ms();
             loss=(splits.at(1)-splits.at(0))-(old.at(1)-old.at(0));
             check(loss>500 && finish>best,"no measurable slowdown");
+            check(edit.slowest_gate==1 && edit.personal && edit.difference(*trial.last_record(),1)==loss,
+                  "result did not identify the slower opening interval");
             shot("05-repeated");
             break;
         }
-        case 8: key(SDL_SCANCODE_F3); shot("06-compare"); break;
+        case 8:
+            check(!edit.official_column && edit.reference_ms==trial.pb_record()->splits_ms,"wrong cumulative benchmark");
+            click(nav,A::ResultReference,true,w,h);
+            step=80;return;
+        case 80:
+            check(edit.official_column && edit.personal,"official table overwrote training reference");
+            shot("05a-official");step=81;return;
+        case 81:
+            click(nav,A::ResultReference,false,w,h);
+            step=82;return;
+        case 82:
+            check(!edit.official_column && edit.difference(*trial.last_record(),1)==loss,"lost PB reference");
+            click(nav,A::ResultSegments,true,w,h);shot("05b-watch");step=83;return;
+        case 83:
+            check(edit.replay_segments && !edit.official_column,"wrong segment action or benchmark");
+            click(nav,A::ReplaySegment,true,w,h,edit.slowest_gate);shot("05c-approach");step=84;return;
+        case 84:
+            check(player.active() && !player.playing() && player.comparing() &&
+                  std::abs(player.time_ms()-trial.last_record()->splits_ms.at(0))<.001,
+                  "replay missed segment start");
+            key(SDL_SCANCODE_ESCAPE);step=85;return;
+        case 85:
+            check(!player.active() && edit.replay_segments && edit.difference(*trial.last_record(),1)==loss &&
+                  trial.last_finish_ms()==finish && trial.attempt_serial()==attempt,"replay changed result");
+            click(nav,A::ResultSegments,true,w,h);step=86;return;
+        case 86:
+            check(!edit.replay_segments,"could not switch back to practice");
+            key(SDL_SCANCODE_F3);shot("06-compare");step=9;return;
         case 9: {
             const auto interval=edit.range(practice,1);
             check(edit.open && edit.personal && interval && edit.first==interval->first && edit.last==interval->last &&
@@ -531,16 +595,80 @@ struct ReturnRideCheck : RideUiCheck {
             shot("07-recovered");
             break;
         }
-        case 11: click(nav,A::Leave,true,w,h); break;
+        case 11: {
+            using G=GarageState;
+            auto garage=[&](int cmd){click(nav,A::GarageCommand,true,w,h,cmd);};
+            auto gear=[&](int teeth) {
+                check(installed.assembly && installed.assembly->engaged==stock_cog &&
+                      riding.assembly && riding.assembly->engaged==teeth &&
+                      std::abs(rider.bike.drive_ratio-double(stock_ring)/teeth)<1e-8,
+                      "practice gear, dashboard or garage mismatch");
+            };
+            switch(garage_step) {
+            case -3: click(nav,A::SectionCompare,true,w,h); break;
+            case -2:
+                check(pair.reference() && pair.reference()->stats.attempt_count==1,"did not pin practice");
+                click(nav,A::SectionCompare,true,w,h);
+                break;
+            case -1:
+                check(!pair.reference(),"did not clear reference");
+                key(SDL_SCANCODE_LEFT);
+                key(SDL_SCANCODE_RETURN);
+                break;
+            case 0:
+                check(pair.reference() && pair.reference()->stats.section_ms==practice.stats().section_ms,
+                      "keyboard pin did not use the latest practice");
+                controls.driver.reset();
+                controls.line.path.clear();
+                click(nav,A::Garage,true,w,h);
+                break;
+            case 1: garage(G::asm_bike_focus+6); break;
+            case 2: case 3: garage(G::asm_add_cog); break;
+            case 4: garage(G::asm_pick); break;
+            case 5: garage(G::test_section); break;
+            case 6:
+                if(practice.phase()==PracticePhase::LeadInReplay) return;
+                check(practice.phase()==PracticePhase::Active,"garage rerun did not start");
+                gear(stock_cog); click(nav,A::ShiftCog,true,w,h,1); break;
+            case 7: gear(stock_cog+3); click(nav,A::ShiftCog,true,w,h,1); break;
+            case 8: gear(stock_cog+6); shot("08-shift"); break;
+            case 9: gear(stock_cog+6); key(SDL_SCANCODE_PERIOD); break;
+            case 10: gear(stock_cog+3); key(SDL_SCANCODE_PERIOD); break;
+            case 11: gear(stock_cog); break;
+            default:
+                if(practice.phase()==PracticePhase::Active) {
+                    controls.follow(rider,trial.active_route(),false);
+                    return;
+                }
+                controls.mouse_button(SDL_EVENT_MOUSE_BUTTON_UP);
+                check(practice.phase()==PracticePhase::SectionFinished && installed.assembly &&
+                      installed.assembly->engaged==stock_cog,"rerun altered installed gear");
+                check(pair.reference() && pair.reference()->stats.attempt_count==1 &&
+                      pair.current().stats.attempt_count==2 && pair.changes().find("飞轮")!=std::string::npos &&
+                      pair.current().gear==std::to_string(stock_cog)+" 齿","reference or starting gear changed");
+                if(garage_step==12) {
+                    shot("09-pair");
+                    ++garage_step;
+                    return;
+                }
+                std::cout<<"[RETURN] garage rerun, consecutive shifts and restored gear passed, fixed_ms="
+                         <<pair.reference()->stats.section_ms<<" retry_ms="<<pair.current().stats.section_ms<<'\n';
+                click(nav,A::Leave,true,w,h);
+                ++step;
+                return;
+            }
+            ++garage_step;
+            return;
+        }
         case 12:
-            check(trial.can_practice_result() && trial.attempt_serial()==attempt && trial.last_finish_ms()==finish &&
+            check(!pair.reference() && trial.can_practice_result() && trial.attempt_serial()==attempt && trial.last_finish_ms()==finish &&
                   trial.pb_record() && trial.pb_record()->time_ms==best && !events.discoveries &&
                   prep.exploration.found(events.progress)==found,"drill rewrote race or discoveries");
             click(nav,A::Retry,true,w,h);
             break;
         case 13:
             check(trial.phase()==TrialPhase::Countdown && trial.attempt_serial()==attempt+1 &&
-                  !practice.history_ticks() && !events.discoveries && trial.active_route().id==course,
+                  !edit.replay_segments && !practice.history_ticks() && !events.discoveries && trial.active_route().id==course,
                   "retry did not start a clean run");
             std::cout<<"[PASS] Returning player, saved exploration, medal target and race restart\n";
             passed=true;

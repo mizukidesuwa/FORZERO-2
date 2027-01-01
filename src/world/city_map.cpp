@@ -17,6 +17,85 @@ const LabelSet* dataset(const MapWorldQuery& world) {
         if (world.campus() == set.campus && world.map_revision() == set.revision) return &set;
     return nullptr;
 }
+// A clear line on the ground is required both for the last leg off the road
+// and for a stop inside the arrival circle. A deck above it is ambiguous.
+bool clear_ground(MapWorldQuery& world, Vec3 a, Vec3 b) {
+    constexpr double step = .25;
+    const int steps = std::max(1, int(std::ceil(std::hypot(a.x-b.x, a.z-b.z)/step)));
+    double previous = a.y;
+    for (int i=0; i<=steps; ++i) {
+        const double t = double(i)/steps;
+        const double x = a.x + (b.x-a.x)*t, z = a.z + (b.z-a.z)*t;
+        const double y = world.ride_elevation(x,z) + kRoadY;
+        if (std::abs(previous-y) > .25 || !world.safe_to_ride(x,z,true,false) ||
+            world.is_tree_blocked(x,z,.8)) return false;
+        if (auto deck=world.flyover_at(x,z); deck && std::abs(*deck-y)>=1.05) return false;
+        previous = y;
+    }
+    return std::abs(previous-b.y) < .25;
+}
+
+struct Approach { Vec3 road, stop; };
+
+std::optional<Approach> building_stop(MapWorldQuery& world, const CityLabel& label) {
+    // A projection on a nearby road gives a direction to try, not an entrance.
+    // Try either side of a blocked projection, keeping the shortest approaches first.
+    // Reject remote snaps. This bounds the search on a click, not the
+    // arrival radius. A detour out of the block needs a manual pin.
+    constexpr double search = 150;
+    struct Candidate { double x,z,distance; };
+    std::vector<Candidate> candidates;
+    for (const auto& r:world.nearby_roads(label.x,label.z,search)) {
+        const auto dx=r.end_x-r.x, dz=r.end_z-r.z;
+        const double length=std::hypot(dx,dz);
+        if (length<.01) continue;
+        const auto foot=std::clamp(((label.x-r.x)*dx+(label.z-r.z)*dz)/length,0.,length);
+        for (int offset=-36; offset<=36; offset+=6) {
+            if (foot+offset<0 || foot+offset>length) continue;
+            const double t=(foot+offset)/length;
+            const double x=r.x+dx*t, z=r.z+dz*t, d=std::hypot(label.x-x,label.z-z);
+            if (d>.01 && d<=search) candidates.push_back({x,z,d});
+        }
+    }
+    std::stable_sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){return a.distance<b.distance;});
+    // Prefer the surveyed outdoor stop. Recompute the road leg against live scenery.
+    if (label.has_stop()) {
+        const auto stop=label.target();
+        if (clear_ground(world,stop,stop)) {
+            // The caption may be on the far side of a large building.
+            for (auto& c:candidates) c.distance=std::hypot(c.x-stop.x,c.z-stop.z);
+            std::stable_sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){return a.distance<b.distance;});
+            for (const auto& c:candidates) {
+                Vec3 road{c.x,world.ride_elevation(c.x,c.z)+kRoadY,c.z};
+                if (clear_ground(world,road,stop)) return Approach{road,stop};
+            }
+            return Approach{stop,stop};
+        }
+    }
+    for (const auto& c:candidates) {
+        auto point=[&](double distance) {
+            const double t=distance/c.distance;
+            const double x=label.x+(c.x-label.x)*t, z=label.z+(c.z-label.z)*t;
+            return Vec3{x,world.ride_elevation(x,z)+kRoadY,z};
+        };
+        // Only leave the contiguous footprint containing the caption. Never
+        // skip a second obstruction, a courtyard wall, water or a tree line.
+        double edge=0;
+        for (; edge<c.distance; edge+=.35) {
+            const auto p=point(edge);
+            if (!world.is_camera_blocked(p.x,p.z,0,p.y)) break;
+        }
+        if (edge>0 && c.distance-edge<2.) continue;
+        const auto road=point(c.distance);
+        const auto stop=point(std::min(c.distance,edge>0 ? edge+3 : 0.));
+        // Leave braking space outside the facade and reject a second wall
+        // between the facade and the marker, even if the road side is clear.
+        if (!clear_ground(world,road,stop) ||
+            (edge>0 && !clear_ground(world,stop,point(edge+1)))) continue;
+        return Approach{road,stop};
+    }
+    return {};
+}
 } // namespace
 
 std::span<const CityLabel> city_labels(const MapWorldQuery& world) {
@@ -47,6 +126,7 @@ void CityMap::open(const MapWorldQuery& world, Vec3 position) {
         fresh.destination_name = destination_name;
         fresh.destination_radius = destination_radius;
         fresh.entry_target = entry_target;
+        fresh.building_approach = building_approach;
         fresh.selected = fresh.destination_index = destination_index;
     }
     *this = std::move(fresh);
@@ -99,10 +179,24 @@ bool CityLabel::at_stop(const MapWorldQuery& world,Vec3 position,double speed) c
     return true;
 }
 
-bool CityMap::arrived(const MapWorldQuery& world, Vec3 position, double speed) const {
+bool CityMap::refresh_building(MapWorldQuery& world) {
+    if (!building_approach || !destination || clear_ground(world,*building_approach,*destination)) return false;
+    const int index=destination_index;
+    if (auto replacement=building_stop(world,labels[index])) {
+        building_approach=replacement->road;
+        destination=replacement->stop;
+    } else {
+        clear_destination();
+        unavailable_building=index;
+    }
+    return true;
+}
+
+bool CityMap::arrived(MapWorldQuery& world, Vec3 position, double speed) const {
     if (!destination || !(std::abs(speed) <= venue_stop_speed &&
         std::hypot(position.x-destination->x, position.z-destination->z) <= destination_radius)) return false;
     const auto vertical = std::abs(position.y-destination->y);
+    if (building_approach) return vertical < 1.05 && clear_ground(world,position,*destination);
     if (entry_target) return vertical < 1.05;
     if (destination_index < 0) return true;
     const auto& label = labels[destination_index];
@@ -122,6 +216,8 @@ void CityMap::clear_destination() {
     pin.reset();
     last_tap_ns = 0;
     destination.reset();
+    building_approach.reset();
+    unavailable_building = -1;
     destination_name.clear();
     destination_radius = 0;
     destination_index = -1;
@@ -171,14 +267,30 @@ void CityMap::command(int index, MapWorldQuery* world) {
     switch (index) {
     case Navigate:
         if (cancel_selected()) clear_destination();
+        else if (selected>=0 && labels[selected].access==CityLabel::NoStop) unavailable_building=selected;
         else if (can_route()) {
-            entry_target=false;
             const auto* l = selected >= 0 ? &labels[selected] : nullptr;
+            std::optional<Approach> approach;
+            if (l && l->building()) {
+                if (world) approach = building_stop(*world,*l);
+                if (!approach) {
+                    unavailable_building = selected;
+                    return; // Preserve an existing route if this request cannot be resolved.
+                }
+            }
+            entry_target=false;
+            unavailable_building=-1;
+            building_approach.reset();
             destination = l ? l->target(world) :
                 Vec3{pin->x,(world ? world->ride_elevation(pin->x,pin->y) : 0)+kRoadY,pin->y};
             destination_name = l ? l->name : "地图标记";
             destination_radius = l && l->radius > 0 ? l->radius : 7.8;
             destination_index = selected;
+            if (approach) {
+                building_approach = approach->road;
+                destination = approach->stop;
+                if (!l->has_stop()) destination_name += "附近";
+            }
             pin.reset();
         }
         break;

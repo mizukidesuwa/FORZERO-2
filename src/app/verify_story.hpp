@@ -111,7 +111,7 @@ struct StoryCheck : RideUiCheck {
             key(SDL_SCANCODE_J);
             break;
         case 82:
-            expect(!events.links.open && !events.links.count && !events.panel && !events.from_map);
+            expect(!events.links.open && !events.links.size() && !events.panel && !events.from_map);
             key(SDL_SCANCODE_M);break;
         case 83:
             expect(!events.map_open && !events.busy());

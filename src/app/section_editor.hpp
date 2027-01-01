@@ -17,12 +17,18 @@ struct SectionEditor {
     // Keep the comparison that was available before this attempt. The PB
     // can be replaced by the run itself on the last physics step.
     std::vector<double> reference_ms;
-    bool personal=false;
+    bool personal=false,official_column=false,replay_segments=false;
+    // The full run can reveal a slower interval even after its physics
+    // history has expired. Only range() may enable taking control.
+    int slowest_gate=-1;
     std::optional<double> split_delta_ms;
     std::string selected_split;
     void reset_course(const RunRecord* best,const std::vector<double>* reference) {
         gate_ticks.clear();
+        slowest_gate=-1;
         personal=best!=nullptr;
+        official_column=false;
+        replay_segments=false;
         reference_ms.clear();
         if(best) reference_ms=best->splits_ms;
         else if(reference) reference_ms=*reference;
@@ -63,13 +69,23 @@ struct SectionEditor {
         // The result table's delta is cumulative. The drill is just one interval.
         return (run.splits_ms[gate]-run.splits_ms[gate-1])-(reference_ms[gate]-reference_ms[gate-1]);
     }
+    void review(const RunRecord& run) {
+        slowest_gate=-1;
+        double worst=0;
+        for(int i=int(run.splits_ms.size())-1;i>0;--i) {
+            if(auto delta=difference(run,i); delta && std::round(*delta)>0 && *delta>worst) {
+                slowest_gate=i;
+                worst=*delta;
+            }
+        }
+    }
     int suggested(const PracticeSession& p,const RunRecord& run) const {
         int gate=-1;
         double worst=0;
         for(int i=int(gate_ticks.size())-1;i>0;--i) {
             if(!range(p,i)) continue;
             if(gate<0) gate=i;
-            if(auto delta=difference(run,i); delta && *delta>worst) {
+            if(auto delta=difference(run,i); delta && std::round(*delta)>0 && *delta>worst) {
                 gate=i;
                 worst=*delta;
             }

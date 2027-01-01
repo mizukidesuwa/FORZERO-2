@@ -41,7 +41,7 @@ python -X utf8 scripts/verify.py --full --visible
 
 - `package_windows.py`、`deliver.py` 默认也将解压后的真实关窗单列，完整交付验收加 `--visible`。地图预览的全屏专项用 `verify_map_preview.py --visible`。联机脚本可显式给 `tools/friends/verify.ps1` 传 `-Visible`。系统选档单独验证。Android、iOS 和模拟器保留各自流程。
 - 提交前可启用[版本化钩子](../.githooks/pre-commit)。按 [SUITES](../scripts/verify.py) 选组，摩托车自由组装见[专项复验](TRAIL_WORKSHOP.md#复验)。
-- 报告位于 `build/acceptance/<UTC>/summary.json`，定位失败直接复用其中命令；复验自建路线时以日志里的 `Save root` 定位测试档案。`--simulate-cutout` 仅在界面检查生效；SDL 虚拟手柄不能替代真实扳机行程与真人手感。
+- 报告位于 `build/acceptance/<UTC>/summary.json`，定位失败直接复用其中命令；复验自建路线时以日志里的 `Save root` 定位测试档案。`--simulate-cutout` 仅在界面检查生效；`--verify-controller` 核对恢复后按住 RT、LT 与左摇杆时的保护和松开后的响应，查看 `03a` 与 `04a` 两帧。SDL 虚拟手柄不能替代真实扳机行程与真人手感。
 
 ### 新档首骑
 
@@ -56,8 +56,20 @@ python -X utf8 scripts/verify.py --full --visible
 1. 看 `01-start` 到 `06-parts`。直接起步，打开本地地图和旅行列表后返回原图，车库内换车并切到零件。此处只检查地图入口，实际旅行由切图专项覆盖。
 2. 看 `07-list` 到 `10-short`。先按 L 进入列表，再从主菜单进入。第一次从菜单进入的路径另看 `--verify-ride-ui` 的 `03-menu` 和 `06-routes`。两条路径不强制选中同一项。
 3. 看 `11-countdown` 到 `16-riding`。脚本按预览线用鼠标摇杆跑完带里程和预览线的最短计时路线，核对新发现、活动档和骑行记录。先用 F3 选段并取消，再点分段用时，实际接管、结束练习、返回原成绩，最后改选另一条路线发车。自动选短线仅用于控制复验时长。
-4. 看 `17-place` 到 `23-pad`。退出第二趟后，从地图地标查闪送点、探索入口和对应方向的赛线。中途测试 F4 进入好友房再退出、探索图层切全图、手柄返回。核对骑手未移动，预览未开赛，返回原地点、缩放和之前的路线选择。最后手动选中有成绩的路线。
-5. `--suite rides` 在新进程运行 `--verify-return-ride=<首骑日志中 Save root 后面的验证档目录>`。此项复制首骑档案到新的隔离目录，检查主页与探索进度，再用正常输入提前减速，核对推荐分段、接管改善、原个人最佳和探索去重。直接复跑时另设新的 `--save-dir`、`--capture-dir`。
+4. 看 `17-place` 到 `23-pad`。退出第二趟后，从地图地标查闪送点、探索入口和对应方向的赛线。点「记下入口」，从硬盘核对路段和方向。中途测试 F4 进入好友房再退出、探索图层切全图、手柄返回。核对骑手未移动，预览未开赛，返回原地点、缩放和之前的路线选择。最后手动选中有成绩的路线。
+5. `--suite rides` 在新进程运行 `--verify-return-ride=<首骑日志中 Save root 后面的验证档目录>`。此项复制首骑档案到新的隔离目录，检查主页与探索进度，含入口标记时从「查看标记」回到原路段，核对没有开始导航或比赛。再用正常输入提前减速，核对推荐分段、接管改善、原个人最佳和探索去重。点末列表头切到官方参考，再用鼠标切回赛前最佳，确认推荐段差值不变。再从练习结算进入车库，加两片飞轮并重跑。模拟触屏连续换两挡、键盘换回，核对仪表、实际齿比和车库保留挡位。触屏固定和取消、键盘重新固定，检查同一区间重跑保留第一次用时、识别飞轮变化并在退出时清空。CTest 的 `assembly_ride` 另查同价不同件、途中改装和手动摩托车挡位。直接复跑时另设新的 `--save-dir`、`--capture-dir`。
+
+在正式客户端加 `--headless --no-audio` 和各自独立的 `--save-dir`、`--capture-dir`，从工程根目录复验下列场景。
+
+- `--verify-nearby --map=gdut` 对比「附近」与「全部」的首项，标记、查看、取消后实际骑向选定入口。`--verify-nearby --map=tai-tam-tuk` 检查没有路网时仅显示直线距离。独立 `build/forzero_exploration_check.exe --nearby` 在每段中间采样，用独立导航会话核对最多六个候选和前三名。输出为道路估算，非实骑里程。
+- `--verify-gate-recovery --map=bloomsbury` 使用自建折返门，直行反穿，刹停再倒车补过，随后正向完赛。核对正向误穿时未记成绩、补过后提示消失。独立 `exploration` 检查桥层、擦边、折返、提示过期和复位。
+- 地图库验收 `draft-maps` 在六张玩家样例和一个编辑后的新修订上复用回放设门检查。该项使用测试轨迹，不要求任意玩家图都有 40 米直道。
+- 单人计时回访切换分段回看，从丢时最多的上一门暂停，退出后切回练习，核对原成绩和物理历史仍可接管。
+- `--verify-replay-route --map=bloomsbury` 录制自由骑行，按 R 在附近复位，检查不能跨断点设门，取消后在录制中间选起点和两道计时门，预览、撤回、另存，核对原文件和退出位置，再从赛事中心实骑过门取得首个成绩，分别回看起步段和末段。独立 `playback` 在八张官方图查断点、间距、拒绝未确认保存、写入受阻与重试，`workshop_routes` 查删除路线后仍按地图修订保留成绩编号。
+- `--verify-team --map=bloomsbury` 从无成绩档选择个人最佳难度，检查精英基准与开赛、重试一致。核对最后两门名次，点最后一段并检查回放暂停在上一门。重试后检查旧名次清空。独立 `rivals` 另查已有快慢成绩、圈数和车型。
+- `--verify-chase=tools/activities/pursuit-pass.json` 在玩家折返图依次点最后目击、锁定中断，核对逃跑者视角、回放暂停时刻和重试清空。另用 `--verify-chase --map=bloomsbury` 查官方路线。时间点只供本局结算使用。
+
+`build/forzero_activities_check.exe --order-routes` 逐图列出默认目标的直线距离、沿路估算、各单中最短的沿路距离和原时限。无路网或有订单缺少道路路径时，沿路距离记为 -1，不纳入对比。此命令只做测量。常规 `activities` 测试检查优先单、顺路交单、清除选择和自动派单计时一致。`--verify-events` 在大地图点选另一订单，用键盘恢复自动指引，再次指定后实际骑行并退出。`scripts/verify_map_library.py` 用单站玩家图和 `--verify-delivery=<单站 JSON 路径>` 实骑，检查连续接单送达一次后，原地不能重复接单。
 
 另用 `python -B -X utf8 scripts/verify.py --suite activities` 复验保速、车队、追捕、闪送和乘车。单独的 `--verify-delivery-road --map=bloomsbury` 从地图选择远处送达点，真实通过探索段，暂停保存并退出。检查未完成的订单不计送达，已骑的道路仍在。
 
@@ -240,7 +252,7 @@ python -B -X utf8 scripts/verify_scene_depth.py --low-power
 - 玩家地图保留 JSON 原稿，重开时按当前规则编译。正式地图与玩家预览有独立的身份校验。手工指定的世界文件必须是携带规则声明的 FZWQ，旧比较网格 FZMS v1/v2 缺少地图身份，导入时会拒绝。
 - 更新源码后运行 `python -B -X utf8 scripts/prepare_content.py`。只有旧 FZWQ 的完整几何、身份、铺装位和校验值都与当前发布内容相符时，才在 `build/scratch/world-upgrade-*/` 留存原文件并更新规则头。原件登记保留 30 天，其他本地改动保留，需自行核对来源。`--check` 只报告已有文件的差异，不升级它们。随后重建以更新配对的场景缓存。
 - `drive` 和客户端读取 [正式运动配置](../assets/physics/ride.json)。离线采样的 [3,108 步输入](../tools/render/ride.jsonl) 只控制车辆，不提供预期位置。`--verify-framing` 使用固定机位核对晴雨八个画面，驾驶精度由 `drive` 和 `official_ride` 独立验证。
-- 友人对战检查可用 `ctest --test-dir build -R '^(career|archive|playback)$' --output-on-failure` 和 `python -X utf8 scripts/verify.py --suite stories`。旧版 `challenges/archive.json` 只用于核对骑手编号。第 2 版挑战单、成绩和 `archive-v2.json` 按 `forzero-2-competition-v1` 隔离，旧榜单不会进入当前排行。
+- 友人对战检查可用 `ctest --test-dir build -R '^(career|archive|playback)$' --output-on-failure` 和 `python -X utf8 scripts/verify.py --suite stories`。客户端 `--verify-budget --map=bloomsbury` 在同单先冲刺再延迟冲刺，跑两次，打开逐门对照，检查展开和返回。独立的 `career` 另查他人成绩、区间差与累计差、反超、无本人成绩和跨单隔离。旧版 `challenges/archive.json` 只用于核对骑手编号。第 2 版挑战单、成绩和 `archive-v2.json` 按 `forzero-2-competition-v1` 隔离，旧榜单不会进入当前排行。
 
 **官方地图重建**　Windows 完成常规构建后，可在二代仓库独立复验八张官方图。日常制图直接用下方作者套件。工程重建使用 Node.js 22.15+。首次需要为路牌安装指定版本的画布库，Windows 对照环境使用微软雅黑，字体或栅格器不同会影响像素摘要。
 
@@ -303,6 +315,7 @@ node --test tools/roadside/reservoir.test.mjs tools/roadside/shore.test.mjs tool
 - 大潭笃的 `sunrise` 看白鹭掠过坝顶时的振翅与滑翔，`harbour` 和 `harbour-night` 对照帆、灯塔和水中反光，`bridge` 检查树冠是否挡住坡顶。飞行只读取地图修订、天空、机位与场景时钟，跳转和暂停没有额外的历史状态。旧资源缺少飞行配置时不绘制。
 - `lilies` 和 `boat-night` 核对荷叶、船舷和宫灯。小片花丛和弯心视线见 `--atlas` 的 `shunde2-day` 与 `shunde2-late`。武汉的 `stop` 看导览图与站牌是否重叠，`field` 看从行道树后露出的跑道护栏画。伦敦的 `gough-portrait` 和 `gough-night` 看穿过彩旗时的转角视线。
 - `dragon` 和 `oar` 从两个方向看广工龙舟，核对船头、船舷和弯道。文山湖的 `swan` 和 `cygnet` 核对亲鸟与雏鸟的水线、轮廓和倒影。浮动网格的 UV 横坐标为 −25，纵坐标整数部分区分运动相位，小数部分给出权重，水纹的高度固定。
+- 楼旁导航用 `build/forzero_city_map_check.exe --buildings` 核对接入路径和停车判定。客户端 `--verify-building --map=whut` 从路上打开地图、选择建筑、骑到标记、刹停并验证未确认提示。也跑 `gdut` 和 `zzu`，均用独立存档与采图目录。`--verify-building-scene --map=whut` 在隔离档案导入挡住停靠点的布景，启用后检查换点或取消。
 - 大地图用 `--verify-pin --map=bloomsbury` 检查先导航去一个地名，再预览书店，确认后才改道，最后取消。按本节的后台运行要求配置独立存档和采图目录。CTest 的 `city_map` 核对位置和高度、横竖屏筛选、点选与取消，`exploration` 核对到达后能打开附近玩法及缺少路网时不显示失效入口。
 - 夜间灯罩、舱窗和灯塔使用实体网格上相同三角面的固定 UV 标记。`nightGlass` 只写入新增表面的两个分量，横坐标为 −24，纵坐标是灯光强度，5 表示缓慢扫动的航标灯。复核日间原色、夜间亮度、雾和水中倒影。
 
@@ -470,7 +483,7 @@ python -B -X utf8 scripts/verify_transfer_revisit.py --attached --build build --
 python -B -X utf8 scripts/verify.py --suite garage
 ```
 
-车库后台验收检查自行车和越野摩托的横竖屏、换装、旋转、保存、取消、试穿和实骑。查看 `style` 和 `trail-assembly` 的换色及上路截图，复核轮缘、涂装、配件与按钮位置。真实全屏、硬件手柄、触屏和移动设备内存另验。
+车库后台验收检查自行车和越野摩托的横竖屏、换装、旋转、保存、取消、试穿和实骑。查看 `style` 和 `trail-assembly` 的换色及上路截图，复核轮缘、涂装、配件与按钮位置。`--verify-assembly --map=bloomsbury` 还在自由骑行切换 25 齿和 21 齿，检查 F3 练习和 Z 倒回后的齿比与退出状态。真实全屏、硬件手柄、触屏和移动设备内存另验。
 
 ### R6 综合验收
 

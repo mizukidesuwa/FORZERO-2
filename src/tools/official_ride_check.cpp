@@ -94,6 +94,8 @@ void ride(const OfficialCourse& course, const JsonValue& fixture, VehicleId vehi
                     true, world, params);
             }
             const auto event = session.step(prev, rider, world, params.clock.step_ms);
+            if (session.gate_miss()!=GateMiss::None)
+                throw std::runtime_error(label+" unexpected missed gate hint at "+std::to_string(session.next_gate()));
             if (event.gate_crossed && event.gate_index != crossed++)
                 throw std::runtime_error(label + " wrong gate order");
             if (attempt == 2 && crossed > 0 && !ghost) ghost = session.current_ghost(world).has_value();
