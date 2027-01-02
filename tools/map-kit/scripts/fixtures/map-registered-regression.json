@@ -199,10 +199,10 @@
     }
   },
   "gdut": {
-    "digest": "c2935f81e16047588f9c9bb64f636f6c9e041ea138780a48d5165c0aefc20ce8",
+    "digest": "93e33bec479f731baf252e5a92838274d60eb8fb62d8ac8d0560f14733b48757",
     "routes": 6,
-    "roads": 49,
-    "probes": 31050,
+    "roads": 50,
+    "probes": 31330,
     "ghost": {
       "format": "litchi-ghost",
       "version": 1,

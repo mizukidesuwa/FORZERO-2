@@ -45,6 +45,17 @@ function courseSnapshot(event) {
 
 function checkPlayingSurfaces(provider,query) {
   const layout=provider?.getRejoinLayout?.();
+  for (const garden of layout?.gardens ?? []) {
+    const {p}=localFrame(garden);
+    const [left,right,back,front]=garden.board;
+    // The gallery and planting must not occupy the playable terrace.
+    for(let u=left+.25;u<right;u+=.5) for(let d=back+.25;d<front;d+=.5) {
+      const [x,,z]=p(u,0,d);
+      assert.equal(query.surfaceKindAt(x,z,true),'paved',garden.name+' paving');
+      assert.ok(query.safeToRide(x,z,true,true) && !query.waterHazardAt(x,z),
+        garden.name+' terrace blocked at '+[x,z]);
+    }
+  }
   if (!layout?.platforms) return;
   for (const site of layout.survey.lots) {
     if (site.form==='ball') assert.match(site.name,/足球/);

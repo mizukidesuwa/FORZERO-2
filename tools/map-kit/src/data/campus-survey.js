@@ -5,6 +5,7 @@ export const campusGeometry = Object.freeze({
   glazing:'#57787f', granite:'#ad9281', clockHeight:56, towerFace:'#da7252',
   bridgeAllowance:.28, hillStep:4, hillTaper:12, hillTrees:11.5, banks:9, roadPaint:'#efe5c7',
   planeTolerance:1e-11, pavingSides:12, walk:1.75, curb:'#c5c4b6', pathTrim:'#e1d6b6', lampPitch:52, treePitch:16,
+  curbWidth:.22, walkPavers:'#b3ad9e',
   ramp:87, clearance:5.6, tolerance:.35, runIn:16, gateHalf:3.4,
   // Measure the turn across the rounded junction. Distances are in metres.
   exitGate:{probe:9, minTurn:5, setback:24, gap:12, clearance:4},

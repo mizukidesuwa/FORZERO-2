@@ -18,6 +18,10 @@ python -B scripts/emulator_suite.py --full --directions --endurance-seconds=1801
 
 `--rides` 检查首骑、回访、闪送、选点和路段探索，并在广工选入口、反穿补门、自由骑行回放设门另存后实骑、摩托车队赛分段回看和折返追捕回看时核对截图方向。追捕样例单独写入一次性模拟器的测试目录，不随游戏分发。
 
+室外停靠复用[同一批实骑用例](../scripts/outdoor_cases.py)。竖屏检查南二路公园的「下一站」、布卢姆斯伯里剧院的地图名称和智苑食堂的门前入口。横屏从 Queen Square 南侧转进 Cosmo Place，停稳后核对茶摊服务卡。各自目录中的 `outdoor.txt` 保存地点或起点参数，`01-stop.bmp`、`02-approach.bmp` 和 `05-choices.bmp` 可复看选点、靠近和下一站。模拟器通过仍需手机复验。
+
+Windows 模拟器在启动时若返回 `0xC0000135`，脚本会在一次性目录里复制模拟器，把随包的库放到 QEMU 旁边，再启动一次。重试会记在 `boot.log`。不改 SDK 或系统搜索路径。
+
 `--directions` 单独运行以下六项，`--full` 在原有回归项目基础上也运行这六项。每轮启动独立模拟器，报告位于 `build-emulator/suite-*/`，由 `inputs.json` 记下两端程序的 SHA256，`summary.json` 记录各项结果。Windows 房主和 Android 访客保存文件互相独立，邀请与采图的交换只发生在测试目录。
 
 额外指定 `--endurance-seconds=1801` 时运行大潭持续骑行。显式传入 `--directions` 会为持续骑行启用同样的固定标准画质及六项视觉功能，并检查传输缓存载入和逐分钟记录的完整性；仅传入 `--full` 与持续骑行时仍采用基础画质设置。全部视觉组合及长用例的 PID 过滤 logcat 持续写入 `android.log`，运行中可直接读该文件，避免最终一次读取时早期日志被设备环缓冲覆盖。日志采集异常见 `logcat.err`。

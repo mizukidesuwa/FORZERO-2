@@ -1,5 +1,48 @@
 import { campusGeometry as c } from '../../../data/campus-survey.js';
-import { addLampSite, campusFootprint, masonry } from '../../geometry.js';
+import { signSource } from '../../../core/sign-source.js';
+import { faceNormal } from '../../assets/local-model.js';
+import { addLampSite, campusFootprint, masonry, plate } from '../../geometry.js';
+
+// GS10. A flat, lettered south face with split shoulders and a deeper,
+// uncut back. The rim and foot stay inside the original obstacle.
+function nameStone(site,{p,box,solid}) {
+  const point=(x,y,z)=>p(13+x,y,21+z);
+  const outline=[
+    [-1.45,-.08],[1.47,-.08],[1.58,1.24],[1.23,2.07],[1.38,3.82],
+    [.87,5.48],[.71,6.71],[.28,7.16],[-.48,6.68],[-.79,5.73],
+    [-.84,4.26],[-1.24,3.67],[-1.13,2.83],[-1.58,1.63],
+  ];
+  const face=outline.map(([x,y])=>point(x,y,1.34));
+  const rim=outline.map(([x,y],i)=>point(x*1.26,y*1.05,.54+.28*Math.sin(i*2.1)));
+  const back=outline.map(([x,y],i)=>point(x*1.03-.18,y*.94,-1.25+.38*Math.cos(i*2.4)));
+  const facet=(a,b,d,color)=>masonry.triangle(a,b,d,color,faceNormal(a,b,d));
+  const stone=['#b59572','#a98c6f','#97795c','#c1a68b'];
+  for(let i=0;i<outline.length;i++) {
+    const j=(i+1)%outline.length;
+    facet(point(0,3.4,1.34),face[i],face[j],'#b59a7e');
+    facet(face[i],rim[i],rim[j],stone[i%4]);
+    facet(face[i],rim[j],face[j],stone[(i+1)%4]);
+    facet(rim[i],back[i],back[j],stone[(i+2)%4]);
+    facet(rim[i],back[j],rim[j],stone[i%4]);
+    facet(point(0,3.4,-1.94),back[j],back[i],'#a28769');
+  }
+  box([13,.075,21],[4.1,.19,4.1],'#857b6c');
+  for(let i=-4;i<=4;i++) {
+    const h=.17+.07*Math.cos(i*2.8);
+    masonry.ellipsoid(point(i*.44,.16,1.5+.1*Math.sin(i*2)),[.25,h,.31],
+      i%2?'#ad9d86':'#938571',5,2,0,i);
+  }
+  const letters=signSource(96,576,(ctx,w,h)=>{
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    ctx.fillStyle='#ad281e';
+    ctx.font='700 88px "Microsoft YaHei","PingFang SC",sans-serif';
+    const chars=Array.from(site.name);
+    chars.forEach((char,i)=>ctx.fillText(char,w/2,h*(i+.5)/chars.length));
+  });
+  plate(letters,point(.04,3.65,1.353),.92,5.52,site.yaw);
+  solid(13,21,4.1,4.1,7.55);
+}
 
 function universityTown(site,{p,solid,box,volume,inscription,lintel}) {
   const stone=c.limestone, metal='#9baca7';
@@ -16,7 +59,13 @@ function universityTown(site,{p,solid,box,volume,inscription,lintel}) {
   for(let i=-38;i<=38;i++) box([i*2.2,24.26,0],[.38,.69,19.6],stone);
   for(const v of [-3,3]) box([0,24.67,v],[172,.22,.28],metal);
   lintel([0,6.4,-8],[171,.64,4],stone);
-  for(let i=0;i<11;i++) box([24,.16+i*.28,16-i*.76],[59,.32,.8],stone);
+  // Closed sides below the stair rails. Darker risers remain visible
+  // at noon even when a low camera sees almost none of the treads.
+  for(let i=0;i<11;i++) {
+    const y=.32+i*.28, z=16.4-i*.76;
+    box([24,(y-.07)/2,z-.38],[59,y-.07,.76],'#b3aa9b');
+    box([24,y-.035,z-.38],[59,.07,.76],stone);
+  }
   solid(24,12.2,59,8.4,3.14);
   volume(24,1.6,59,3.05,13.5,'#b4a68a');
   for(let i=-3;i<=3;i++) {
@@ -24,11 +73,12 @@ function universityTown(site,{p,solid,box,volume,inscription,lintel}) {
     masonry.tube(p(x,3,3),p(x,14.4,3),.105,.058,metal,6);
     box([x+1.04,13.45,3],[2.15,1.35,.08],['#cd4b32','#eaa43e','#e6ede9','#c64730'][Math.abs(i)]);
   }
-  // Slender ochre name stone with a tapered, faceted crown.
-  const root=p(13,0,21);
-  masonry.tube(root,p(13.6,4.4,21),2.44,1.65,'#c3996b',7);
-  masonry.tube(p(13.6,4.4,21),p(13.1,7.55,21),1.65,.37,'#ddb27d',7);
-  solid(13,21,4.1,4.1,7.55);
+  nameStone(site,{p,box,solid});
+  for(const x of [-4,5,24,43,52]) {
+    const at=(t,h)=>p(x,.32+2.8*t+h,16-7.6*t);
+    for(const h of [.45,1.04]) masonry.tube(at(0,h),at(1,h),.052,.052,stone,5);
+    for(let i=0;i<=5;i++) masonry.tube(at(i/5,-.06),at(i/5,1.07),.061,.061,stone,5);
+  }
   lintel([-25.5,6.28,0],[23,.86,11],metal);
   inscription(site.name,'GUANGDONG UNIVERSITY OF TECHNOLOGY',14,-25.5,6.6,5.55);
   addLampSite(p(-25.5,5.7,3));

@@ -18,12 +18,13 @@ import subprocess
 import sys
 import time
 from capture_retention import rotate, storage_report
+from outdoor_cases import outdoor_cases, outdoor_source
 from ride_capture import bmp_pixels
 from runtime_content import ROOT, WORKSHOP, checked
 from storage_policy import acquire_lock_handle
 
 BUILD=ROOT/"build"
-SUITES=("core","launch","rides","maps","performance","garage","stories","activities","workshops","friends","renderer-window")
+SUITES=("core","launch","rides","maps","venues","performance","garage","stories","activities","workshops","friends","renderer-window")
 # --full must remain safe to run unattended. Window transitions require explicit opt-in.
 FULL_SUITES=tuple(suite for suite in SUITES if suite != "renderer-window")
 # CMake can configure a subset on hosts with missing tools or reference data.
@@ -218,18 +219,16 @@ def run(suites,build=False,visible=False):
         game("practice","p5-practice")
         game("trail","p5-trail")
         game("playback","playback",london,size=portrait)
+    for label, site, vehicle, stop, size in outdoor_cases(suites):
+        source = report.folder / (label + ".txt")
+        source.write_text(outdoor_source(stop), encoding="utf8")
+        extra = ["--simulate-cutout"] if size[0] <= 896 else []
+        # Allow time for the client's complete ride and arrival checks even
+        # on long detours. The client enforces its own simulated time limit.
+        meters = stop.get("meters", 0) if isinstance(stop, dict) else 0
+        game(label, "outdoor="+source.as_posix(), "--map="+site, "--vehicle="+vehicle,
+             "--time=12:00", *extra, size=size, timeout=max(300, 60 + meters*.65))
     if "maps" in suites:
-        for label, site, vehicle, name, size in (
-            ("outdoor-whut", "whut", "bike", "鉴湖篮球场", (1280, 720)),
-            ("outdoor-service", "whut", "bike", "飞马广场", (1280, 720)),
-            ("outdoor-gdut", "gdut", "trail", "教学一号楼", portrait),
-            ("outdoor-zzu", "zzu", "bike", "柳园 17 号楼", (896, 414)),
-        ):
-            source = report.folder / (label + ".txt")
-            source.write_text(name, encoding="utf8")
-            extra = ["--simulate-cutout"] if size[0] <= 896 else []
-            game(label, "outdoor="+source.as_posix(), "--map="+site, "--vehicle="+vehicle,
-                 "--time=12:00", *extra, size=size)
         game("collision","collision","--external-model=assets/external/dam-roadblock.glb")
         game("framing","framing",size=(1600,900),validate=framing_captures)
         game("scenery","scenery")

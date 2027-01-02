@@ -740,22 +740,68 @@ void ActivitySession::navigate(const Rider& rider, MapWorldQuery& world, const W
 
 // Near a roadside stop the remaining centreline can already be behind the
 // rider. Only shorten it over a clear, continuous ground-level approach.
-static bool clear_approach(MapWorldQuery& world,Vec3 from,Vec3 goal,double distance) {
-    if (distance>20 || std::abs(goal.y-from.y)>=1.05) return false;
-    const int n=std::max(1,int(std::ceil(distance/.45)));
+static constexpr double approach_limit=20;
+
+static bool clear_approach(MapWorldQuery& world,Vec3 from,Vec3 goal,double distance,double stop_radius=0) {
+    if (distance>approach_limit || std::abs(goal.y-from.y)>=1.05) return false;
+    // A surveyed stop can be just off the pavement. Only the tail inside
+    // its arrival circle may cross grass, never a shortcut between roads.
+    const bool verge=stop_radius>0 && world.surface_kind_at(goal.x,goal.z,false,false)=="grass";
+    if (verge && distance>stop_radius) {
+        // Do not let the sample interval straddle the edge of the circle.
+        const auto t=stop_radius/distance;
+        if (world.surface_kind_at(std::lerp(goal.x,from.x,t),std::lerp(goal.z,from.z,t),false,false)!="paved")
+            return false;
+    }
+    const int n=std::max(1,int(std::ceil(distance/(verge ? .25 : .45))));
+    bool on_grass=false;
     for (int i=0;i<=n;++i) {
         const double t=double(i)/n;
         const double x=std::lerp(from.x,goal.x,t),z=std::lerp(from.z,goal.z,t);
-        if (std::abs(world.ride_elevation(x,z)+kRoadY-std::lerp(from.y,goal.y,t))>.3 ||
-            !world.safe_to_ride(x,z,false,true) || world.is_tree_blocked(x,z,.42) ||
-            world.is_camera_blocked(x,z,.42,std::lerp(from.y,goal.y,t)+.45) ||
-            world.surface_kind_at(x,z,false,false)!="paved") return false;
+        const double y=std::lerp(from.y,goal.y,t);
+        if (std::abs(world.ride_elevation(x,z)+kRoadY-y)>.3 || !world.safe_to_ride(x,z,false,false) ||
+            world.is_tree_blocked(x,z,verge ? .8 : .42) || world.is_camera_blocked(x,z,.42,y+.45)) return false;
+        if (auto deck=world.flyover_at(x,z); deck && std::abs(*deck-y)>=1.05) return false;
+        const auto surface=world.surface_kind_at(x,z,false,false);
+        if (surface=="paved" && !on_grass) continue;
+        if (!verge || surface!="grass" || (1-t)*distance>stop_radius) return false;
+        on_grass=true;
     }
     return true;
 }
 
+// Forecast the same final turn as the live guide. Keep a full waypoint
+// advance between turns, and never shorten a leg through a wall or deck.
+static void finish_stop_approach(MapWorldQuery& world,std::vector<Vec3>& line,Vec3 goal,
+                                 double radius,double advance) {
+    if (line.size()<3) return;
+    auto foot=line.back();
+    const auto offset=distance_xz(foot,goal);
+    if (offset<=advance || offset>approach_limit) return;
+    auto entry=line[line.size()-2];
+    const Vec3 forward{foot.x-entry.x,0,foot.z-entry.z};
+    if (offset<=radius) {
+        // The last road point is itself a usable stop on the shoulder.
+        foot.y=world.ride_elevation(foot.x,foot.z)+kRoadY;
+        entry.y=world.road_elevation(entry.x,entry.z,forward)+kRoadY;
+        if (clear_approach(world,goal,foot,offset) &&
+            clear_approach(world,entry,goal,distance_xz(entry,goal))) line.pop_back();
+        return;
+    }
+    // On a longer exit from the street, try earlier turn points along the
+    // last segment in units of one advance. Only the final approach changes.
+    const double span=distance_xz(entry,foot);
+    for (double back=advance; back+advance<=span; back+=advance) {
+        entry.x=foot.x-forward.x*back/span;
+        entry.z=foot.z-forward.z*back/span;
+        entry.y=world.road_elevation(entry.x,entry.z,forward)+kRoadY;
+        if (!clear_approach(world,entry,goal,distance_xz(entry,goal),radius)) break;
+        line.back()=entry;
+    }
+}
+
 void ActivitySession::guide_to(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* g, Vec3 goal,
-                               std::optional<Vec3> approach, bool roadside_stop) {
+                               std::optional<Vec3> approach, double stop_radius) {
     if (active()) return;
     if (g && !g->matches(world)) g = nullptr;
     if (campus_ != world.campus() || revision_ != world.map_revision() || network_ != (g != nullptr)) {
@@ -764,13 +810,15 @@ void ActivitySession::guide_to(const Rider& rider, MapWorldQuery& world, const W
         revision_ = world.map_revision();
         bind_network(g,world.features());
     }
-    if (approach.has_value()!=approach_.has_value() ||
+    if (stop_radius!=stop_radius_ || approach.has_value()!=approach_.has_value() ||
         (approach && (distance_sq(*approach,*approach_)>0 || approach->y!=approach_->y))) {
         approach_=approach;
+        stop_radius_=stop_radius;
         goal_.reset();
     }
     const auto pos=rider.position;
-    if (roadside_stop && network_ && clear_approach(world,pos,goal,distance_xz(pos,goal))) {
+    if (stop_radius_>0 && network_ &&
+        clear_approach(world,pos,goal,distance_xz(pos,goal),approach_ ? 0 : stop_radius_)) {
         // Rejoin the normal planner immediately after missing the stop.
         last_plan_.reset();
         if (!goal_ || goal.x!=goal_->x || goal.z!=goal_->z || goal.y!=goal_->y) destination_.reset();
@@ -811,9 +859,23 @@ void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, con
     }
     if (network_ && (!last_plan_ || distance_xz(pos, *last_plan_) > 28)) {
         last_plan_ = pos;
-        auto snap = [&](Vec3 at) -> std::optional<Snap> {
+        // When two roads border the same outdoor stop a small change in
+        // parking position can snap to the far end of a long loop. Compare
+        // at most two distinct roads on the initial plan. A verified building
+        // exit and an ordinary pin each keep their single projection.
+        const bool compare_roads=stop_radius_>0 && !approach_ && !destination_;
+        using Choices = std::array<std::optional<Snap>,2>;
+        auto point_at = [&](Snap s) { return g->edge_point(s.edge,s.at); };
+        auto accessible = [&](Vec3 at,Vec3 road) {
+            const double gap = distance_xz(at,road);
+            if (gap>stop_radius_) return false;
+            road.y = world.ride_elevation(road.x,road.z)+kRoadY;
+            return clear_approach(world,at,road,gap);
+        };
+        auto snap = [&](Vec3 at) {
             double best = INFINITY;
-            std::optional<Snap> result;
+            double second = compare_roads ? stop_radius_*stop_radius_ : 0;
+            Choices result{};
             for (Index i : navigation_edges_) {
                 const auto& e = g->edges_[i];
                 if (e.id.ends_with('r')) continue;
@@ -825,43 +887,69 @@ void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, con
                     const double t = len ? clamp(((at.x-a.x)*dx + (at.z-a.z)*dz)/len,0,1) : 0;
                     const Vec3 point{a.x+t*dx, 0, a.z+t*dz};
                     const double flat = distance_sq(at, point);
-                    if (flat < best) {
+                    if (flat < best || flat < second) {
                         const double dy = traffic_elevation(world, {point, {dx,0,dz}}) - at.y;
                         const double d = flat + 4*dy*dy;
+                        const Snap candidate{i,e.start + (e.end-e.start)*(j-1+t)/steps};
                         if (d < best) {
+                            if (result[0] && best < second && result[0]->edge != i) {
+                                second = best;
+                                result[1] = result[0];
+                            }
                             best = d;
-                            result = Snap{i,e.start + (e.end-e.start)*(j-1+t)/steps};
+                            result[0] = candidate;
+                        } else if (result[0] && d < second && result[0]->edge != i) {
+                            second = d;
+                            result[1] = candidate;
                         }
                     }
                     a = b;
                 }
             }
+            if (result[1] && !accessible(at,point_at(*result[1]))) result[1].reset();
+            if (result[1] && !accessible(at,point_at(*result[0]))) {
+                result[0] = result[1];
+                result[1].reset();
+            }
             return result;
         };
         // Project the road exit, not the building. The nearest road to a
         // facade may be on the other side of a wall.
-        if (!destination_) destination_ = snap(approach_.value_or(goal));
-        const auto end = destination_, start = snap(pos);
+        const auto ends = destination_ ? Choices{destination_,{}} : snap(approach_.value_or(goal));
+        const auto starts = snap(pos);
+        const bool multiple=starts[1].has_value() || ends[1].has_value();
         struct Leg { Index edge; double a,b; };
         std::vector<Leg> legs;
-        if (start && end && start->edge == end->edge) {
-            legs.push_back({start->edge,start->at,end->at});
-        } else if (start && end) {
-            double best = INFINITY;
+        const Index none = g->edges_.size();
+        std::vector<bool> used;
+        double best = INFINITY;
+        for (const auto& start : starts) for (const auto& end : ends) {
+            if (!start || !end) continue;
+            const double gaps = multiple ? distance_xz(pos,point_at(*start))+distance_xz(goal,point_at(*end)) : 0;
+            if (start->edge == end->edge) {
+                const double distance = gaps + std::abs(start->at-end->at);
+                if (distance < best) {
+                    best = distance;
+                    destination_ = end;
+                    legs = {{start->edge,start->at,end->at}};
+                }
+                continue;
+            }
             const auto& first = g->edges_[start->edge];
             const auto& last = g->edges_[end->edge];
-            const Index none = g->edges_.size();
-            const std::vector<bool> used(none);
+            if (used.empty()) used.resize(none);
             for (bool a : {false,true}) for (bool b : {false,true}) {
                 const Index from = a ? first.to : first.from, to = b ? last.to : last.from;
                 const double entry = a ? first.end : first.start, exit = b ? last.end : last.start;
+                if (multiple && gaps+std::abs(entry-start->at)+std::abs(exit-end->at)>=best) continue;
                 auto middle = g->shortest_leg(from, to, none, none, used, features_.street_navigation());
                 if (middle.empty() && from != to) continue;
                 double distance = 0;
                 for (Index i : middle) distance += g->edges_[i].span;
-                distance = std::abs(entry-start->at) + distance + std::abs(exit-end->at);
+                distance = std::abs(entry-start->at) + distance + std::abs(exit-end->at) + gaps;
                 if (distance >= best) continue;
                 best = distance;
+                destination_ = end;
                 legs = {{start->edge,start->at,entry}};
                 for (Index i : middle) legs.push_back({i,g->edges_[i].start,g->edges_[i].end});
                 legs.push_back({end->edge,exit,end->at});
@@ -870,6 +958,10 @@ void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, con
         line.clear();
         if (!legs.empty()) {
             line.push_back(pos);
+            if (multiple) {
+                const auto first = g->edge_point(legs.front().edge,legs.front().a);
+                if (distance_xz(first,pos)>advance_m && accessible(pos,first)) line.push_back(first);
+            }
             for (auto leg : legs) {
                 const int count = int(std::ceil(std::abs(leg.b-leg.a)/turn_now_m));
                 for (int i = 1; i <= count; ++i) {
@@ -880,6 +972,8 @@ void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, con
             if (approach_ && distance_xz(*approach_,goal)>.01) {
                 if (line.size()>1 && distance_xz(line.back(),*approach_)<advance_m) line.pop_back();
                 line.push_back(*approach_);
+            } else if (!approach_ && stop_radius_>0) {
+                finish_stop_approach(world,line,goal,stop_radius_,advance_m);
             }
             line.push_back(goal);
         }
@@ -898,6 +992,10 @@ void ActivitySession::update_guide(const Rider& rider, MapWorldQuery& world, con
         const double dx = b.x-a.x, dz = b.z-a.z, x = pos.x-a.x, z = pos.z-a.z;
         const bool passed = x*dx + z*dz > 0 && std::abs(x*dz - z*dx) < advance_m * std::hypot(dx,dz);
         if (!passed && distance_xz(pos,a) > advance_m) break;
+        // The last turn already includes the waypoint advance. Let guide_to
+        // confirm the shortcut from the actual rider before dropping it.
+        if (!passed && line.size()==3 && stop_radius_>0 && !approach_ &&
+            direct<=approach_limit && distance_xz(pos,a)>.25) break;
         line.erase(line.begin()+1);
     }
     const double limit = clamp(std::abs(rider.speed)*6,52,135);

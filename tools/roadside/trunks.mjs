@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {transitSites,treeSites} from '../map-kit/src/world/geometry.js';
-import {emitCampusStreetLife} from '../map-kit/src/world/assets/whut-street.js';
+import {planeStem} from '../map-kit/src/world/assets/trees.js';
 
 // Only the lower stem is solid. treeSites.r describes the canopy. Observe the
 // very same tubes that build the scene, without consuming any random numbers.
@@ -10,20 +10,7 @@ const DEFAULT_TOP_Y = 1.5;
 // Evaluate a WHUT planeTree prototype's exact butt-joined frustum (matching
 // tools/roadside/whut-trees.mjs) at local height `yLocal`.
 function samplePlaneTreeProfile(index) {
-  let whiteBot = null, whiteTop = null, stemTop = null;
-  let rWhiteBot = 0, rWhiteTop = 0, rStemTop = 0;
-  emitCampusStreetLife({mode:'plane',index},{scenery:{
-    tube([x,y,z],end,r,tip) {
-      if (x!==0 || z!==0) return;
-      if (Math.abs(y - 0.1) < 1e-4 && Math.abs(end[1] - 1.08) < 1e-4) {
-        whiteBot = [x, y, z]; whiteTop = end; rWhiteBot = r; rWhiteTop = tip;
-      } else if (Math.abs(y + 0.14) < 1e-4) {
-        stemTop = end; rStemTop = tip;
-      }
-    },
-    ellipsoid() {}
-  }});
-  assert.ok(whiteBot && whiteTop && stemTop, 'Missing planeTree trunk geometry for index ' + index);
+  const {stemTop,rStemTop,whiteBot,whiteTop,rWhiteBot,rWhiteTop}=planeStem(index);
   const evalAt = (yLocal) => {
     if (yLocal <= whiteTop[1]) {
       const t = Math.max(0, Math.min(1, (yLocal - whiteBot[1]) / (whiteTop[1] - whiteBot[1])));

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { withRandom } from '../src/core/math.js';
+import { cross, dot, subtract, withRandom } from '../src/core/math.js';
 import * as emitters from '../src/world/assets/index.js';
 import { mapAssetCatalogVersion, mapAssetDefinitions } from '../src/data/map-authoring.js';
 import { parseMapPackage } from '../src/world/map-package-format.js';
@@ -50,6 +50,29 @@ for(const {symbol} of internal) {
   const map=exampleMap('park-bench');
   assert.throws(()=>parseMapPackage(JSON.stringify({...map,assets:[{id:symbol,x:10,z:12}]})),/unknown public asset/);
 }
+// The limbs are open tubes. Only the leaves are closed and single-sided.
+function checkLeafFans({vertices,indices,leafStart}) {
+  const {index,vertex}=leafStart;
+  assert.ok(index>0 && index<indices.length && index%3===0);
+  assert.ok(indices.slice(0,index).every(i=>i<vertex));
+  assert.ok(indices.slice(index).every(i=>i>=vertex && i<vertices.length/11));
+  const edges=new Map();
+  for(let i=index;i<indices.length;i+=3) {
+    const tri=indices.slice(i,i+3);
+    const [a,b,c]=tri.map(j=>vertices.slice(j*11,j*11+3));
+    const normal=cross(subtract(b,a),subtract(c,a));
+    const facing=tri.reduce((sum,j)=>sum+dot(normal,vertices.slice(j*11+3,j*11+6)),0);
+    assert.ok(facing>0,'Inverted or degenerate leaf triangle');
+    for(let k=0;k<3;k++) {
+      const u=tri[k], v=tri[(k+1)%3];
+      const edge=u+','+v;
+      assert.ok(!edges.has(edge),'Duplicate leaf edge');
+      edges.set(edge,v+','+u);
+    }
+  }
+  for(const reverse of edges.values()) assert.ok(edges.has(reverse),'Open leaf fan');
+}
+
 // The street-life sample covers the bike rack. Check all three avenue trees
 // separately, including the two tubes read by the trunk and limewash exporters.
 for(const index of [0,1,2]) {
@@ -60,6 +83,7 @@ for(const index of [0,1,2]) {
   assert.deepEqual(tubes[0].slice(0,4),[[0,-.14,0],[lean,3.5,0],.41,.26]);
   assert.deepEqual(tubes[1],[[0,.1,0],[lean*.31,1.08,0],.415,.37,'#d4cfc1',7,false]);
   assert.deepEqual(tubes[0].slice(5),[7,false]);
+  checkLeafFans(tree);
   // Original prototype budget before the limewash rebuild. Keep the space
   // beside the trunk clear even on the smallest (0.64 scale) plantings.
   assert.ok(tree.vertices.length<=485*11 && tree.indices.length<=452*3);

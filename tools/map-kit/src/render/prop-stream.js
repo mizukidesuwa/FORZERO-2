@@ -33,30 +33,23 @@ function canopyEnvelope(tree, crownOnly) {
   return out;
 }
 
-/** @typedef {Shape & {lodEllipsoids?:Array<{start:number,lon:number,lat:number}>}} Prototype
+/** @typedef {{vertex:number,index:number}} LeafStart
+ * @typedef {Shape & {leafStart?:LeafStart}} Prototype
  * @typedef {{offset:number, count:number}} Span
  * @typedef {{vertices:Float32Array, indices:Uint32Array}} PropGeometry */
 
-/** Closed ellipsoids have outward winding. Keep the open branches, the
- * distant envelope and all shadow draws double-sided. Index ranges share
- * the original vertices, including normals and colour at the poles.
- * @param {Prototype} tree @param {number} base @param {Uint32Array} indices @param {number} first */
-function splitCanopy(tree,base,indices,first) {
-  const v=tree.vertices, closed=new Uint8Array(v.length/11);
+/** Open limbs precede the closed, outward-facing leaf fans. Use two
+ * ranges of the original index buffer for the separate culling modes.
+ * @param {Shape} tree @param {Span} mesh @param {LeafStart} start */
+function splitCanopy(tree,mesh,start) {
+  const v=tree.vertices;
   let low=Infinity, high=-Infinity, radius=0;
-  for(const {start,lon,lat} of tree.lodEllipsoids ?? []) {
-    const end=start+(lon+1)*(lat+1);
-    closed.fill(1,start,end);
-    for(let i=start*11;i<end*11;i+=11) {
-      low=Math.min(low,v[i+1]); high=Math.max(high,v[i+1]);
-      radius=Math.max(radius,Math.hypot(v[i],v[i+2]));
-    }
+  for(let i=start.vertex*11;i<v.length;i+=11) {
+    low=Math.min(low,v[i+1]); high=Math.max(high,v[i+1]);
+    radius=Math.max(radius,Math.hypot(v[i],v[i+2]));
   }
-  let start=first;
-  for(const i of tree.indices) if(!closed[i]) indices[start++]=i+base;
-  let end=start;
-  for(const i of tree.indices) if(closed[i]) indices[end++]=i+base;
-  return {low,high,radius,branches:{offset:first*4,count:start-first},leaves:{offset:start*4,count:end-start}};
+  return {low,high,radius,branches:{offset:mesh.offset,count:start.index},
+    leaves:{offset:mesh.offset+start.index*4,count:mesh.count-start.index}};
 }
 
 /** @typedef {Span & {far?:Span,crown?:ReturnType<typeof splitCanopy>}} Range
@@ -84,7 +77,7 @@ export function uploadPropGeometry(entries,make) {
     const mesh=reserve(shape);
     const envelope=avenue ? canopyEnvelope(shape,!!isFoliage) : null;
     if(envelope) {
-      if(shape.lodEllipsoids?.length) elements+=mesh.count;
+      if(shape.leafStart) mesh.crown=splitCanopy(shape,mesh,shape.leafStart);
       mesh.far=reserve(envelope);
     }
     prototypes.set(shape,{mesh,envelope});
@@ -99,14 +92,10 @@ export function uploadPropGeometry(entries,make) {
     cursor+=source.vertices.length;
     const first=span.offset/4;
     for(let i=0;i<span.count;i++) indices[first+i]=source.indices[i]+base;
-    return base;
   }
   for(const [shape,{mesh,envelope}] of prototypes) {
-    const base=write(shape,mesh);
-    if(envelope && mesh.far) {
-      if(shape.lodEllipsoids?.length) mesh.crown=splitCanopy(shape,base,indices,mesh.offset/4+mesh.count);
-      write(envelope,mesh.far);
-    }
+    write(shape,mesh);
+    if(envelope && mesh.far) write(envelope,mesh.far);
   }
   try {
     const owner=entries.length ? make({vertices,indices}) : null;

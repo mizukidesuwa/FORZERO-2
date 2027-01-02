@@ -269,7 +269,8 @@ export function markings({lines,speedBumps}) {
       const a=path.rows[i-1],b=path.rows[i], length=b.distance-a.distance;
       const strip=(d,e,w1,w2,paint)=>{
         const point=(distance,offset)=>offsetVertex(courseFrame(path,distance),offset,ROAD_Y+.012);
-        pavement.quad(point(d,w1),point(e,w1),point(e,w2),point(d,w2),paint,UP);
+        // Paint belongs to the continuous road surface, not the tile grid.
+        road.quad(point(d,w1),point(e,w1),point(e,w2),point(d,w2),paint,UP);
       };
       if(length<30) continue;
       for(let d=a.distance+11;d+14<b.distance;d+=9)

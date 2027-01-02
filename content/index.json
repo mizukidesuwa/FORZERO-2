@@ -22,12 +22,12 @@
         "c8c17fc844fe5f28cf9d117611921601daedace4f2f088213fcd744d1f93e369"
       ],
       "assets/maps/bloomsbury/scene.fzmesh": [
-        84385660,
-        "b2c8feb0cc4772a40bc22cab9019b18919b1ac081d2b0ad779ecb2524fb3c921"
+        84429660,
+        "cd80003ee6bf04bf19196ff1463e3462f30b961622eac70db3fc47104c19569e"
       ],
       "assets/maps/bloomsbury/signs.fzsg": [
-        18510318,
-        "e4990e4fe4020f1f6b5e84dc4ad72e05b2ae6f83b057eb23e941f4258fc76e9e"
+        19109438,
+        "c9b674536e34f483c45a23a13a4959f68d524837ed2cc113b35deec3244e64bc"
       ],
       "assets/maps/bloomsbury/workshop.json": [
         4155231,
@@ -38,7 +38,7 @@
         "95b3a675c130e8c4896fc2c3b911b421c6377bcb34f2e5905845b973a92bf7b4"
       ]
     },
-    "sha256": "ba48ff4ba5ad5f81c249df23a9a22c5404d3234af6be5a531db6ff0df757c1e7"
+    "sha256": "611bd2f1b08bf56a65008c01d9a39c1978050fad915bd4f1a61fb698bfff589d"
   },
   "common": {
     "files": {
@@ -172,39 +172,39 @@
   "gdut": {
     "files": {
       "assets/maps/gdut/official.json": [
-        128915,
-        "43fff1c7f72d035736487976d6784f65bec93c668e107feb65806f45eb8b7d60"
+        128921,
+        "9cde1e517730667412f8a6e325a5c75e9962e11970d6eaca5612ae31a5380a05"
       ],
       "assets/maps/gdut/props.fzpr": [
         605304,
         "1fb9279bfcc776af70ebb98d94a0a5920dc79653b5e560375a36eb7bca5348aa"
       ],
       "assets/maps/gdut/rejoin.fzsp": [
-        11938,
-        "26e14398696f69ed67b8cabb3a1759816d2cf41777f869cb0d51e585e425da20"
+        12354,
+        "f14af3523f66d887d6ed9ad30162ea5d19ea32de79c41d7654a18644ded28cee"
       ],
       "assets/maps/gdut/rivals.fzrv": [
         2030951,
         "051756cc5d3b78eeff1bccc99d6653909104619799731144689eb7f8195e2420"
       ],
       "assets/maps/gdut/scene.fzmesh": [
-        29566628,
-        "fdb27a91414e8b15ba8fe171d2746591537abbf0632d31998592e6f2e7997f43"
+        31076292,
+        "2939fe54a51a0e2eaecd71f22c8baad98c2dd0ef57b62b0482b0c2ae056fc3c6"
       ],
       "assets/maps/gdut/signs.fzsg": [
-        7332556,
-        "4529822610f81d6fc58106506f15fe8a73841be9c003f1de1d03689b56933f85"
+        7554052,
+        "2205709e1c40a781df7fb1510b7e4d8023489f57318e97e77a9df9de9785120f"
       ],
       "assets/maps/gdut/workshop.json": [
-        115602,
-        "25b4f8d21b2c528303099cd85763cdc02422b76ef79bf0c7ee402c24214be123"
+        117216,
+        "376710fff7aec47584c69f109c11236a0d12c8935823412e9a6b9b428acca54a"
       ],
       "assets/maps/gdut/world.fzwq": [
         235864,
         "af6f9318ed31532584142614efde5c533e675ae30ea337187d977fe3069d2771"
       ]
     },
-    "sha256": "f20016e52c5f27b01a89bc841e78180960edcbc95424537623e1daf6083eb9b2"
+    "sha256": "2f3865890b6ce9f5ad32ef0a49cee63faf2e74aeeba3efe849e37bb9a3cd47ae"
   },
   "references": {
     "files": {
@@ -249,8 +249,8 @@
         "9eea98ccddcecef9f3c6a0d02fd4122422da1e985d8a9dbae6ea56fd9806ee8b"
       ],
       "build/route-workshop/gdut.json": [
-        193196,
-        "904332a38b6505431747af738bb5ce20635116597bf6360de95905592b18722f"
+        194810,
+        "70b41b4b58324c287cd5f8be9c31d828822fad6c7ed0be77a55f7ae033245e7d"
       ],
       "build/route-workshop/shunde2.json": [
         343970,
@@ -305,7 +305,7 @@
         "2a4c18e1664efba74c99c3942b953aaec1d1b26ce022d310e84856a3729c439f"
       ]
     },
-    "sha256": "a78774074f3ca066fb866bd557860124fd3a8e3c6dddc63998d127c1073558af"
+    "sha256": "a75cbe756be0cf5f278868340f3033d3a9db0af6982f7de4c1f238b3eaec3249"
   },
   "shunde": {
     "files": {
@@ -421,8 +421,8 @@
         "b901492fb55375a5e1798670dde6bc9e0f655f9c650d730bca36dcbf3a47ab33"
       ],
       "assets/maps/whut/props.fzpr": [
-        1454072,
-        "34c454296969b1d4dedb5dae62a8dec99e846a6bf9aee46d93422f35c2ff99b4"
+        1434008,
+        "7fb2dc4ed8ef6cb918d650c86d986fffc6bb106633f5bcd43d57092d5edcb5a9"
       ],
       "assets/maps/whut/rejoin.fzsp": [
         12994,
@@ -433,8 +433,8 @@
         "a78e3c60bc6a61fbe62389abce28c8f1d120621ccecf7a28988c4d15c9f9f30e"
       ],
       "assets/maps/whut/scene.fzmesh": [
-        23694748,
-        "a4bdb0a260609faa4e3c0019e49a5192e170c6fbfec508a26d37d3704a225ee6"
+        23992972,
+        "d01d42544117100cfce142a34bdf507f2b917da1bf698adcc1aead95b6745439"
       ],
       "assets/maps/whut/signs.fzsg": [
         18109312,
@@ -449,7 +449,7 @@
         "9a3d24b900dc90193e462f65d382996d0da024857cf53e47418bd84b15880767"
       ]
     },
-    "sha256": "7062b3891c250f05b0de94125f7466e76c392e9f5d3526cb2285dd37a644eb1b"
+    "sha256": "14b7d0036008a982b7c9ed79511e144807f51eb1bc3fa0bc089ceb31d7ddfc57"
   },
   "yuehai": {
     "files": {
@@ -511,8 +511,8 @@
         "8d197920701695370af00d9c7ce93f216c4323fd5fa2bb6a26b20885353e4624"
       ],
       "assets/maps/zzu/scene.fzmesh": [
-        26978512,
-        "e6b374ee053fc0b4d0853d7f1e4be9b1cee84765f151ecd6e267c31c7f178c99"
+        27226768,
+        "51f330324ddf57dab7054a4b26ef552eb41414aceff6ff4db25cf302a7437403"
       ],
       "assets/maps/zzu/signs.fzsg": [
         5823958,
@@ -527,6 +527,6 @@
         "8d64a84158067454ac29c6b9b77afb6962c0681acd174ac431a4dd530c343f07"
       ]
     },
-    "sha256": "8a2059b221c23487e5f99e52c2a62d0bef9165c47362ab45b0484507ca99662a"
+    "sha256": "2e623a3e5ce2417fcd514bd1b084a7a6f592a98c7d4cd284e7660acdc84c6473"
   }
 }

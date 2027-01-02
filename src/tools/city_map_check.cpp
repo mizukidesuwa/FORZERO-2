@@ -436,12 +436,18 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
             check(std::abs(p.y-world.ride_elevation(p.x,p.z)-kRoadY)<1e-6 || l.kind==CityLabel::Landmark,
                   "entrance elevation");
             check(map.arrived(world,p,1.15) && !map.arrived(world,p,1.16),"stop speed "+std::string(l.name));
-            if (l.kind==CityLabel::Venue) {
+            if (l.kind==CityLabel::Venue || l.kind==CityLabel::Viewpoint) {
                 check(map.guiding_stop() && !map.arrived(world,{p.x,p.y+1.1,p.z},0),
-                      "venue on another level "+std::string(l.name));
+                      "stop on another level "+std::string(l.name));
                 map.complete_destination();
                 check(map.last_stop==map.selected && map.at_stop(world,map.last_stop,p,0),
-                      "venue lost after arrival "+std::string(l.name));
+                      "stop lost after arrival "+std::string(l.name));
+                if(l.kind==CityLabel::Venue) {
+                    VenueSession visit;
+                    check(!visit.enter(world,p,1.16) && !visit.enter(world,{p.x,p.y+1.1,p.z},0) &&
+                          visit.enter(world,p,0) && visit.id()==l.id,
+                          "wrong outdoor service at "+std::string(l.name));
+                }
                 map.command(CityMap::Navigate);
             }
             if (l.kind==CityLabel::Viewpoint) {
@@ -449,7 +455,11 @@ void test_map(MapWorldQuery& world, int& landmarks, int& venues, int& stations, 
                 check(!l.category.empty() && !l.id.empty() && !map.visible(l),"scenic overview");
                 check(world.safe_to_ride(l.x,l.z,true,true) && !world.is_tree_blocked(l.x,l.z,.4) &&
                       world.surface_kind_at(l.x,l.z,true,false)=="paved","scenic approach "+std::string(l.name));
-                check(!map.arrived(world,{p.x,p.y+1.1,p.z},0),"scenery on another deck");
+                world.add_obstacle_footprint(p.x+1,p.z,.09,4,0,p.y+2);
+                check(!map.arrived(world,{p.x+2,p.y,p.z},0) &&
+                      !map.at_stop(world,map.selected,{p.x+2,p.y,p.z},0),"viewpoint through a wall");
+                world.clear_dynamic_obstacles();
+                check(map.arrived(world,p,0),"lost viewpoint after clearing scenery");
             }
             p.x += l.radius+.001;
             check(!map.arrived(world,p,0),"outside radius");
@@ -572,6 +582,19 @@ void check_wall(CityMap& map, MapWorldQuery& world) {
         check(obstructed.destination_index==map.destination_index && obstructed.building_approach &&
               obstructed.arrived(*obstructed.destination,0,world) && !obstructed.refresh_building(world),
               "unusable alternate stop");
+        const auto actual=*obstructed.destination;
+        const int lot=obstructed.destination_index;
+        obstructed.complete_destination();
+        obstructed.open(world,actual);
+        check(obstructed.last_stop==lot && obstructed.at_stop(world,lot,actual,0) &&
+              obstructed.stop_target(lot).x==actual.x && obstructed.stop_target(lot).z==actual.z,
+              "lost the alternate entrance after arrival");
+        check(!obstructed.at_stop(world,lot,actual,1.16) &&
+              !obstructed.at_stop(world,lot,{actual.x,actual.y+1.1,actual.z},0) &&
+              !obstructed.at_stop(world,lot,stop,0),"invalid departure at alternate entrance");
+        obstructed.open(world,{actual.x+20,actual.y,actual.z});
+        check(obstructed.last_stop<0 && obstructed.stop_target(lot).x==stop.x &&
+              obstructed.stop_target(lot).z==stop.z,"alternate entrance leaked to another stop");
     }
     world.clear_dynamic_obstacles();
     obstructed=map;
@@ -697,6 +720,108 @@ int test_buildings(MapWorldQuery& world, bool report, CityMap& previous) {
     return total;
 }
 
+CityLabel venue_label(MapWorldQuery& world,std::string_view id) {
+    for(const auto& p:city_labels(world)) if(p.kind==CityLabel::Venue && p.id==id) return p;
+    throw std::runtime_error("Missing venue "+std::string(id));
+}
+
+// At the dining hall the footpath and the lakeside road pass within the
+// same entrance circle, but their next junctions are far apart.
+void test_roadside_choice() {
+    context="outdoor navigation at adjacent roads";
+    MapWorldQuery world("assets/maps/yuehai/world.fzwq");
+    WorkshopNetwork graph(parse_json_file("assets/maps/yuehai/workshop.json"));
+    const auto dining=venue_label(world,"wenshan-dining"), hill=venue_label(world,"hill");
+    Rider departing;
+    departing.position=dining.target();
+    ActivitySession departure;
+    departure.guide_to(departing,world,&graph,hill.target(),{},hill.radius);
+    const auto side=departure.guide().line.at(1), pin=dining.target();
+    const double gap=std::hypot(side.x-pin.x,side.z-pin.z);
+    check(gap>3 && gap<=dining.radius,"unverified roadside connector");
+    for (auto [from,to]:{std::pair{hill,dining},std::pair{dining,hill}}) {
+        Rider rider;
+        rider.position=from.target();
+        ActivitySession session,plain;
+        plain.guide_to(rider,world,&graph,to.target());
+        session.guide_to(rider,world,&graph,to.target());
+        session.guide_to(rider,world,&graph,to.target(),{},to.radius);
+        const auto& guide=session.guide();
+        std::cout<<"[STOP] "<<from.id<<" to "<<to.id<<" "<<guide.distance<<" m\n";
+        check(guide.line.size()>2 && std::abs(guide.distance-186)<186*.02,
+              "detour past a usable entrance");
+        if (to.id==dining.id) {
+            const auto entry=guide.line[guide.line.size()-2];
+            const double last=std::hypot(entry.x-pin.x,entry.z-pin.z);
+            check(last>dining.radius && last<=20,"missed the clear final approach");
+            world.add_obstacle_footprint((entry.x+pin.x)/2,(entry.z+pin.z)/2,.55,.55,0,pin.y+4);
+            ActivitySession detour;
+            detour.guide_to(rider,world,&graph,to.target(),{},to.radius);
+            const auto& line=detour.guide().line;
+            check(line.size()>2 && detour.guide().distance>guide.distance &&
+                  std::hypot(line[line.size()-2].x-side.x,line[line.size()-2].z-side.z)<.1,
+                  "cut across an obstructed final approach");
+            world.clear_dynamic_obstacles();
+        }
+        // The short connection crosses a few metres of paved shoulder.
+        // Blocking it must restore the original road in both directions.
+        world.add_obstacle_footprint((side.x+pin.x)/2,(side.z+pin.z)/2,.55,.55,0,pin.y+4);
+        ActivitySession blocked;
+        blocked.guide_to(rider,world,&graph,to.target(),{},to.radius);
+        const auto& fallback=blocked.guide().line;
+        const auto& original=plain.guide().line;
+        // The road must match the ordinary route up to the last shoulder.
+        // At the far end a clear approach may replace its right-angle turn.
+        auto same=[](Vec3 a,Vec3 b) { return a.x==b.x && a.z==b.z; };
+        check(blocked.guide().distance>600 && fallback.size()>2 &&
+              (fallback.size()==original.size() || fallback.size()+1==original.size()) &&
+              std::equal(fallback.begin(),fallback.end()-1,original.begin(),same) &&
+              same(fallback.back(),original.back()),"shortcut through a placed wall");
+        world.clear_dynamic_obstacles();
+        session.guide_to(rider,world,&graph,to.target());
+        check(guide.distance==plain.guide().distance && guide.line.size()==plain.guide().line.size(),
+              "stop projection leaked to ordinary navigation");
+    }
+}
+
+void test_grass_entrance() {
+    context="outdoor navigation at the pavement edge";
+    MapWorldQuery world("assets/maps/whut/world.fzwq");
+    WorkshopNetwork graph(parse_json_file("assets/maps/whut/workshop.json"));
+    auto approach=[&](const CityLabel& stop,double degrees,bool paved_boundary) {
+        const auto goal=stop.target(&world);
+        const double yaw=degrees*kPi/180;
+        auto at=[&](double gap) {
+            const auto x=goal.x-gap*std::cos(yaw),z=goal.z-gap*std::sin(yaw);
+            return Vec3{x,world.ride_elevation(x,z)+kRoadY,z};
+        };
+        Rider rider;
+        rider.position=at(16);
+        const auto edge=at(stop.radius);
+        check(world.surface_kind_at(goal.x,goal.z,false,false)=="grass" &&
+              world.surface_kind_at(rider.position.x,rider.position.z,false,false)=="paved" &&
+              world.surface_kind_at(edge.x,edge.z,false,false)==(paved_boundary ? "paved" : "grass"),
+              "changed canteen fixture");
+        ActivitySession session;
+        auto direct=[&](double radius) {
+            session.guide_to(rider,world,&graph,goal,{},radius);
+            const auto& g=session.guide();
+            return g.line.size()==2 && std::abs(g.distance-16)<.01;
+        };
+        check(direct(stop.radius)==paved_boundary,"ignored edge of the arrival circle");
+        if(!paved_boundary) return;
+        check(!direct(0) && !direct(2),"ordinary pin or small stop crossed the verge");
+        check(direct(stop.radius),"failed to restore a clear approach");
+        const auto wall=at(3);
+        world.add_obstacle_footprint(wall.x,wall.z,.65,.65,0,goal.y+4);
+        check(!direct(stop.radius),"direct route through an obstacle inside the circle");
+        world.clear_dynamic_obstacles();
+        check(direct(stop.radius),"approach still blocked after removing obstacle");
+    };
+    approach(venue_label(world,"zhiyuan-canteen"),249,true);
+    approach(venue_label(world,"huiyuan-canteen"),108,false);
+}
+
 void test_player_deck(const std::string& path) {
     MapWorldQuery world(path);
     CityMap map;
@@ -738,6 +863,10 @@ int main(int argc,char** argv) try {
         test_stops(world);
         test_bus(world,bus);
         buildings+=test_buildings(world,report,previous);
+    }
+    if(!report) {
+        test_roadside_choice();
+        test_grass_entrance();
     }
     check(buildings==414,"building coverage");
     check(landmarks==101 && venues==50 && stations==24+3 && roads==766,"label coverage");

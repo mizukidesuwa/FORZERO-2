@@ -1053,20 +1053,27 @@ void draw_city_map(Canvas& c, const HudState& s) {
         auto face = small ? Face::Body : Face::Bold;
         float width = std::min(c.measure(l.name, font, face), c.w * .54f);
         float half = width / 2 + 6;
-        float x = std::clamp(p.x, half, c.w - half);
-        for (float dy : {l.has_pin() || chosen ? -23.f : 0.f, 23.f, -27.f, 28.f}) {
-            float y = p.y + dy;
-            if (y < v.top + 12 || y > v.bottom - 12) continue;
+        auto caption=[&](float x,float y) {
+            if (x<half || x>c.w-half || y<v.top+12 || y>v.bottom-12) return false;
             if (std::any_of(occupied.begin(), occupied.end(), [&](auto a) {
                     return std::abs(a.x - x) < half + a.width && std::abs(a.y - y) < 11 + a.height;
                 }))
-                continue;
+                return false;
             c.box(x - half + 2, y - 10, half * 2 - 4, 20, panel, 4);
             c.text(x, y + font * .34f, font, l.name, chosen ? ice : colors[l.kind], face, .5f, width);
             map.captions.push_back({i, x, y, half - 2});
             occupied.push_back({x, y, half, 11});
             drawn.push_back(l.name);
-            break;
+            return true;
+        };
+        const float x=std::clamp(p.x,half,c.w-half);
+        const bool pinned=l.has_pin() || chosen;
+        if (caption(x,p.y+(pinned?-23.f:0.f)) || caption(x,p.y+23) ||
+            caption(x,p.y-27) || caption(x,p.y+28)) continue;
+        // In a dense row of entrances the rider and the next pin can
+        // occupy both vertical slots, even at maximum zoom.
+        if (pinned && (map.filter || chosen) && !caption(p.x+half+16,p.y)) {
+            caption(p.x-half-16,p.y);
         }
     }
     if (v.contains(rider)) {
@@ -1367,10 +1374,6 @@ void draw_event_status(Canvas& c, const HudState& s) {
     const auto* activity = s.events.active;
     const TouchDashboard f(c, s);
     const bool compact = s.input.touch_ui;
-    const float w = compact ? f.timer_w : std::min(372.f, c.w - 32), x = compact ? f.timer_x : (c.w - w) * .5f;
-    const float y = compact ? f.timer_y : c.w < 650 ? 262.f : c.w < 1050 ? 84.f : 25.f;
-    c.box(x, y, w, compact ? f.row : 94.f, compact ? Color{.021f, .05f, .076f, .82f} : panel, 10);
-    if (!compact) c.rect(x + 16, y, 48, 3, ice);
     string title, detail;
     double angle = 0;
     bool arrow = false;
@@ -1404,6 +1407,16 @@ void draw_event_status(Canvas& c, const HudState& s) {
                         s.events.navigation ? (s.events.navigation->line.empty() ? "直线指引" : "导航中") :
                         activity->chase() ? format_race_time(activity->elapsed_ms()) : fmt("剩余 %.1f 秒", activity->remaining_sec());
     const Color tone = activity && !activity->chase() && activity->remaining_sec() < 10 ? warning : ice;
+    // Leave a view of both kerbs in a portrait window. Use the full card
+    // for long names and directions, without shrinking the type or arrow.
+    constexpr float small=284, title_space=164, arrow_space=68;
+    const bool narrow=!compact && c.w<650 && s.events.navigation &&
+        c.measure(title,20,Face::Bold)<=small-title_space && c.measure(detail,16,Face::Body)<=small-arrow_space;
+    const float w = compact ? f.timer_w : std::min(narrow?small:372.f, c.w - 32);
+    const float x = compact ? f.timer_x : (c.w - w) * .5f;
+    const float y = compact ? f.timer_y : c.w < 650 ? 262.f : c.w < 1050 ? 84.f : 25.f;
+    c.box(x, y, w, compact ? f.row : 94.f, compact ? Color{.021f, .05f, .076f, .82f} : panel, 10);
+    if (!compact) c.rect(x + 16, y, 48, 3, ice);
     if (compact) {
         const float u = f.u, left = x + (arrow ? 42 : 11) * u;
         const float end = x + w - 11 * u;
@@ -1411,9 +1424,9 @@ void draw_event_status(Canvas& c, const HudState& s) {
         c.text(end, y + 17 * u, 13 * u, status, tone, Face::Bold, 1);
         c.text(left, y + 36 * u, 15 * u, detail, dim, Face::Bold, 0, end - left);
     } else {
-        c.text(x + 16, y + 32, 20, title, white, Face::Bold, 0, w - 164);
+        c.text(x + 16, y + 32, 20, title, white, Face::Bold, 0, w - title_space);
         c.text(x + w - 16, y + 32, 18, status, tone, Face::Bold, 1);
-        c.text(x + 16, y + 71, 16, detail, dim, Face::Body, 0, w - 68);
+        c.text(x + 16, y + 71, 16, detail, dim, Face::Body, 0, w - arrow_space);
     }
     if (arrow) {
         const float a = float(angle), dx = std::sin(a), dy = -std::cos(a);

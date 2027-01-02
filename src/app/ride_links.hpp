@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/exploration_map.hpp"
+#include "race/activities.hpp"
 #include "world/roadside.hpp"
 #include <algorithm>
 #include <vector>
@@ -34,9 +35,19 @@ struct RideLinks {
         return std::abs(a.y-b.y)<1.05 ? std::hypot(a.x-b.x,a.z-b.z) : INFINITY;
     }
 
+    static std::string distances(Vec3 from,Vec3 to,const CourierGuide& guide) {
+        const auto direct=std::hypot(to.x-from.x,to.z-from.z);
+        std::string note="直线 "+std::to_string(std::lround(direct))+" 米";
+        if(!guide.line.empty())
+            note="沿路约 "+std::to_string(std::lround(guide.distance))+" 米    "+note;
+        return note;
+    }
+
     void update(MapWorldQuery& world,const CityMap& city,const ExplorationMap& survey,
                 const Exploration& roads,const ActivityProgress& progress,std::span<const OfficialCourse> courses,
-                Vec3 rider,double speed=0) {
+                const Rider& vehicle,const WorkshopNetwork* graph) {
+        const auto rider=vehicle.position;
+        const auto speed=std::hypot(vehicle.speed,vehicle.lateral_speed);
         int index=city.exploring?survey.choice():city.pin?-1:city.selected;
         // The minimap already names a nearby entrance. Offer that place on
         // the full map without selecting anything or changing navigation.
@@ -59,7 +70,7 @@ struct RideLinks {
             if(index<0) for(int i=0;i<int(city.labels.size());++i) {
                 const auto& p=city.labels[i];
                 if(!p.offers_stop()) continue;
-                const auto target=p.target();
+                const auto target=city.stop_target(i);
                 if(std::abs(target.x-rider.x)>p.radius || std::abs(target.z-rider.z)>p.radius) continue;
                 const auto d=nearby(rider,target);
                 if(d<best && city.at_stop(world,i,rider,speed)) { best=d; index=i; }
@@ -95,7 +106,7 @@ struct RideLinks {
             const auto& point=city.labels[index];
             if(point.kind==CityLabel::Road || point.access==CityLabel::NoStop) return;
             title=point.name;
-            location=point.target(&world);
+            location=here ? city.stop_target(index) : point.target(&world);
             if(point.kind==CityLabel::Landmark) {
                 for(int i=0;i<int(sites.size());++i) if(sites[i].id==point.id) { site=i; break; }
             }
@@ -154,24 +165,39 @@ struct RideLinks {
         if(at_stop) {
             // Offer a different outdoor destination a short ride away.
             // Prefer a usable place, landmark or viewpoint over another lot.
-            int next=-1;
-            double best=INFINITY,distance=0;
+            int next=-1, fallback=-1;
+            double best=INFINITY,nearest=INFINITY;
             for(int i=0;i<int(city.labels.size());++i) {
                 const auto& p=city.labels[i];
                 const bool visit=p.kind==CityLabel::Venue || p.kind==CityLabel::Landmark ||
                                  p.kind==CityLabel::Viewpoint || p.access==CityLabel::Service;
                 if((!visit && !p.has_stop()) || p.name==title) continue;
-                const double d=nearby(location,p.target(&world));
-                if(d<75 || d>650) continue;
+                const auto target=p.target(&world);
+                const double d=std::hypot(location.x-target.x,location.z-target.z);
+                if(d<75) continue;
+                // Hilly and sparsely labelled streets may have no nearby
+                // stop on this level. A separate ride can cross levels.
+                if(visit && d<nearest) { fallback=i; nearest=d; }
+                if(d>650 || std::abs(location.y-target.y)>=1.05) continue;
                 const double cost=d+(visit?0:220);
-                if(cost<best) { next=i; best=cost; distance=d; }
+                if(cost<best) { next=i; best=cost; }
             }
+            if(next<0) next=fallback;
             if(next>=0) {
+                // Resolve the same entrance and final leg as Navigate, once
+                // per menu selection, without changing the rider's guide.
+                CityMap preview;
+                preview.labels=city.labels;
+                preview.selected=next;
+                preview.command(CityMap::Navigate,&world);
+                if(!preview.destination) return;
+                ActivitySession route;
+                route.guide_to(vehicle,world,graph,*preview.destination,preview.building_approach,preview.stop_radius());
                 const auto& p=city.labels[next];
                 const char* type=p.kind==CityLabel::Landmark?"地标":p.kind==CityLabel::Viewpoint?"观景点":
                     p.kind==CityLabel::Venue || p.access==CityLabel::Service?"可停靠互动":"室外停靠点";
-                rows.push_back({Destination,next,std::string(p.name),std::string(type)+"    直线 "+
-                    std::to_string(int(std::round(distance)))+" 米"});
+                rows.push_back({Destination,next,std::string(p.name),std::string(type)+"    "+
+                    distances(rider,*preview.destination,route.guide())});
             }
         }
     }

@@ -60,7 +60,7 @@ function isSameColor(a, b, eps = 1e-3) {
 /**
  * Rebuild a single WHUT plane-tree prototype's near mesh so the bare wood stem
  * and white-painted base band are non-overlapping butt-joined frusta with thin
- * watertight paint lips. Branches and foliage ellipsoids are copied verbatim.
+ * watertight paint lips. Branches and foliage are copied verbatim.
  *
  * @param {Float32Array} vertices
  * @param {Uint32Array} indices
@@ -184,7 +184,7 @@ export function rebuildWhutPlaneTreeTrunk(vertices, indices) {
   // 5. Upper bare wood trunk from whiteTop (0.360) to stemTop (0.260) using the same frame.
   emitSideTube(whiteTop, stemTop, WOOD_BOT_AT_BAND_TOP, WOOD_STEM_TOP_RADIUS, woodColor);
 
-  // 6. Copy all branches, twigs, and foliage ellipsoids verbatim.
+  // 6. Copy all branches, twigs, and foliage verbatim.
   const keepVertStart = TUBE_VERTS * 2;
   const newKeepBase = outV.length / FLOATS_PER_VERTEX;
   for (let i = keepVertStart * FLOATS_PER_VERTEX; i < vertices.length; i++) {

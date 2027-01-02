@@ -28,11 +28,11 @@ struct ExpectedMap {
 constexpr ExpectedMap maps[] = {
     {"shunde", "2.6.6", 10, 18, 9, 58, 0},
     {"shunde2", "2.6.6fork-b7", 10, 11, 8, 1660, 0},
-    {"gdut", "gdut-1", 12, 53, 34, 9202, 0, 2055},
+    {"gdut", "gdut-1", 12, 54, 35, 9202, 0, 2055},
     {"zzu", "zzu-1", 14, 46, 27, 12082, 0, 2843},
     {"whut", "whut-1", 12, 107, 84, 16797, 4213},
     {"yuehai", "yuehai-p6", 23, 148, 131, 15660, 0},
-    {"bloomsbury", "bloomsbury-p8", 12, 1143, 143, 736, 0},
+    {"bloomsbury", "bloomsbury-p8", 12, 1147, 146, 736, 0},
     {"tai-tam-tuk", "5", 8, 0, 0, 336, 0},
 };
 
@@ -560,6 +560,22 @@ void check_map(const ExpectedMap& map, const std::filesystem::path& root) {
     }
     require(faces == map.faces && layers == map.layers, "wrong face or layer count");
 
+    if (world.campus()=="bloomsbury") {
+        // Both faces of the projecting teacup must be readable along the
+        // lane. They share artwork and sit above the riding surface.
+        const auto tea=std::find_if(sites.begin(),sites.end(),[](const auto& s){return s.id=="queens";});
+        require(tea!=sites.end(),"missing Cosmo Place stop");
+        const auto sign=std::find_if(pack.groups.begin(),pack.groups.end(),
+            [](const auto& g){return g.width==224 && g.height==256;});
+        require(sign!=pack.groups.end() && sign->indices.size()==12 && sign->layer_count==1,
+                "expected both sides of the teacup on one layer");
+        const auto *a=sign->vertices.data(), *b=a+60;
+        require(a[3]*b[3]+a[5]*b[5]<-.999 && std::abs(.87*a[3]-.5*a[5])>.99,
+                "teacup must face both ends of the lane");
+        for (auto v:{a,a+15,b,b+15})
+            require(std::hypot(v[0]-tea->x,v[2]-tea->z)<5 && v[1]-world.ride_elevation(v[0],v[2])>2.35,
+                    "teacup detached from the stop or too low");
+    }
     if (std::string_view(map.id) == "shunde2") {
         // Maple Landing Quarter, first junction. Check registration and ink / paper order.
         const auto& g = pack.groups.front();

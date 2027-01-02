@@ -470,15 +470,15 @@ export function emitWhutDormFrontage(site, sinks) {
 
 /**
  * Draw a flush paving rectangle in world coords with optional yaw.
- * @param {Mesh} pavement
+ * @param {Mesh} mesh
  * @param {number} cx @param {number} cz @param {number} w @param {number} d @param {number} yaw
  * @param {number} y @param {string} color
  */
-function pavedRect(pavement, cx, cz, w, d, yaw, y, color) {
+function pavedRect(mesh, cx, cz, w, d, yaw, y, color) {
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const hw = w * 0.5, hd = d * 0.5;
   const pt = (u, v) => [cx + c * u + s * v, y, cz - s * u + c * v];
-  pavement.quad(pt(-hw, -hd), pt(-hw, hd), pt(hw, hd), pt(hw, -hd), color, UP);
+  mesh.quad(pt(-hw, -hd), pt(-hw, hd), pt(hw, hd), pt(hw, -hd), color, UP);
 }
 
 /**
@@ -491,9 +491,9 @@ function pavedRect(pavement, cx, cz, w, d, yaw, y, color) {
  *
  * @param {import('../campuses/layout.js').CampusLayout} layout
  * @param {{ clear:(x:number,z:number,r:number)=>boolean, indexSolid:(f:any)=>void, put:(x:number,z:number,w:number,d:number,yaw:number,top:number)=>void }} ctx
- * @param {{ pavement:Mesh, scenery:Mesh, foliage:Mesh, transitSites:any[], addLampSite:(p:number[])=>void }} sinks
+ * @param {{ pavement:Mesh, road:Mesh, scenery:Mesh, foliage:Mesh, transitSites:any[], addLampSite:(p:number[])=>void }} sinks
  */
-export function emitWhutZhiyuanGrounds(layout, ctx, { pavement, scenery, foliage, transitSites, addLampSite }) {
+export function emitWhutZhiyuanGrounds(layout, ctx, { pavement, road, scenery, foliage, transitSites, addLampSite }) {
   const { lines, survey } = layout;
   const zhiyuan = lines.find(l => l.name === '智园路');
   const boxueW = lines.find(l => l.name === '博学西路');
@@ -568,14 +568,14 @@ export function emitWhutZhiyuanGrounds(layout, ctx, { pavement, scenery, foliage
     const bayCenterU = -2.2;
     for (const sd of [-1, 1]) {
       const [lx, lz] = local(bayCenterU + sd * 6.8, -5.65);
-      pavedRect(pavement, lx, lz, 0.22, 2.25, sy, yMark, YELLOW_TACTILE);
+      pavedRect(road, lx, lz, 0.22, 2.25, sy, yMark, YELLOW_TACTILE);
     }
     const [fx, fz] = local(bayCenterU, -6.72);
-    pavedRect(pavement, fx, fz, 13.8, 0.22, sy, yMark, YELLOW_TACTILE);
+    pavedRect(road, fx, fz, 13.8, 0.22, sy, yMark, YELLOW_TACTILE);
     // Dashed bay ticks
     for (let i = -2; i <= 2; i++) {
       const [dx, dz] = local(bayCenterU + i * 2.4, -4.65);
-      pavedRect(pavement, dx, dz, 1.35, 0.16, sy, yMark, YELLOW_TACTILE);
+      pavedRect(road, dx, dz, 1.35, 0.16, sy, yMark, YELLOW_TACTILE);
     }
   }
 
@@ -625,19 +625,19 @@ export function emitWhutZhiyuanGrounds(layout, ctx, { pavement, scenery, foliage
     for (const s of [-1, 1]) {
       const [gx, , gz] = offsetVertex(frame, s * (zp.width - 0.28), 0);
       // Dark gutter recess frame + iron drain grate bars
-      pavedRect(pavement, gx, gz, 0.72, 0.36, yaw, yMark - 0.002, '#3d4548');
+      pavedRect(road, gx, gz, 0.72, 0.36, yaw, yMark - 0.002, '#3d4548');
       for (let b = -2; b <= 2; b++) {
         const [bx, , bz] = offsetVertex(frame, s * (zp.width - 0.28), 0);
         const cx = bx + frame.f[0] * b * 0.12;
         const cz = bz + frame.f[2] * b * 0.12;
-        pavedRect(pavement, cx, cz, 0.05, 0.30, yaw, yMark, '#5f696c');
+        pavedRect(road, cx, cz, 0.05, 0.30, yaw, yMark, '#5f696c');
       }
     }
     // Occasional manhole cover offset cleanly in travel lane
     if (d % 48 === 14) {
       const [mx, , mz] = offsetVertex(frame, (d % 96 === 14 ? 1 : -1) * 1.9, 0);
-      pavedRect(pavement, mx, mz, 0.78, 0.78, yaw + 0.785, yMark - 0.001, '#485054');
-      pavedRect(pavement, mx, mz, 0.62, 0.62, yaw + 0.785, yMark, '#5b6367');
+      pavedRect(road, mx, mz, 0.78, 0.78, yaw + 0.785, yMark - 0.001, '#485054');
+      pavedRect(road, mx, mz, 0.62, 0.62, yaw + 0.785, yMark, '#5b6367');
     }
   }
   // The crossing on the second street segment runs from +7 to +10 m.

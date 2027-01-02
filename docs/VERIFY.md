@@ -181,7 +181,7 @@ python -X utf8 scripts/emulator_suite.py --prepare --full
 python -X utf8 scripts/emulator_suite.py --endurance-seconds=1801
 ```
 
-`--rides` 在独立模拟器中横屏首骑，再把该进程创建的独立档案交给竖屏回访检查。另测竖屏闪送中途退出后保留发现、查看沿途风景和切换导航，以及顺向骑过入口后导航到出口、再开始保速挑战。逐项检查实际采图方向。可用 `--apk` 指定刚构建的 x86_64 验证包。`--full` 包含这五项。
+`--rides` 在独立模拟器中横屏首骑，再把该进程创建的独立档案交给竖屏回访检查。另测闪送、选点、路段探索、赛后复盘与[室外停靠](#校园街景与室外停靠)。室外组复用 Windows 用例，竖屏查看南二路公园的「下一站」、点选伦敦剧院并骑到智苑食堂，横屏从 Queen Square 南侧转进街角茶摊。检查实际采图方向。可用 `--apk` 指定刚构建的 x86_64 验证包。`--full` 包含这些检查。
 
 先构建 Windows 客户端与 Android 工具链，需硬件虚拟化与 Vulkan。结果位于 `build-emulator/suite-*/summary.json`；手动指定已运行模拟器用 `scripts/verify_emulator.py`（`--port`、`--serial`）。跨进程联机经 ADB 反向端口，不衡量无线网络；系统文件选择器、ROM 限制、发热与听感须在真机复核。
 
@@ -265,7 +265,7 @@ python -B -X utf8 scripts/map_production.py --checks
 [重建脚本](../scripts/map_production.py)按[作者清单](../tools/map-kit/sources.txt)和[生产增量](../tools/map-kit/production.txt)把源码和导出工具复制到空目录，依次导出地图、标牌、交通、城市图、赛线、工坊和配套资源，最后统一烘焙并回读。对照 `content/index.json`、常规构建的八份场景缓存及仓库八份生成表，表文件统一换行后比对。报告见 `build/map-production/<本次目录>/outputs.json` 和各步骤日志。默认释放临时目录，调试或保留新结果可加 `--out build/maps-test-01`，只接受尚不存在的目录。以上命令不会更新正式资源包。
 
 - 只验一张图的场景、物理和路旁实例可运行 `node tools/export-maps.mjs --map=whut --check-map`。去掉 `--check-map` 会写回工程。
-- 完整重建可省略 `--checks` 跳过附加检查。附加项覆盖香港源图、地图注册和修订、路线、校园、几何、远景分级、装饰回读、原生资源探测及碰撞。重建后会对相同产物运行原生车辆、坡度、两车全变体、AI、复位与交通检查。帧时另见[性能测量](#复现长帧与切图)。
+- 完整重建可省略 `--checks` 跳过附加检查。附加项覆盖香港源图、地图注册和修订、路线、校园、几何、远景分级、装饰回读、原生资源探测及碰撞。重建后会对相同产物运行原生车辆、坡度、两车全变体、AI、复位与交通检查。工坊逐图构造并重载示例路线，活动检查使用同一份 `pursuit-pass.json` 验证追捕。帧时另见[性能测量](#复现长帧与切图)。
 - [大潭笃装饰试骑](../tools/map-kit/lab/art/README.md)和[伦敦测绘处理](../tools/map-kit/src/world/maps/campus-plan/BLOOMSBURY-SURVEY.md)有独立入口。重建伦敦地图直接读取随库底图。只有重新提取该版底图才需要对应日期的原始 PBF。
 
 #### 骑行画面对照
@@ -319,6 +319,29 @@ node --test tools/roadside/reservoir.test.mjs tools/roadside/shore.test.mjs tool
 - 大地图用 `--verify-pin --map=bloomsbury` 检查先导航去一个地名，再预览书店，确认后才改道，最后取消。按本节的后台运行要求配置独立存档和采图目录。CTest 的 `city_map` 核对位置和高度、横竖屏筛选、点选与取消，`exploration` 核对到达后能打开附近玩法及缺少路网时不显示失效入口。
 - 夜间灯罩、舱窗和灯塔使用实体网格上相同三角面的固定 UV 标记。`nightGlass` 只写入新增表面的两个分量，横坐标为 −24，纵坐标是灯光强度，5 表示缓慢扫动的航标灯。复核日间原色、夜间亮度、雾和水中倒影。
 
+#### 校园街景与室外停靠
+
+在同一台电脑上分两次运行。先在改动前采图，更新客户端和地图资源后复跑。也可在第一条命令中加 `--portable <已解压的客户端目录>` 使用交付包内的程序、着色器和资源，目录下应直接包含 `FORZERO 2.exe` 和 `assets`。每次用新目录，`sources.json` 记录本次程序、着色器、场景与实例文件的摘要。
+
+```powershell
+python -B -X utf8 scripts/verify_scenery.py --campus-streets --out build/scratch/campus-before
+python -B -X utf8 scripts/verify_scenery.py --campus-streets --out build/scratch/campus-after --compare build/scratch/campus-before
+python -B -X utf8 scripts/verify_scenery.py --yuehai-streets --out build/scratch/yuehai-before
+python -B -X utf8 scripts/verify_scenery.py --yuehai-streets --out build/scratch/yuehai-after --compare build/scratch/yuehai-before
+python -B -X utf8 scripts/verify.py --suite maps venues activities
+```
+
+- 校园街景共 14 段，每段采晴天第一人称、雨夜第三人称各 5 张。看武理树冠与白漆树干、郑大钟楼前路缘、广工南门石刻和台阶，再沿南二路公园入口、花丛弯道、河岸、廊下和平台检查视线。对照脚本核对相机、天气、时间和全程轨迹，两次都须连续接地、走在铺装上并到达各自终点。画面仍需逐段查看。
+- [深大粤海校区](../tools/map-kit/src/world/maps/campus-plan/YUEHAI.md)另有 8 段。南馆、上湖、文山湖短堤、餐厅步道、汇智楼步道、文山湖南侧和荔香公园执行同样的连续接地检查。杜鹃山脚 `hill-crest` 全速越坡，单独核对每一帧前后轮下方都有路面，间隙均在原车 `contactTravel` 内，不能换层。悬挂短暂卸载的帧也逐帧与基线比较。
+- `maps` 组从大地图筛选地点，输入油门和刹车，停稳后打开「下一站」，预览路段、返回并确认新导航。核对预览与导航的距离、停靠位置和发现数。覆盖 11 个观景点、3 个楼旁地点和 10 个代表性服务点，包括竖屏下点选布卢姆斯伯里剧院。
+- `python -B -X utf8 scripts/verify.py --suite venues` 单独检查武理 15 个、深大 23 个和伦敦 12 个服务点。用 E 打开并核对店铺，退出后继续检查「下一站」。与 `maps` 合跑时共用的 10 条用例只跑一次。`--full` 包括两组。起点、车型和屏幕尺寸见[实骑用例](../scripts/outdoor_cases.py)。
+- 武理 11 个服务点的世界查询返回 `grass`，画面上包括草地和门前的装饰铺砖。实骑从 `paved` 出发，只能在原停靠半径内进入 `grass`，不能穿过后再回到 `paved`。另用 `city_map` 检查圈外草地、缩小半径、普通图钉和停靠圈内临时放置的墙体，均不得触发直达提示。
+- `maps` 的 7 条长段覆盖广工中环入口至南二路公园、武理跑道日出和慧苑食堂、深大文山湖餐厅与杜鹃山路口双向，以及从 Queen Square 南北两侧转进 Cosmo Place 到茶摊。`venues` 还从茶摊出发，沿 Old Gloucester Street、Theobalds Road 和 Southampton Row 骑到罗素广场报亭。
+- 长段只提供起点、朝向、目的地和预期里程，键盘输入跟随正式导航线。沿途检查路面、碰撞、连续位移和四分点采图。出发预告和实骑里程（含停车余距）与预期值的误差均须小于 2%，实骑与出发预告的误差也须小于 2%。
+- `city_map` 用遮挡物验证换点、取消和在备用点重新开图，检查速度、高差和墙体。文山湖餐厅与杜鹃山路口双向检查近邻道路，放置障碍物后不得穿过遮挡，切回普通标记须重新选路。`exploration` 检查没有路网、没有启用对应功能的玩家图和已有导航的情况。客户端窄屏用模拟安全区和 SDL 事件，真机触控、实体手柄、真实窗口与全屏需另验。
+- 广工地图回归按[实景调查](../tools/map-kit/src/world/maps/campus-plan/SURVEY.md#广工)复核。南二路公园步道在原 49 条路径后追加，原有 338 条有向边保留编号。临水平台每隔 0.5 米检查铺装、通行与水域，廊柱与花池的底座须落在水侧。
+- `python -B -X utf8 scripts/map_production.py --checks` 在独立目录复建后校验工坊路网与复位点。`rejoin-reference.log` 记录 8 张图的复位文件与 104 组参考姿态的精确比对，`native-activities.log` 记录原生客户端逻辑的复位误差。已有资源可单跑 `node tools/activities/export.mjs --check`。
+
 #### 伦敦大学区
 
 ```powershell
@@ -330,7 +353,7 @@ python -B -X utf8 scripts/verify_scenery.py --london-streets --out build/scratch
 
 每次选一个新目录。39 个起点各骑晴天第一人称和雨晚第三人称，另有 16 组近景和通行检查，包括教堂、广场、大学入口、IOE 东门和西侧两档骑速、Senate House 两条穿廊，共 94 组、286 帧。按[大学区说明](../tools/map-kit/src/world/maps/campus-plan/BLOOMSBURY-CAMPUS.md#大学区连续外景)沿街复看转角、门牌和树冠遮挡。脚本检查运动采样完整、两档骑速都到达高处平台、常速全程接地、两条穿廊都从对侧驶出。仅同地图修订且输入相同时用 `--compare`。p6 到 p7 改了 IOE 地面，p8 增加花园设施碰撞。跨修订的旧帧仅在相同起点、时间、视角和天气下做目视对照。
 
-`--london-streets` 沿 11 条街段各骑两次，晴天第一人称和雨晚跟车各采 5 帧，共 110 帧。每 1/60 秒检查铺装、接地与连续位移，末点距目标不超过 3 米。重点查看 Euston Road 站区地绘、Gower Street 过街提示、Torrington Place 自行车道，以及 Tottenham Court Road、Warren Street 和 Store Street 橱窗。比较时逐条核对运动和镜头记录，并确认两组采图时刻与光照设置相同。
+`--london-streets` 按 13 条走线各骑两次，晴天第一人称和雨晚跟车各采 5 帧，共 130 帧。每 1/60 秒检查铺装、接地与连续位移，末点距目标不超过 3 米。重点查看 Euston Road 站区地绘、Gower Street 过街提示、Torrington Place 自行车道，以及 Tottenham Court Road、Warren Street 和 Store Street 橱窗。沿 [Cosmo Place](../tools/map-kit/src/world/maps/campus-plan/BLOOMSBURY-CAMPUS.md#从-queen-square-拐进-cosmo-place) 往返核对茶杯挑牌的两面，另在地图组的 `outdoor-tea` 检查竖屏停靠和服务卡。比较时逐条核对运动和镜头记录，并确认两组采图时刻与光照设置相同。
 
 `ctest --test-dir build -R "city_map|roadside|playback|workshop" --output-on-failure` 检查 27 个大学区地点的通行与高程、两侧入口高差、楼内封闭、园内设施和跨版本记录隔离。全图导出与赛线复查沿用 `scripts/map_production.py --checks`。后台画面不覆盖真实窗口、全屏切换或移动设备实机触控。
 

@@ -1,7 +1,7 @@
 import { ROAD_Y, UP } from '../../../core/math.js';
 import { campusGeometry as style } from '../../../data/campus-survey.js';
 import { localModel } from '../../assets/local-model.js';
-import { courseFrame, namedSign, offsetVertex, pavement, plate, scenery, treeSites } from '../../geometry.js';
+import { courseFrame, namedSign, offsetVertex, pavement, plate, road, scenery, treeSites } from '../../geometry.js';
 
 const stone='#c7bba3', dark='#374e50', cap='#ebdfc6', gold='#bd904d';
 
@@ -63,25 +63,25 @@ export function engineeringJunction(layout,{clear,put}) {
     const bearing=Math.atan2(-f[0],-f[2]);
     blades.push([line.name,line.name==='天健大道'?'TIANJIAN AVE':'BOYUE RD',bearing]);
     const at=(u,v,y)=>offsetVertex(courseFrame(path,d+u),v,y);
-    const stripe=(u,t,v,r,tint,y=ROAD_Y+.014)=>
-      pavement.quad(at(u,v,y),at(u,r,y),at(t,r,y),at(t,v,y),tint,UP);
-    for(let v=-w+1;v<w-1;v+=1.3)stripe(-10,-7,v,v+.56,style.roadPaint);
-    stripe(-11.62,-11.34,.19,w-.48,style.roadPaint);
-    stripe(11.34,11.62,-w+.48,-.19,style.roadPaint);
+    const strip=(mesh,u,t,v,r,tint,y=ROAD_Y+.014)=>
+      mesh.quad(at(u,v,y),at(u,r,y),at(t,r,y),at(t,v,y),tint,UP);
+    for(let v=-w+1;v<w-1;v+=1.3)strip(road,-10,-7,v,v+.56,style.roadPaint);
+    strip(road,-11.62,-11.34,.19,w-.48,style.roadPaint);
+    strip(road,11.34,11.62,-w+.48,-.19,style.roadPaint);
     for(const dir of [-1,1]) {
       const u=dir*8.5;
       for(const side of [-1,1]) {
         const v=side*(w+.85);
-        stripe(u-1.54,u+1.54,v-.36,v+.36,'#e1b562');
-        for(let j=-4;j<=4;j++)stripe(u+j*.32-.037,u+j*.32+.037,v-.31,v+.31,'#ac7e3c',ROAD_Y+.018);
+        strip(pavement,u-1.54,u+1.54,v-.36,v+.36,'#e1b562');
+        for(let j=-4;j<=4;j++)strip(pavement,u+j*.32-.037,u+j*.32+.037,v-.31,v+.31,'#ac7e3c',ROAD_Y+.018);
       }
       for(let j=0;j<22;j++) {
         const a=dir>0?11.2+2.82*j:-13.94-2.82*j, b=a+2.74;
         for(const side of [-1,1]) {
           const v=side*(w+.16);
-          stripe(a,b,v-.13,v+.13,j%3?'#dcd6c5':'#b2aca0',ROAD_Y+.006);
+          strip(pavement,a,b,v-.13,v+.13,j%3?'#dcd6c5':'#b2aca0',ROAD_Y+.006);
           const t=side*(w+1.55);
-          stripe(a,b,t-.092,t+.092,'#ab9279',ROAD_Y+.005);
+          strip(pavement,a,b,t-.092,t+.092,'#ab9279',ROAD_Y+.005);
         }
       }
     }

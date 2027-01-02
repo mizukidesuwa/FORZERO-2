@@ -122,8 +122,9 @@ public:
     // Idle sessions may guide a free rider to an arbitrary point without
     // starting a timed delivery or changing the player's discovery progress.
     // If supplied, approach is the verified road exit for the final off-road leg.
+    // Only outdoor stops can use another clear road within the stop radius.
     void guide_to(const Rider& rider, MapWorldQuery& world, const WorkshopNetwork* network, Vec3 goal,
-                  std::optional<Vec3> approach = {}, bool roadside_stop = false);
+                  std::optional<Vec3> approach = {}, double stop_radius = 0);
 
 private:
     ActivityPhase phase_ = ActivityPhase::Idle;
@@ -159,6 +160,7 @@ private:
     double remaining_ = 0, cooldown_ = 0;
     CourierGuide guide_;
     std::optional<Vec3> last_plan_, goal_, approach_;
+    double stop_radius_ = 0;
     struct Snap { std::size_t edge; double at; };
     std::optional<Snap> destination_;
     bool begin_courier(MapWorldQuery&, const Rider&, const ActivityProgress&, const WorkshopNetwork*,

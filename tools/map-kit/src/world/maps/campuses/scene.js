@@ -1,9 +1,10 @@
 import { ROAD_Y } from '../../../core/math.js';
 import { campusGeometry as style } from '../../../data/campus-survey.js';
 import { emitWaterBasin,emitUnderpass } from '../../assets/index.js';
-import { finishSolidModels, addLampSite, campusFootprint, masonry, namedSign, plate, road, scenery, water } from '../../geometry.js';
+import { finishSolidModels, addLampSite, campusFootprint, masonry, namedSign, pavement, plate, road, scenery, water } from '../../geometry.js';
 import { landscape, markings } from './grounds.js';
 import { squares, plantAvenues } from './avenues.js';
+import { riverGardens } from './river-garden.js';
 import { buildLandmark } from './landmarks.js';
 import { createPavingSurface } from '../../ground-paving.js';
 
@@ -35,24 +36,37 @@ function layStreets(layout) {
       pave(road,[bore.plan(a,-bore.width),bore.plan(b,-bore.width),bore.plan(b,bore.width),bore.plan(a,bore.width)],ROAD_Y,style.asphalt);
     }
   }
-  for (const walk of [false,true]) {
-    if (walk) squares(layout,pave);
-    for (const line of layout.lines) {
-      if (line.kind==='tunnel') continue;
-      if (line.kind==='deck') { if (!walk) elevatedRoad(line,layout); continue; }
-      if (walk && line.kind==='bridge') continue;
-      const w=line.half+(walk?style.walk:0), color=walk?style.curb:line.kind==='path'?style.path:style.asphalt;
-      const rows=line.path.rows;
-      for (let i=1;i<rows.length;i++) {
-        const [x,,z]=rows[i-1].p,[u,,v]=rows[i].p;
-        const span=rows[i].distance-rows[i-1].distance;
-        const nx=(z-v)*w/span,nz=(u-x)*w/span;
-        pave(road,[[x+nx,z+nz],[u+nx,v+nz],[u-nx,v-nz],[x-nx,z-nz]],ROAD_Y,color);
-      }
-      for (const {p:[x,,z]} of rows) {
-        pave(road,Array.from({length:style.pavingSides},(_,i)=>[x+w*Math.cos(i*Math.PI*2/style.pavingSides),z+w*Math.sin(i*Math.PI*2/style.pavingSides)]),ROAD_Y,color);
-      }
+  function ribbon(line,margin,mesh,color) {
+    const w=line.half+margin, rows=line.path.rows;
+    for (let i=1;i<rows.length;i++) {
+      const [x,,z]=rows[i-1].p,[u,,v]=rows[i].p;
+      const span=rows[i].distance-rows[i-1].distance;
+      const nx=(z-v)*w/span,nz=(u-x)*w/span;
+      pave(mesh,[[x+nx,z+nz],[u+nx,v+nz],[u-nx,v-nz],[x-nx,z-nz]],ROAD_Y,color);
     }
+    for (const {p:[x,,z]} of rows) {
+      pave(mesh,Array.from({length:style.pavingSides},(_,i)=>[x+w*Math.cos(i*Math.PI*2/style.pavingSides),z+w*Math.sin(i*Math.PI*2/style.pavingSides)]),ROAD_Y,color);
+    }
+  }
+  // Reserve the carriageways and courts first so both flush bands are
+  // clipped to the existing walk and stop at every junction.
+  riverGardens(layout,pave);
+  const walks=[];
+  for (const line of layout.lines) {
+    if (line.kind==='tunnel') continue;
+    if (line.kind==='deck') { elevatedRoad(line,layout); continue; }
+    ribbon(line,0,road,line.kind==='path'?style.path:style.asphalt);
+    if (line.kind!=='bridge') walks.push(line);
+  }
+  squares(layout,pave);
+  for (const line of walks) {
+    if (line.garden) ribbon(line,style.curbWidth,road,style.granite);
+    else if (line.kind!=='path') ribbon(line,style.curbWidth,road,style.curb);
+  }
+  for (const line of walks) {
+    if (line.garden) ribbon(line,style.walk,pavement,style.pathTrim);
+    else if (line.kind==='path') ribbon(line,style.walk,road,style.curb);
+    else ribbon(line,style.walk,pavement,style.walkPavers);
   }
 }
 

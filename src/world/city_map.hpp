@@ -21,7 +21,7 @@ struct CityLabel {
     bool building() const { return kind == Place && category == "建筑"; }
     bool has_pin() const { return kind <= Landmark || kind == Viewpoint; }
     bool has_stop() const { return access!=Direct && access!=NoStop; }
-    bool offers_stop() const { return has_stop() || kind==Venue; }
+    bool offers_stop() const { return has_stop() || kind==Venue || kind==Viewpoint; }
     bool at_stop(const MapWorldQuery& world,Vec3 position,double speed) const;
     Vec3 target(MapWorldQuery* world = nullptr) const {
         if (has_stop()) return {stop_x,y,stop_z};
@@ -77,11 +77,17 @@ struct CityMap {
     double destination_radius = 0;
     int destination_index = -1;
     int last_stop = -1;
+    // A placed object can move a building's entrance away from its survey pin.
+    Vec3 last_stop_position{};
+    Vec3 stop_target(int index) const {
+        return index==last_stop ? last_stop_position : labels[index].target();
+    }
 
     bool guiding_stop() const {
         return destination && !entry_target && destination_index>=0 && destination_index<int(labels.size()) &&
                labels[destination_index].offers_stop();
     }
+    double stop_radius() const { return guiding_stop() ? destination_radius : 0; }
     bool arrived(MapWorldQuery&, Vec3 position, double speed) const;
     bool at_stop(const MapWorldQuery&, int index, Vec3 position, double speed) const;
     void complete_destination();

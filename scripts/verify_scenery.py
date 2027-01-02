@@ -5,10 +5,55 @@ import math
 from pathlib import Path
 
 from compare_frames import motion
-from measure_performance import avenue_inputs
+from measure_performance import avenue_inputs, shader_digest
 from render_samples import capture
 from runtime_content import MAPS, ROOT, checked, digest
 from verify_rain import approach, controls
+
+
+# Map, run name, start, target, and final simulation tick.
+CAMPUS_STREETS = (
+    ('gdut', 'south-gate', (381.6, 593.6), (381.6, 485.3), 1260),
+    ('gdut', 'gate-stone', (420, 568), (420, 551), 346),
+    ('gdut', 'gate-side', (393, 566), (411.2, 551.3), 400),
+    ('gdut', 'engineering', (536.36, 489.72), (536.36, 397.2), 1100),
+    ('gdut', 'zhixing', (381.6, 492.64), (381.6, 356.7), 1540),
+    ('gdut', 'river-start', (-318, -301.04), (-313.76, -324.36), 400),
+    ('gdut', 'river-bend', (-343.44, -377.6992), (-368.88, -392.9632), 476),
+    ('gdut', 'river-walk', (-398.557, -438.799), (-392.713, -481.458), 600),
+    ('gdut', 'river-shade', (-404.464, -458.835), (-396.37, -491.137), 500),
+    ('gdut', 'river-terrace', (-390.442, -464.188), (-399.235, -485.875), 400),
+    ('zzu', 'bell-tower', (168, 162), (177.9, 16.5), 1640),
+    ('zzu', 'tianjian', (178, 12), (183.14, -100.16), 1300),
+    ('whut', 'zhiyuan', (-807.84, 88.4), (-690.2, 107.55), 1370),
+    ('whut', 'boxue', (-665.04, 28.56), (-523.82, 60.84), 1630),
+)
+
+YUEHAI_STREETS = (
+    ('yuehai', 'south-library', (81, 6.7), (-9.5, 24.5), 1068),
+    ('yuehai', 'upper-lake', (-96.6, 38.5), (-175.3, 49.5), 948),
+    ('yuehai', 'causeway', (-177.9, 158.4), (-153.3, 142.4), 460),
+    ('yuehai', 'dining-walk', (-121.6, 184.9), (-174.1, 195.9), 682),
+    ('yuehai', 'hui-zhi', (-138.7, 137.7), (-100, 110.9), 640),
+    ('yuehai', 'south-wenshan', (-252.7, 317.6), (-184.4, 302.8), 872),
+    ('yuehai', 'lychee-park', (-791.9, -313.2), (-743.1, -312.8), 684),
+)
+
+LONDON_STREETS = (
+    ('bloomsbury', 'gower-north', (-170.1, -124.9), (-91, -7), 1600),
+    ('bloomsbury', 'gower-quad', (-76.1, 15.2), (11.2, 145.3), 1750),
+    ('bloomsbury', 'gower-south', (104.2, 282.4), (188.3, 406.5), 1680),
+    ('bloomsbury', 'euston', (-42, -268.3), (44, -313.3), 1140),
+    ('bloomsbury', 'woburn', (193.3, 45), (238.2, 110.8), 970),
+    ('bloomsbury', 'torrington', (13, 178.2), (95.7, 124.7), 1160),
+    ('bloomsbury', 'tottenham-market', (-330.2, -57), (-292.8, 32.5), 1140),
+    ('bloomsbury', 'tottenham-shops', (-288.2, 43.4), (-219.9, 162.4), 1550),
+    ('bloomsbury', 'tottenham-south', (-124, 326), (-54.4, 433), 1480),
+    ('bloomsbury', 'warren', (-466.9, -11), (-350.3, -52.8), 1400),
+    ('bloomsbury', 'store', (29.8, 509.7), (155, 424), 1700),
+    ('bloomsbury', 'cosmo-east', (700.3, 332.6), (740.6, 310.4), 624),
+    ('bloomsbury', 'cosmo-west', (740.6, 310.4), (700.3, 332.6), 624),
+)
 
 
 def straight_inputs(path, last_tick, pressure):
@@ -21,14 +66,15 @@ def straight_inputs(path, last_tick, pressure):
 
 
 def rides(build, dest, *, riders=False, atlas=False, landmarks=False, university=False,
-          london_streets=False, portable=False):
+          london_streets=False, campus_streets=False, yuehai_streets=False, portable=False):
     dest.mkdir(parents=True, exist_ok=False)
     runtime = (ROOT / build).resolve() if portable else ROOT
     assets = runtime / 'assets'
     # The process working directory selects the actual map, independently
     # of the client binary. Record both for comparisons across builds.
     sources = {'executable': digest(checked(ROOT / build / 'FORZERO 2.exe')),
-               'runtime': str(runtime), 'maps': {}}
+               'shaders': shader_digest(ROOT / build / 'shaders'),
+               'runtime': str(runtime), 'maps': {}, 'props': {}}
     light = ['--sky-lighting', '--surface-response']
     dressed = [*light, '--place-dressing']
 
@@ -37,36 +83,30 @@ def rides(build, dest, *, riders=False, atlas=False, landmarks=False, university
         output = dest/name
         if site not in sources['maps']:
             sources['maps'][site] = digest(checked(assets/'maps'/site/'scene.fzmb'))
+            sources['props'][site] = digest(checked(assets/'maps'/site/'props.fzpr'))
             (dest/'sources.json').write_text(json.dumps(sources, indent=2)+'\n', encoding='utf8')
         return capture(build, output, site, ['--headless', *options], time, sky, ticks, inputs,
                        size=size, camera=camera, low_power=False, quality=quality, runtime_root=runtime)
 
-    if london_streets:
-        # Straight runs on the surveyed streets. Each target is beyond the
-        # crossing or shopfront, so a rider stopped by a prop cannot pass.
-        streets = (
-            ('gower-north', (-170.1, -124.9), (-91, -7), 1600),
-            ('gower-quad', (-76.1, 15.2), (11.2, 145.3), 1750),
-            ('gower-south', (104.2, 282.4), (188.3, 406.5), 1680),
-            ('euston', (-42, -268.3), (44, -313.3), 1140),
-            ('woburn', (193.3, 45), (238.2, 110.8), 970),
-            ('torrington', (13, 178.2), (95.7, 124.7), 1160),
-            ('tottenham-market', (-330.2, -57), (-292.8, 32.5), 1140),
-            ('tottenham-shops', (-288.2, 43.4), (-219.9, 162.4), 1550),
-            ('tottenham-south', (-124, 326), (-54.4, 433), 1480),
-            ('warren', (-466.9, -11), (-350.3, -52.8), 1400),
-            ('store', (29.8, 509.7), (155, 424), 1700),
-        )
+    if london_streets or campus_streets or yuehai_streets:
+        # The street exits are independent of the trace. A rider stopped
+        # by a prop must fail even if both captures stopped in the same place.
+        routes = YUEHAI_STREETS if yuehai_streets else CAMPUS_STREETS if campus_streets else LONDON_STREETS
         inputs = dest/'straight.jsonl'
-        straight_inputs(inputs, max(route[-1] for route in streets), 1)
-        for street, (x, z), target, last in streets:
+        straight_inputs(inputs, max(route[-1] for route in routes), 1)
+
+        def street_ride(site, street, start_point, target, last, *, suspension_travel=None):
+            x, z = start_point
             heading = math.atan2(target[1]-z, target[0]-x)
             start = f'--script-start={x},{z},{heading}'
-            ticks = (10, 360, 600, (last//8)*6, last)
+            ticks = (10, 360, 600, (last//8)*6, last) if last >= 900 else (10, 120, 210, 290, last)
+            if london_streets and last < 900:
+                # Pass the two faces of the hanging sign from opposite ends.
+                ticks = (10, last//3, last//2, last*2//3, last)
             for suffix, camera, time, sky in [('', 'first', '11:00', 'clear'),
                                               ('-wet', 'third', '20:15', 'rain')]:
                 name = street+suffix
-                track = ride(name, ticks, site='bloomsbury', camera=camera, time=time, sky=sky,
+                track = ride(name, ticks, site=site, camera=camera, time=time, sky=sky,
                              options=[*dressed, start], inputs=inputs)
                 path = dest/name/'motion.jsonl'
                 # Samples are 1/60 s apart. A 40 cm step already implies
@@ -75,11 +115,26 @@ def rides(build, dest, *, riders=False, atlas=False, landmarks=False, university
                 for row in track:
                     pos = row['position']
                     step = math.dist(pos, previous) if previous else math.dist(pos[::2], (x, z))
-                    if not (step <= .4 and row['paved'] and row['terrainContact']['groundedSupport']):
+                    contact = row['terrainContact']
+                    if suspension_travel is None:
+                        supported = contact['groundedSupport']
+                    else:
+                        # At a crest the suspension extends. Require a surface
+                        # under both wheels, within travel for every sample.
+                        gap = max(abs(contact['frontGap']), abs(contact['rearGap']))
+                        supported = contact['front'] and contact['rear'] and not contact['overDeck'] and gap <= suspension_travel
+                    if not (step <= .4 and row['paved'] and supported):
                         raise ValueError(f"Broken street ride at tick {row['tick']} in {path}")
                     previous = pos
                 if previous is None or math.dist(previous[::2], target) > 3:
                     raise ValueError(f'Street exit missed in {path}')
+        for route in routes:
+            street_ride(*route)
+        if yuehai_streets:
+            physics = json.loads((assets/'physics/ride.json').read_bytes())
+            travel = physics['surfaces']['terrainContactRules']['contactTravel']
+            street_ride('yuehai', 'hill-crest', (-78.8, 127.9), (-109.4, 165.5), 682,
+                        suspension_travel=travel)
         return
 
     if university:
@@ -272,12 +327,15 @@ if __name__ == '__main__':
     group.add_argument('--landmarks', action='store_true', help='Local approaches in daylight, dawn, dusk and rain')
     group.add_argument('--university', action='store_true', help='Bloomsbury street and courtyard approaches')
     group.add_argument('--london-streets', action='store_true', help='Ride London crossings and shopfronts in sun and rain')
+    group.add_argument('--campus-streets', action='store_true', help='Ride campus avenues and landmark approaches in sun and rain')
+    group.add_argument('--yuehai-streets', action='store_true', help='Ride Yuehai lake paths, avenues and a hill crest')
     parser.add_argument('--out', required=True, type=Path, help='A new folder for the native captures')
     parser.add_argument('--compare', type=Path, help='Earlier capture directory to check for motion changes')
     args = parser.parse_args()
     out = args.out.resolve()
     rides(args.portable.resolve() if args.portable else args.build, out,
           riders=args.riders, atlas=args.atlas, landmarks=args.landmarks,
-          university=args.university, london_streets=args.london_streets, portable=bool(args.portable))
+          university=args.university, london_streets=args.london_streets,
+          campus_streets=args.campus_streets, yuehai_streets=args.yuehai_streets, portable=bool(args.portable))
     if args.compare:
         compare_views(args.compare.resolve(), out)

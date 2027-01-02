@@ -139,14 +139,13 @@ function avenueCrown(mesh, [x,y,z], width, rise, yaw, leaf, sides) {
  * meets the bough, while the tip curves up towards the light.
  * @param {import('../../core/shape.js').Shape} mesh @param {number[]} centre
  * @param {number} w @param {number} h @param {number} depth
- * @param {number} yaw @param {string} leaf */
-function leafFan(mesh, [x,y,z], w, h, depth, yaw, leaf) {
+ * @param {number} yaw @param {string} leaf @param {number} [count] */
+function leafFan(mesh, [x,y,z], w, h, depth, yaw, leaf, count=7) {
   const c=Math.cos(yaw), s=Math.sin(yaw);
   /** @param {number} u @param {number} v @param {number} t */
   const p=(u,v,t)=>[x+c*w*u-s*depth*t,y+v*h,z+s*w*u+c*depth*t];
   const foot=mesh.vertex(p(-.18,-.85,-.05),[0,-1,0],tint(leaf,.8));
   const peak=mesh.vertex(p(.14,1,.1),[0,1,0],tint(leaf,1.13));
-  const count=7;
   for (let i=0;i<count;i++) {
     const a=i*TAU/count, b=a+.17;
     const u=Math.cos(a), v=Math.sin(a), r=1+.11*Math.sin(3*a+yaw)+.045*Math.cos(4*a);
@@ -464,15 +463,23 @@ export function emitWoodlandFloor({ x, y, z, yaw, size }, { foliage }) {
   }
 }
 
-/** Forked plane tree, broad high crowns preserve views underneath.
- * @param {{index:number}} spec @param {{scenery:Pick<PropScenerySink,'tube'|'ellipsoid'>}} sinks */
-export function emitPlaneTree({index},{scenery:mesh}) {
+/** The lower trunk also supplies the collision profile and limewash sleeve.
+ * @param {number} index */
+export function planeStem(index) {
   const lean=.27*(index-1);
-  const stem=[lean,3.5,0],wood=['#938e7d','#9e9684','#827b6d'][index];
-  // The trunk exporter and collision sampler share these two tubes, in order.
-  mesh.tube([0,-.14,0],stem,.41,.26,wood,7,false);
-  mesh.tube([0,.1,0],[lean*.31,1.08,0],.415,.37,'#d4cfc1',7,false);
-  const leaf=[['#3a6f52','#568450','#6c9650'],['#557841','#779045','#91a950'],['#3b6d57','#508557','#719653']][index];
+  return {stemTop:[lean,3.5,0],rStemTop:.26,whiteBot:[0,.1,0],whiteTop:[lean*.31,1.08,0],
+    rWhiteBot:.415,rWhiteTop:.37};
+}
+
+/** Forked plane tree, broad high crowns preserve views underneath.
+ * @param {{index:number}} spec @param {{scenery:import('../../core/shape.js').Shape}} sinks */
+export function emitPlaneTree({index},{scenery:mesh}) {
+  const {stemTop:stem,rStemTop,whiteBot,whiteTop,rWhiteBot,rWhiteTop}=planeStem(index);
+  const wood=['#938e7d','#9e9684','#827b6d'][index];
+  // The native limewash rebuild expects these two tubes first.
+  mesh.tube([0,-.14,0],stem,.41,rStemTop,wood,7,false);
+  mesh.tube(whiteBot,whiteTop,rWhiteBot,rWhiteTop,'#d4cfc1',7,false);
+  const leaf=[['#537c48','#689247','#87a850'],['#647f43','#829746','#a4ae59'],['#49774d','#5b9053','#85a356']][index];
 
   // Stagger the first fork and the upper leader. The existing rotations turn
   // each opening in the crown independently along both sides of the street.
@@ -488,9 +495,8 @@ export function emitPlaneTree({index},{scenery:mesh}) {
   if(fork!==stem)limb(stem,fork,.254,.24);
   limb(fork,leader,.235,.183);
   limb(leader,peak,.185,.06);
-  mesh.ellipsoid(peak,[3.98,2.39,3.47],leaf[1],6,3,-.12,index);
-  mesh.ellipsoid(add(peak,[.98,1.59,-.6]),[2.55,1.34,2.34],leaf[2],5,3,.16,index);
-  mesh.ellipsoid(add(peak,[-1.92,.84,1.22]),[2.38,1.36,2.12],leaf[2],5,3,-.22,index);
+  /** @type {{tip:number[],side:number[],spread:number}[]} */
+  const sprays=[];
 
   /** Hide the upper joint in the lower spray and leave the fork exposed.
    * @param {number[]} root @param {number[]} knee @param {number[]} bend
@@ -500,13 +506,7 @@ export function emitPlaneTree({index},{scenery:mesh}) {
     limb(knee,bend,.158,.118);
     limb(bend,tip,.12,.045);
     limb(bend,side,.088,.033);
-    const yaw=Math.atan2(tip[2]-side[2],side[0]-tip[0]);
-    const outward=Math.atan2(tip[2],tip[0]);
-    const dx=Math.cos(outward),dz=Math.sin(outward);
-    mesh.ellipsoid(tip,[spread*1.15,1.96,spread],leaf[0],6,3,-.27,yaw);
-    mesh.ellipsoid(add(side,[dx*.12,.36,dz*.12]),[2.52,1.67,2.13],leaf[1],5,3,.19,yaw);
-    mesh.ellipsoid(add(tip,[dx*1.51-dz*.8,1.05,dz*1.51+dx*.8]),
-      [spread*.8,1.42,spread*.71],leaf[2],5,3,.12,-outward);
+    sprays.push({tip,side,spread});
   }
   if(index===0) {
     // Low, sweeping limbs with more weight on one side.
@@ -523,6 +523,19 @@ export function emitPlaneTree({index},{scenery:mesh}) {
     bough(fork,[1.53,4.81,.57],[1.94,5.64,1.89],[3.49,7.63,2.44],[.84,6.75,3.79],3.16);
     bough(fork,[-.07,5.28,.27],[-1.86,5.68,.68],[-2.93,7.99,.45],[-3.53,6.69,2.18],2.93);
     bough(leader,[.16,6.19,-2.13],[1.11,6.84,-3.18],[2.02,8.93,-3.76],[-.86,7.42,-4.61],3.04);
+  }
+  // Store all closed fans after the open limbs. Each group of three
+  // uses the same 64 triangles as the former 6/5/5-sided ellipsoids.
+  Object.assign(mesh,{leafStart:{vertex:mesh.vertices.length/11,index:mesh.indices.length}});
+  leafFan(mesh,peak,3.81,2.15,3.24,index,leaf[1],6);
+  leafFan(mesh,add(peak,[1.34,1.64,-.82]),2.67,1.26,2.06,.83+index,leaf[2],5);
+  leafFan(mesh,add(peak,[-2.14,.97,1.37]),2.34,1.12,1.97,2.32-index,leaf[2],5);
+  for(const {tip,side,spread} of sprays) {
+    const yaw=Math.atan2(tip[2],tip[0]), dx=Math.cos(yaw),dz=Math.sin(yaw);
+    leafFan(mesh,tip,spread*1.1,1.64,spread*.84,yaw+.42,leaf[0],6);
+    leafFan(mesh,side,2.47,1.17,1.76,yaw-.97,leaf[1],5);
+    leafFan(mesh,add(tip,[dx*1.62-dz*1.1,1.13,dz*1.62+dx*1.1]),
+      spread*.81,1.24,spread*.62,yaw+1.25,leaf[2],5);
   }
 }
 

@@ -50,7 +50,7 @@ constexpr Venue venues_bloomsbury[] = {
     {"bloomsbury", "huntley", "亨特利街小馆", "校园食堂", "Fitzrovia", "门外的黑板上写着今日特餐。", -171, 52, 5.5, items_5, false},
     {"bloomsbury", "senate", "伦敦大学议事大楼", "图书馆", "University of London", "停在庭院里，抬头看层层收进的塔楼。", 291, 350, 5.5, items_6, false},
     {"bloomsbury", "museum-court", "大英博物馆前场", "校园生活", "Great Russell Street", "台阶前的广场很适合停车。", 468, 590, 5.5, items_7, false},
-    {"bloomsbury", "queens", "街角茶摊", "校园食堂", "Queen Square", "小摊摆在广场转角的树荫下。", 728, 317, 5.5, items_8, false},
+    {"bloomsbury", "queens", "街角茶摊", "校园食堂", "Queen Square", "在 Cosmo Place 的茶杯招牌下取茶。", 728, 317, 5.5, items_8, false},
     {"bloomsbury", "library-yard", "大英图书馆前场", "图书馆", "Euston Road", "在广场边的公告栏查阅阅览室信息。", 406, -618, 5.5, items_9, false},
     {"bloomsbury", "gordon-rest", "戈登广场花园", "校园生活", "Bloomsbury", "在花园边的长椅旁歇一会儿。", 109, -14, 5.5, items_10, false},
     {"bloomsbury", "russell-stand", "罗素广场报亭", "商铺便民", "Bloomsbury", "路口的小摊还剩几份报纸。", 448, 356, 5.5, items_11, false},

@@ -3,7 +3,7 @@ import { campusGeometry as style } from '../../../data/campus-survey.js';
 import { whutTurnarounds } from '../../../data/whut.js';
 import { emitAcademicWing, emitRailFence, emitBarrier, emitCycleShelter } from '../../assets/index.js';
 import { localModel } from '../../assets/local-model.js';
-import { addLampSite, courseFrame, masonry, namedSign, pavement, plate, scenery, transitSites } from '../../geometry.js';
+import { addLampSite, courseFrame, masonry, namedSign, pavement, plate, road, scenery, transitSites } from '../../geometry.js';
 
 const white=style.roadPaint, steel='#45575e', blue='#185985', cream='#f6eedc';
 const paint=ROAD_Y+.014;
@@ -24,12 +24,12 @@ function board(site,y,width,title,subtitle,color=blue) {
 
 function strip(p,a,b,v,w,color=white) {
   if(b<a)[a,b]=[b,a];
-  pavement.quad(p(a,paint,v-w/2),p(a,paint,v+w/2),p(b,paint,v+w/2),p(b,paint,v-w/2),color,UP);
+  road.quad(p(a,paint,v-w/2),p(a,paint,v+w/2),p(b,paint,v+w/2),p(b,paint,v-w/2),color,UP);
 }
 
 function arrow(p,d,v,sign) {
   strip(p,d-1.8*sign,d+.5*sign,v,.29);
-  pavement.triangle(p(d+.5*sign,paint,v-.72*sign),p(d+.5*sign,paint,v+.72*sign),p(d+2.1*sign,paint,v),white,UP);
+  road.triangle(p(d+.5*sign,paint,v-.72*sign),p(d+.5*sign,paint,v+.72*sign),p(d+2.1*sign,paint,v),white,UP);
 }
 
 // Keep a single through lane clear of the bus envelope. The outside lane is
@@ -56,18 +56,18 @@ function turningApron(site,put) {
   for(let i=0;i<steps;i++) {
     const a=i*2*Math.PI/steps,b=(i+1)*2*Math.PI/steps;
     const y=ROAD_Y+.004;
-    pavement.triangle(p(0,y,0),polar(b,r,y),polar(a,r,y),style.asphalt,UP);
+    road.triangle(p(0,y,0),polar(b,r,y),polar(a,r,y),style.asphalt,UP);
     if(Math.cos((a+b)/2)>-.76) {
-      pavement.quad(polar(a,r-.4,paint),polar(b,r-.4,paint),polar(b,r-.23,paint),polar(a,r-.23,paint),white,UP);
+      road.quad(polar(a,r-.4,paint),polar(b,r-.4,paint),polar(b,r-.23,paint),polar(a,r-.23,paint),white,UP);
     }
   }
   // A curved arrow leads back to the same street, beyond its original gate.
   const bend=r*.54;
   for(let i=0;i<24;i++) {
     const a=(.5-i/24)*Math.PI,b=a-Math.PI/24;
-    pavement.quad(polar(a,bend-.16,paint),polar(a,bend+.16,paint),polar(b,bend+.16,paint),polar(b,bend-.16,paint),white,UP);
+    road.quad(polar(a,bend-.16,paint),polar(a,bend+.16,paint),polar(b,bend+.16,paint),polar(b,bend-.16,paint),white,UP);
   }
-  pavement.triangle(p(0,paint,-bend-.85),p(-2,paint,-bend),p(0,paint,-bend+.85),white,UP);
+  road.triangle(p(0,paint,-bend-.85),p(-2,paint,-bend),p(0,paint,-bend+.85),white,UP);
   for(const side of [-1,1]) {
     const [x,,z]=p(radius+.6,0,side*4);
     emitBarrier({x,z,yaw:yaw-Math.PI/2,width:4.8,kind:'clearance'},{scenery,footprint:put});

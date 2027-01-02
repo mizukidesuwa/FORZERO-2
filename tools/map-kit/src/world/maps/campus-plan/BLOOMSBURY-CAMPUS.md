@@ -53,3 +53,11 @@ P9–P11 是美术与验收轮次。地图查询数据仍为 p8，树干和建�
 - [地面标记](../bloomsbury-streets.js)沿已有路径分段贴合地形。20 段自行车道双向累计约 1.35 公里，路口转折处断开。Gower Street 三段有独立车道的路面停用原来压在车道上的双黄线。两处过街提示、六处公交站地绘和八条街的排水篦均无新增碰撞。图案、方向提示和颜色按游戏道路布置，未逐处实测。
 - [沿街立面](../bloomsbury-facades.js)在 Store Street 部分地块参考底图所列业态，其他店铺按街景虚构。沿 Warren Street 和 Tottenham Court Road 看内退门洞、画框、书架、挑牌及条纹雨篷。白天检查挑檐净高和招牌可见性，雨晚看橱窗和门灯。
 - 教堂三个入口增加橡木门与铰铁。IOE 门厅、Senate House 穿廊、工程楼街侧和 Wilkins 两翼增加照明与立面构件。花园使用不同高宽的树冠与分枝。室内照明是外立面效果，入口仍按原有碰撞通行。
+
+### 从 Queen Square 拐进 Cosmo Place
+
+[Camden 保护区调查的沿街店面表](https://www.camden.gov.uk/documents/d/guest/ld53-bloomsbury-conservation-area-appraisal-and-management-strategy-adopted-2011#page=148)列出 9 号、11 号和转角酒馆。按[米制底图](BLOOMSBURY-SURVEY.md)中的街巷和建筑轮廓，从西往东采用 800170195、800170196、800170197 面向 Cosmo Place 的首层墙面。
+
+- 9 号参考 [Historic England 的建筑记录](https://historicengland.org.uk/listing/the-list/list-entry/1245252)，表现木框双橱窗、小格玻璃、门上亮窗和挑檐。
+- 11 号的瓷器陈列参考[店方资料](https://www.cosmochina.co.uk/josiefirmin)，东端转角的酒馆位置见[店方地址](https://queenslarder.co.uk/)。招牌、配色、取茶服务和商品属于游戏设定。
+- 茶摊沿用 `queens`，停靠点在 Cosmo Place 上，距 Queen Square 路口约 14 米。墙外挑牌有两面，巷内不设摊车或支柱。由两端骑进检查晴天的茶杯图案、雨夜橱窗和停靠卡片。场景沿用 p8 的建筑轮廓、碰撞和路网。

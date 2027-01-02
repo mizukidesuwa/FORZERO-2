@@ -167,10 +167,10 @@ link('体育中心支路',3.6,'path','gym',['gymEast',375,343],['gymCourt',376,3
 
 // The park between Guoyi East Road and Guangong Road 2 has one approach
 // from the middle ring. Bends are survey geometry, not extra junctions.
-// GS2 and the July 2026 walk-through are listed in campus-plan/SURVEY.md.
+// GS2 and GS11 (July 2026 walk-through) in campus-plan/SURVEY.md.
 const bank=link('南二路公园步道',2.5,'path','park',['nanerBank',314,198]);
 bank.garden={
-  name:'南二路公园',caption:'沿林荫步道到南亭西街涌边的长廊',
+  name:'南二路公园',caption:'沿花丛旁的步道到南亭西街涌边的长廊',
   via:[[352,247],[352,242],[350,237],[345,232],[338,228],[326,223],[320,220],
     [316,217],[313,213],[312,208],[313,203]].map(([u,v])=>gdut.point(u,v)),
   // Terrace in local metres, long edge parallel to the existing water.

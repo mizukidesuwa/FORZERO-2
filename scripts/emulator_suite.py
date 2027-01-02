@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -20,6 +21,7 @@ import time
 
 from mobile_tools import TOOLS, ANDROID, obtain, unpack
 from capture_retention import rotate
+from outdoor_cases import outdoor_cases, outdoor_source
 from runtime_content import ROOT, checked, digest
 from storage_policy import active_lock
 from verify_emulator import ADB, APK, PACKAGE, TestDevice
@@ -57,8 +59,9 @@ VISUAL_FLAGS=("--quality=standard","--sky-lighting","--surface-response","--tran
 def check_directions_evidence(name, report, args=()):
     portraits={"exploration-portrait":"03-collection.bmp","return-ride":"06-compare.bmp",
                "delivery-road":"03-kept.bmp","nearby":"04-approach.bmp",
-               "replay-route":"03-preview.bmp","gate-recovery":"03-corrected.bmp","pursuit-pass":"02b-lock.bmp"}
-    landscapes={"first-ride":"18-choices.bmp","team-trail":"04-team-replay.bmp"}
+               "replay-route":"03-preview.bmp","gate-recovery":"03-corrected.bmp","pursuit-pass":"02b-lock.bmp",
+               "outdoor-park":"05-choices.bmp","outdoor-grass":"02b-verge.bmp","outdoor-theatre":"01-stop.bmp"}
+    landscapes={"first-ride":"18-choices.bmp","team-trail":"04-team-replay.bmp","outdoor-tea-south":"03b-service.bmp"}
     if name in portraits or name in landscapes:
         path=report/(portraits[name] if name in portraits else landscapes[name])
         with path.open("rb") as image:
@@ -128,6 +131,39 @@ def prepare():
         checked(required)
 
 
+def local_emulator_runtime(home: Path) -> Path:
+    """Keep the SDK read-only when Windows cannot find QEMU's bundled DLLs."""
+    runtime=home/"emulator"
+    shutil.copytree(EMU.parent,runtime,ignore=shutil.ignore_patterns(
+        "qemu-system-arm*","qemu-system-aarch64*","qemu-system-i386*"))
+    qemu=runtime/"qemu/windows-x86_64"
+    for library in (runtime/"lib64").glob("*.dll"):
+        if not (qemu/library.name).exists():
+            shutil.copyfile(library,qemu/library.name)
+    return runtime/EMU.name
+
+
+@contextmanager
+def emulator_home():
+    folder=TemporaryDirectory(prefix="qa-",dir=TOOLS)
+    home=Path(folder.name)
+    try:
+        yield home
+    finally:
+        # The Windows emulator leaves a shutdown helper running for about
+        # 20 s. Only the copied runtime can still be locked by that helper.
+        deadline=time.monotonic()+60
+        while True:
+            try:
+                folder.cleanup()
+                break
+            except PermissionError as error:
+                if (not error.filename or not Path(error.filename).is_relative_to(home/"emulator")
+                        or time.monotonic()>=deadline):
+                    raise
+                time.sleep(.5)
+
+
 def available(port):
     with socket.socket() as probe:
         try:
@@ -145,8 +181,7 @@ def emulator(report:Path):
     port=next(p for p in range(5057,5097) if available(p))
     console=next(p for p in range(5582,5682,2) if available(p) and available(p+1))
     serial=f"emulator-{console}"
-    with TemporaryDirectory(prefix="qa-",dir=TOOLS) as temp:
-        home=Path(temp)
+    with emulator_home() as home:
         with active_lock(home,"emulator_suite"):
             avd=home/"avd/FORZERO.avd"
             avd.mkdir(parents=True)
@@ -167,14 +202,25 @@ def emulator(report:Path):
             with (report/"boot.log").open("wb") as log:
                 try:
                     adb("start-server")
-                    child=subprocess.Popen([EMU,"-avd","FORZERO","-no-window","-port",str(console),
-                        "-no-boot-anim","-no-audio","-no-snapshot","-gpu","host","-no-metrics",
-                        "-camera-back","none","-camera-front","none","-no-location-ui","-no-passive-gps"],
-                        stdout=log,stderr=subprocess.STDOUT,env=env,cwd=ROOT,
-                        creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+                    def launch(executable):
+                        return subprocess.Popen([executable,"-avd","FORZERO","-no-window","-port",str(console),
+                            "-no-boot-anim","-no-audio","-no-snapshot","-gpu","host","-no-metrics",
+                            "-camera-back","none","-camera-front","none","-no-location-ui","-no-passive-gps"],
+                            stdout=log,stderr=subprocess.STDOUT,env=env,cwd=ROOT,
+                            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+                    launcher=EMU
+                    child=launch(launcher)
                     deadline=time.monotonic()+180
                     while time.monotonic()<deadline:
-                        if child.poll() is not None: raise RuntimeError(f"AVD exited ({child.returncode}), see {report}/boot.log")
+                        # Retry only STATUS_DLL_NOT_FOUND, once, in this disposable AVD.
+                        status=child.poll()
+                        if status==0xC0000135 and launcher==EMU:
+                            log.write(b"Retrying QEMU with the SDK DLLs next to the executable.\n")
+                            log.flush()
+                            launcher=local_emulator_runtime(home)
+                            child=launch(launcher)
+                            continue
+                        if status is not None: raise RuntimeError(f"AVD exited ({status}), see {report}/boot.log")
                         if adb("shell","getprop","sys.boot_completed",device=True,check=False)==b"1":
                             ours=adb("shell","getprop","ro.boot.qemu.avd_name",device=True)==b"FORZERO"
                             if ours: break
@@ -288,7 +334,7 @@ def main(full,seconds,directions=False,apk=APK,rides=False):
         if not device.shell("pm path "+PACKAGE).startswith(b"package:"):
             raise RuntimeError("APK did not install the expected "+PACKAGE+" application")
         first_profile=None
-        def check_case(name,*args,portrait=False,friends=False,shared_map=False,speed=False,timeout=180):
+        def check_case(name,*args,portrait=False,friends=False,shared_map=False,speed=False,timeout=180,stop=None):
             nonlocal first_profile
             row=dict(name=name,portrait=portrait,args=args,report=name,status="running")
             if friends:
@@ -300,6 +346,14 @@ def main(full,seconds,directions=False,apk=APK,rides=False):
                     if not first_profile:
                         raise RuntimeError("Missing isolated first ride profile")
                     args=("--verify-return-ride="+first_profile,)
+                    row["args"]=args
+                if stop is not None:
+                    device.private("mkdir -p "+device.path)
+                    fixture=outdoor_source(stop)
+                    (device.report/"outdoor.txt").write_text(fixture,encoding="utf-8")
+                    device.put("outdoor.txt",fixture)
+                    source=device.private("pwd").decode().strip()+"/"+device.path+"/outdoor.txt"
+                    args=("--verify-outdoor="+source,*args)
                     row["args"]=args
                 if name=="pursuit-pass":
                     device.private("mkdir -p "+device.path)
@@ -339,6 +393,11 @@ def main(full,seconds,directions=False,apk=APK,rides=False):
             check_case("replay-route","--verify-replay-route","--map=bloomsbury",portrait=True)
             check_case("team-trail","--verify-team","--map=bloomsbury","--vehicle=trail")
             check_case("pursuit-pass",portrait=True)
+            stops={label:(site,vehicle,stop,w<h) for label,site,vehicle,stop,(w,h) in outdoor_cases(("maps",))}
+            for label in ("outdoor-park","outdoor-theatre","outdoor-grass","outdoor-tea-south"):
+                site,vehicle,stop,portrait=stops[label]
+                check_case(label,"--map="+site,"--vehicle="+vehicle,"--time=12:00",
+                           stop=stop,portrait=portrait,timeout=240)
         if not (directions or rides) or full:
             check_case("landscape","--verify-ride-ui")
             check_case("portrait","--verify-ride-ui",portrait=True)

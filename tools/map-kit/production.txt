@@ -156,6 +156,7 @@ src/world/maps/campuses/grounds.js
 src/world/maps/campuses/landmarks.js
 src/world/maps/campuses/layout.js
 src/world/maps/campuses/provider.js
+src/world/maps/campuses/river-garden.js
 src/world/maps/campuses/scene.js
 src/world/maps/campuses/sports.js
 src/world/maps/campuses/traffic-sites.js

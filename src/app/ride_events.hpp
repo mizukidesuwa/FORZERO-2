@@ -90,11 +90,7 @@ struct RideEvents {
         for (auto* site:session.orders()) {
             const Vec3 goal{site->x,site->y,site->z};
             preview.guide_to(rider,world,graph,goal);
-            const auto& guide=preview.guide();
-            const auto direct=std::hypot(goal.x-rider.position.x,goal.z-rider.position.z);
-            std::string note="直线 "+std::to_string(std::lround(direct))+" 米";
-            if(!guide.line.empty())
-                note="沿路约 "+std::to_string(std::lround(guide.distance))+" 米    "+note;
+            auto note=RideLinks::distances(rider.position,goal,preview.guide());
             if(site==session.target()) links.cursor=links.size();
             links.rows.push_back({RideLinks::Priority,links.size(),std::string(site->name),std::move(note)});
         }

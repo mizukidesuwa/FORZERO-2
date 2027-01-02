@@ -41,6 +41,8 @@ if ($cmake) {
         }
         $prefix = $local.Replace('\','/')
         $genArgs += "-DCMAKE_CXX_FLAGS=-B$prefix/","-DCMAKE_C_FLAGS=-B$prefix/"
+        # windres launches its own GCC preprocessor for the Windows icon and version.
+        $genArgs += "-DCMAKE_RC_FLAGS=--preprocessor-arg=-B$prefix/"
     }
     if ($RequireGame) {
         $genArgs += '-DFORZERO_REQUIRE_GAME=ON'

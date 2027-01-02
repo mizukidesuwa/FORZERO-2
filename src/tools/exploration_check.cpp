@@ -264,8 +264,12 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
     RideLinks links;
     const auto& roads=prep.exploration;
     const auto sites=roadside_landmarks(world.campus(),world.map_revision());
-    Vec3 rider{};
-    auto update=[&]{links.update(world,city,survey,roads,progress,prep.courses,rider);};
+    Rider vehicle;
+    auto& rider=vehicle.position;
+    auto update=[&](double speed=0) {
+        vehicle.speed=speed;
+        links.update(world,city,survey,roads,progress,prep.courses,vehicle,prep.exploration_network.get());
+    };
     int outdoor=0,onward=0,entrances=0;
     for (int i=0;i<int(city.labels.size());++i) {
         const auto& lot=city.labels[i];
@@ -300,7 +304,7 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
             }
         }
         check(next && entry==!roads.sections().empty(),"missing destination or incorrect road availability");
-        links.update(world,city,survey,roads,progress,prep.courses,rider,3);
+        update(3);
         check(!links.at_stop,"passing a stop opened departure actions");
     }
     if (outdoor) std::cout<<world.campus()<<" stops="<<outdoor<<" onward="<<onward<<" entrances="<<entrances<<'\n';
@@ -328,12 +332,29 @@ void place_links(MapWorldQuery& world,const RacePrep& prep,const ActivityProgres
                     "distant scenery course");
             }
         }
-        city.selected=-1;
+        city.command(CityMap::Navigate,&world);
         rider={point.x,point.y,point.z};
+        check(city.destination_index==i && city.arrived(world,rider,0),"missing scenic arrival");
+        city.complete_destination();
+        city.open(world,rider);
         update();
-        check(!choices || (links.near_rider && links.size() && !city.destination && city.selected<0),
+        check(links.selection==i && links.at_stop && links.near_rider && !city.destination && city.selected<0,
               "lost onward ride after arriving at scenery");
-        std::cout<<"scenic "<<point.id<<" choices="<<choices<<" on arrival="<<links.size()<<'\n';
+        int next_index=-1;
+        for(const auto& row:links.rows) if(row.kind==RideLinks::Destination) {
+            check(next_index<0 && row.index>=0 && row.index<int(city.labels.size()),"invalid scenic destination");
+            next_index=row.index;
+        }
+        check(next_index>=0 && next_index!=i,"no next destination after scenic stop");
+        const auto& next=city.labels[next_index];
+        const auto target=next.target(&world);
+        check(next.name!=point.name && next.access!=CityLabel::NoStop &&
+              std::hypot(target.x-rider.x,target.z-rider.z)>=75,"bad scenic suggestion");
+        std::cout<<"scenic "<<point.id<<" choices="<<choices<<" on arrival="<<links.size()
+                 <<" next="<<next.name<<'\n';
+        update(3);
+        check(!links.at_stop && std::none_of(links.rows.begin(),links.rows.end(),
+              [](const auto& row){return row.kind==RideLinks::Destination;}),"departure while moving");
         city.destination=rider;
         update();
         check(!links.size(),"scenery over active navigation");

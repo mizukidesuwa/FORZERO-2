@@ -42,7 +42,7 @@ export const londonVenues=[
     '台阶前的广场很适合停车。','There is room to stop on the forecourt.',
     '看展览告示','Read the exhibition notice',0,'今天的主题是古代城市。','The theme today is ancient cities.'),
   spot('queens','街角茶摊','Square tea stand','dining',[728,317],'Queen Square',
-    '小摊摆在广场转角的树荫下。','A tea stand in the shade at the corner of the square.',
+    '在 Cosmo Place 的茶杯招牌下取茶。','Pick up your tea under the teacup sign on Cosmo Place.',
     '红茶','Breakfast tea',2,'纸杯旁放了一小包糖。','A packet of sugar comes with the tea.'),
   spot('library-yard','大英图书馆前场','British Library forecourt','library',[406,-618],'Euston Road',
     '在广场边的公告栏查阅阅览室信息。','Check reading room information at the noticeboard.',

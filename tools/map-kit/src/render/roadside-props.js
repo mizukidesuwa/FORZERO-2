@@ -32,7 +32,6 @@ function streetEntries() {
     let shape=shapes.get(key);
     if(!shape) {
       shape=new Shape();
-      if (mode==='plane') Object.assign(shape,{lodEllipsoids:[]});
       if(leaves)emitStreetCrown({index:variation},{scenery:shape});
       else if(life)emitCampusStreetLife({mode,index:variation},{scenery:shape});
       else emitTransitBay({x:0,z:0,yaw:0,index:variation,mode,accent},{scenery:shape});

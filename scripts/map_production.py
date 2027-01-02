@@ -79,6 +79,7 @@ RIDE_CHECKS = [
     ("official-ride", "official_ride"), ("all-bike", "official_bike", "--all"),
     ("all-trail", "official_bike", "--all", "--trail"),
     ("rivals", "rivals", "--reference"), ("activities", "activities"),
+    ("workshop", "workshop", "--all"),
     ("traffic", "traffic", "assets/traffic", "build/traffic-reference"),
     ("traffic-objects", "traffic_objects"), ("city-map", "city_map"),
 ]
@@ -88,9 +89,12 @@ def check_rides(folder, report, baker):
     from prepare_content import references, restore_packs
     restore_packs(folder, {"references": list(references())}, verify=True)
     for name in ("assets/physics/ride.json", "tools/activities/reference.json",
-                 "tools/activities/rejoin.json", "tools/activities/guides.json"):
+                 "tools/activities/rejoin.json", "tools/activities/guides.json",
+                 "tools/activities/pursuit-pass.json"):
         (folder/name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT/name,folder/name)
+    # Check exact fixture freshness separately from the native ride tolerances.
+    run(folder,report,"rejoin-reference",["node","tools/activities/export.mjs","--check"])
     for label, target, *args in RIDE_CHECKS:
         binary=baker.with_name("forzero_"+target+"_check"+baker.suffix)
         run(folder,report,"native-"+label,[binary,*args])

@@ -32,6 +32,25 @@ const wraps=shop('BURRITOS','#aa5134','#f7e8ca','#ecae65');
 const pizza=shop('PIZZA','#91382b','#fff3d5','#ffca87');
 const sushi=shop('SUSHI','#315349','#fff9dc','#bed57d');
 const cafe=shop('COFFEE','#693332','#f8eed9','#cda47e');
+// The silhouettes follow the three surveyed shopfronts. The tea counter
+// is part of the game, independent of the real businesses on Cosmo Place.
+const joinery=shop('','#414e46','#fff0cc','#a8986c');
+const china=shop('CUPS & TEA','#184661','#fff4d4','#d5a057');
+const tavern=shop('PUBLIC HOUSE','#632e37','#fff1cf','#cfaa69');
+const teacup=signSource(224,256,(ctx,w,h)=>{
+  ctx.fillStyle=china.paint;ctx.fillRect(0,0,w,h);
+  ctx.strokeStyle=china.accent;ctx.lineWidth=6;
+  ctx.strokeRect(9,9,w-18,h-18);
+  ctx.fillStyle='#fff3cf';ctx.strokeStyle=ctx.fillStyle;
+  ctx.lineWidth=10;
+  ctx.beginPath();ctx.arc(164,98,22,0,2*Math.PI);ctx.stroke();
+  ctx.beginPath();ctx.arc(106,76,60,0,Math.PI);ctx.fill();
+  ctx.fillRect(39,142,141,7);
+  ctx.fillStyle=china.accent;
+  for(const x of [82,104,126])ctx.fillRect(x,35,6,25);
+  ctx.font='bold 66px Georgia, serif';ctx.textAlign='center';
+  ctx.fillText('TEA',w/2,220,170);
+});
 
 // Select surveyed street walls explicitly, even on mixed-use university blocks.
 // FSA entries 1267287 (145 Tottenham Court Rd) and 1942061 (15–17)
@@ -41,17 +60,68 @@ const cafe=shop('COFFEE','#693332','#f8eed9','#cda47e');
 const premises=new Map([
   [90261098,books],[750589882,market],[135119002,food],[108251964,express],
   [804410340,wraps],[804410341,pizza],[804410342,sushi],
+  [800170195,joinery],[800170196,china],[800170197,tavern],
 ]);
 
 /** @param {number} id @param {Wall} face */
-export function tenant(id,{width,x,z,normal}) {
+export function tenant(id,{width,x,z,normal,street}) {
   const business=premises.get(id);
+  if(street==='Cosmo Place' && normal[2]>.8 &&
+     (business===joinery || business===china || business===tavern))return business;
   if(business===books && (width>48 || Math.abs(x-44.55)<.1 || Math.abs(x-88.75)<.1))return books;
   if((business===wraps || business===pizza || business===sushi) && normal[2]<-.85 && width>5)return business;
   if(business===market && width>59 && x<-300)return market;
   if(business===food && width>54)return food;
   if(business===express && (z<39 || x<-725 && width>18))return express;
   return null;
+}
+
+// Timber double front with small panes, transoms and a closed door.
+// https://historicengland.org.uk/listing/the-list/list-entry/1245252
+/** @param {Wall} face @param {number} floor @param {number} top @param {ReturnType<typeof shop>} brand */
+function cosmoFront(face,floor,top,brand) {
+  const {point,panel,width,yaw}=face;
+  const {paint,accent,title}=brand;
+  const center=width/2, head=top-.78, sill=floor+.54;
+  panel(floor,top,paint);
+  for(const [y,h,d] of [[head,.09,.19],[top-.12,.08,.22]]) {
+    masonry.box(point(center,y,d/2),[width,h,d],accent,yaw);
+  }
+  if(brand!==joinery)plate(title,point(center,head+.35,.055),Math.min(4.58,width-.4),.62,yaw);
+  panel(floor,head-.06,paint,center-.62,center+.62,.12);
+  panel(floor+.89,head-.19,'#35444b',center-.47,center+.47,.14);
+  panel(head-.57,head-.5,accent,center-.47,center+.47,.16);
+  masonry.box(point(center+.4,floor+.98,.192),[.055,.32,.07],accent,yaw);
+  for(const [left,right] of [[.16,center-.72],[center+.72,width-.16]]) {
+    masonry.box(point((left+right)/2,sill,.09),[right-left+.1,.09,.18],accent,yaw);
+    emitFrontageCourse({face,left,right,base:sill,top:head-.1,bays:1,floors:1,
+      family:finish.shop,color:paint,offset:.06},{masonry});
+    const pitch=(right-left)/4;
+    for(let i=1;i<4;i++) {
+      const u=left+i*pitch;
+      panel(sill,head-.1,paint,u-.022,u+.022,.115);
+    }
+    for(let j=1;j<=2;j++) {
+      const y=sill+(head-.1-sill)*j/3;
+      panel(y-.025,y+.025,paint,left,right,.12);
+      if(brand!==china)continue;
+      panel(y-.04,y+.015,accent,left,right,.13);
+      for(let i=0;i<4;i++) {
+        const u=left+(i+.5)*pitch;
+        const color=(i+j)%2?'#e0edf0':'#eab682';
+        panel(y+.016,y+.14,color,u-.083,u+.083,.09);
+        panel(y+.098,y+.12,paint,u-.083,u+.083,.105);
+        panel(y+.055,y+.114,color,u+.083,u+.124,.09);
+      }
+    }
+  }
+  if(brand!==china)return;
+  // Suspend the double-sided sign above both approaches. No pavement posts.
+  const u=width-.14, y=floor+2.88;
+  masonry.box(point(u,y+.59,.61),[.068,.07,1.22],paint,yaw);
+  for(const d of [.32,1.01])masonry.box(point(u,y+.54,d),[.04,.13,.04],accent,yaw);
+  masonry.box(point(u,y,.665),[.098,1.02,.90],accent,yaw);
+  for(const s of [-1,1])plate(teacup,point(u+s*.055,y,.665),.87,.99,yaw+s*Math.PI/2);
 }
 
 /** @param {Wall} face @param {number} left @param {number} pitch @param {number} floor @param {number} index */
@@ -105,6 +175,7 @@ export function bookEntrance(face,u,pitch,floor,head,finishPaint=books) {
  * @param {Wall} face @param {number} floor @param {number} top @param {ReturnType<typeof shop>} brand
  * @param {number} [bays] */
 export function storefront(face,floor,top,brand,bays) {
+  if(brand===joinery || brand===china || brand===tavern)return cosmoFront(face,floor,top,brand);
   const {point,panel,width,yaw}=face;
   // Maple House has three mapped entrances. The shop occupies the north end
   // around entrance 7018032818. Leave the academic frontage to its south.

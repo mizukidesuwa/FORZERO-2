@@ -120,7 +120,10 @@ std::span<const CityLabel> city_labels(const MapWorldQuery& world) {
 void CityMap::open(const MapWorldQuery& world, Vec3 position) {
     const auto items = city_labels(world);
     CityMap fresh;
-    if (items.data()==labels.data()) fresh.last_stop=last_stop;
+    if (items.data()==labels.data() && at_stop(world,last_stop,position,0)) {
+        fresh.last_stop=last_stop;
+        fresh.last_stop_position=last_stop_position;
+    }
     if (items.data() == labels.data() && destination) {
         fresh.destination = destination;
         fresh.destination_name = destination_name;
@@ -158,13 +161,8 @@ CityMap::View CityMap::canvas_view(float w, float h) const {
     return {w, h, top, bottom, std::max(.0001f,scale) * zoom, center, left};
 }
 
-bool CityMap::at_stop(const MapWorldQuery& world,int index,Vec3 position,double speed) const {
-    return index>=0 && index<int(labels.size()) && labels[index].at_stop(world,position,speed);
-}
-
-bool CityLabel::at_stop(const MapWorldQuery& world,Vec3 position,double speed) const {
-    if (!offers_stop() || !(std::abs(speed)<=venue_stop_speed)) return false;
-    const auto p=target();
+static bool stop_in_reach(const MapWorldQuery& world,Vec3 position,double speed,Vec3 p,double radius) {
+    if (!(std::abs(speed)<=venue_stop_speed)) return false;
     const double distance=std::hypot(position.x-p.x,position.z-p.z);
     if (!(std::abs(position.y-p.y)<1.05 && distance<=radius)) return false;
     // A nearby wall or tree can separate the rider from a stop. Reuse
@@ -177,6 +175,15 @@ bool CityLabel::at_stop(const MapWorldQuery& world,Vec3 position,double speed) c
             world.is_tree_blocked(x,z,.2)) return false;
     }
     return true;
+}
+
+bool CityLabel::at_stop(const MapWorldQuery& world,Vec3 position,double speed) const {
+    return offers_stop() && stop_in_reach(world,position,speed,target(),radius);
+}
+
+bool CityMap::at_stop(const MapWorldQuery& world,int index,Vec3 position,double speed) const {
+    return index>=0 && index<int(labels.size()) && labels[index].offers_stop() &&
+           stop_in_reach(world,position,speed,stop_target(index),labels[index].radius);
 }
 
 bool CityMap::refresh_building(MapWorldQuery& world) {
@@ -200,14 +207,13 @@ bool CityMap::arrived(MapWorldQuery& world, Vec3 position, double speed) const {
     if (entry_target) return vertical < 1.05;
     if (destination_index < 0) return true;
     const auto& label = labels[destination_index];
-    if (label.offers_stop()) return at_stop(world,destination_index,position,speed);
-    const auto kind = label.kind;
-    if (kind == CityLabel::Viewpoint) return vertical < 1.05;
-    return kind != CityLabel::Landmark || vertical < 3;
+    if (label.offers_stop()) return label.at_stop(world,position,speed);
+    return label.kind != CityLabel::Landmark || vertical < 3;
 }
 
 void CityMap::complete_destination() {
     last_stop=guiding_stop() ? destination_index : -1;
+    if(last_stop>=0) last_stop_position=*destination;
     clear_destination();
 }
 

@@ -3,7 +3,7 @@ import { whutAvenues } from './whut-avenues.js';
 import { whutWestApproach } from './whut-west.js';
 import { mapVenuesFor } from '../../../data/map-venues.js';
 import { emitCampusArcade, emitWhutZhiyuanGrounds } from '../../assets/index.js';
-import { addLampSite, campusFootprint,courseFrame,foliage,lotPoint,namedSign,offsetVertex,pavement,plate,scenery,transitSites,treeSites } from '../../geometry.js';
+import { addLampSite, campusFootprint,courseFrame,foliage,lotPoint,namedSign,offsetVertex,pavement,plate,road,scenery,transitSites,treeSites } from '../../geometry.js';
 
 const rules=campusEdges.whut;
 const protectedSites=['whutGate','station','ball','stadium','track','courts','pool','pegasus'];
@@ -137,7 +137,7 @@ export function whutGrounds(layout,{clear,indexSolid,put}) {
       else reserve(a,b,2,7,0);
     }
   }
-  emitWhutZhiyuanGrounds(layout,{clear,indexSolid,put},{pavement,scenery,foliage,transitSites,addLampSite});
+  emitWhutZhiyuanGrounds(layout,{clear,indexSolid,put},{pavement,road,scenery,foliage,transitSites,addLampSite});
   whutWestApproach(survey);
 }
 

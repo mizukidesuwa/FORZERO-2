@@ -1817,7 +1817,7 @@ int main(int argc, char** argv) {
                     return;
                 }
                 events.links.update(*world,events.city,events.survey,prep.exploration,events.progress,prep.courses,
-                                    rider.position,std::hypot(rider.speed,rider.lateral_speed));
+                                    rider,events.network(prep));
             };
             auto chapter_lock=[&](A target)->std::string_view {
                 if(target==A::Controls || target==A::Graphics || target==A::Sounds || target==A::Guide) return {};
@@ -3086,7 +3086,7 @@ int main(int argc, char** argv) {
                         if (events.city.destination) {
                             if (prep.available) prep.load_editor(*world,rider.position);
                             events.navigation.guide_to(rider,*world,events.network(prep),*events.city.destination,
-                                                       events.city.building_approach,events.city.guiding_stop());
+                                                       events.city.building_approach,events.city.stop_radius());
                             audio.play(SoundSlot::Ping);
                         }
                         close_for_action();
@@ -3941,7 +3941,7 @@ int main(int argc, char** argv) {
                     advance(pin_check,nav,events,win_w,win_h,capture_dir,elapsed_ms);
                     break;
                 case Check::Outdoor:
-                    advance(outdoor_check,nav,events,journey,traffic,rider,win_w,win_h,capture_dir,elapsed_ms);
+                    advance(outdoor_check,*world,nav,events,journey,traffic,rider,win_w,win_h,capture_dir,elapsed_ms);
                     break;
                 case Check::Handset:
                     phone_check.handset(nav,journey,world->campus(),maps_open,win_w,win_h,capture_dir,elapsed_ms);
@@ -4957,10 +4957,12 @@ int main(int argc, char** argv) {
                                    !sky_locked() && !pb.active();
             const bool was_applied=studio.applied();
             studio.sync(allow_scene,*world,rider,renderer);
-            if (!was_applied && studio.applied() && events.city.refresh_building(*world)) {
-                events.navigation.stop();
-                show_toast(events.city.destination?"布置挡路，已改用其他楼旁停靠点":
-                                                  "楼旁停靠点被挡，请在地图上重新选点",3);
+            if (was_applied!=studio.applied()) {
+                const bool changed=studio.applied() && events.city.refresh_building(*world);
+                // Added or removed solids can change the usable roadside approach.
+                if (changed || events.city.guiding_stop()) events.navigation.stop();
+                if (changed) show_toast(events.city.destination?"布置挡路，已改用其他楼旁停靠点":
+                                                              "楼旁停靠点被挡，请在地图上重新选点",3);
             }
             const bool sky_free=free_ride() && !sky_locked() && !pb.active();
             const auto race_sky=room.active()?room.environment():sky_locked()?standard_sky(is_rain):ride_sky.at_start();
@@ -5357,7 +5359,7 @@ int main(int argc, char** argv) {
                                 events.city.complete_destination();
                                 events.navigation.stop();
                             } else events.navigation.guide_to(rider,*world,events.network(prep),*events.city.destination,
-                                                              events.city.building_approach,events.city.guiding_stop());
+                                                              events.city.building_approach,events.city.stop_radius());
                         }
                         if (story.playing() && (story.running() || free_ride()) &&
                             story.step(params.clock.physics_step,rider.position,rider.speed,rider.heading)) show_story();
